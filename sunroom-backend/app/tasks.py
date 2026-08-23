@@ -12,6 +12,7 @@ from app.replicate_service import (
     run_flux_kontext,
     run_flux_polish,
     run_gpt_image,
+    restore_unchanged,
     run_nano_banana,
     run_topaz_upscale,
     NANO_FINISH_PROMPT,
@@ -310,6 +311,12 @@ def refine_render(
     logger.info(f"[{session_id}] refine: {prompt}")
     out_url = run_gpt_image(src, prompt)
 
+    # Keep everything the edit did not actually touch. gpt-image redraws the whole
+    # frame per call, so without this each request in a chain re-generates — and
+    # visibly softens — the parts nobody asked about. See restore_unchanged().
+    with httpx.Client(timeout=180) as c:
+        final_bytes = restore_unchanged(c.get(out_url).content, c.get(src).content)
+
     # Background re-lock, same as a generate. Rebuild the mask from the config.
     try:
         photo_url = row.get("house_photo_url") or meta.get("photoUri")
@@ -345,16 +352,20 @@ def refine_render(
                 except Exception:
                     pass
             if lock:
-                composited = composite_masked(out_url, photo_bytes, lock)
-                path = f"renders/{uuid.uuid4()}.jpg"
-                supabase.storage.from_("renders").upload(
-                    path, composited, {"content-type": "image/jpeg"}
-                )
-                out_url = supabase.storage.from_("renders").get_public_url(path)
+                final_bytes = composite_bytes_masked(final_bytes, photo_bytes, lock)
     except Exception as relock_err:
         # The edit itself is still valid without the re-lock; ship it rather than
         # failing the whole request.
         logger.warning(f"[{session_id}] refine re-lock skipped ({relock_err})")
+
+    # Store whatever we ended up with, in the format it already is — the re-lock
+    # emits JPEG, a skipped re-lock leaves restore_unchanged's PNG. Sniffing beats
+    # re-encoding: a needless round-trip here is exactly the loss we just removed.
+    is_png = final_bytes[1:4] == b"PNG"
+    ext, ctype = ("png", "image/png") if is_png else ("jpg", "image/jpeg")
+    path = f"renders/{uuid.uuid4()}.{ext}"
+    supabase.storage.from_("renders").upload(path, final_bytes, {"content-type": ctype})
+    out_url = supabase.storage.from_("renders").get_public_url(path)
 
     # Append, never replace — every version stays reachable in the editor gallery
     # so a bad request costs nothing but the one call.
@@ -621,7 +632,11 @@ def generate_sunroom(
         kontext_instruction = None
         if FLUX_REPAINT_MODE == "gpt":
             # Short on purpose — see build_gpt_instruction.
-            kontext_instruction = build_gpt_instruction(wall_system=wall_system)
+            kontext_instruction = build_gpt_instruction(
+                wall_system=wall_system,
+                wall_color=wall_color,
+                wall_data=wall_data,
+            )
             logger.info(f"[{session_id}] GPT instruction: {kontext_instruction}")
         elif FLUX_REPAINT_MODE == "kontext":
             kontext_instruction = build_kontext_instruction(

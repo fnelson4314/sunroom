@@ -53,7 +53,7 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
   uploading: "This only takes a moment",
   creating_session: "Almost there",
   queued: "Usually starts within 10 seconds",
-  generating: "This typically takes 20-60 seconds",
+  generating: "This typically takes 2-3 minutes",
   complete: "Tap below to view your design",
   failed: "Something went wrong — you can try again",
 };
@@ -332,7 +332,11 @@ export default function GenerateScreen() {
           // configurator and returning without visual changes reuses it instead
           // of regenerating (see contexts/DesignSession).
           if (urls.length > 0 && params.renderKey) {
-            setLastRender({ key: params.renderKey, sessionId: id, renderUrls: urls });
+            setLastRender({
+              key: params.renderKey,
+              sessionId: id,
+              renderUrls: urls,
+            });
           }
         } else if (result.status === "failed") {
           clearInterval(pollRef.current!);

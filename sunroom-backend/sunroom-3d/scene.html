@@ -29,16 +29,36 @@
       })();
 
       function fcHex(name) {
-        // "tan" is a light warm grey-beige, not the darker khaki-tan 0xb89a6a
-        // used before (user 2026-07-14, applies to both glass sunrooms and screen
-        // rooms — both route through this same fcHex).
-        // DESATURATED 2026-08-19: 0xe6d8b0 was (230,216,176) — a 54-point yellow
-        // skew that photographs as plastic, and tan rooms were coming out visibly
-        // more cartoonish than white ones (user). Real Champion tan frames measure
-        // ~(200,195,185): warm but nearly neutral. Same LIGHTNESS as the 07-14
-        // value, far less saturation. Revert knob: put 0xe6d8b0 back here.
+        // THESE ARE PRE-COMPENSATED ALBEDOS, NOT THE COLOUR YOU WANT ON SCREEN.
+        // The rig below (ambient .78 + hemi .28 + sun 1.15 + fill .38, ACES at
+        // exposure 1.12) is bright enough to push light materials into the
+        // tone-curve shoulder, where the material barely matters. Measured on a
+        // real render, frame surfaces, 2026-08-22:
+        //
+        //     albedo 0x000000 -> renders (  1,  1,  1)
+        //     albedo 0x808080 -> renders (173,171,159)
+        //     albedo 0xffffff -> renders (208,206,194)
+        //
+        // So the whole top HALF of the albedo range compresses into 35 points.
+        // That is why the tan ladder in HANDOFF (khaki -> cream -> grey-beige ->
+        // sandstone -> almond) never moved the render much: every value on it sat
+        // above 0x80, in the flat part. Only the range BELOW 0x80 has real
+        // resolution (slope ~1.35 there vs ~0.28 above).
+        //
+        // What "washed out" actually meant here was UNSATURATED, not too light.
+        // tan 0xd8cfbc rendered (202,197,182) — only 20 points of R-B, so it read
+        // as dirty white. Darkening it to a greige (0x807a6c, rendered
+        // (176,171,153)) was the wrong correction: still only 23 points of warmth,
+        // and gpt-image repainted those frames CHARCOAL, because the gpt prompt
+        // says nothing about colour and takes it entirely from these pixels.
+        // 0xd4b270 keeps the original LIGHTNESS and more than doubles the warmth:
+        // rendered (205,194,160), R-B 45. Past ~57 it tips into plastic yellow —
+        // the same failure the "light cream" wording hit in prompt_builder.
+        // To retune: pick the RENDERED colour you want, then read the albedo off
+        // the curve above; do not eyeball the hex. Verify with
+        // `python _comp_only.py <session_id> out.jpg` — free, no AI credits.
         return (
-          { white: 0xe2e2e2, tan: 0xd8cfbc, bronze: 0x3e2810 }[name] ?? 0xe2e2e2
+          { white: 0xe2e2e2, tan: 0xd4b270, bronze: 0x3e2810 }[name] ?? 0xe2e2e2
         );
       }
       function rgbHex(r, g, b) {
@@ -187,6 +207,14 @@
           color: hex,
           roughness: 0.65,
           metalness: 0.05,
+          // Solids were the ONE material still taking the sky PMREM at full
+          // strength: frameMat kills it (0.05) and glassMat tunes it (0.22), but
+          // solidMat never set it, so it defaulted to 1.0. That is the same blue
+          // cast frameMat's comment describes, still landing on every kneewall,
+          // solid panel and gable fill — and it floods them enough that the
+          // colour barely moves the render (measured 2026-08-22: kneewall albedo
+          // 64->200 with it, 64->171 without). Match frameMat.
+          envMapIntensity: 0.05,
           // DoubleSide for the same reason screenMat/glassMat/shingleMat are:
           // the front wall is mirrored (scale.x=-1), which flips the winding, so
           // a FrontSide FLAT face on it is backface-culled. Every solid gable/
@@ -201,11 +229,23 @@
         // Bronze reads almost-black in the 2D swatch, but a LIT metal material
         // tone-maps dark colors way up (r128 has no ColorManagement — see the
         // screenMat note), so it came out tan/gold in the composite. Render the
-        // dark bronze UNLIT + calibrated so it stays near-black like the 2D. White
-        // and tan are light enough to keep the normal lit metal look.
+        // dark bronze UNLIT + calibrated. White and tan are light enough to keep
+        // the normal lit metal look.
+        //
+        // CALIBRATED AGAINST A REAL INSTALL, 2026-08-22. The LoRA pair for job
+        // "ue 41" is the finished bronze sunroom photographed with the composite
+        // drawn over it, so composite and reality compare pixel-for-pixel with no
+        // white balance to correct. Measured on the frames:
+        //     real installed bronze  (62, 63, 62)   NEUTRAL charcoal, R-B = 0
+        //     old 0x0a0705 rendered  (41, 33, 26)   too dark AND warm, R-B = +15
+        // That warmth was the problem: the repaint amplified it into a milk-
+        // chocolate brown (user, with the real photo side by side). Unlit means
+        // rendered == tone-mapped material, so this is a direct lever — 0x0f0f0f
+        // lands on (62, 64, 64). Keep it NEUTRAL; warmth here becomes chocolate
+        // in the render.
         if (hex === 0x3e2810) {
           return new THREE.MeshBasicMaterial({
-            color: 0x0a0705,
+            color: 0x0f0f0f,
             side: THREE.DoubleSide,
           });
         }
@@ -253,11 +293,22 @@
       // for the screen-room kneewall it started on; now the shared solid color for
       // sunroom kneewalls, transoms, and gable/wing fills too.
       function kneewallHex(solidStyle) {
-        return solidStyle === "vinyl"
-          ? 0xe8e4dc
-          : solidStyle === "hardieboard"
-            ? 0xbfc4c2
-            : 0xdcd0be; // "panel"
+        // vinyl/hardieboard are SIDING, chosen to match the house, so they keep
+        // their own colours. "panel" is the system's own insulated panel and is
+        // ALWAYS WHITE whatever the frame colour (user 2026-08-22) — a tan room is
+        // tan frames over a WHITE skirt. It was a fixed cream 0xdcd0be, a colour
+        // nothing is actually ordered in; briefly it followed the frame colour,
+        // which the user rejected. 0xe2e2e2 is the same value the white frames use,
+        // but it renders LIGHTER on a panel than on a frame (solidMat is metalness
+        // .05, frameMat .35, which eats ~35% of the diffuse). That gap is wanted:
+        // a flat sunlit panel really does read brighter than the frames around it.
+        const hex =
+          solidStyle === "vinyl"
+            ? 0xe8e4dc
+            : solidStyle === "hardieboard"
+              ? 0xbfc4c2
+              : 0xe2e2e2; // "panel" — always white, see above
+        return hex;
       }
       // Fine surface grain per solid style (Phase 1, 2026-08-15): a near-white
       // noise map multiplied under the base color, so vinyl reads as brushed
@@ -548,6 +599,11 @@
         mirrored = false,
         splitTransom = false,
         splitKneewall = false,
+        // Is this unit's left/right side the END of the wall (a corner) rather
+        // than a seam with the next unit? Only the solid kneewall cares — see the
+        // skirt box below. Default true = inset both sides, the safe shape.
+        edgeL = true,
+        edgeR = true,
       ) {
         const g = new THREE.Group(),
           fmat = frameMat(fc),
@@ -866,15 +922,40 @@
           // continuous band and cover the thin per-unit side stiles behind them —
           // solid kneewalls read as one piece across units (buildWall also stops
           // the between-unit post above them). Glass kneewalls stay framed per unit.
+          // A SOLID kneewall runs the FULL unit width at a SEAM, so adjacent
+          // units' skirts abut into one continuous band and bury the thin
+          // per-unit side stiles behind them (drop it to w - fw*2 everywhere and
+          // the stile line reappears straight through the band). But at a WALL
+          // END that extra fw has nothing to abut — it runs on past the corner
+          // post and shows up as a pale strip standing in front of the NEXT
+          // wall's glass (user 2026-08-22, twice). Measured: insetting the width
+          // removes it; flattening the DEPTH does not, so it is the width, not
+          // how proud the box sits.
+          const kInL = isSolidKnee && !edgeL ? 0 : fw;
+          const kInR = isSolidKnee && !edgeR ? 0 : fw;
+          const kW = Math.max(0.01, w - kInL - kInR);
+          // DEPTH. The skirt must sit JUST in front of the panel's own border
+          // (frameBorder is drawn at D * 1.4, so its face is D * 0.7) — that is
+          // what buries each unit's side stiles and lets adjacent skirts read as
+          // ONE continuous band instead of a row of framed white rectangles.
+          // Getting this wrong in either direction is visible:
+          //   too far back  -> the stiles draw over the band and split it at
+          //                    every unit joint (user 2026-08-22);
+          //   too far proud -> the leading edge wraps a corner post and shows as
+          //                    a pale strip in front of the next wall's glass.
+          // So: keep the deep box (it has to reach behind the stiles) but push it
+          // BACK until its face clears frameBorder by a hair and no more. Depth
+          // out the back is free — that side is inside the room.
+          const knFace = (D * 1.4) / 2 + 0.006; // just proud of frameBorder
           g.add(
             box(
-              isSolidKnee ? w : w - fw * 2,
+              kW,
               kH,
               isSolidKnee ? 0.16 : D,
               kmat,
-              w / 2,
+              kInL + kW / 2,
               kH / 2,
-              0,
+              isSolidKnee ? knFace - 0.16 / 2 : 0,
             ),
           );
           // Lap-siding courses on a solid kneewall (vinyl/hardieboard). Canny
@@ -971,7 +1052,8 @@
         const dividers = []; // x of each frame BETWEEN units, for gable alignment
         const unitSpans = []; // {x0, x1, isDoor} — for skirt/rail gaps at doors
         const kneeInfo = []; // per unit: solid kneewall + its wall-coord top Y
-        for (const unit of wall.units) {
+        for (let ui = 0; ui < wall.units.length; ui++) {
+          const unit = wall.units[ui];
           const uw = unit.width_in / 12;
           const panel = buildPanel(
             unit,
@@ -982,6 +1064,8 @@
             mirrored,
             wall.split_transom,
             wall.split_kneewall,
+            ui === 0,
+            ui === wall.units.length - 1,
           );
           panel.position.set(curX, fw, 0);
           g.add(panel);
@@ -2202,6 +2286,11 @@
         const sStats = brightStats(cd.data, (i) => md.data[i] > 128);
         if (!pStats || !sStats) return compositeURL;
         const K = 0.5; // half-strength correction
+        // NOTE: a white-point bias used to sit here, to stop this pass dragging a
+        // TAN structure up to the photo's white point. It is gone (2026-08-22):
+        // it only mattered while tan was a dark greige, and tan is now a LIGHT
+        // almond, so the pass's own "brightest decile is white" assumption holds
+        // again. Re-add it only if a dark frame colour comes back.
         let gain = [0, 1, 2].map((ch) => {
           const g = 1 + K * (pStats[ch] / sStats[ch] - 1);
           return Math.min(1.2, Math.max(0.8, g));

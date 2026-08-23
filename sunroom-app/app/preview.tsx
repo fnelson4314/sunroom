@@ -293,7 +293,20 @@ const styles = StyleSheet.create({
     color: Colors.primary,
   },
   image: {
+    // The composite is at most 1280x960 (prepare_and_mask caps the photo at 1280).
+    // With a bare width:"100%" a desktop browser stretched it across the whole
+    // window — a >3x upscale at 2x DPR, which is why the preview looked grainy
+    // while the same file opened from the logs looked fine. 880 is the compromise:
+    // 640 was legible but too small to check panel layout against the house.
+    // Phones are narrower than this, so mobile is unaffected.
+    //
+    // A small SOURCE photo still limits this independently — one session's was
+    // 512x384. The app does NOT downscale (camera and picker both use
+    // quality: 0.9 with no width cap), so a low-res photo caps the composite AND
+    // the render end to end, and displaying it bigger only magnifies that.
     width: "100%",
+    maxWidth: 880,
+    alignSelf: "center",
     aspectRatio: 4 / 3,
     borderRadius: 12,
     backgroundColor: Colors.surface,

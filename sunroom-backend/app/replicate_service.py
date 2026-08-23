@@ -497,6 +497,61 @@ def composite_bytes_masked(top_bytes: bytes, base_bytes: bytes, mask_bytes: byte
     return buf.getvalue()
 
 
+def restore_unchanged(
+    new_bytes: bytes,
+    prev_bytes: bytes,
+    thresh: int = 26,
+    grow: int = 9,
+    feather: int = 7,
+) -> bytes:
+    """Keep every pixel a follow-up edit did not actually touch.
+
+    gpt-image redraws the WHOLE frame on every call — it is not a local inpaint.
+    So a chain of refinements re-reconstructs the untouched structure once per
+    edit, and each pass lays down slightly softer, slightly wobblier frame lines.
+    That accumulation is the "faint glimpse of the past renders" the user sees;
+    it is the MODEL's generation loss, not compression (the JPEG/letterbox fix on
+    2026-08-21 removed the encode losses and the ghosting survived).
+
+    Measured on a real 3-edit chain (session 9f8f730c, 2026-08-22):
+      - the background was already pixel-identical — the structure-mask re-lock
+        works — but EVERY frame line inside the structure was a doubled edge;
+      - phase correlation between consecutive versions gives a (0, 0) shift, so
+        the drift is local reconstruction noise, NOT a global offset. That is
+        what makes this fix safe: the previous render still registers exactly,
+        so restoring it outside the changed region leaves no seam;
+      - the blurred diff of a real edit is a COHERENT region (the wall that was
+        asked about) sitting at 30-90, while untouched structure idles at 10-16.
+        Hence a threshold in between, grown and feathered.
+
+    Guard rails: if the mask covers almost nothing the edit did not take, and if
+    it covers most of the frame the request was global ("make it evening") — in
+    both cases pass the model's output straight through rather than fight it.
+    """
+    from PIL import ImageChops, ImageStat
+
+    new = Image.open(io.BytesIO(new_bytes)).convert("RGB")
+    prev = Image.open(io.BytesIO(prev_bytes)).convert("RGB")
+    if prev.size != new.size:
+        prev = prev.resize(new.size, Image.LANCZOS)
+
+    d = ImageChops.difference(new, prev).convert("L").filter(ImageFilter.GaussianBlur(9))
+    mask = (
+        d.point(lambda v: 255 if v > thresh else 0)
+        .filter(ImageFilter.MaxFilter(grow))
+        .filter(ImageFilter.GaussianBlur(feather))
+    )
+    coverage = ImageStat.Stat(mask).mean[0] / 255
+    if not 0.005 <= coverage <= 0.60:
+        logger.info(f"restore_unchanged: coverage {coverage:.1%} — passing output through")
+        return new_bytes
+
+    logger.info(f"restore_unchanged: edit covers {coverage:.1%}, rest kept from previous render")
+    buf = io.BytesIO()
+    Image.composite(new, prev, mask).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def run_flux_control_dev(
     control_image_url: str,
     prompt: str,

@@ -15,8 +15,12 @@ def _frame_color_word(wall_color: str) -> str:
     the now-lighter composite pixels instead of pulling against them."""
     color = (wall_color or "white").strip().lower()
     # Tan wording ladder — measured against the real installed photos, 2026-08-19.
-    # The WORD dominates here: swapping fcHex barely moved the rendered tone while
+    # The WORD dominated here: swapping fcHex barely moved the rendered tone while
     # each of these changed it completely, so tune the word first.
+    # WHY the hex looked inert is now known (2026-08-22): the light rig compresses
+    # the top half of the albedo range into ~35 points, so every value anyone
+    # tried sat in a dead band. See the fcHex comment in scene.html — the hex is a
+    # real lever now, and this word has to keep agreeing with it.
     #   "tan"                  → medium khaki (pre-2026-07-14)
     #   "light cream"          → plastic YELLOW; the cartoonish look users flagged
     #   "soft warm grey-beige" → near-WHITE, lost the tan identity entirely
@@ -25,7 +29,19 @@ def _frame_color_word(wall_color: str) -> str:
     #                            this finish, so the model has seen it on real
     #                            window products; our installs photograph as a
     #                            light, barely-warm, low-saturation almond.
-    return "pale almond" if color == "tan" else color
+    # Bronze gets the same treatment, and for the same reason (2026-08-22, user
+    # with the real photo beside the render). The bare word "bronze" reads to the
+    # model as a warm metallic COPPER and it painted milk chocolate; the real
+    # installed finish measures (62,63,62) — a NEUTRAL dark charcoal with zero
+    # red-blue spread. "dark bronze" is the industry name for exactly that finish,
+    # so the model has seen it on real window products, and it pushes the right
+    # way. Paired with the composite fix (frameMat's unlit bronze is now a neutral
+    # 0x0f0f0f instead of a warm 0x0a0705), which is the measured half of this.
+    if color == "tan":
+        return "pale almond"
+    if color == "bronze":
+        return "dark bronze"
+    return color
 
 # Built per-render with the ACTUAL frame colour so it never conflicts with the
 # config (was hardcoded "white ... brick house"). Matches the LoRA's training
@@ -555,7 +571,42 @@ def _kontext_config_details(
     return material_detail, door_detail
 
 
-def build_gpt_instruction(wall_system: str = "", **_ignored) -> str:
+def _siding_materials(wall_data: str) -> set:
+    """Which real SIDING materials this config uses — vinyl and/or hardieboard.
+
+    "panel" is deliberately EXCLUDED. That is the system's own insulated aluminium
+    panel; it is always white (scene.html kneewallHex) and must not be pulled to
+    the house's colour. Only vinyl and hardieboard are siding chosen to match the
+    house, so only they earn the clause.
+    """
+    out = set()
+    if not wall_data:
+        return out
+    try:
+        walls = json.loads(wall_data) or []
+    except Exception:
+        logger.warning("gpt: could not parse wall_data — skipping siding clause")
+        return out
+    for wall in walls:
+        for mat in wall.get("unitMaterials", []) or []:
+            for key in ("kneewallSolidStyle", "transomSolidStyle"):
+                style = str(mat.get(key) or "").lower()
+                if style in ("vinyl", "hardieboard"):
+                    out.add(style)
+        gable = wall.get("gableGlass") or {}
+        if str(gable.get("glassType") or "").lower() == "solid":
+            style = str(gable.get("solidStyle") or "").lower()
+            if style in ("vinyl", "hardieboard"):
+                out.add(style)
+    return out
+
+
+def build_gpt_instruction(
+    wall_system: str = "",
+    wall_color: str = "white",
+    wall_data: str = "",
+    **_ignored,
+) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
 
     Deliberately a fraction of build_kontext_instruction's length. That one grew
@@ -569,12 +620,42 @@ def build_gpt_instruction(wall_system: str = "", **_ignored) -> str:
     the model repaints the yard and sky too. The pipeline masks that back to the
     real photo anyway, but a model that is not trying to change the surroundings
     leaves the mask less to clean up at the structure's edge.
+
+    TWO clauses were added 2026-08-22, on request, taking it ~270 -> ~310/430
+    chars (still a fraction of the Kontext one):
+
+    - FRAME COLOUR. It said nothing about colour before, so the model took it
+      entirely from the pixels — and repainted a mid-grey tan composite CHARCOAL.
+      The word comes from _frame_color_word()'s measured ladder, not a fresh
+      guess.
+    - SIDING. Only when the config actually uses vinyl or hardieboard, so a
+      panel-only job pays nothing for it. "panel" never gets this clause: it is
+      the system's own always-white aluminium panel, not siding.
+
+    The brick condition is the one thing here the model has to JUDGE rather than
+    copy (nothing in the config records the house's material, so it has to read it
+    off the photo). It is also prohibition-shaped, which is the exact category
+    that degrades this model's adherence — so if a brick job comes back wrong,
+    suspect this clause first.
     """
     noun = "screened porch" if wall_system == "2_inch" else "sunroom"
+    colour = _frame_color_word(wall_color)
+
+    siding = _siding_materials(wall_data)
+    siding_clause = ""
+    if siding:
+        which = " and ".join(sorted(siding))
+        siding_clause = (
+            f" The solid siding is {which} — give it the same colour as the "
+            "house's siding, unless the house is brick, in which case leave it "
+            "the colour it is drawn."
+        )
+
     return (
         f"Take this 3d composite config wall design and turn it into a "
         f"photorealistic {noun}: keep the exact structure, framing and panel "
-        f"layout that is drawn. Change ONLY the drawn {noun} itself — the house, "
+        f"layout that is drawn. The frames and posts are {colour}."
+        f"{siding_clause} Change ONLY the drawn {noun} itself — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo."
     )
 
