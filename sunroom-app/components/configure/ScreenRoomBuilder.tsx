@@ -1,4 +1,5 @@
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
 import type {
@@ -533,7 +534,7 @@ function CheckboxRow({
         activeOpacity={disabled ? 1 : 0.7}
       >
         <View style={[styles.checkbox, checked && styles.checkboxActive]}>
-          {checked && <Text style={styles.checkmark}>✓</Text>}
+          {checked && <Icon name="check" size={14} color={Colors.white} />}
         </View>
         <Text style={styles.checkLabel}>{label}</Text>
       </TouchableOpacity>
@@ -890,7 +891,7 @@ export default function ScreenRoomBuilder({
                           <Text
                             style={{ color: Colors.primary, fontWeight: "700" }}
                           >
-                            ✓
+                            {"✓"}
                           </Text>
                         )}
                       </TouchableOpacity>
@@ -931,7 +932,7 @@ export default function ScreenRoomBuilder({
             {/* Dimensions */}
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionLabel}>
-                Dimensions — Wall {activeWall.id}
+                Dimensions, wall {activeWall.id}
               </Text>
               <View
                 style={{
@@ -1079,7 +1080,7 @@ export default function ScreenRoomBuilder({
                         ]}
                       >
                         {effectiveGable.count > 1 && (
-                          <Text style={styles.checkmark}>✓</Text>
+                          <Icon name="check" size={14} color={Colors.white} />
                         )}
                       </View>
                       <View>
@@ -1103,7 +1104,7 @@ export default function ScreenRoomBuilder({
                           }}
                         >
                           {effectiveGable.count > 1
-                            ? `${effectiveGable.count} panes — matches unit count`
+                            ? `${effectiveGable.count} panes, matches unit count`
                             : "Tap to add dividers matching units"}
                         </Text>
                       </View>
@@ -1294,15 +1295,19 @@ export default function ScreenRoomBuilder({
                     >
                       {unitWidths.map((uw, i) => (
                         <View key={i} style={{ alignItems: "center", gap: 2 }}>
-                          <Text
-                            style={{
-                              fontSize: FontSize.tiny,
-                              color: Colors.text.tertiary,
-                            }}
-                          >
-                            U{i + 1}
-                            {activeWall.unitLocked?.[i] ? " 🔒" : ""}
-                          </Text>
+                          <View style={styles.unitLabelRow}>
+                            <Text
+                              style={{
+                                fontSize: FontSize.tiny,
+                                color: Colors.text.tertiary,
+                              }}
+                            >
+                              U{i + 1}
+                            </Text>
+                            {activeWall.unitLocked?.[i] ? (
+                              <Icon name="lock" size={10} color={Colors.text.tertiary} />
+                            ) : null}
+                          </View>
                           <TextInput
                             style={[
                               styles.unitWidthInput,
@@ -1327,7 +1332,7 @@ export default function ScreenRoomBuilder({
           {/* Wall options */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionBlock}>
-              <Text style={styles.sectionLabel}>Wall Options — all walls</Text>
+              <Text style={styles.sectionLabel}>Wall options, all walls</Text>
               <Text style={styles.sectionHint}>
                 Applied across every wall. Handrail overrides chairrail.
               </Text>
@@ -1370,7 +1375,7 @@ export default function ScreenRoomBuilder({
               <CheckboxRow
                 label={
                   screenRoom.handrail.enabled
-                    ? "Chairrail (disabled — handrail active)"
+                    ? "Chairrail (disabled, handrail active)"
                     : "Chairrail"
                 }
                 checked={
@@ -1586,8 +1591,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.caption,
     fontWeight: "600",
     color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   dimInput: {
     backgroundColor: Colors.background,
@@ -1639,6 +1642,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
+  unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
   unitWidthInputLocked: {
     borderColor: Colors.primary,
     backgroundColor: "#EEF2FF",

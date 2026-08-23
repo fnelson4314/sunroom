@@ -1,6 +1,8 @@
 import InstructionBanner from "@/components/camera/InstructionBanner";
 import FlowNav from "@/components/FlowNav";
+import Button from "@/components/ui/Button";
 import { Colors } from "@/constants/Colors";
+import { Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getFullCatalog, getSession } from "@/services/api";
@@ -96,8 +98,8 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
     `Wall ${front} top right`,
     `Wall ${front} bottom right`,
     `Wall ${side} bottom left`,
-    `Front corner (green) — the NEAREST ground corner poking out toward you, where Wall ${side} and Wall ${front} meet at the ground`,
-    `OPTIONAL — corner post TOP (orange): straight up from the green point, where the two wall tops meet at the eave. Only if it's really there (an existing structure); skip it on a new build`,
+    `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${side} and Wall ${front} meet at the ground`,
+    `OPTIONAL, corner post TOP (orange): straight up from the green point, where the two wall tops meet at the eave. Only if it's really there (an existing structure); skip it on a new build`,
   ];
 }
 
@@ -280,7 +282,7 @@ function getInstruction(
   if (nextIndex >= total && nextIndex < max) {
     return `Point ${nextIndex + 1} (optional): ${labels[nextIndex]}`;
   }
-  if (nextIndex >= total) return "All points placed — confirm when ready";
+  if (nextIndex >= total) return "All points placed. Confirm when ready.";
   return `Point ${nextIndex + 1} of ${total}: ${labels[nextIndex]}`;
 }
 
@@ -407,9 +409,9 @@ export default function CameraScreen() {
   const inTracePhase = isUnderExisting && allPlaced && !traceComplete;
   const readyToConfirm = allPlaced && (!isUnderExisting || traceComplete);
   const instructionMainLine = inTracePhase
-    ? `Trace the existing roof edge — ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
+    ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
     : traceComplete
-      ? "Roofline traced — confirm when ready"
+      ? "Roofline traced. Confirm when ready."
       : getInstruction(wallCount, wallCombo, points.length, isUnderExisting);
 
   if (!permission) return <View style={styles.container} />;
@@ -840,7 +842,7 @@ export default function CameraScreen() {
         >
           <Text style={styles.secondaryButtonText}>
             {traceComplete
-              ? "Edit Trace"
+              ? "Edit trace"
               : roofTrace.length > 0
                 ? "Undo"
                 : points.length > 0
@@ -849,24 +851,26 @@ export default function CameraScreen() {
           </Text>
         </Pressable>
         {inTracePhase ? (
-          <Pressable
-            style={styles.button}
+          <Button
+            label="Done tracing"
+            iconRight="arrow-right"
+            size="lg"
             onPress={() => setTraceComplete(true)}
-          >
-            <Text style={styles.buttonText}>Done Tracing →</Text>
-          </Pressable>
+            style={styles.button}
+          />
         ) : (
-          <Pressable
-            style={[styles.button, !readyToConfirm && styles.buttonDisabled]}
+          <Button
+            label={
+              readyToConfirm
+                ? "Confirm"
+                : `${points.length} of ${totalPoints} points`
+            }
+            iconRight={readyToConfirm ? "arrow-right" : undefined}
+            size="lg"
             onPress={confirmPoints}
             disabled={!readyToConfirm}
-          >
-            <Text style={styles.buttonText}>
-              {readyToConfirm
-                ? "Confirm →"
-                : `${points.length} / ${totalPoints} points`}
-            </Text>
-          </Pressable>
+            style={styles.button}
+          />
         )}
       </View>
     </View>
@@ -1070,23 +1074,18 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: "rgba(0,0,0,0.5)",
   },
-  button: {
-    flex: 1,
-    backgroundColor: Colors.primary,
-    padding: 20,
-    borderRadius: 14,
-    alignItems: "center",
-  },
+  button: { flex: 1 },
   buttonDisabled: { opacity: 0.4 },
   buttonText: { color: "#fff", fontSize: FontSize.label, fontWeight: "600" },
   secondaryButton: {
     flex: 1,
-    backgroundColor: "rgba(255,255,255,0.2)",
-    padding: 20,
-    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.14)",
+    paddingVertical: Space.lg,
+    borderRadius: Radius.md,
     alignItems: "center",
+    justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.4)",
+    borderColor: "rgba(255,255,255,0.34)",
   },
   secondaryButtonText: {
     color: "#fff",

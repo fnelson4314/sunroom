@@ -1,6 +1,17 @@
 import FlowNav from "@/components/FlowNav";
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
+import { Column, StickyFooter } from "@/components/ui/Layout";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import {
+  FontSize,
+  LineHeight,
+  Numeric,
+  Overline,
+  leading,
+} from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getSession } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
@@ -9,10 +20,8 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useEffect, useLayoutEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Image,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -164,9 +173,9 @@ export default function QuoteScreen() {
     });
   // PDF page 1 (unchanged) still shows financing on the MSRP.
   const opt2Monthly =
-    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0198)}` : "—";
+    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0198)}` : "-";
   const opt3Monthly =
-    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0107)}` : "—";
+    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0107)}` : "-";
   const OPT2_FACTOR = 0.0198;
   const OPT3_FACTOR = 0.0107;
   const FIN_FEATS = [
@@ -176,7 +185,7 @@ export default function QuoteScreen() {
     "No fees",
   ];
   const monthlyFor = (principal: number, factor: number) =>
-    principal > 0 ? `$${fmtMoney(principal * factor)}` : "—";
+    principal > 0 ? `$${fmtMoney(principal * factor)}` : "-";
 
   // ─── Discounts (manual inputs) → discounted totals ───────────────────────────
   const msrp = parsedTotal;
@@ -196,7 +205,7 @@ export default function QuoteScreen() {
   const renderFinanceCards = (principal: number) => (
     <View style={styles.financeGrid}>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 1 · 12 MONTHS</Text>
+        <Text style={styles.finTerm}>OPTION 1 / 12 MONTHS</Text>
         <Text style={styles.finAmt}>
           $0<Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
@@ -205,27 +214,29 @@ export default function QuoteScreen() {
         </Text>
       </View>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 2 · 6.99% · 5 YEARS</Text>
+        <Text style={styles.finTerm}>OPTION 2 / 6.99% / 5 YEARS</Text>
         <Text style={styles.finAmt}>
           {monthlyFor(principal, OPT2_FACTOR)}
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
-          <Text key={f} style={styles.finFeat}>
-            ✓ {f}
-          </Text>
+          <View key={f} style={styles.finFeatRow}>
+            <Icon name="check" size="xs" color={Colors.status.complete} />
+            <Text style={styles.finFeat}>{f}</Text>
+          </View>
         ))}
       </View>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 3 · 9.99% · 180 MONTHS</Text>
+        <Text style={styles.finTerm}>OPTION 3 / 9.99% / 180 MONTHS</Text>
         <Text style={styles.finAmt}>
           {monthlyFor(principal, OPT3_FACTOR)}
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
-          <Text key={f} style={styles.finFeat}>
-            ✓ {f}
-          </Text>
+          <View key={f} style={styles.finFeatRow}>
+            <Icon name="check" size="xs" color={Colors.status.complete} />
+            <Text style={styles.finFeat}>{f}</Text>
+          </View>
         ))}
       </View>
     </View>
@@ -255,18 +266,18 @@ export default function QuoteScreen() {
   const financeCardsHTML = (principal: number) => `
     <div class="finance-grid">
       <div class="finance-card">
-        <div class="fin-term">Option 1 &middot; 12 Months</div>
+        <div class="fin-term">Option 1 / 12 Months</div>
         <div class="fin-amt">$0<span> /mo</span></div>
         <div class="fin-headline">No Payments &amp; No Interest for 12 months</div>
       </div>
       <div class="finance-card">
-        <div class="fin-term">Option 2 &middot; 6.99% &middot; 5 Years</div>
-        <div class="fin-amt">${principal > 0 ? "$" + fmtMoney(principal * OPT2_FACTOR) : "&mdash;"}<span> /mo</span></div>
+        <div class="fin-term">Option 2 / 6.99% / 5 Years</div>
+        <div class="fin-amt">${principal > 0 ? "$" + fmtMoney(principal * OPT2_FACTOR) : "-"}<span> /mo</span></div>
         <ul class="fin-feats"><li>Unsecured</li><li>No prepayment penalties</li><li>No closing costs</li><li>No fees</li></ul>
       </div>
       <div class="finance-card">
-        <div class="fin-term">Option 3 &middot; 9.99% &middot; 180 Months</div>
-        <div class="fin-amt">${principal > 0 ? "$" + fmtMoney(principal * OPT3_FACTOR) : "&mdash;"}<span> /mo</span></div>
+        <div class="fin-term">Option 3 / 9.99% / 180 Months</div>
+        <div class="fin-amt">${principal > 0 ? "$" + fmtMoney(principal * OPT3_FACTOR) : "-"}<span> /mo</span></div>
         <ul class="fin-feats"><li>Unsecured</li><li>No prepayment penalties</li><li>No closing costs</li><li>No fees</li></ul>
       </div>
     </div>`;
@@ -294,7 +305,7 @@ export default function QuoteScreen() {
               <img src="${beforeDataUri}" />
             </div>
             <div class="photo-card">
-              <div class="photo-label after">AFTER — AI VISUALIZATION</div>
+              <div class="photo-label after">AFTER (AI VISUALIZATION)</div>
               <img src="${afterDataUri}" />
             </div>
           </div>`
@@ -598,9 +609,17 @@ ${
 
   if (loading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Preparing quote...</Text>
+      <View style={styles.container}>
+        <Column style={styles.loadingWrap}>
+          <SkeletonBlock width="100%" height={84} radius={Radius.md} />
+          <View style={styles.loadingRow}>
+            <SkeletonBlock width="48%" height={64} radius={Radius.sm} />
+            <SkeletonBlock width="48%" height={64} radius={Radius.sm} />
+          </View>
+          <SkeletonBlock width="100%" height={220} radius={Radius.md} />
+          <SkeletonBlock width="100%" height={150} radius={Radius.md} />
+          <Text style={styles.loadingText}>Preparing quote...</Text>
+        </Column>
       </View>
     );
   }
@@ -699,7 +718,7 @@ ${
               {afterUrl ? (
                 <View style={styles.photoCard}>
                   <Text style={[styles.photoLabel, styles.photoLabelAfter]}>
-                    AFTER — AI RENDER
+                    AFTER (AI RENDER)
                   </Text>
                   {afterErr ? (
                     <View style={[styles.photoImage, styles.photoFallback]}>
@@ -810,7 +829,7 @@ ${
               onChangeText={setFdPctStr}
               keyboardType="decimal-pad"
               placeholder="0"
-              placeholderTextColor="#C0BCB5"
+              placeholderTextColor={Colors.text.tertiary}
             />
             <Text style={styles.pctSign}>% off MSRP</Text>
           </View>
@@ -841,7 +860,7 @@ ${
               onChangeText={setYesPctStr}
               keyboardType="decimal-pad"
               placeholder="0"
-              placeholderTextColor="#C0BCB5"
+              placeholderTextColor={Colors.text.tertiary}
             />
             <Text style={styles.pctSign}>% off MSRP</Text>
           </View>
@@ -864,7 +883,7 @@ ${
               onChangeText={setDepositStr}
               keyboardType="decimal-pad"
               placeholder="0"
-              placeholderTextColor="#C0BCB5"
+              placeholderTextColor={Colors.text.tertiary}
             />
           </View>
         </View>
@@ -911,456 +930,472 @@ ${
       </ScrollView>
 
       {/* Footer */}
-      <View style={styles.footer}>
-        <Pressable
-          style={styles.primaryButton}
+      <StickyFooter>
+        <Button
+          label="Export PDF"
+          icon="download"
+          size="lg"
           onPress={handleExportPDF}
-          disabled={exporting}
-        >
-          {exporting ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <Text style={styles.primaryButtonText}>Export PDF</Text>
-          )}
-        </Pressable>
+          loading={exporting}
+          fill
+        />
         <View style={styles.secondaryRow}>
-          <Pressable style={styles.secondaryButton} onPress={handlePrint}>
-            <Text style={styles.secondaryButtonText}>Print</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryButton}
+          <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} fill />
+          <Button
+            label="Design"
+            icon="arrow-left"
+            variant="secondary"
             onPress={() => router.back()}
-          >
-            <Text style={styles.secondaryButtonText}>← Design</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryButton}
+            fill
+          />
+          <Button
+            label="New"
+            icon="plus"
+            variant="secondary"
+            fill
             onPress={() =>
               confirmLeave(
-                "Start a new design? This design is saved in your sessions — you can reopen it from the home screen anytime.",
+                "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
                 () => router.dismissAll(),
                 { title: "Start a new design?", confirmText: "New Design" },
               )
             }
-          >
-            <Text style={styles.secondaryButtonText}>New Design</Text>
-          </Pressable>
+          />
         </View>
-      </View>
+      </StickyFooter>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#FAFAF8" },
-  centered: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#FAFAF8",
-    gap: 12,
+  // This screen used to run on a second, warm-beige palette (cream surfaces,
+  // taupe rules, stone text) that existed nowhere else in the app. It is the
+  // one screen a customer actually reads, sitting directly under a CHAMPION
+  // wordmark, so it now runs on the Champion tokens like everything else.
+  container: { flex: 1, backgroundColor: Colors.background },
+  loadingWrap: { padding: Space.xl, gap: Space.lg },
+  loadingRow: { flexDirection: "row", justifyContent: "space-between" },
+  loadingText: {
+    fontSize: FontSize.small,
+    color: Colors.text.tertiary,
+    textAlign: "center",
+    marginTop: Space.sm,
   },
-  loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },
   scroll: { flex: 1 },
-  scrollContent: { padding: 24 },
+  scrollContent: {
+    padding: Space.xl,
+    width: "100%",
+    maxWidth: 900,
+    alignSelf: "center",
+  },
 
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-end",
     backgroundColor: Colors.primary,
-    borderRadius: 12,
+    borderRadius: Radius.md,
+    // The one place Champion red is spent on this screen, as a baseline rule
+    // under the wordmark. Reserved Red, held to a single stripe.
     borderBottomWidth: 4,
     borderBottomColor: Colors.accent,
-    padding: 18,
-    marginBottom: 22,
+    padding: Space.xl,
+    marginBottom: Space.xl,
   },
   company: {
-    fontSize: FontSize.largeTitle,
+    fontSize: FontSize.display,
     fontWeight: "800",
     color: Colors.white,
-    letterSpacing: 1,
+    letterSpacing: 1.5,
   },
   tagline: {
-    fontSize: FontSize.caption,
+    fontSize: FontSize.micro,
+    fontWeight: "600",
     color: "rgba(255,255,255,0.85)",
-    letterSpacing: 1.4,
-    marginTop: 4,
+    letterSpacing: 1.6,
+    marginTop: Space.xs + 1,
   },
   metaRight: { alignItems: "flex-end", gap: 2 },
   quoteNumber: {
-    fontSize: FontSize.label,
+    ...Numeric,
+    fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.white,
     letterSpacing: 0.5,
   },
-  metaDate: { fontSize: FontSize.small, color: "rgba(255,255,255,0.85)" },
+  metaDate: {
+    ...Numeric,
+    fontSize: FontSize.small,
+    color: "rgba(255,255,255,0.85)",
+  },
 
-  twoCol: { flexDirection: "row", gap: 20, marginBottom: 20 },
+  twoCol: { flexDirection: "row", gap: Space.xl, marginBottom: Space.xl },
   halfCol: { flex: 1, gap: 6 },
 
-  financeGrid: { flexDirection: "row", gap: 10, marginTop: 4 },
+  financeGrid: { flexDirection: "row", gap: Space.md, marginTop: Space.xs },
   financeCard: {
     flex: 1,
-    borderWidth: 1,
+    borderWidth: Hairline.base,
     borderColor: Colors.border,
     borderTopWidth: 3,
     borderTopColor: Colors.primary,
-    borderRadius: 10,
-    padding: 12,
-    backgroundColor: Colors.white,
+    borderRadius: Radius.md,
+    padding: Space.lg,
+    backgroundColor: Colors.surface,
+    gap: Space.xs,
   },
   finTerm: {
-    fontSize: FontSize.tiny,
+    fontSize: FontSize.micro,
     fontWeight: "700",
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     color: Colors.primary,
   },
   finAmt: {
-    fontSize: FontSize.sectionTitle,
+    ...Numeric,
+    fontSize: FontSize.largeTitle,
     fontWeight: "800",
     color: Colors.text.primary,
-    marginTop: 6,
-    marginBottom: 6,
+    letterSpacing: -0.5,
+    marginTop: Space.xs,
+    marginBottom: Space.xs,
   },
   finAmtUnit: {
     fontSize: FontSize.caption,
     fontWeight: "600",
     color: Colors.text.secondary,
+    letterSpacing: 0,
   },
   finHeadline: {
     fontSize: FontSize.caption,
     fontWeight: "600",
     color: Colors.text.primary,
-    lineHeight: 18,
+    lineHeight: leading(FontSize.caption, LineHeight.body),
   },
+  finFeatRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   finFeat: {
+    flexShrink: 1,
     fontSize: FontSize.caption,
     color: Colors.text.secondary,
-    lineHeight: 20,
   },
   finNote: {
     fontSize: FontSize.tiny,
     color: Colors.text.tertiary,
-    lineHeight: 16,
-    marginTop: 10,
+    lineHeight: leading(FontSize.tiny, LineHeight.body),
+    marginTop: Space.md,
   },
   finBasis: {
     fontSize: FontSize.small,
     color: Colors.text.secondary,
     fontWeight: "600",
-    marginTop: 18,
-    marginBottom: 10,
+    marginTop: Space.xl,
+    marginBottom: Space.md,
   },
 
-  // ── Discount inputs + tiered totals ──
-  // A % input on the left, a green savings pill on the right.
+  // Discount inputs and tiered totals: a % field on the left, a savings pill
+  // on the right.
   promoRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
-    marginTop: 10,
+    gap: Space.md,
+    marginTop: Space.md,
   },
-  pctFieldWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
+  pctFieldWrap: { flexDirection: "row", alignItems: "center", gap: Space.md },
   pctInput: {
-    borderWidth: 1,
-    borderColor: "#DAD6CE",
-    borderRadius: 10,
-    backgroundColor: "#fff",
+    ...Numeric,
+    borderWidth: Hairline.thick,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
     fontSize: FontSize.title,
     fontWeight: "800",
     color: Colors.primary,
-    width: 96,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    width: 104,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.md,
     textAlign: "center",
   },
-  pctSign: { fontSize: FontSize.callout, fontWeight: "600", color: "#8A8880" },
+  pctSign: {
+    fontSize: FontSize.callout,
+    fontWeight: "600",
+    color: Colors.text.secondary,
+  },
   savingsPill: {
     alignItems: "flex-end",
-    backgroundColor: "#EAF5EE",
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    minWidth: 132,
+    backgroundColor: Colors.status.complete + "14",
+    borderWidth: Hairline.base,
+    borderColor: Colors.status.complete + "33",
+    borderRadius: Radius.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.sm + 2,
+    minWidth: 140,
   },
   savingsPillLabel: {
-    fontSize: FontSize.tiny,
-    letterSpacing: 1,
-    color: "#5A8C6A",
-    fontWeight: "700",
-    textTransform: "uppercase",
+    ...Overline,
+    fontSize: FontSize.micro,
+    color: Colors.status.complete,
   },
   savingsPillValue: {
-    fontSize: FontSize.label,
+    ...Numeric,
+    fontSize: FontSize.subhead,
     fontWeight: "800",
-    color: "#1C6B45",
+    color: Colors.status.complete,
     marginTop: 1,
   },
-  // Tier total (Factory Direct Investment, Amount Financed) — a light card so the
-  // number is easy to pick out, not lost in a plain row.
+  // Tier total (Factory Direct Investment, Amount Financed): a light card so
+  // the number is easy to pick out, not lost in a plain row.
   investRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#F5F3EF",
-    borderRadius: 12,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    marginTop: 14,
+    gap: Space.md,
+    backgroundColor: Colors.surfaceAlt,
+    borderRadius: Radius.md,
+    paddingHorizontal: Space.xl,
+    paddingVertical: Space.lg,
+    marginTop: Space.lg,
   },
-  investLabel: { fontSize: FontSize.callout, fontWeight: "600", color: "#3A3A3C" },
+  investLabel: {
+    flexShrink: 1,
+    fontSize: FontSize.callout,
+    fontWeight: "600",
+    color: Colors.text.secondary,
+  },
   investValue: {
+    ...Numeric,
     fontSize: FontSize.title,
     fontWeight: "800",
-    color: "#1C1C1E",
+    color: Colors.text.primary,
     letterSpacing: -0.3,
   },
-  // TOTAL INVESTMENT — the hero card. Roomy padding (was cramped/clipped) and
-  // clear space below before the deposit row.
+  // TOTAL INVESTMENT: the hero of the screen, and the number the whole
+  // appointment is aimed at. It is the only figure set at display scale.
   investRowStrong: {
-    backgroundColor: "#EEF4FB",
-    borderWidth: 1.5,
+    backgroundColor: Colors.primaryTint,
+    borderWidth: Hairline.thick,
     borderColor: Colors.primary,
-    borderRadius: 14,
-    paddingHorizontal: 20,
-    paddingVertical: 20,
-    marginTop: 22,
-    marginBottom: 18,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Space.xl,
+    paddingVertical: Space.xl,
+    marginTop: Space.xl,
+    marginBottom: Space.lg,
   },
   investLabelStrong: {
-    fontSize: FontSize.label,
-    fontWeight: "800",
-    letterSpacing: 0.5,
+    ...Overline,
+    fontSize: FontSize.small,
     color: Colors.primary,
   },
   investValueStrong: {
-    fontSize: FontSize.largeTitle,
+    ...Numeric,
+    fontSize: FontSize.display,
     fontWeight: "800",
-    color: "#1C6B45",
-    letterSpacing: -0.5,
+    color: Colors.primary,
+    letterSpacing: -1,
   },
   depositLabel: {
     fontSize: FontSize.callout,
     fontWeight: "600",
-    color: "#5A5854",
+    color: Colors.text.secondary,
   },
   moneyField: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    borderWidth: 1,
-    borderColor: "#DAD6CE",
-    borderRadius: 10,
-    backgroundColor: "#fff",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    minWidth: 150,
+    gap: Space.xs,
+    borderWidth: Hairline.thick,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
+    minWidth: 152,
   },
-  moneySign: { fontSize: FontSize.label, fontWeight: "700", color: "#8A8880" },
+  moneySign: {
+    fontSize: FontSize.label,
+    fontWeight: "700",
+    color: Colors.text.tertiary,
+  },
   moneyInput: {
+    ...Numeric,
     flex: 1,
     fontSize: FontSize.label,
     fontWeight: "700",
-    color: "#1C1C1E",
-    paddingVertical: 4,
+    color: Colors.text.primary,
+    paddingVertical: Space.xs,
     textAlign: "right",
   },
+  // The screen's section labels. These are genuine category headers over
+  // distinct blocks of a formal document, which is what an overline is for.
   sectionLabel: {
-    fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 1.8,
-    color: "#B0ADA6",
-    marginBottom: 8,
+    ...Overline,
+    letterSpacing: 1.4,
+    color: Colors.text.tertiary,
+    marginBottom: Space.sm,
   },
   customerName: {
     fontSize: FontSize.title,
     fontWeight: "700",
-    color: "#1C1C1E",
+    color: Colors.text.primary,
     letterSpacing: -0.3,
   },
-  customerEmail: { fontSize: FontSize.body, color: "#8A8880" },
-  specsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  customerEmail: { fontSize: FontSize.body, color: Colors.text.secondary },
+  specsGrid: { flexDirection: "row", flexWrap: "wrap", gap: Space.md },
   specItem: { minWidth: "45%", gap: 1 },
   specLabel: {
     fontSize: FontSize.caption,
-    letterSpacing: 1.2,
-    color: "#C0BCB5",
+    letterSpacing: 0.6,
+    color: Colors.text.tertiary,
   },
   specValue: {
+    ...Numeric,
     fontSize: FontSize.callout,
-    fontWeight: "600",
-    color: "#1C1C1E",
+    fontWeight: "700",
+    color: Colors.text.primary,
   },
 
-  divider: { height: 1, backgroundColor: "#E8E4DC", marginVertical: 20 },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.border,
+    marginVertical: Space.xl,
+  },
 
   photoRow: {
     flexDirection: "row",
-    gap: 14,
-    marginBottom: 4,
-    maxWidth: 1700,
+    gap: Space.lg,
+    marginBottom: Space.xs,
     width: "100%",
     alignSelf: "center",
   },
   photoCard: { flex: 1, gap: 5 },
   photoLabel: {
-    fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-    color: "#B0ADA6",
+    ...Overline,
+    letterSpacing: 1.2,
+    color: Colors.text.tertiary,
   },
   photoImage: {
     width: "100%",
-    height: 560,
-    borderRadius: 8,
-    borderWidth: 0.5,
-    borderColor: "#E2DED6",
-    backgroundColor: "#EDEFF2",
+    height: 420,
+    borderRadius: Radius.sm,
+    borderWidth: Hairline.thin,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surfaceAlt,
   },
+  // The rendered "after" is one of the two moments Champion red is spent on.
   photoLabelAfter: { color: Colors.accent },
   photoFallback: {
-    backgroundColor: "#F0EDE8",
+    backgroundColor: Colors.surfaceAlt,
     alignItems: "center",
     justifyContent: "center",
   },
   photoFallbackText: {
     fontSize: FontSize.small,
-    color: "#A8A49C",
+    color: Colors.text.tertiary,
     fontWeight: "600",
   },
 
   priceTable: {
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#E8E4DC",
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
     overflow: "hidden",
-    backgroundColor: "#fff",
+    backgroundColor: Colors.surface,
   },
   priceTableHeader: {
     flexDirection: "row",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: "#F5F3EF",
-    borderBottomWidth: 1,
-    borderBottomColor: "#E8E4DC",
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
+    backgroundColor: Colors.surfaceAlt,
+    borderBottomWidth: Hairline.base,
+    borderBottomColor: Colors.border,
   },
   priceHeaderText: {
-    fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-    color: "#B0ADA6",
+    ...Overline,
+    fontSize: FontSize.micro,
+    letterSpacing: 1.2,
+    color: Colors.text.tertiary,
   },
   priceRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 0.5,
-    borderBottomColor: "#F2F0EB",
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
   },
   priceRowName: {
     fontSize: FontSize.body,
-    fontWeight: "500",
-    color: "#1C1C1E",
+    fontWeight: "600",
+    color: Colors.text.primary,
   },
   priceRowDetail: {
     fontSize: FontSize.small,
-    color: "#A8A49C",
-    lineHeight: 18,
+    color: Colors.text.tertiary,
+    lineHeight: leading(FontSize.small, LineHeight.body),
   },
   priceRowValue: {
+    ...Numeric,
     fontSize: FontSize.body,
-    fontWeight: "600",
-    color: "#1C1C1E",
+    fontWeight: "700",
+    color: Colors.text.primary,
   },
   totalRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    backgroundColor: "#F5F3EF",
-    borderTopWidth: 1.5,
-    borderTopColor: "#1C1C1E",
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.lg,
+    backgroundColor: Colors.surfaceAlt,
+    borderTopWidth: Hairline.thick,
+    borderTopColor: Colors.text.primary,
   },
-  totalLabel: { fontSize: FontSize.body, fontWeight: "700", color: "#1C1C1E" },
+  totalLabel: {
+    fontSize: FontSize.callout,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
   totalValue: {
+    ...Numeric,
     fontSize: FontSize.sectionTitle,
     fontWeight: "800",
-    color: "#1C6B45",
+    color: Colors.primary,
     letterSpacing: -0.5,
   },
 
   notesBox: {
-    backgroundColor: "#F5F3EF",
-    borderRadius: 8,
-    borderLeftWidth: 2,
-    borderLeftColor: "#C8C4BA",
-    padding: 14,
+    backgroundColor: Colors.surfaceAlt,
+    borderRadius: Radius.sm,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.primary,
+    padding: Space.lg,
   },
-  notesText: { fontSize: FontSize.body, color: "#5A5854", lineHeight: 21 },
+  notesText: {
+    fontSize: FontSize.body,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.body, LineHeight.relaxed),
+  },
 
   validityBadge: {
     alignSelf: "center",
-    backgroundColor: "#F0EDE8",
-    borderRadius: 20,
-    paddingHorizontal: 16,
+    backgroundColor: Colors.primaryTint,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space.lg,
     paddingVertical: 6,
-    marginTop: 20,
-    marginBottom: 10,
+    marginTop: Space.xl,
+    marginBottom: Space.md,
   },
   validityText: {
     fontSize: FontSize.small,
-    color: "#8A8880",
-    fontWeight: "500",
+    color: Colors.primary,
+    fontWeight: "700",
     letterSpacing: 0.3,
   },
   disclaimer: {
-    fontSize: FontSize.small,
-    color: "#C0BCB5",
+    fontSize: FontSize.tiny,
+    color: Colors.text.tertiary,
     textAlign: "center",
-    lineHeight: 17,
+    lineHeight: leading(FontSize.tiny, LineHeight.body),
   },
 
-  footer: {
-    backgroundColor: "#fff",
-    padding: 16,
-    paddingBottom: 36,
-    borderTopWidth: 1,
-    borderTopColor: "#E8E4DC",
-    gap: 10,
-  },
-  primaryButton: {
-    backgroundColor: Colors.primary,
-    padding: 16,
-    borderRadius: 10,
-    alignItems: "center",
-  },
-  primaryButtonText: {
-    color: "#fff",
-    fontSize: FontSize.label,
-    fontWeight: "700",
-    letterSpacing: 0.2,
-  },
-  secondaryRow: { flexDirection: "row", gap: 8 },
-  secondaryButton: {
-    flex: 1,
-    backgroundColor: "#F5F3EF",
-    borderRadius: 10,
-    padding: 12,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#E8E4DC",
-  },
-  secondaryButtonText: {
-    fontSize: FontSize.small,
-    fontWeight: "600",
-    color: "#5A5854",
-  },
+  secondaryRow: { flexDirection: "row", gap: Space.sm },
 });

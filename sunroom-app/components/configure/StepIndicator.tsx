@@ -1,7 +1,10 @@
-import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
 import StepDots, { StepDotItem } from "@/components/ui/StepDots";
-import { StyleSheet, Text, View } from "react-native";
+import { Colors } from "@/constants/Colors";
+import { Hairline, Motion, Radius, Space } from "@/constants/Theme";
+import { FontSize, Numeric, Overline } from "@/constants/Typography";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { useEffect, useMemo, useRef } from "react";
+import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 
 type Props = {
   currentStep: number; // 1-based position within the VISIBLE steps
@@ -17,6 +20,35 @@ export default function StepIndicator({
   onStepPress,
 }: Props) {
   const currentLabel = stepLabels[currentStep - 1] ?? "";
+  const reduced = useReducedMotion();
+  const pct = totalSteps > 0 ? currentStep / totalSteps : 0;
+  const progress = useRef(new Animated.Value(pct)).current;
+
+  // The bar slides to the new step rather than jumping. This is the one place
+  // motion carries information: it shows how far the step just moved, and in
+  // which direction, which a hard cut does not.
+  useEffect(() => {
+    if (reduced) {
+      progress.setValue(pct);
+      return;
+    }
+    const anim = Animated.timing(progress, {
+      toValue: pct,
+      duration: Motion.base,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false, // animating width, which the native driver cannot do
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [pct, reduced, progress]);
+
+  // Built once: an inline interpolation is a fresh animated node on every
+  // render. This one is JS-driven so it would not freeze, but keeping every
+  // interpolation stable is the rule now (see Skeleton / generate's StatusMark).
+  const width = useMemo(
+    () => progress.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }),
+    [progress],
+  );
 
   const items: StepDotItem[] = stepLabels.map((label, index) => {
     const stepNumber = index + 1;
@@ -36,18 +68,20 @@ export default function StepIndicator({
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <Text style={styles.stepCount}>
-          Step {currentStep} of {totalSteps}
+          Step <Text style={Numeric}>{currentStep}</Text> of{" "}
+          <Text style={Numeric}>{totalSteps}</Text>
         </Text>
-        <Text style={styles.stepName}>{currentLabel}</Text>
+        <Text style={styles.stepName} numberOfLines={1}>
+          {currentLabel}
+        </Text>
       </View>
 
-      <View style={styles.barTrack}>
-        <View
-          style={[
-            styles.barFill,
-            { width: `${(currentStep / totalSteps) * 100}%` },
-          ]}
-        />
+      <View
+        style={styles.barTrack}
+        accessibilityRole="progressbar"
+        accessibilityValue={{ min: 0, max: totalSteps, now: currentStep }}
+      >
+        <Animated.View style={[styles.barFill, { width }]} />
       </View>
 
       <StepDots
@@ -63,39 +97,37 @@ export default function StepIndicator({
 const styles = StyleSheet.create({
   container: {
     backgroundColor: Colors.surface,
-    paddingTop: 12,
-    paddingBottom: 8,
-    paddingHorizontal: 16,
-    borderBottomWidth: 0.5,
+    paddingTop: Space.md,
+    paddingBottom: Space.sm,
+    paddingHorizontal: Space.lg,
+    borderBottomWidth: Hairline.thin,
     borderBottomColor: Colors.border,
-    gap: 8,
+    gap: Space.sm,
   },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "baseline",
+    gap: Space.md,
   },
-  stepCount: {
-    fontSize: FontSize.small,
-    fontWeight: "700",
-    color: Colors.text.secondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
+  // One of the app's few sanctioned uppercase labels: it names where you are
+  // in a closed set, which is exactly what an overline is for.
+  stepCount: { ...Overline, color: Colors.text.tertiary },
   stepName: {
-    fontSize: FontSize.label,
+    flexShrink: 1,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
-    color: Colors.primary,
+    color: Colors.text.primary,
   },
   barTrack: {
-    height: 4,
-    backgroundColor: Colors.border,
-    borderRadius: 2,
+    height: 5,
+    backgroundColor: Colors.surfaceAlt,
+    borderRadius: Radius.pill,
     overflow: "hidden",
   },
   barFill: {
-    height: 4,
+    height: 5,
     backgroundColor: Colors.primary,
-    borderRadius: 2,
+    borderRadius: Radius.pill,
   },
 });

@@ -1,7 +1,9 @@
 import LineItemRow from "@/components/configure/LineItemRow";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import Collapsible from "@/components/ui/Collapsible";
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
+import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import type {
   DoorStyle,
@@ -594,8 +596,8 @@ function HeightOverrideBlock({
       title="Override heights for this unit"
       hint={
         hasOverride
-          ? `Custom heights set — tap to ${open ? "collapse" : "edit"}`
-          : `Defaults — transom: ${defaultTransomHeightIn || "not set"}, kneewall: ${defaultKneewallHeightIn || "not set"}`
+          ? `Custom heights set, tap to ${open ? "collapse" : "edit"}`
+          : `Defaults. Transom: ${defaultTransomHeightIn || "not set"}, kneewall: ${defaultKneewallHeightIn || "not set"}`
       }
       expanded={open}
       onToggle={() => setOpen((o) => !o)}
@@ -708,7 +710,7 @@ function PanelPickerModal({
         <View style={styles.sheetHeader}>
           <View>
             <Text style={styles.sheetTitle}>
-              Wall {wallId} — Unit {unitIndex + 1} of {unitCount}
+              Wall {wallId}, unit {unitIndex + 1} of {unitCount}
             </Text>
             <Text style={styles.sheetSub}>Select panel type and materials</Text>
           </View>
@@ -790,7 +792,7 @@ function PanelPickerModal({
             <View style={styles.heightOverrideBlock}>
               <Text style={styles.materialsTitle}>Transom Solid Material</Text>
               <Text style={styles.materialsSub}>
-                Panel / vinyl / hardieboard — shared by every solid transom
+                Panel / vinyl / hardieboard, shared by every solid transom
               </Text>
               <SolidStylePicker
                 value={transomSolidStyle}
@@ -802,7 +804,7 @@ function PanelPickerModal({
             <View style={styles.heightOverrideBlock}>
               <Text style={styles.materialsTitle}>Kneewall Solid Material</Text>
               <Text style={styles.materialsSub}>
-                Panel / vinyl / hardieboard — shared by every solid kneewall
+                Panel / vinyl / hardieboard, shared by every solid kneewall
               </Text>
               <SolidStylePicker
                 value={kneewallSolidStyle}
@@ -944,7 +946,7 @@ function PanelPickerModal({
                   </Text>
                   {isSelected && (
                     <View style={styles.checkBadge}>
-                      <Text style={styles.checkBadgeText}>✓</Text>
+                      <Icon name="check" size={12} color={Colors.white} />
                     </View>
                   )}
                 </TouchableOpacity>
@@ -983,7 +985,7 @@ function WallAddOnsSection({
   ).length;
   return (
     <Collapsible
-      title={`Wall ${wallId} — Additional Options`}
+      title={`Wall ${wallId} additional options`}
       hint={
         activeCount > 0
           ? `${activeCount} selected`
@@ -1186,6 +1188,12 @@ export default function WallBuilder({
       PANEL_TYPES.find((p) => p.id === ptId)?.sections.includes("kneewall"),
     ) ?? false;
 
+  // True while a band that the config actually uses still has no height. Drives
+  // the alert treatment on the heights block above the canvas.
+  const needsHeights =
+    (anyWallHasTransom && !defaultTransomHeightIn) ||
+    (anyWallHasKneewall && !defaultKneewallHeightIn);
+
   const canHaveGableGlass =
     (activeWallId === "B" && roofStyle === "gable") ||
     ((activeWallId === "A" || activeWallId === "C") && roofStyle === "studio");
@@ -1283,7 +1291,7 @@ export default function WallBuilder({
   const unitWidthLabel =
     wallWIn > 0 && activeWall
       ? `${Math.round(wallWIn / activeWall.units)}" per unit`
-      : "— per unit";
+      : "per unit";
 
   // Proportional unit pixel widths — mirrors ScreenRoomBuilder logic exactly
   const CANVAS_PADDING = 12;
@@ -1435,7 +1443,7 @@ export default function WallBuilder({
                       {val.label}
                     </Text>
                     {isSelected && (
-                      <Text style={styles.colorSwatchCheck}>✓</Text>
+                      <Icon name="check" size="sm" color={Colors.primary} />
                     )}
                   </TouchableOpacity>
                 );
@@ -1484,7 +1492,7 @@ export default function WallBuilder({
       <View style={styles.sectionCard}>
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionLabel}>
-            Dimensions — Wall {activeWall.id}
+            Dimensions, wall {activeWall.id}
           </Text>
           <View style={styles.dimsRow}>
             <View style={styles.dimField}>
@@ -1550,6 +1558,108 @@ export default function WallBuilder({
             </View>
           </View>
         </View>
+
+        {/* Transom and kneewall heights.
+            These are REQUIRED (the renderer cannot place either band without
+            them) but they used to sit inside the collapsed "Panel details"
+            accordion, underneath a full-height wall canvas, so a rep could get
+            all the way to Generate without ever seeing them. They now sit
+            directly under the wall's own width/height/units, above the canvas,
+            and the whole block wears an alert treatment until both are filled.
+            They stay one row rather than moving beside the canvas because the
+            canvas is centred in a single column that is only 820px at its
+            widest, and on a phone there is no "beside". */}
+        {hasDims && (anyWallHasTransom || anyWallHasKneewall) && (
+          <View
+            style={[
+              styles.heightsBlock,
+              needsHeights && styles.heightsBlockAlert,
+            ]}
+          >
+            <View style={styles.heightsHead}>
+              <Text style={styles.sectionLabel}>Panel heights</Text>
+              <View style={styles.heightsScopeTag}>
+                <Text style={styles.heightsScopeText}>All walls</Text>
+              </View>
+            </View>
+
+            {needsHeights ? (
+              <View style={styles.heightsAlertRow}>
+                <Icon name="alert-circle" size="sm" color={Colors.status.failed} />
+                <Text style={styles.heightsAlertText}>
+                  Needed before this design can be rendered.
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.sectionHint}>
+                Override a single unit in the panel picker.
+              </Text>
+            )}
+
+            <View style={styles.dimsRow}>
+              {anyWallHasTransom && (
+                <View style={styles.dimField}>
+                  <View style={styles.heightsLabelRow}>
+                    <View
+                      style={[
+                        styles.heightsSwatch,
+                        { backgroundColor: TRANSOM_ACCENT },
+                      ]}
+                    />
+                    <Text style={styles.dimLabel}>Transom (in)</Text>
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.dimInput,
+                      styles.dimInputAccent,
+                      !defaultTransomHeightIn && styles.dimInputRequired,
+                    ]}
+                    value={defaultTransomHeightIn}
+                    onChangeText={onDefaultTransomHeightChange}
+                    keyboardType="decimal-pad"
+                    placeholder="Required"
+                    placeholderTextColor={Colors.status.failed}
+                  />
+                  {!!defaultTransomHeightIn && (
+                    <Text style={styles.dimConvert}>
+                      = {inToFtLabel(defaultTransomHeightIn)} ft
+                    </Text>
+                  )}
+                </View>
+              )}
+              {anyWallHasKneewall && (
+                <View style={styles.dimField}>
+                  <View style={styles.heightsLabelRow}>
+                    <View
+                      style={[
+                        styles.heightsSwatch,
+                        { backgroundColor: KNEEWALL_ACCENT },
+                      ]}
+                    />
+                    <Text style={styles.dimLabel}>Kneewall (in)</Text>
+                  </View>
+                  <TextInput
+                    style={[
+                      styles.dimInput,
+                      styles.dimInputAccentKnee,
+                      !defaultKneewallHeightIn && styles.dimInputRequired,
+                    ]}
+                    value={defaultKneewallHeightIn}
+                    onChangeText={onDefaultKneewallHeightChange}
+                    keyboardType="decimal-pad"
+                    placeholder="Required"
+                    placeholderTextColor={Colors.status.failed}
+                  />
+                  {!!defaultKneewallHeightIn && (
+                    <Text style={styles.dimConvert}>
+                      = {inToFtLabel(defaultKneewallHeightIn)} ft
+                    </Text>
+                  )}
+                </View>
+              )}
+            </View>
+          </View>
+        )}
 
         {!hasDims && (
           <View style={styles.sectionBlock}>
@@ -1817,15 +1927,19 @@ export default function WallBuilder({
                       const isLocked = activeWall.unitLocked?.[i] ?? false;
                       return (
                         <View key={i} style={{ alignItems: "center", gap: 2 }}>
-                          <Text
-                            style={{
-                              fontSize: FontSize.small,
-                              color: Colors.text.tertiary,
-                            }}
-                          >
-                            U{i + 1}
-                            {isLocked ? " 🔒" : ""}
-                          </Text>
+                          <View style={styles.unitLabelRow}>
+                            <Text
+                              style={{
+                                fontSize: FontSize.small,
+                                color: Colors.text.tertiary,
+                              }}
+                            >
+                              U{i + 1}
+                            </Text>
+                            {isLocked ? (
+                              <Icon name="lock" size={11} color={Colors.text.tertiary} />
+                            ) : null}
+                          </View>
                           <TextInput
                             style={[
                               styles.unitWidthInput,
@@ -1857,7 +1971,8 @@ export default function WallBuilder({
                 if (!opt) return null;
                 return (
                   <View key={optId} style={styles.autoChip}>
-                    <Text style={styles.autoChipText}>✓ {opt.name}</Text>
+                    <Icon name="check" size="xs" color={Colors.primary} />
+                    <Text style={styles.autoChipText}>{opt.name}</Text>
                   </View>
                 );
               })}
@@ -1868,72 +1983,15 @@ export default function WallBuilder({
 
       {hasDims && (anyWallHasTransom || anyWallHasKneewall) && (
         <Collapsible
-          title={`Panel Details — Wall ${activeWall.id}`}
-          hint="Heights, framing & splits"
+          title={`Panel details, wall ${activeWall.id}`}
+          hint="Framing & splits"
           expanded={panelDetailsOpen}
           onToggle={() => setPanelDetailsOpen((o) => !o)}
         >
-              {(anyWallHasTransom || anyWallHasKneewall) && (
-                <View style={styles.sectionBlock}>
-                  <Text style={styles.subLabel}>
-                    Default Heights (all units)
-                  </Text>
-                  <Text style={styles.sectionHint}>
-                    Override per-unit in the panel picker
-                  </Text>
-                  <View style={styles.dimsRow}>
-                    {anyWallHasTransom && (
-                      <View style={styles.dimField}>
-                        <Text style={styles.dimLabel}>
-                          Transom (in)
-                          {!defaultTransomHeightIn && (
-                            <Text style={{ color: "#e03030" }}> *</Text>
-                          )}
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.dimInput,
-                            styles.dimInputAccent,
-                            !defaultTransomHeightIn && styles.dimInputRequired,
-                          ]}
-                          value={defaultTransomHeightIn}
-                          onChangeText={onDefaultTransomHeightChange}
-                          keyboardType="decimal-pad"
-                          placeholder="Required"
-                          placeholderTextColor="#e03030"
-                        />
-                      </View>
-                    )}
-                    {anyWallHasKneewall && (
-                      <View style={styles.dimField}>
-                        <Text style={styles.dimLabel}>
-                          Kneewall (in)
-                          {!defaultKneewallHeightIn && (
-                            <Text style={{ color: "#e03030" }}> *</Text>
-                          )}
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.dimInput,
-                            styles.dimInputAccentKnee,
-                            !defaultKneewallHeightIn && styles.dimInputRequired,
-                          ]}
-                          value={defaultKneewallHeightIn}
-                          onChangeText={onDefaultKneewallHeightChange}
-                          keyboardType="decimal-pad"
-                          placeholder="Required"
-                          placeholderTextColor="#e03030"
-                        />
-                      </View>
-                    )}
-                  </View>
-                </View>
-              )}
-
               {(wallHasTransom || wallHasKneewall) && (
                 <View style={styles.sectionBlock}>
                   <Text style={styles.subLabel}>
-                    Frame Dividers — Wall {activeWall.id}
+                    Frame dividers, wall {activeWall.id}
                   </Text>
                   <View style={styles.splitRow}>
                     {wallHasTransom && (
@@ -2054,6 +2112,13 @@ export default function WallBuilder({
   );
 }
 
+// Transom and kneewall each carry an identity colour, used on every control
+// that changes them: the height field, the split toggle, the per-unit override.
+// They are element identity (like the canvas material colours), not UI palette,
+// which is why they are not Champion tokens.
+const TRANSOM_ACCENT = "#d4a800";
+const KNEEWALL_ACCENT = "#b06040";
+
 const styles = StyleSheet.create({
   container: { gap: 12 },
   sectionCard: {
@@ -2081,8 +2146,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.caption,
     fontWeight: "700",
     color: Colors.text.secondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   chipRow: { flexDirection: "row", gap: 8, paddingBottom: 2 },
   wallTypeChip: {
@@ -2144,14 +2207,58 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   tabText: { fontSize: FontSize.callout, fontWeight: "600", color: Colors.text.secondary },
   tabTextActive: { color: "#fff" },
+  // The heights block. Quiet once filled; wears an alert border and tint while
+  // a required value is still missing, because this is the one input in the
+  // builder that is easy to walk past and fatal to the render.
+  heightsBlock: {
+    padding: Space.lg,
+    gap: Space.sm,
+    borderBottomWidth: Hairline.thin,
+    borderBottomColor: Colors.border,
+    backgroundColor: Colors.surfaceAlt,
+  },
+  heightsBlockAlert: {
+    backgroundColor: Colors.accentTint,
+    borderLeftWidth: 3,
+    borderLeftColor: Colors.status.failed,
+  },
+  heightsHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.sm,
+  },
+  // Says out loud that these two are structure-wide, not per-wall, since they
+  // sit directly under a row of per-wall dimensions.
+  heightsScopeTag: {
+    backgroundColor: Colors.surface,
+    borderWidth: Hairline.thin,
+    borderColor: Colors.border,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space.sm,
+    paddingVertical: 2,
+  },
+  heightsScopeText: {
+    fontSize: FontSize.micro,
+    fontWeight: "700",
+    color: Colors.text.tertiary,
+    letterSpacing: 0.3,
+  },
+  heightsAlertRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  heightsAlertText: {
+    flexShrink: 1,
+    fontSize: FontSize.caption,
+    fontWeight: "600",
+    color: Colors.status.failed,
+  },
+  heightsLabelRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  heightsSwatch: { width: 8, height: 8, borderRadius: Radius.pill },
   dimsRow: { flexDirection: "row", gap: 10 },
   dimField: { flex: 1, gap: 4 },
   dimLabel: {
     fontSize: FontSize.caption,
     fontWeight: "600",
     color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   dimInput: {
     backgroundColor: Colors.background,
@@ -2164,9 +2271,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     textAlign: "center",
   },
-  dimInputAccent: { borderColor: "#d4a800", borderWidth: 2 },
-  dimInputAccentKnee: { borderColor: "#b06040", borderWidth: 2 },
-  dimInputRequired: { borderColor: "#e03030", borderWidth: 2 },
+  dimInputAccent: { borderColor: TRANSOM_ACCENT, borderWidth: 2 },
+  dimInputAccentKnee: { borderColor: KNEEWALL_ACCENT, borderWidth: 2 },
+  dimInputRequired: { borderColor: Colors.status.failed, borderWidth: 2 },
   dimConvert: {
     fontSize: FontSize.small,
     color: Colors.text.tertiary,
@@ -2210,11 +2317,12 @@ const styles = StyleSheet.create({
     fontSize: FontSize.small,
     fontWeight: "700",
     color: Colors.primary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   autoChipsRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   autoChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     backgroundColor: Colors.primaryTint,
     borderRadius: 6,
     paddingHorizontal: 8,
@@ -2234,8 +2342,8 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
     alignItems: "center",
   },
-  splitToggleActive: { borderColor: "#d4a800", backgroundColor: "#fffbe6" },
-  splitToggleActiveKnee: { borderColor: "#b06040", backgroundColor: "#fdf2ee" },
+  splitToggleActive: { borderColor: TRANSOM_ACCENT, backgroundColor: "#fffbe6" },
+  splitToggleActiveKnee: { borderColor: KNEEWALL_ACCENT, backgroundColor: "#fdf2ee" },
   splitToggleText: {
     fontSize: FontSize.caption,
     fontWeight: "600",
@@ -2391,7 +2499,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderRadius: 7,
     borderWidth: 1.5,
-    borderColor: "#d4a800",
+    borderColor: TRANSOM_ACCENT,
     padding: 8,
     fontSize: FontSize.callout,
     fontWeight: "600",
@@ -2493,6 +2601,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
+  unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
   unitWidthInputLocked: {
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,

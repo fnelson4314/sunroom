@@ -1,4 +1,6 @@
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
+import { Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
@@ -50,9 +52,9 @@ export default function StepDots({
   const renderDot = (item: StepDotItem, index: number) => (
     <View style={[styles.dot, dotStateStyle(item.state)]}>
       {item.state === "done" ? (
-        <Text style={[styles.dotText, palette.dotTextOnFill]}>✓</Text>
+        <Icon name="check" size={15} color={palette.dotTextOnFill.color} />
       ) : item.state === "failed" ? (
-        <Text style={[styles.dotText, palette.dotTextOnFill]}>✕</Text>
+        <Icon name="x" size={15} color={palette.dotTextOnFill.color} />
       ) : showNumbers ? (
         <Text
           style={[
@@ -184,9 +186,9 @@ const darkPalette = {
 
 const styles = StyleSheet.create({
   dot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
@@ -203,7 +205,7 @@ const styles = StyleSheet.create({
   fixedRow: { width: "100%", position: "relative" },
   fixedLines: {
     position: "absolute",
-    top: 13,
+    top: 14,
     left: "10%",
     right: "10%",
     flexDirection: "row",
@@ -216,13 +218,13 @@ const styles = StyleSheet.create({
   fixedLabel: { width: 58 },
   // Wrap (scrollable) layout — a long row that may exceed screen width, e.g.
   // the configurator's 9-step wizard.
-  wrapRow: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 4 },
-  wrapStep: { alignItems: "center", position: "relative", width: 62 },
+  wrapRow: { flexDirection: "row", alignItems: "flex-start", paddingVertical: Space.xs },
+  wrapStep: { alignItems: "center", position: "relative", width: 66 },
   wrapConnector: {
     position: "absolute",
-    top: 15,
+    top: 16,
     left: "50%",
-    width: 62,
+    width: 66,
     height: 2,
     zIndex: -1,
   },

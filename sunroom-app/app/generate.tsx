@@ -1,7 +1,17 @@
 import FlowNav from "@/components/FlowNav";
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
+import { Column } from "@/components/ui/Layout";
 import StepDots, { StepDotItem, StepDotState } from "@/components/ui/StepDots";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Motion, Radius, Space } from "@/constants/Theme";
+import {
+  FontSize,
+  LineHeight,
+  Numeric,
+  leading,
+} from "@/constants/Typography";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useDesignSession } from "@/contexts/DesignSession";
 import {
   cancelGeneration,
@@ -13,17 +23,19 @@ import {
 } from "@/services/api";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import {
-  ActivityIndicator,
+  Animated,
   BackHandler,
+  Easing,
   Image,
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -55,7 +67,7 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
   queued: "Usually starts within 10 seconds",
   generating: "This typically takes 2-3 minutes",
   complete: "Tap below to view your design",
-  failed: "Something went wrong — you can try again",
+  failed: "Something went wrong. You can try again.",
 };
 
 // The 5 job-progress steps shown as dots below the status message — distinct
@@ -391,40 +403,53 @@ export default function GenerateScreen() {
 
   return (
     <View style={styles.container}>
-      {/* House photo as background — blurred feel */}
+      {/* The customer's own house, blurred, as the backdrop. The wait is the
+          one moment in the flow with nothing to do, so it shows the thing
+          being worked on rather than an empty screen. */}
       {photoUri && (
         <Image
           source={{ uri: photoUri }}
           style={styles.backgroundPhoto}
-          blurRadius={8}
+          blurRadius={14}
         />
       )}
-
-      {/* Dark overlay */}
       <View style={styles.overlay} />
 
-      {/* Content */}
-      <View style={styles.content}>
-        {/* Cancel button — always visible during generation */}
-        {isLoading && (
-          <Pressable style={styles.cancelButton} onPress={handleCancel}>
-            <Text style={styles.cancelButtonText}>✕ Cancel</Text>
-          </Pressable>
-        )}
-        {/* Status icon area */}
-        <View style={styles.iconArea}>
-          {isLoading && <ActivityIndicator size="large" color={Colors.white} />}
-          {status === "complete" && <Text style={styles.successIcon}>✓</Text>}
-          {status === "failed" && <Text style={styles.failIcon}>✕</Text>}
+      {isLoading && (
+        <View style={styles.cancelWrap}>
+          <Button
+            label="Cancel"
+            icon="x"
+            variant="secondary"
+            size="sm"
+            onDark
+            onPress={handleCancel}
+          />
         </View>
+      )}
 
-        {/* Status message */}
+      <Column style={styles.content}>
+        <StatusMark
+          phase={
+            status === "complete"
+              ? "done"
+              : status === "failed"
+                ? "failed"
+                : "busy"
+          }
+        />
+
         <Text style={styles.statusMessage}>{STATUS_MESSAGES[status]}</Text>
         <Text style={styles.statusHint}>
           {errorMessage || STATUS_HINTS[status]}
         </Text>
 
-        {/* Progress steps — same shared dot component the configurator's
+        {/* Elapsed time. A two-to-three minute wait in front of a customer
+            needs to look accounted for, not hung: a counter that is visibly
+            moving is the difference between "working" and "frozen". */}
+        {isLoading && <ElapsedTime />}
+
+        {/* Progress steps, the same shared dot component the configurator's
             StepIndicator uses, in its dark/status-semantic variant. */}
         <View style={styles.progressSteps}>
           <StepDots
@@ -435,35 +460,161 @@ export default function GenerateScreen() {
           />
         </View>
 
-        {/* Action buttons */}
         {status === "complete" && (
-          <Pressable style={styles.primaryButton} onPress={handleViewDesign}>
-            <Text style={styles.primaryButtonText}>View Your Design →</Text>
-          </Pressable>
+          <Button
+            label="View your design"
+            iconRight="arrow-right"
+            size="lg"
+            onPress={handleViewDesign}
+            style={styles.wideButton}
+          />
         )}
 
         {status === "failed" && (
           <View style={styles.buttonRow}>
-            <Pressable
-              style={styles.secondaryButton}
+            <Button
+              label="Go back"
+              icon="arrow-left"
+              variant="secondary"
+              size="lg"
+              onDark
               onPress={() => router.back()}
-            >
-              <Text style={styles.secondaryButtonText}>← Go Back</Text>
-            </Pressable>
-            <Pressable style={styles.primaryButton} onPress={handleRetry}>
-              <Text style={styles.primaryButtonText}>Try Again</Text>
-            </Pressable>
+            />
+            <Button
+              label="Try again"
+              icon="refresh-cw"
+              size="lg"
+              onPress={handleRetry}
+            />
           </View>
         )}
-      </View>
+      </Column>
     </View>
   );
 }
 
+/**
+ * The status mark at the top of the screen.
+ *
+ * While the job runs it is a ring that sweeps, so the screen is visibly alive
+ * during a wait that can reach three minutes. On completion the ring is
+ * replaced by a mark that springs in once: the render arriving is the payoff
+ * of the whole flow and it should land, not just appear. Both collapse to a
+ * static mark under reduced motion.
+ */
+type MarkPhase = "busy" | "done" | "failed";
+
+const StatusMark = memo(function StatusMark({ phase }: { phase: MarkPhase }) {
+  const reduced = useReducedMotion();
+  const spin = useRef(new Animated.Value(0)).current;
+  const pop = useRef(new Animated.Value(0)).current;
+  const settled = phase !== "busy";
+
+  // The interpolations are built ONCE and reused. Creating them inline in the
+  // render body looked harmless but froze the spinner: every status change
+  // (uploading -> saving -> queued -> generating) re-rendered this component and
+  // built a NEW animated node, while the already-running native-driver loop kept
+  // driving the OLD one. The ring stopped moving the moment the job reached the
+  // queue and never started again.
+  //
+  // `phase` is deliberately narrower than the job status for the same reason:
+  // the four in-flight statuses all map to "busy", so with the memo() wrapper
+  // this component does not re-render at all while the ring is spinning.
+  const rotate = useMemo(
+    () => spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }),
+    [spin],
+  );
+  const scale = useMemo(
+    () => pop.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }),
+    [pop],
+  );
+
+  useEffect(() => {
+    if (settled || reduced) return;
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 1100,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [settled, reduced, spin]);
+
+  useEffect(() => {
+    if (!settled) return;
+    if (reduced) {
+      pop.setValue(1);
+      return;
+    }
+    pop.setValue(0);
+    const anim = Animated.spring(pop, {
+      toValue: 1,
+      stiffness: 190,
+      damping: 13,
+      mass: 0.9,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [settled, reduced, pop]);
+
+  if (settled) {
+    const done = phase === "done";
+    return (
+      <Animated.View
+        style={[
+          styles.mark,
+          done ? styles.markDone : styles.markFailed,
+          { transform: [{ scale }] },
+        ]}
+      >
+        <Icon
+          name={done ? "check" : "alert-triangle"}
+          size="hero"
+          color={Colors.white}
+        />
+      </Animated.View>
+    );
+  }
+
+  return (
+    <View style={styles.mark}>
+      <Animated.View style={[styles.ring, { transform: [{ rotate }] }]} />
+      <Icon name="home" size="xl" color="rgba(255,255,255,0.9)" />
+    </View>
+  );
+});
+
+/** Counts up from mount. One tick per second, so it costs nothing. */
+function ElapsedTime() {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const mm = Math.floor(seconds / 60);
+  const ss = String(seconds % 60).padStart(2, "0");
+
+  return (
+    <Text style={styles.elapsed}>
+      {mm}:{ss} elapsed
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
+  // The one screen in the app that is dark, and deliberately so: it is a
+  // full-screen job state whose content IS the customer's photo. It is a
+  // single, complete moment rather than an inverted section inside a light
+  // page, so the app never reads as two different products.
   container: {
     flex: 1,
-    backgroundColor: "#0a0a0a",
+    backgroundColor: "#0B1220",
   },
   backgroundPhoto: {
     position: "absolute",
@@ -471,7 +622,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    opacity: 0.4,
+    opacity: 0.45,
   },
   overlay: {
     position: "absolute",
@@ -479,93 +630,84 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: "rgba(11,18,32,0.66)",
   },
   content: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 32,
-    gap: 16,
+    padding: Space.xxl,
+    gap: Space.md,
   },
-  iconArea: {
-    width: 72,
-    height: 72,
+  cancelWrap: {
+    position: "absolute",
+    top: 52,
+    left: Space.lg,
+    zIndex: 10,
+  },
+  mark: {
+    width: 108,
+    height: 108,
+    borderRadius: Radius.pill,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 8,
+    backgroundColor: "rgba(255,255,255,0.08)",
+    borderWidth: Hairline.base,
+    borderColor: "rgba(255,255,255,0.16)",
+    marginBottom: Space.sm,
   },
-  successIcon: {
-    fontSize: FontSize.icon,
-    color: Colors.status.complete,
+  markDone: {
+    backgroundColor: Colors.status.complete,
+    borderColor: Colors.status.complete,
   },
-  failIcon: {
-    fontSize: FontSize.icon,
-    color: Colors.status.failed,
+  markFailed: {
+    backgroundColor: Colors.status.failed,
+    borderColor: Colors.status.failed,
+  },
+  // A single arc, rotating. Reads as "working" without claiming a percentage
+  // the backend never gives us.
+  ring: {
+    position: "absolute",
+    width: 108,
+    height: 108,
+    borderRadius: Radius.pill,
+    borderWidth: 3,
+    borderColor: "transparent",
+    borderTopColor: Colors.white,
+    borderRightColor: "rgba(255,255,255,0.35)",
   },
   statusMessage: {
     fontSize: FontSize.largeTitle,
     fontWeight: "700",
     color: Colors.white,
     textAlign: "center",
+    lineHeight: leading(FontSize.largeTitle, LineHeight.heading),
   },
   statusHint: {
-    fontSize: FontSize.label,
-    color: "rgba(255,255,255,0.7)",
+    fontSize: FontSize.callout,
+    color: "rgba(255,255,255,0.72)",
     textAlign: "center",
-    marginTop: -8,
+    maxWidth: 420,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
+  },
+  elapsed: {
+    ...Numeric,
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: "rgba(255,255,255,0.5)",
+    letterSpacing: 0.4,
   },
   progressSteps: {
     width: "100%",
-    marginTop: 24,
-    marginBottom: 32,
+    maxWidth: 480,
+    marginTop: Space.xl,
+    marginBottom: Space.xxl,
   },
-  primaryButton: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 32,
-    paddingVertical: 16,
-    borderRadius: 14,
-    minWidth: 200,
-    alignItems: "center",
-  },
-  primaryButtonText: {
-    color: Colors.white,
-    fontSize: FontSize.subhead,
-    fontWeight: "700",
-  },
+  wideButton: { minWidth: 240 },
   buttonRow: {
     flexDirection: "row",
-    gap: 12,
-  },
-  secondaryButton: {
-    backgroundColor: "rgba(255,255,255,0.15)",
-    paddingHorizontal: 24,
-    paddingVertical: 16,
-    borderRadius: 14,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.3)",
-  },
-  secondaryButtonText: {
-    color: Colors.white,
-    fontSize: FontSize.label,
-    fontWeight: "600",
-  },
-  cancelButton: {
-    position: "absolute",
-    top: 56,
-    left: 20,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 20,
-    borderWidth: 0.5,
-    borderColor: "rgba(255,255,255,0.3)",
-    zIndex: 10,
-  },
-  cancelButtonText: {
-    color: Colors.white,
-    fontSize: FontSize.label,
-    fontWeight: "600",
+    gap: Space.md,
+    flexWrap: "wrap",
+    justifyContent: "center",
   },
 });

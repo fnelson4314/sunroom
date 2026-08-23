@@ -93,7 +93,7 @@ export default function Step1Setup({ configure, productLines }: Props) {
           {/* Roof dimensions — inputs in inches, priced as ceil-ft, no overhang */}
           <FieldLabel
             label="Roof Dimensions"
-            hint="Enter in inches — converted to ceiling feet for pricing, no overhang added"
+            hint="Enter in inches. Converted to ceiling feet for pricing, no overhang added."
           />
           <View style={styles.roofDimsRow}>
             <View style={{ flex: 1 }}>
@@ -294,8 +294,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.body,
     fontWeight: "600",
     color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
     marginBottom: 4,
   },
   roofDimSep: {

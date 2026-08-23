@@ -1,13 +1,9 @@
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
-import {
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { Radius, Shadow, Space } from "@/constants/Theme";
+import { FontSize, LineHeight, leading } from "@/constants/Typography";
+import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 
 type Props = {
   visible: boolean;
@@ -35,23 +31,28 @@ export default function ConfirmModal({
 }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <Pressable style={styles.backdrop} onPress={onCancel} />
+      <Pressable style={styles.backdrop} onPress={onCancel} accessibilityLabel="Dismiss" />
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.card}>
-          <Text style={styles.title}>{title}</Text>
+          <View style={styles.head}>
+            {/* A destructive dialog leads with the danger mark so the stakes
+                land before the text does. */}
+            {destructive ? (
+              <View style={styles.warnBadge}>
+                <Icon name="alert-triangle" size="md" color={Colors.accent} />
+              </View>
+            ) : null}
+            <Text style={styles.title}>{title}</Text>
+          </View>
           {typeof body === "string" ? <Text style={styles.body}>{body}</Text> : body}
           <View style={styles.buttons}>
-            <TouchableOpacity style={styles.cancelBtn} onPress={onCancel}>
-              <Text style={styles.cancelText}>{cancelLabel}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={destructive ? styles.destructiveBtn : styles.confirmBtn}
+            <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
+            <Button
+              label={confirmLabel}
+              variant={destructive ? "danger" : "primary"}
               onPress={onConfirm}
-            >
-              <Text style={destructive ? styles.destructiveText : styles.confirmText}>
-                {confirmLabel}
-              </Text>
-            </TouchableOpacity>
+              fill
+            />
           </View>
         </View>
       </View>
@@ -66,51 +67,42 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: "rgba(11,27,51,0.55)",
   },
-  centerWrap: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24 },
+  centerWrap: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: Space.xl,
+  },
   card: {
     width: "100%",
-    maxWidth: 320,
+    maxWidth: 380,
     backgroundColor: Colors.surface,
-    borderRadius: 16,
-    padding: 24,
-    gap: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    elevation: 20,
+    borderRadius: Radius.lg,
+    padding: Space.xl,
+    gap: Space.md,
+    ...Shadow.modal,
   },
-  title: { fontSize: FontSize.subhead, fontWeight: "700", color: Colors.text.primary },
-  body: { fontSize: FontSize.callout, color: Colors.text.secondary, lineHeight: 22 },
-  buttons: { flexDirection: "row", gap: 10, marginTop: 8 },
-  cancelBtn: {
-    flex: 1,
-    padding: 12,
-    borderRadius: 10,
+  head: { flexDirection: "row", alignItems: "center", gap: Space.md },
+  warnBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.pill,
     alignItems: "center",
-    backgroundColor: Colors.background,
-    borderWidth: 0.5,
-    borderColor: Colors.border,
+    justifyContent: "center",
+    backgroundColor: Colors.accentTint,
   },
-  cancelText: { fontSize: FontSize.label, fontWeight: "600", color: Colors.text.primary },
-  confirmBtn: {
+  title: {
     flex: 1,
-    padding: 12,
-    borderRadius: 10,
-    alignItems: "center",
-    backgroundColor: Colors.primary,
+    fontSize: FontSize.subhead,
+    fontWeight: "700",
+    color: Colors.text.primary,
   },
-  confirmText: { fontSize: FontSize.label, fontWeight: "600", color: Colors.white },
-  destructiveBtn: {
-    flex: 1,
-    padding: 12,
-    borderRadius: 10,
-    alignItems: "center",
-    backgroundColor: Colors.status.failed + "15",
-    borderWidth: 1,
-    borderColor: Colors.status.failed + "40",
+  body: {
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
   },
-  destructiveText: { fontSize: FontSize.label, fontWeight: "600", color: Colors.status.failed },
+  buttons: { flexDirection: "row", gap: Space.md, marginTop: Space.xs },
 });

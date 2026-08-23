@@ -1,5 +1,7 @@
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import { FontSize, Numeric } from "@/constants/Typography";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -72,7 +74,7 @@ export default function LineItemRow({
       {/* Top row */}
       <Pressable style={styles.topRow} onPress={onToggle}>
         <View style={[styles.checkbox, isChecked && styles.checkboxChecked]}>
-          {isChecked && <Text style={styles.checkmark}>✓</Text>}
+          {isChecked && <Icon name="check" size={14} color={Colors.white} />}
         </View>
         <View style={styles.nameBlock}>
           <Text style={[styles.name, isChecked && styles.nameChecked]}>
@@ -87,7 +89,7 @@ export default function LineItemRow({
         )}
       </Pressable>
 
-      {/* Quantity inputs — only when checked */}
+      {/* Quantity inputs, only when checked */}
       {isChecked && (
         <View style={styles.quantityRow}>
           {isSqFt && (
@@ -188,15 +190,18 @@ export default function LineItemRow({
 const styles = StyleSheet.create({
   container: {
     backgroundColor: Colors.surface,
-    borderRadius: 10,
-    borderWidth: 1,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
     borderColor: Colors.border,
-    padding: 12,
-    marginBottom: 8,
+    padding: Space.md,
+    marginBottom: Space.sm,
   },
+  // Same tint + border recipe as every other selected control in the app.
+  // This used to reach for a one-off #F5F7FF that existed nowhere else.
   containerChecked: {
     borderColor: Colors.primary,
-    backgroundColor: "#F5F7FF",
+    borderWidth: Hairline.thick,
+    backgroundColor: Colors.primaryTint,
   },
   topRow: {
     flexDirection: "row",
@@ -204,9 +209,9 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
+    width: 24,
+    height: 24,
+    borderRadius: Radius.sm,
     borderWidth: 2,
     borderColor: Colors.border,
     alignItems: "center",
@@ -217,12 +222,6 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
-  checkmark: {
-    color: Colors.white,
-    fontSize: FontSize.body,
-    fontWeight: "700",
-    lineHeight: 18,
-  },
   nameBlock: { flex: 1, gap: 2 },
   name: {
     fontSize: FontSize.body,
@@ -231,8 +230,9 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   nameChecked: { color: Colors.primary, fontWeight: "600" },
-  unitPrice: { fontSize: FontSize.caption, color: Colors.text.tertiary },
+  unitPrice: { ...Numeric, fontSize: FontSize.caption, color: Colors.text.tertiary },
   lineTotal: {
+    ...Numeric,
     fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.status.complete,
@@ -257,9 +257,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
     borderWidth: 1,
     borderColor: Colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    borderRadius: Radius.sm,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
     fontSize: FontSize.callout,
     fontWeight: "600",
     color: Colors.text.primary,

@@ -54,7 +54,7 @@ export default function Step5Walls({
       </Text>
 
       {/* Under-existing: include a new gable/wing infill, or walls only (keep
-          the existing gable). Applies to both wall systems — most
+          the existing gable). Applies to both wall systems, most
           under-existing screen-room conversions keep an existing gable, so the
           default alone (includeGableWings=true) was wrong for them and there
           was no way to switch it (was hidden here). */}

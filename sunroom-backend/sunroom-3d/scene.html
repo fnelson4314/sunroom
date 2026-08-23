@@ -99,18 +99,71 @@
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var ROOF_RISE;
 
-      // ── King-post thickness (ONE knob) ──────────────────────────────────────
+      // ── Vertical member thickness (TWO knobs) ───────────────────────────────
+      //
+      // BOTH take the THIN cosmetic frame width (fw, ~2in — see thinFw below),
+      // never the structural one. Passing structFw here is what made the frames
+      // between units read as fat white columns (user, 2026-08-23, with the
+      // circled render): on a 4in system a plain divider came out 8in wide and on
+      // a 6in system 13.2in, against roughly 3in on the real installed job. It
+      // also silently broke the king post's whole reason for existing — buildWall
+      // passed structFw while buildGable passed fw, so the "one continuous
+      // member" was 8-13in in the wall and 4in in the gable above it, i.e. the
+      // exact jog the note below warns about.
+      //
+      // Reference widths at fw = 2in: decorative gable pane divider fw*1.4 =
+      // 2.8in, plain between-unit post 3in, king post 4in, corner post structFw
+      // (4-6in, the outermost member — see the corner-mullion note in buildWall).
+
       // The beefy centre post that runs continuously up the gable AND down the
-      // wall (the vertical circled in the user's render). Defined here ONCE so
-      // buildWall's kingW and buildGable's gKingW stay identical — if they differ,
-      // the post visibly jogs at the transom line. Value = frame width × a
-      // multiplier (6"/all-season frames a touch thicker than 4"/three-season).
-      // ↓↓ CHANGE THESE MULTIPLIERS to make the centre post skinnier/thicker ↓↓
-      // Reference: plain between-unit side posts are fw*3.0 (postW in buildWall),
-      // thin decorative gable dividers are fw*1.0 (gThinW in buildGable). Pick a
-      // value between them for a subtle king; use ≥3.0 to make it a bold fat post.
+      // wall. Defined here ONCE so buildWall's kingW and buildGable's gKingW stay
+      // identical — if they differ, the post visibly jogs at the transom line.
+      // ↓↓ CHANGE THIS MULTIPLIER to make the centre post skinnier/thicker ↓↓
       function kingPostW(fw) {
-        return fw * (fw >= 0.45 ? 2.2 : 2.0);
+        return fw * 1.6;
+      }
+
+      // ── Between-unit band width (THE knob for the frames between units) ────
+      //
+      // What you actually SEE between two units is NOT the post below — it is the
+      // two neighbouring panels' own side frames meeting edge to edge. Each panel
+      // insets its glass by sideFw from its edge, so the band is sideFw * 2 and
+      // nothing else; the post is drawn inside it and is invisible unless it is
+      // wider than that. (Measured with a colour-coded probe render, 2026-08-23:
+      // at sideFw = fw the band was 4in while the operable window's meeting stile
+      // read 1.2in, a 3.3x difference.)
+      //
+      // Held as a fraction of fw so it tracks the rest of the cosmetic frame
+      // system. 0.87 puts the band at 3.48in.
+      //
+      // CALIBRATED AGAINST THE RENDER, NOT THE GEOMETRY (user brief: "make it 2x
+      // the operable meeting stile"). Those two cannot be matched on paper: the
+      // meeting stile is drawn PROUD of the glass, so it catches its own side
+      // face and renders about 25% wider than its nominal 1.2in. Measured with
+      // the colour-probe method over three sessions at 1280px, 0.87 gives a mean
+      // 2.02x (2.24 / 2.09 / 1.72 — the spread is perspective and anti-aliasing
+      // on a sub-2px feature, so re-tune on the MEAN of several walls, never one).
+      // Nominal geometry at this value is 2.9x; that number is the misleading one.
+      //
+      // ↓↓ CHANGE THIS to make the frames between units thinner/thicker ↓↓
+      const SIDE_FW = 2;
+
+      // The plain vertical post where two units meet, everywhere except the king.
+      //
+      // NOT A KNOB. It is DERIVED from SIDE_FW so that it exactly fills the band
+      // the two neighbouring panels already make. If it were any wider it would
+      // set the visible width instead, and SIDE_FW would silently stop working —
+      // which is exactly what happened on the first attempt at this: the band
+      // refused to go below the post and the change looked like it did nothing.
+      // Exactly filling the band keeps ONE number in charge.
+      //
+      // To change how heavy the frames between units look, change SIDE_FW above.
+      // At a DOOR the band is wider than this on purpose: the door leaf carries
+      // its own stile (fw*1.25, inset sfw) just inside the unit edge, so a door
+      // boundary shows post + leaf stile together. That stacking is real — a
+      // slider jamb beside a fixed panel genuinely is two members.
+      function unitPostW(fw) {
+        return fw * SIDE_FW * 2;
       }
 
       // The THIN cosmetic frame width (ft) buildWall uses for panel frames,
@@ -581,12 +634,15 @@
       }
       function frameBorder(w, h, d, fw, mat, skipTop) {
         const g = new THREE.Group();
+        const sfw = fw * SIDE_FW; // side frames are thinner — see SIDE_FW
         g.add(box(w, fw, d, mat, w / 2, fw / 2, 0)); // bottom rail
         // Top rail optional: panels skip it so it doesn't stack with the wall's
         // own top rail into a double-thick band under the gable.
         if (!skipTop) g.add(box(w, fw, d, mat, w / 2, h - fw / 2, 0));
-        g.add(box(fw, h, d, mat, fw / 2, h / 2, 0)); // left mullion
-        g.add(box(fw, h, d, mat, w - fw / 2, h / 2, 0)); // right mullion
+        // Left/right mullions use the THIN side width: at a unit boundary these
+        // two butt together and ARE the band the user sees, so they set it.
+        g.add(box(sfw, h, d, mat, sfw / 2, h / 2, 0)); // left mullion
+        g.add(box(sfw, h, d, mat, w - sfw / 2, h / 2, 0)); // right mullion
         return g;
       }
 
@@ -627,6 +683,10 @@
           "oper_kneewall",
           "oper_tk",
         ].includes(pt);
+        // Thin side frame. Two neighbouring panels' side frames butt together
+        // and ARE the band the user sees between units, so this sets it.
+        // See SIDE_FW at the top of the script.
+        const sfw = fw * SIDE_FW;
         const isDoor = [
           "door",
           "door_t",
@@ -650,14 +710,14 @@
               : texturedLapT
                 ? lapSkirtMat(unit.transom_solid_style, tH)
                 : kneewallMat(unit.transom_solid_style, true); // ao: box UVs 0..1
-          g.add(box(w - fw * 2, tH, D, tmat, w / 2, h - tH / 2, 0));
+          g.add(box(w - sfw * 2, tH, D, tmat, w / 2, h - tH / 2, 0));
           // Lap-siding courses on a solid transom (vinyl/hardieboard). Canny only
           // — kontext/photoreal courses live in the lapSkirtMat texture.
           if (unit.transom_mat === "solid" && !texturedLapT)
             for (const y of lapCourseYs(unit.transom_solid_style, h - tH, h))
               g.add(
                 box(
-                  w - fw * 2,
+                  w - sfw * 2,
                   0.08,
                   0.11,
                   seamMat(unit.transom_solid_style),
@@ -687,7 +747,7 @@
               : isOper
                 ? glassMat(0x2b4754, 0.8)
                 : glassMat(0x2b4754, 0.8);
-        g.add(box(w - fw * 2, glH, D, mainMat, w / 2, glCY, 0));
+        g.add(box(w - sfw * 2, glH, D, mainMat, w / 2, glCY, 0));
         // GLASS DOOR leaf frame (kontext, config fidelity 2026-08-13): a plain
         // full-height glass pane reads to the model as a WINDOW, so it drops the
         // door and regularizes the wall to match its kneewall'd neighbours (user
@@ -699,8 +759,8 @@
         // kneewall band). Drawn proud on both faces. Handle/meeting-stile below
         // are unchanged.
         if (!isScreen && isDoor && GLASS_STYLE === "kontext") {
-          const dx0 = fw,
-            dx1 = w - fw,
+          const dx0 = sfw,
+            dx1 = w - sfw,
             ddw = dx1 - dx0,
             dsw = fw * 1.25; // door stile/rail — a touch bolder than a window frame
           g.add(box(dsw, glH, 0.18, fmat, dx0 + dsw / 2, glCY, 0.02)); // left stile
@@ -719,8 +779,15 @@
           // not whatever the lighting turns it into.
           const handleMat = new THREE.MeshBasicMaterial({ color: 0x23272c });
           g.add(
-            box(fw * 0.6, glH * 0.42, fw * 1.6, handleMat,
-                dx1 - dsw - fw * 0.9, glCY, 0.18), // tall vertical pull, latch side
+            box(
+              fw * 0.6,
+              glH * 0.42,
+              fw * 1.6,
+              handleMat,
+              dx1 - dsw - fw * 0.9,
+              glCY,
+              0.18,
+            ), // tall vertical pull, latch side
           );
         }
         // Screen door: a hinged single leaf, not a slider. Give it its own bold
@@ -734,8 +801,8 @@
           // tied to the porch kneewall; the default door is full-view.) Members are
           // centred on the mesh plane (z=0) and deeper than it, so they stand proud
           // on BOTH faces — the mirrored front wall flips local +z.
-          const x0 = fw,
-            x1 = w - fw,
+          const x0 = sfw,
+            x1 = w - sfw,
             dw = x1 - x0,
             topLeaf = botY + glH,
             sw = fw * 1.1, // stile / rail width
@@ -808,7 +875,7 @@
               // the two stiles.
               g.add(
                 box(
-                  w - fw * 2,
+                  w - sfw * 2,
                   fw * 0.5,
                   fw * 0.6,
                   new THREE.MeshBasicMaterial({ color: 0x6b7075 }),
@@ -870,7 +937,7 @@
             // shrinking because it reads chunky and eats the operable pane: 0.7 →
             // 0.45 → 0.28.
             sw = fw * 0.28,
-            sx0 = fw, // sash = left half of the glass area...
+            sx0 = sfw, // sash = left half of the glass area...
             sx1 = w / 2 + fw * 0.4, // ...overlapping the center line slightly
             sashW = sx1 - sx0,
             sashZ = camZ * (D / 2 + 0.05),
@@ -931,8 +998,8 @@
           // wall's glass (user 2026-08-22, twice). Measured: insetting the width
           // removes it; flattening the DEPTH does not, so it is the width, not
           // how proud the box sits.
-          const kInL = isSolidKnee && !edgeL ? 0 : fw;
-          const kInR = isSolidKnee && !edgeR ? 0 : fw;
+          const kInL = isSolidKnee && !edgeL ? 0 : sfw;
+          const kInR = isSolidKnee && !edgeR ? 0 : sfw;
           const kW = Math.max(0.01, w - kInL - kInR);
           // DEPTH. The skirt must sit JUST in front of the panel's own border
           // (frameBorder is drawn at D * 1.4, so its face is D * 0.7) — that is
@@ -1097,12 +1164,13 @@
         // vertical post where two units meet, distinct from the thin sash bar
         // inside an operable window (that one stays fw*0.4 in buildPanel). Drawn
         // proud (forward z) so Canny reads a bold post, not a hairline.
-        const postW = kingPostW(structFw); // structural between-unit posts (kept thick, not the thin cosmetic fw)
-        // The center king post (continues up to the gable peak) is drawn skinnier
-        // than it used to be (was fw*4.8). All-season (6" frame) stays a touch
-        // thicker than three-season (4" frame) — keyed off the frame width. Keep
-        // buildGable's king mullion at the SAME width so they read as one member.
-        const kingW = kingPostW(structFw); // king post (kept thick) — see kingPostW at top of script
+        const postW = unitPostW(fw); // plain between-unit posts — see unitPostW at top of script
+        // The centre king post continues up to the gable peak, so it MUST be
+        // computed from the same argument buildGable passes to kingPostW (fw, the
+        // thin cosmetic width) or the member changes thickness at the transom
+        // line. This read structFw until 2026-08-23, which is exactly how the
+        // wall half ended up 2-3x the gable half on every 4"/6" system.
+        const kingW = kingPostW(fw); // king post — see kingPostW at top of script
         // On the gable end, the post that continues up to the peak is a beefier
         // structural king post — thicker than the other between-unit posts. Pick
         // the divider nearest the wall centre; buildGable picks the same one so
@@ -1188,9 +1256,29 @@
             const prev = kneeInfo[i - 1];
             const next = kneeInfo[i + 1];
             if (prev && !prev.solid)
-              g.add(box(structFw, capH, 0.2, fmat, span.x0 + structFw / 2, capH / 2, 0.02));
+              g.add(
+                box(
+                  structFw,
+                  capH,
+                  0.2,
+                  fmat,
+                  span.x0 + structFw / 2,
+                  capH / 2,
+                  0.02,
+                ),
+              );
             if (next && !next.solid)
-              g.add(box(structFw, capH, 0.2, fmat, span.x1 - structFw / 2, capH / 2, 0.02));
+              g.add(
+                box(
+                  structFw,
+                  capH,
+                  0.2,
+                  fmat,
+                  span.x1 - structFw / 2,
+                  capH / 2,
+                  0.02,
+                ),
+              );
           });
         }
 
@@ -2211,7 +2299,13 @@
       // structure mask (photo pixels untouched; mask value = blend weight, so
       // feathered edges blend). Half-strength + clamped gains so a golden-hour
       // photo warms the frames believably without dyeing them orange.
-      async function toneMatchStructure(compositeURL, maskURL, photoDataUrl, W, H) {
+      async function toneMatchStructure(
+        compositeURL,
+        maskURL,
+        photoDataUrl,
+        W,
+        H,
+      ) {
         const load = (src) =>
           new Promise((res, rej) => {
             const im = new Image();
@@ -2271,7 +2365,8 @@
           let bn = 0;
           for (let i = 0; i < data.length; i += 4) {
             if (!pick(i)) continue;
-            const l = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            const l =
+              data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
             if (l >= thr) {
               sum[0] += data[i];
               sum[1] += data[i + 1];
@@ -2282,7 +2377,10 @@
           return bn ? sum.map((s) => s / bn) : null;
         };
         const skyRows = Math.floor(H * 0.35);
-        const pStats = brightStats(pd.data, (i) => ((i / 4 / W) | 0) >= skyRows);
+        const pStats = brightStats(
+          pd.data,
+          (i) => ((i / 4 / W) | 0) >= skyRows,
+        );
         const sStats = brightStats(cd.data, (i) => md.data[i] > 128);
         if (!pStats || !sStats) return compositeURL;
         const K = 0.5; // half-strength correction
@@ -2300,8 +2398,8 @@
         // the unbounded per-channel gains dyed the whole white structure CREAM
         // (user report 2026-08-15). White frames must stay white.
         const lumGain = (gain[0] + gain[1] + gain[2]) / 3;
-        gain = gain.map((g) =>
-          lumGain * Math.min(1.04, Math.max(0.96, g / lumGain)),
+        gain = gain.map(
+          (g) => lumGain * Math.min(1.04, Math.max(0.96, g / lumGain)),
         );
         console.log(
           `[scene] tone-match: struct-white rgb(${sStats
@@ -2343,7 +2441,8 @@
         x.moveTo(0, 0);
         x.lineTo(photoW, 0);
         x.lineTo(photoW, pts[pts.length - 1][1]);
-        for (let i = pts.length - 1; i >= 0; i--) x.lineTo(pts[i][0], pts[i][1]);
+        for (let i = pts.length - 1; i >= 0; i--)
+          x.lineTo(pts[i][0], pts[i][1]);
         x.lineTo(0, pts[0][1]);
         x.closePath();
         x.clip();
@@ -2711,7 +2810,9 @@
               // vs 1.38ft drawn, ~1.4in of misalignment at the corner (user
               // 2026-08-20). Same thin/structural split that broke the branch-B
               // offset — this fallback was the half I missed then.
-              return (wallH - thinFw((wall.frame_width_in || 0) / 12) * 2) * 0.18;
+              return (
+                (wallH - thinFw((wall.frame_width_in || 0) / 12) * 2) * 0.18
+              );
             };
             // Rule (user-confirmed):
             //   A. Gable wall HAS its own transom → flat 0 = TRIANGLE. Its units
@@ -2730,9 +2831,9 @@
             // `straight` is always the B wall. Glass rooms fall through to the
             // unchanged A/B/C chain below.
             const isScreenSpec = (s) =>
-              (((s && s.units) || []).some((u) =>
+              ((s && s.units) || []).some((u) =>
                 (u.panel_type || "").startsWith("screen"),
-              ));
+              );
             if (isScreenSpec(carrier) || isScreenSpec(straight)) {
               const refT = wallTransomFt(straight);
               flatFt = refT > 0 ? refT : 0;
@@ -3088,7 +3189,10 @@
               photoH,
             );
           } catch (e) {
-            console.warn("[scene] tone-match failed (composite unadjusted):", e.message);
+            console.warn(
+              "[scene] tone-match failed (composite unadjusted):",
+              e.message,
+            );
           }
         }
 

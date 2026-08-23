@@ -1,5 +1,7 @@
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
+import { FontSize, Overline } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
 import { router } from "expo-router";
 import { useState } from "react";
@@ -85,11 +87,11 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         onPress={() => setOpen(true)}
         hitSlop={8}
       >
-        <Text style={styles.triggerIcon}>☰</Text>
+        <Icon name="menu" size="sm" color={Colors.white} />
         <Text style={styles.triggerText} numberOfLines={1}>
           {currentLabel}
         </Text>
-        <Text style={styles.chevron}>▾</Text>
+        <Icon name="chevron-down" size="sm" color={Colors.white} />
       </Pressable>
 
       <Modal
@@ -150,7 +152,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                     {step.label}
                   </Text>
                   {isCurrent && <Text style={styles.itemHere}>You're here</Text>}
-                  {!reached && <Text style={styles.itemLock}>🔒</Text>}
+                  {!reached && <Icon name="lock" size="sm" color={Colors.text.tertiary} />}
                 </Pressable>
               );
             })}
@@ -165,74 +167,53 @@ const styles = StyleSheet.create({
   trigger: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: Space.sm,
     backgroundColor: Colors.primary,
-    borderRadius: 22,
-    paddingLeft: 14,
-    paddingRight: 12,
-    paddingVertical: 8,
+    borderRadius: Radius.pill,
+    paddingLeft: Space.md,
+    paddingRight: Space.md,
+    paddingVertical: Space.sm,
     maxWidth: 260,
-    shadowColor: "#000",
-    shadowOpacity: 0.15,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    ...Shadow.ambient,
   },
   triggerPressed: {
-    opacity: 0.85,
-  },
-  triggerIcon: {
-    fontSize: FontSize.callout,
-    color: Colors.white,
-    fontWeight: "700",
+    backgroundColor: Colors.primaryDark,
   },
   triggerText: {
     fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.white,
   },
-  chevron: {
-    fontSize: FontSize.small,
-    color: Colors.white,
-    opacity: 0.9,
-  },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.35)",
+    backgroundColor: "rgba(11,27,51,0.45)",
     paddingTop: 90,
     alignItems: "center",
   },
   menu: {
     backgroundColor: Colors.surface,
-    borderRadius: 16,
-    paddingVertical: 8,
-    minWidth: 280,
-    borderWidth: 0.5,
+    borderRadius: Radius.lg,
+    paddingVertical: Space.sm,
+    minWidth: 300,
+    borderWidth: Hairline.thin,
     borderColor: Colors.border,
-    shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 8,
+    ...Shadow.lift,
   },
   menuHeader: {
-    fontSize: FontSize.small,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+    ...Overline,
     color: Colors.text.tertiary,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.sm,
   },
   item: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 8,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
+    gap: Space.md,
   },
   itemCurrent: {
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.primaryTint,
   },
   itemText: {
     flex: 1,
@@ -247,9 +228,9 @@ const styles = StyleSheet.create({
     color: Colors.text.tertiary,
   },
   numBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 28,
+    height: 28,
+    borderRadius: Radius.pill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: Colors.primary,
@@ -272,9 +253,5 @@ const styles = StyleSheet.create({
     fontSize: FontSize.small,
     fontWeight: "700",
     color: Colors.primary,
-  },
-  itemLock: {
-    fontSize: FontSize.small,
-    opacity: 0.5,
   },
 });

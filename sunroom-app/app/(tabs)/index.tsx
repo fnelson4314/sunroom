@@ -1,20 +1,30 @@
+import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
+import Icon from "@/components/ui/Icon";
+import { Column, StickyFooter } from "@/components/ui/Layout";
+import { SkeletonList } from "@/components/ui/Skeleton";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { Colors } from "@/constants/Colors";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import {
+  FontSize,
+  LineHeight,
+  Numeric,
+  leading,
+} from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { FontSize } from "@/constants/Typography";
 import { deleteSession, getSessionsBySalesperson } from "@/services/api";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from "react-native";
 
@@ -39,6 +49,7 @@ export default function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [thumbFailed, setThumbFailed] = useState<Record<string, boolean>>({});
   const [pendingDeleteItem, setPendingDeleteItem] = useState<Session | null>(
     null,
   );
@@ -85,7 +96,7 @@ export default function HomeScreen() {
 
   const handleContinueDraft = (item: Session) => {
     // Clear the shared photo so configure falls back to the draft's stored one
-    // (the photo is never a route param — see DesignSession).
+    // (the photo is never a route param, see DesignSession).
     setPhotoUri("");
     // Navigate back to configure, passing the draftId so it can reload state
     router.push({
@@ -106,6 +117,10 @@ export default function HomeScreen() {
     const displayName = isSavedDraft
       ? item.session_name || "Untitled Draft"
       : item.customer_name || "Unnamed Customer";
+    // The finished render is the most recognisable thing about a session, and
+    // it is already on the row. Showing it turns a list of near-identical text
+    // cards into a list a rep can pick from at a glance.
+    const thumb = item.render_url && !thumbFailed[item.id] ? item.render_url : null;
 
     return (
       <Card active={isSavedDraft} style={isDeleting && styles.cardDeleting}>
@@ -121,23 +136,52 @@ export default function HomeScreen() {
               });
             }
           }}
+          accessibilityRole="button"
+          accessibilityLabel={displayName}
         >
           <View style={styles.cardTop}>
+            {thumb ? (
+              <Image
+                source={{ uri: thumb }}
+                style={styles.thumb}
+                resizeMode="cover"
+                onError={() =>
+                  setThumbFailed((prev) => ({ ...prev, [item.id]: true }))
+                }
+              />
+            ) : (
+              <View style={[styles.thumb, styles.thumbEmpty]}>
+                <Icon
+                  name={isSavedDraft ? "edit-3" : "home"}
+                  size="lg"
+                  color={Colors.text.tertiary}
+                />
+              </View>
+            )}
+
             <View style={styles.cardLeft}>
-              <Text style={styles.customerName}>{displayName}</Text>
+              <Text style={styles.customerName} numberOfLines={1}>
+                {displayName}
+              </Text>
               {/* Coerce to real booleans: a bare `item.customer_name && …` leaks
                   the empty string "" (and `width_ft && …` leaks 0) as a text-node
-                  child of this View, which RN rejects — on web it spams
+                  child of this View, which RN rejects. On web it spams
                   "text node cannot be a child of a <View>" and on native it throws. */}
               {!!item.customer_name && !isSavedDraft && (
-                <Text style={styles.productName}>{item.customer_name}</Text>
-              )}
-              {!!item.width_ft && !!item.depth_ft && (
-                <Text style={styles.dimensions}>
-                  {item.width_ft} × {item.depth_ft} ft
+                <Text style={styles.productName} numberOfLines={1}>
+                  {item.customer_name}
                 </Text>
               )}
+              {!!item.width_ft && !!item.depth_ft && (
+                <View style={styles.metaRow}>
+                  <Icon name="maximize-2" size="xs" color={Colors.text.tertiary} />
+                  <Text style={styles.dimensions}>
+                    {item.width_ft} x {item.depth_ft} ft
+                  </Text>
+                </View>
+              )}
             </View>
+
             <View style={styles.cardRight}>
               <StatusBadge status={item.status} />
               {item.total_price ? (
@@ -150,34 +194,37 @@ export default function HomeScreen() {
         </Pressable>
 
         <View style={styles.cardBottom}>
-          <Text style={styles.date}>
-            {new Date(item.created_at).toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}
-          </Text>
+          <View style={styles.metaRow}>
+            <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
+            <Text style={styles.date}>
+              {new Date(item.created_at).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
+            </Text>
+          </View>
           <View style={styles.cardActions}>
             {isSavedDraft && (
-              <TouchableOpacity
-                style={styles.continueButton}
+              <Button
+                label="Continue"
+                iconRight="arrow-right"
+                variant="tinted"
+                size="sm"
                 onPress={() => handleContinueDraft(item)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.continueButtonText}>Continue →</Text>
-              </TouchableOpacity>
+              />
             )}
             {isDeleting ? (
               <ActivityIndicator size="small" color={Colors.status.failed} />
             ) : (
-              <TouchableOpacity
-                style={styles.deleteButton}
+              <Button
+                label="Delete"
+                icon="trash-2"
+                variant="ghost"
+                size="sm"
                 onPress={() => handleDelete(item)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                activeOpacity={0.6}
-              >
-                <Text style={styles.deleteButtonText}>Delete</Text>
-              </TouchableOpacity>
+                style={styles.deleteBtn}
+              />
             )}
           </View>
         </View>
@@ -187,17 +234,23 @@ export default function HomeScreen() {
 
   const renderEmpty = () => (
     <View style={styles.emptyContainer}>
+      <View style={styles.emptyBadge}>
+        <Icon name="camera" size="xl" color={Colors.primary} />
+      </View>
       <Text style={styles.emptyTitle}>No designs yet</Text>
       <Text style={styles.emptySubtitle}>
-        Tap the button below to start your first customer design
+        Tap New design below to photograph the customer's house, configure the
+        sunroom, and price it before you leave.
       </Text>
     </View>
   );
 
   if (loading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={Colors.primary} />
+      <View style={styles.container}>
+        <Column>
+          <SkeletonList />
+        </Column>
       </View>
     );
   }
@@ -205,10 +258,12 @@ export default function HomeScreen() {
   if (error) {
     return (
       <View style={styles.centered}>
+        <View style={styles.errorBadge}>
+          <Icon name="wifi-off" size="xl" color={Colors.status.failed} />
+        </View>
+        <Text style={styles.errorTitle}>Can't reach the server</Text>
         <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.retryButton} onPress={fetchSessions}>
-          <Text style={styles.retryText}>Retry</Text>
-        </Pressable>
+        <Button label="Try again" icon="refresh-cw" onPress={fetchSessions} />
       </View>
     );
   }
@@ -229,22 +284,23 @@ export default function HomeScreen() {
           />
         }
       />
-      <View style={styles.footer}>
-        <Pressable
-          style={styles.newButton}
+      <StickyFooter>
+        <Button
+          label="New design"
+          icon="plus"
+          size="lg"
           onPress={() => router.push("/camera")}
-        >
-          <Text style={styles.newButtonText}>+ New Design</Text>
-        </Pressable>
-      </View>
+          fill
+        />
+      </StickyFooter>
 
       <ConfirmModal
         visible={!!pendingDeleteItem}
-        title="Delete Session"
+        title="Delete session"
         body={
           <Text style={styles.modalBody}>
             Delete{" "}
-            <Text style={{ fontWeight: "600" }}>
+            <Text style={styles.modalBodyStrong}>
               {pendingDeleteItem?.session_name ||
                 pendingDeleteItem?.customer_name ||
                 "this session"}
@@ -268,88 +324,115 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: Colors.background,
-    padding: 24,
+    padding: Space.xl,
+    gap: Space.md,
   },
-  list: { padding: 16, gap: 12, flexGrow: 1 },
+  list: {
+    padding: Space.lg,
+    gap: Space.md,
+    flexGrow: 1,
+    width: "100%",
+    maxWidth: 820,
+    alignSelf: "center",
+  },
   cardDeleting: { opacity: 0.5 },
   cardTop: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: Space.md,
+  },
+  thumb: {
+    width: 64,
+    height: 64,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceAlt,
+  },
+  thumbEmpty: {
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: Hairline.thin,
+    borderColor: Colors.border,
   },
   cardBottom: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    marginTop: Space.xs,
   },
-  cardLeft: { flex: 1, gap: 3 },
-  cardRight: { alignItems: "flex-end", gap: 6, minWidth: 80 },
-  cardActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  customerName: { fontSize: FontSize.label, fontWeight: "600", color: Colors.text.primary },
-  productName: { fontSize: FontSize.body, color: Colors.text.secondary },
-  dimensions: { fontSize: FontSize.body, color: Colors.text.tertiary },
-  price: { fontSize: FontSize.label, fontWeight: "700", color: Colors.status.complete },
-  date: { fontSize: FontSize.body, color: Colors.text.tertiary },
-  continueButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: Colors.primary,
+  cardLeft: { flex: 1, gap: Space.xs },
+  cardRight: { alignItems: "flex-end", gap: Space.sm, minWidth: 88 },
+  cardActions: { flexDirection: "row", alignItems: "center", gap: Space.sm },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  customerName: {
+    fontSize: FontSize.subhead,
+    fontWeight: "700",
+    color: Colors.text.primary,
   },
-  continueButtonText: { fontSize: FontSize.body, fontWeight: "700", color: "#fff" },
-  deleteButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: Colors.status.failed + "60",
+  productName: { fontSize: FontSize.small, color: Colors.text.secondary },
+  dimensions: { ...Numeric, fontSize: FontSize.small, color: Colors.text.tertiary },
+  price: {
+    ...Numeric,
+    fontSize: FontSize.subhead,
+    fontWeight: "700",
+    color: Colors.text.primary,
   },
-  deleteButtonText: {
-    fontSize: FontSize.body,
-    fontWeight: "600",
-    color: Colors.status.failed,
-  },
+  date: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  // Destructive, but secondary: it reads as an accent only once pressed, which
+  // keeps the Reserved Red rule intact on a screen full of rows.
+  deleteBtn: { opacity: 0.8 },
   emptyContainer: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 80,
-    gap: 8,
+    paddingVertical: Space.xxxl,
+    gap: Space.md,
   },
-  emptyTitle: { fontSize: FontSize.heading, fontWeight: "600", color: Colors.text.primary },
+  emptyBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.primaryTint,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: Space.xs,
+  },
+  emptyTitle: {
+    fontSize: FontSize.title,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
   emptySubtitle: {
     fontSize: FontSize.callout,
     color: Colors.text.secondary,
     textAlign: "center",
-    maxWidth: 260,
-    lineHeight: 22,
+    maxWidth: 320,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
   },
-  footer: {
-    padding: 16,
-    paddingBottom: 24,
-    backgroundColor: Colors.surface,
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
-  },
-  newButton: {
-    backgroundColor: Colors.primary,
-    padding: 16,
-    borderRadius: 12,
+  errorBadge: {
+    width: 72,
+    height: 72,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.accentTint,
     alignItems: "center",
+    justifyContent: "center",
   },
-  newButtonText: { color: Colors.white, fontSize: FontSize.label, fontWeight: "600" },
+  errorTitle: {
+    fontSize: FontSize.subhead,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
   errorText: {
-    fontSize: FontSize.label,
-    color: Colors.status.failed,
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
     textAlign: "center",
-    marginBottom: 16,
+    maxWidth: 320,
+    marginBottom: Space.sm,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
   },
-  retryButton: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 10,
+  modalBody: {
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
   },
-  retryText: { color: Colors.white, fontSize: FontSize.label, fontWeight: "600" },
-  modalBody: { fontSize: FontSize.callout, color: Colors.text.secondary, lineHeight: 22 },
+  modalBodyStrong: { fontWeight: "700", color: Colors.text.primary },
 });

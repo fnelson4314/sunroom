@@ -5,8 +5,11 @@ import Step5Walls from "@/components/configure/steps/Step5Walls";
 import Step6Roof from "@/components/configure/steps/Step6Roof";
 import Step9Summary from "@/components/configure/steps/Step9Summary";
 import StepLineItems from "@/components/configure/steps/StepLineItems";
+import Button from "@/components/ui/Button";
+import { Column, StickyFooter } from "@/components/ui/Layout";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
 import { renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave } from "@/utils/confirm";
@@ -24,7 +27,6 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -281,7 +283,7 @@ export default function ConfigureScreen() {
       const state = configure.serializeForDraft();
       const draftState = { ...state, _meta: buildMeta() };
       const name = configure.state.customerName
-        ? `${configure.state.customerName} — Draft`
+        ? `${configure.state.customerName} draft`
         : sessionName || "Untitled Configuration";
       if (activeDraftId) {
         await updateDraft(activeDraftId, {
@@ -524,10 +526,13 @@ export default function ConfigureScreen() {
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
-        {renderStep()}
+        <Column>{renderStep()}</Column>
       </ScrollView>
 
-      <View style={styles.footer}>
+      <StickyFooter>
+        {/* The running total is the number the rep is steering. It gets the
+            display treatment and tabular figures, so it does not visibly
+            re-flow every time an option is ticked. */}
         <View style={styles.footerTotal}>
           <Text style={styles.footerTotalLabel}>Total</Text>
           <Text style={styles.footerTotalValue}>${total.toLocaleString()}</Text>
@@ -535,65 +540,74 @@ export default function ConfigureScreen() {
 
         <View style={styles.footerButtons}>
           {!isFirstStep && (
-            <Pressable style={styles.prevButton} onPress={goPrev}>
-              <Text style={styles.prevButtonText}>← Prev</Text>
-            </Pressable>
+            <Button
+              label="Prev"
+              icon="arrow-left"
+              variant="secondary"
+              size="lg"
+              onPress={goPrev}
+              style={styles.prevButton}
+            />
           )}
           {!isLastStep ? (
-            <Pressable style={styles.nextButton} onPress={goNext}>
-              <Text style={styles.nextButtonText}>Next →</Text>
-            </Pressable>
+            <Button
+              label="Next"
+              iconRight="arrow-right"
+              size="lg"
+              onPress={goNext}
+              style={styles.nextButton}
+            />
           ) : (
             <>
-              <Pressable
-                style={[
-                  styles.previewButton,
-                  !configure.canGenerate() && styles.buttonDisabled,
-                ]}
+              <Button
+                label="Preview (free)"
+                icon="eye"
+                variant="tinted"
+                size="lg"
                 onPress={() => handleGenerate(false)}
                 disabled={!configure.canGenerate()}
-              >
-                <Text style={styles.previewButtonText}>Preview (free)</Text>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.generateButton,
-                  !configure.canGenerate() && styles.buttonDisabled,
-                ]}
+                style={styles.prevButton}
+              />
+              <Button
+                label="Generate"
+                iconRight="arrow-right"
+                size="lg"
                 onPress={() => handleGenerate(true)}
                 disabled={!configure.canGenerate()}
-              >
-                <Text style={styles.generateButtonText}>Generate →</Text>
-              </Pressable>
+                style={styles.nextButton}
+              />
             </>
           )}
         </View>
 
-        <TouchableOpacity
-          style={styles.saveDraftButton}
+        {/* Minor actions, stacked rather than side by side: at a phone width
+            two of these on one row would truncate their labels. */}
+        <Button
+          label={draftId ? "Update draft & exit" : "Save & exit"}
+          icon="bookmark"
+          variant="secondary"
+          size="sm"
           onPress={() => setShowSaveModal(true)}
-        >
-          <Text style={styles.saveDraftText}>
-            {draftId ? "💾 Update Draft & Exit" : "💾 Save & Exit"}
-          </Text>
-        </TouchableOpacity>
-
+          fill
+        />
         {configure.canGenerate() && !isLastStep && (
-          <Pressable
-            style={styles.generateEarlyButton}
+          <Button
+            label="Preview design now"
+            icon="eye"
+            variant="ghost"
+            size="sm"
             onPress={() => handleGenerate(false)}
-          >
-            <Text style={styles.generateEarlyText}>✦ Preview design now</Text>
-          </Pressable>
+            fill
+          />
         )}
-      </View>
+      </StickyFooter>
 
       <SaveDraftModal
         visible={showSaveModal}
         initialName={
           sessionName ||
           (configure.state.customerName
-            ? `${configure.state.customerName} — Draft`
+            ? `${configure.state.customerName} draft`
             : "Untitled Configuration")
         }
         isSaving={isSavingDraft}
@@ -630,104 +644,27 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
-    padding: 24,
+    gap: Space.md,
+    padding: Space.xl,
   },
   scroll: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 32 },
-  footer: {
-    backgroundColor: Colors.surface,
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
-    padding: 16,
-    paddingBottom: 32,
-    gap: 10,
-  },
+  scrollContent: { padding: Space.lg, paddingBottom: Space.xxl },
   footerTotal: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "baseline",
   },
-  footerTotalLabel: {
-    fontSize: FontSize.small,
-    fontWeight: "600",
-    color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
+  footerTotalLabel: { ...Overline, color: Colors.text.tertiary },
   footerTotalValue: {
-    fontSize: FontSize.title,
-    fontWeight: "700",
-    color: Colors.status.complete,
+    ...Numeric,
+    fontSize: FontSize.largeTitle,
+    fontWeight: "800",
+    color: Colors.text.primary,
+    letterSpacing: -0.5,
   },
-  footerButtons: { flexDirection: "row", gap: 10 },
-  prevButton: {
-    flex: 1,
-    backgroundColor: Colors.background,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    padding: 14,
-    alignItems: "center",
-  },
-  prevButtonText: {
-    fontSize: FontSize.label,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  nextButton: {
-    flex: 2,
-    backgroundColor: Colors.primary,
-    borderRadius: 12,
-    padding: 14,
-    alignItems: "center",
-  },
-  nextButtonText: { fontSize: FontSize.label, fontWeight: "600", color: Colors.white },
-  previewButton: {
-    flex: 1,
-    paddingVertical: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    backgroundColor: Colors.background,
-  },
-  previewButtonText: {
-    fontSize: FontSize.label,
-    fontWeight: "600",
-    color: Colors.primary,
-  },
-  generateButton: {
-    flex: 2,
-    backgroundColor: Colors.primary,
-    borderRadius: 12,
-    padding: 14,
-    alignItems: "center",
-  },
-  generateButtonText: { fontSize: FontSize.label, fontWeight: "600", color: Colors.white },
-  buttonDisabled: { opacity: 0.4 },
-  saveDraftButton: {
-    alignItems: "center",
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
-  },
-  saveDraftText: {
-    fontSize: FontSize.body,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  generateEarlyButton: {
-    backgroundColor: Colors.primaryTint,
-    borderRadius: 10,
-    padding: 10,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: Colors.primary,
-  },
-  generateEarlyText: { fontSize: FontSize.body, fontWeight: "600", color: Colors.primary },
+  footerButtons: { flexDirection: "row", gap: Space.md },
+  prevButton: { flex: 1 },
+  nextButton: { flex: 2 },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },
   errorText: { fontSize: FontSize.label, color: Colors.status.failed, textAlign: "center" },
 });

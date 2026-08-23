@@ -57,9 +57,9 @@ export default function InstructionBanner({
         ? "Now trace the underside of the existing roof: start at point 1 (top of the side wall), tap upward to the roof PEAK, then back down to point 2 (top of the front wall). Then tap “Done Tracing”."
         : "Now trace the underside of the existing roof: tap along its slope from point 1 (top of the side wall) across to point 2 (top of the front wall), following the eave. Then tap “Done Tracing”.";
   } else if (isUnderExisting && !allPlaced && pointsPlaced === 0) {
-    subLine = `Under-Existing: two walls form an L — Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
+    subLine = `Under-Existing: two walls form an L. Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
   } else if (!isUnderExisting && wallCount !== 1 && pointsPlaced === 0) {
-    subLine = `The two visible walls form an L: Wall ${side} is the SIDE wall running back to the house, Wall ${front} runs parallel to the house. Place points 1–4 at their top and bottom corners (top-left, top-right, bottom-right, bottom-left), then point 5 (green) on the ground at the nearest corner where the two walls meet.${
+    subLine = `The two visible walls form an L: Wall ${side} is the SIDE wall running back to the house, Wall ${front} runs parallel to the house. Place points 1-4 at their top and bottom corners (top-left, top-right, bottom-right, bottom-left), then point 5 (green) on the ground at the nearest corner where the two walls meet.${
       wallCount === 3
         ? " (3-wall: you capture these two visible walls now; the 3rd wall is priced/added later in the configurator.)"
         : ""
@@ -72,7 +72,7 @@ export default function InstructionBanner({
     // to click and a guess drags the whole solve toward it, so confirming with
     // the required points is the right move there.
     subLine =
-      "Re-creating a structure that's already built (LORA capture)? Add point 6 on the TOP of that corner post — it stops the drawn corner sitting low. Building new with nothing there yet? Just confirm.";
+      "Re-creating a structure that's already built (LORA capture)? Add point 6 on the TOP of that corner post. It stops the drawn corner sitting low. Building new with nothing there yet? Just confirm.";
   } else if (pointsPlaced > 0 && !allPlaced) {
     subLine = "Tap an existing point to remove it and re-place from there";
   }

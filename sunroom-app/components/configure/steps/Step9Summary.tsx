@@ -59,7 +59,7 @@ export default function Step9Summary({ configure, allOptions }: Props) {
 
       {lineItems.length === 0 && (
         <Text style={styles.emptyNote}>
-          Nothing priced yet — add wall dimensions and options.
+          Nothing priced yet. Add wall dimensions and options.
         </Text>
       )}
 
@@ -102,8 +102,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.body,
     fontWeight: "700",
     color: Colors.text.primary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
     marginTop: 8,
   },
   emptyNote: {

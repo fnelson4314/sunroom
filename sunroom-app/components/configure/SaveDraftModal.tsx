@@ -1,14 +1,15 @@
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
+import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
 
@@ -28,6 +29,7 @@ export default function SaveDraftModal({
   onCancel,
 }: SaveDraftModalProps) {
   const [name, setName] = useState(initialName);
+  const [focused, setFocused] = useState(false);
 
   // Sync when modal opens with a new initialName
   useEffect(() => {
@@ -41,20 +43,29 @@ export default function SaveDraftModal({
       animationType="fade"
       onRequestClose={onCancel}
     >
-      <Pressable style={styles.backdrop} onPress={onCancel} />
+      <Pressable style={styles.backdrop} onPress={onCancel} accessibilityLabel="Dismiss" />
 
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.card}>
-          <Text style={styles.title}>Save Configuration</Text>
-          <Text style={styles.sub}>
-            Give this configuration a name so you can find it later.
-          </Text>
+          <View style={styles.head}>
+            <View style={styles.badge}>
+              <Icon name="bookmark" size="md" color={Colors.primary} />
+            </View>
+            <View style={styles.headText}>
+              <Text style={styles.title}>Save configuration</Text>
+              <Text style={styles.sub}>
+                Give this configuration a name so you can find it later.
+              </Text>
+            </View>
+          </View>
 
           <TextInput
-            style={styles.input}
+            style={[styles.input, focused && styles.inputFocused]}
             value={name}
             onChangeText={setName}
-            placeholder="e.g. Smith Residence — 3-season gable"
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder="e.g. Smith Residence, 3-season gable"
             placeholderTextColor={Colors.text.tertiary}
             autoFocus
             returnKeyType="done"
@@ -62,28 +73,21 @@ export default function SaveDraftModal({
           />
 
           <View style={styles.buttons}>
-            <TouchableOpacity
-              style={styles.cancelBtn}
+            <Button
+              label="Cancel"
+              variant="secondary"
               onPress={onCancel}
               disabled={isSaving}
-            >
-              <Text style={styles.cancelText}>Cancel</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.saveBtn,
-                (!name.trim() || isSaving) && styles.btnDisabled,
-              ]}
+              fill
+            />
+            <Button
+              label="Save & exit"
+              icon="check"
               onPress={() => name.trim() && onSave(name.trim())}
-              disabled={!name.trim() || isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator size="small" color={Colors.white} />
-              ) : (
-                <Text style={styles.saveText}>Save & Exit</Text>
-              )}
-            </TouchableOpacity>
+              disabled={!name.trim()}
+              loading={isSaving}
+              style={styles.saveBtn}
+            />
           </View>
         </View>
       </View>
@@ -98,7 +102,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: "rgba(11,27,51,0.55)",
   },
   // Flex-centered instead of a fixed-pixel translate, so the card stays
   // centered at any viewport size instead of assuming an exact 400x240 card.
@@ -106,69 +110,52 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: 24,
+    padding: Space.xl,
   },
   card: {
     width: "100%",
-    maxWidth: 400,
+    maxWidth: 420,
     backgroundColor: Colors.surface,
-    borderRadius: 16,
-    padding: 24,
-    gap: 14,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 20,
+    borderRadius: Radius.lg,
+    padding: Space.xl,
+    gap: Space.lg,
+    ...Shadow.modal,
   },
+  head: { flexDirection: "row", gap: Space.md, alignItems: "flex-start" },
+  badge: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.pill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.primaryTint,
+  },
+  headText: { flex: 1, gap: Space.xs },
   title: {
-    fontSize: FontSize.heading,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
     color: Colors.text.primary,
   },
   sub: {
-    fontSize: FontSize.body,
+    fontSize: FontSize.small,
     color: Colors.text.secondary,
-    marginTop: -6,
+    lineHeight: leading(FontSize.small, LineHeight.body),
   },
   input: {
     backgroundColor: Colors.background,
-    borderRadius: 10,
-    borderWidth: 1.5,
+    borderRadius: Radius.sm,
+    borderWidth: Hairline.thick,
     borderColor: Colors.border,
-    padding: 12,
-    fontSize: FontSize.label,
+    padding: Space.md,
+    fontSize: FontSize.callout,
     color: Colors.text.primary,
   },
-  buttons: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 4,
+  // Focus uses the same tint + border recipe as a selected chip, so every
+  // control in the app signals "active" the same way.
+  inputFocused: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryTint,
   },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: "center",
-  },
-  cancelText: {
-    fontSize: FontSize.callout,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  saveBtn: {
-    flex: 2,
-    paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: Colors.primary,
-    alignItems: "center",
-  },
-  saveText: {
-    fontSize: FontSize.callout,
-    fontWeight: "700",
-    color: Colors.white,
-  },
-  btnDisabled: { opacity: 0.4 },
+  buttons: { flexDirection: "row", gap: Space.md },
+  saveBtn: { flex: 2 },
 });

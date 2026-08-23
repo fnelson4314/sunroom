@@ -1,15 +1,18 @@
 import Card from "@/components/ui/Card";
 import StatusBadge from "@/components/ui/StatusBadge";
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
+import { Column, StickyFooter } from "@/components/ui/Layout";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
+import { Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { FontSize } from "@/constants/Typography";
+import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import { getSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Image,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -42,9 +45,13 @@ export default function SessionDetailScreen() {
 
   if (loading) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.loadingText}>Loading session...</Text>
+      <View style={styles.container}>
+        <Column style={styles.loadingWrap}>
+          <SkeletonBlock width="100%" height={220} radius={Radius.md} />
+          <SkeletonBlock width="100%" height={96} radius={Radius.md} />
+          <SkeletonBlock width="100%" height={72} radius={Radius.md} />
+          <Text style={styles.loadingText}>Loading session...</Text>
+        </Column>
       </View>
     );
   }
@@ -54,10 +61,14 @@ export default function SessionDetailScreen() {
   if (error || !session) {
     return (
       <View style={styles.centered}>
+        <Icon name="alert-circle" size="xl" color={Colors.status.failed} />
         <Text style={styles.errorText}>{error || "Session not found"}</Text>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>← Go Back</Text>
-        </Pressable>
+        <Button
+          label="Go back"
+          icon="arrow-left"
+          variant="secondary"
+          onPress={() => router.back()}
+        />
       </View>
     );
   }
@@ -164,7 +175,7 @@ export default function SessionDetailScreen() {
           </Card>
         )}
 
-        {/* Before photo — the original house photo, shown alongside the render
+        {/* Before photo: the original house photo, shown alongside the render
             so the completed session keeps both before and after. */}
         {session.render_url && session.house_photo_url && (
           <Card>
@@ -204,11 +215,14 @@ export default function SessionDetailScreen() {
       </ScrollView>
 
       {/* Footer actions */}
-      <View style={styles.footer}>
+      <StickyFooter>
         {/* Only show quote button if complete */}
         {session.status === "complete" && (
-          <Pressable
-            style={styles.primaryButton}
+          <Button
+            label="View quote"
+            iconRight="arrow-right"
+            size="lg"
+            fill
             onPress={() =>
               router.push({
                 pathname: "/quote",
@@ -218,16 +232,18 @@ export default function SessionDetailScreen() {
                 },
               })
             }
-          >
-            <Text style={styles.primaryButtonText}>View Quote →</Text>
-          </Pressable>
+          />
         )}
 
         {/* Show retry if failed */}
         {session.status === "failed" && (
-          <Pressable style={styles.retryButton} onPress={() => router.back()}>
-            <Text style={styles.retryButtonText}>Go Back to Reconfigure</Text>
-          </Pressable>
+          <Button
+            label="Go back to reconfigure"
+            icon="refresh-cw"
+            variant="tinted"
+            onPress={() => router.back()}
+            fill
+          />
         )}
 
         {/* Reopen the full configuration in the wizard. The session row carries
@@ -235,8 +251,11 @@ export default function SessionDetailScreen() {
             restores every selection. Pass the persistent house_photo_url so the
             photo survives even if the original local file is gone. */}
         {session.draft_state && (
-          <Pressable
-            style={styles.retryButton}
+          <Button
+            label="Edit configuration"
+            icon="sliders"
+            variant="tinted"
+            fill
             onPress={() => {
               // The persistent Supabase URL, so the photo survives even if the
               // original local file is gone. Set on the session, not a param.
@@ -252,26 +271,26 @@ export default function SessionDetailScreen() {
                 },
               });
             }}
-          >
-            <Text style={styles.retryButtonText}>✎ Edit Configuration</Text>
-          </Pressable>
+          />
         )}
 
         <View style={styles.secondaryButtons}>
-          <Pressable
-            style={styles.secondaryButton}
+          <Button
+            label="Back"
+            icon="arrow-left"
+            variant="secondary"
             onPress={() => router.back()}
-          >
-            <Text style={styles.secondaryButtonText}>← Back</Text>
-          </Pressable>
-          <Pressable
-            style={styles.secondaryButton}
+            fill
+          />
+          <Button
+            label="New design"
+            icon="plus"
+            variant="secondary"
             onPress={() => router.dismissAll()}
-          >
-            <Text style={styles.secondaryButtonText}>New Design</Text>
-          </Pressable>
+            fill
+          />
         </View>
-      </View>
+      </StickyFooter>
     </View>
   );
 }
@@ -281,6 +300,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background,
   },
+  loadingWrap: { padding: Space.lg, gap: Space.md },
   centered: {
     flex: 1,
     alignItems: "center",
@@ -373,13 +393,7 @@ const styles = StyleSheet.create({
     fontSize: FontSize.body,
     color: Colors.text.tertiary,
   },
-  cardLabel: {
-    fontSize: FontSize.small,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-    color: Colors.text.tertiary,
-  },
+  cardLabel: { ...Overline, color: Colors.text.tertiary },
   cardTitle: {
     fontSize: FontSize.heading,
     fontWeight: "700",
@@ -403,15 +417,14 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   dimensionValue: {
-    fontSize: FontSize.label,
+    ...Numeric,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
     color: Colors.text.primary,
   },
   dimensionLabel: {
     fontSize: FontSize.small,
     color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   priceCard: {
     flexDirection: "row",
@@ -424,9 +437,11 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   priceValue: {
+    ...Numeric,
     fontSize: FontSize.largeTitle,
     fontWeight: "800",
-    color: Colors.status.complete,
+    color: Colors.text.primary,
+    letterSpacing: -0.5,
   },
   notesText: {
     fontSize: FontSize.callout,
@@ -434,7 +449,8 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   sessionId: {
-    fontSize: FontSize.small,
+    ...Numeric,
+    fontSize: FontSize.tiny,
     color: Colors.text.tertiary,
     textAlign: "center",
     fontFamily: "monospace",

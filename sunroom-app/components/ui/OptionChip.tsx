@@ -1,6 +1,9 @@
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import { FontSize, LineHeight, leading } from "@/constants/Typography";
+import { usePressScale } from "@/hooks/usePressScale";
+import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 
 type Props = {
   label: string;
@@ -16,7 +19,9 @@ type Props = {
 };
 
 // The Tint + Border selection recipe from DESIGN.md: a tinted background plus
-// a matching colored border marks "selected," never color alone.
+// a matching coloured border marks "selected", never colour alone. A check
+// mark now confirms it a third way, so the state survives being glanced at
+// across a coffee table and does not depend on colour vision.
 export default function OptionChip({
   label,
   description,
@@ -25,43 +30,83 @@ export default function OptionChip({
   onPress,
   size = "regular",
 }: Props) {
+  const press = usePressScale();
+
   return (
     <Pressable
-      style={[
-        styles.card,
-        sizeStyles[size],
-        selected && styles.selected,
-        disabled && styles.disabled,
-      ]}
+      style={sizeStyles[size]}
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: !!selected, disabled: !!disabled }}
+      accessibilityLabel={description ? `${label}. ${description}` : label}
+      {...press.handlers}
     >
-      <Text style={[styles.name, selected && styles.nameSelected]}>{label}</Text>
-      {description ? <Text style={styles.desc}>{description}</Text> : null}
+      {({ pressed }) => (
+        <Animated.View
+          style={[
+            styles.card,
+            padStyles[size],
+            selected && styles.selected,
+            pressed && !disabled && !selected && styles.pressed,
+            disabled && styles.disabled,
+            press.style,
+          ]}
+        >
+          <View style={styles.headRow}>
+            <Text style={[styles.name, selected && styles.nameSelected]}>{label}</Text>
+            {selected ? <Icon name="check" size="sm" color={Colors.primary} /> : null}
+          </View>
+          {description ? <Text style={styles.desc}>{description}</Text> : null}
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
 
 const sizeStyles = StyleSheet.create({
-  compact: { minWidth: "31%", padding: 10 },
-  regular: { minWidth: "47%", padding: 14 },
-  wide: { minWidth: "100%", padding: 14 },
+  compact: { minWidth: "31%", flexGrow: 1 },
+  regular: { minWidth: "47%", flexGrow: 1 },
+  wide: { minWidth: "100%" },
+});
+
+const padStyles = StyleSheet.create({
+  compact: { padding: Space.md },
+  regular: { padding: Space.lg },
+  wide: { padding: Space.lg },
 });
 
 const styles = StyleSheet.create({
   card: {
+    flex: 1,
     backgroundColor: Colors.surface,
-    borderRadius: 10,
-    borderWidth: 1.5,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.thick,
     borderColor: Colors.border,
-    gap: 2,
+    gap: 3,
+  },
+  headRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.sm,
   },
   selected: {
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,
   },
+  pressed: { backgroundColor: Colors.background },
   disabled: { opacity: 0.4 },
-  name: { fontSize: FontSize.callout, fontWeight: "600", color: Colors.text.primary },
-  nameSelected: { color: Colors.primary },
-  desc: { fontSize: FontSize.body, color: Colors.text.tertiary },
+  name: {
+    flexShrink: 1,
+    fontSize: FontSize.callout,
+    fontWeight: "600",
+    color: Colors.text.primary,
+  },
+  nameSelected: { color: Colors.primary, fontWeight: "700" },
+  desc: {
+    fontSize: FontSize.small,
+    color: Colors.text.tertiary,
+    lineHeight: leading(FontSize.small, LineHeight.body),
+  },
 });

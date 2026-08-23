@@ -1,5 +1,10 @@
+import Button from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
+import { StickyFooter } from "@/components/ui/Layout";
+import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import {
   previewComposite,
@@ -10,9 +15,7 @@ import { confirmLeave } from "@/utils/confirm";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   Image,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -147,7 +150,7 @@ export default function PreviewScreen() {
       return (
         `The plotted TOP points imply a ${fit.solvedHeightFt}ft wall, but this ` +
         `room is configured at ${ch}ft. The ground points fit ` +
-        `(${fit.groundErr}px) while the overall fit is ${fit.reprojErr}px — the ` +
+        `(${fit.groundErr}px) while the overall fit is ${fit.reprojErr}px. The ` +
         `two top corners disagree with each other, so the structure twists. ` +
         `Re-plot the two top points.`
       );
@@ -191,26 +194,31 @@ export default function PreviewScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <Text style={styles.title}>Check the design</Text>
         <Text style={styles.hint}>
-          This is the exact structure that will be rendered — check the walls,
+          This is the exact structure that will be rendered. Check the walls,
           panels, doors and roof line against the house. No AI credits used yet.
         </Text>
 
         {!compositeUrl && !error && (
-          <View style={styles.placeholder}>
-            <ActivityIndicator size="large" color={Colors.primary} />
-            <Text style={styles.placeholderText}>Building 3D preview...</Text>
+          <View style={styles.placeholderWrap}>
+            {/* A placeholder in the shape and ratio of the composite that is
+                coming, so the layout does not jump when it lands. */}
+            <SkeletonBlock width="100%" height="100%" radius={Radius.md} />
+            <View style={styles.placeholderLabel}>
+              <Text style={styles.placeholderText}>Building 3D preview...</Text>
+            </View>
           </View>
         )}
 
         {error && (
           <View style={styles.placeholder}>
+            <Icon name="alert-triangle" size="xl" color={Colors.status.failed} />
             <Text style={styles.errorText}>{error}</Text>
-            <Pressable
-              style={styles.retryButton}
+            <Button
+              label="Try again"
+              icon="refresh-cw"
+              variant="secondary"
               onPress={() => setAttempt((a) => a + 1)}
-            >
-              <Text style={styles.retryText}>Try again</Text>
-            </Pressable>
+            />
           </View>
         )}
 
@@ -223,84 +231,113 @@ export default function PreviewScreen() {
         )}
       </ScrollView>
 
-      <View style={styles.footer}>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backText}>← Edit config</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.generateButton, !compositeUrl && styles.disabled]}
-          onPress={goGenerate}
-          disabled={!compositeUrl}
-        >
-          <Text style={styles.generateText}>Looks right — Generate →</Text>
-        </Pressable>
-      </View>
+      <StickyFooter>
+        <View style={styles.footerRow}>
+          <Button
+            label="Edit config"
+            icon="arrow-left"
+            variant="secondary"
+            size="lg"
+            onPress={() => router.back()}
+            style={styles.backButton}
+          />
+          <Button
+            label="Looks right, generate"
+            iconRight="arrow-right"
+            size="lg"
+            onPress={goGenerate}
+            disabled={!compositeUrl}
+            style={styles.generateButton}
+          />
+        </View>
+      </StickyFooter>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: 16, gap: 12 },
+  scroll: {
+    padding: Space.lg,
+    gap: Space.md,
+    width: "100%",
+    maxWidth: 920,
+    alignSelf: "center",
+  },
   title: {
     fontSize: FontSize.title,
     fontWeight: "700",
     color: Colors.text.primary,
   },
-  hint: { fontSize: FontSize.body, color: Colors.text.secondary },
+  hint: {
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
+    marginBottom: Space.xs,
+  },
+  placeholderWrap: {
+    width: "100%",
+    maxWidth: 880,
+    alignSelf: "center",
+    aspectRatio: 4 / 3,
+    justifyContent: "center",
+  },
+  placeholderLabel: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
   placeholder: {
-    height: 260,
+    minHeight: 260,
     alignItems: "center",
     justifyContent: "center",
-    gap: 12,
+    gap: Space.md,
+    padding: Space.xl,
     backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
     borderColor: Colors.border,
   },
-  placeholderText: { fontSize: FontSize.body, color: Colors.text.secondary },
+  placeholderText: {
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.tertiary,
+  },
   warning: {
-    gap: 4,
-    padding: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+    gap: Space.xs,
+    padding: Space.md,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
     borderColor: Colors.status.failed,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.accentTint,
   },
   warningTitle: {
-    fontSize: FontSize.body,
+    fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.status.failed,
   },
-  warningText: { fontSize: FontSize.body, color: Colors.text.secondary },
+  warningText: {
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.small, LineHeight.body),
+  },
   errorText: {
-    fontSize: FontSize.body,
-    color: Colors.status.failed,
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
     textAlign: "center",
-    paddingHorizontal: 20,
-  },
-  retryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.background,
-  },
-  retryText: {
-    fontSize: FontSize.body,
-    fontWeight: "600",
-    color: Colors.primary,
+    maxWidth: 420,
+    lineHeight: leading(FontSize.callout, LineHeight.body),
   },
   image: {
     // The composite is at most 1280x960 (prepare_and_mask caps the photo at 1280).
     // With a bare width:"100%" a desktop browser stretched it across the whole
-    // window — a >3x upscale at 2x DPR, which is why the preview looked grainy
+    // window, a >3x upscale at 2x DPR, which is why the preview looked grainy
     // while the same file opened from the logs looked fine. 880 is the compromise:
     // 640 was legible but too small to check panel layout against the house.
     // Phones are narrower than this, so mobile is unaffected.
     //
-    // A small SOURCE photo still limits this independently — one session's was
+    // A small SOURCE photo still limits this independently. One session's was
     // 512x384. The app does NOT downscale (camera and picker both use
     // quality: 0.9 with no width cap), so a low-res photo caps the composite AND
     // the render end to end, and displaying it bigger only magnifies that.
@@ -308,43 +345,12 @@ const styles = StyleSheet.create({
     maxWidth: 880,
     alignSelf: "center",
     aspectRatio: 4 / 3,
-    borderRadius: 12,
-    backgroundColor: Colors.surface,
-  },
-  footer: {
-    flexDirection: "row",
-    gap: 10,
-    padding: 16,
-    paddingBottom: 32,
-    backgroundColor: Colors.surface,
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
-  },
-  backButton: {
-    flex: 1,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 1,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.thin,
     borderColor: Colors.border,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
   },
-  backText: {
-    fontSize: FontSize.label,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  generateButton: {
-    flex: 2,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    backgroundColor: Colors.primary,
-  },
-  generateText: {
-    fontSize: FontSize.label,
-    fontWeight: "600",
-    color: Colors.white,
-  },
-  disabled: { opacity: 0.4 },
+  footerRow: { flexDirection: "row", gap: Space.md },
+  backButton: { flex: 1 },
+  generateButton: { flex: 2 },
 });

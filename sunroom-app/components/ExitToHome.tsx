@@ -1,4 +1,6 @@
+import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
+import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave } from "@/utils/confirm";
@@ -37,7 +39,7 @@ export default function ExitToHome() {
       saved
         ? "Anything you've changed since your last render will be lost. The " +
           "generated design itself stays in your sessions."
-        : "You'll lose this design — the photo, the plotted points and " +
+        : "You'll lose this design: the photo, the plotted points and " +
           "everything you've configured. This can't be undone.",
       () => router.dismissAll(),
       {
@@ -54,7 +56,7 @@ export default function ExitToHome() {
       accessibilityLabel="Leave this design and go back to the home screen"
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <Text style={styles.icon}>✕</Text>
+      <Icon name="x" size="sm" color={Colors.accent} />
       <Text style={styles.label}>Exit</Text>
     </Pressable>
   );
@@ -64,25 +66,20 @@ const styles = StyleSheet.create({
   button: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    borderRadius: 20,
-    borderWidth: 1.5,
+    gap: Space.xs + 1,
+    borderRadius: Radius.pill,
+    borderWidth: Hairline.thick,
     borderColor: Colors.accent,
     backgroundColor: Colors.accentTint,
-    paddingLeft: 10,
-    paddingRight: 12,
-    paddingVertical: 6,
-    marginRight: 4,
+    paddingLeft: Space.sm + 2,
+    paddingRight: Space.md,
+    paddingVertical: 7,
+    marginRight: Space.xs,
   },
-  pressed: { opacity: 0.7 },
-  icon: {
-    fontSize: FontSize.caption,
-    fontWeight: "800",
-    color: Colors.accent,
-  },
+  pressed: { backgroundColor: "#F8D5D3" },
   label: {
-    fontSize: FontSize.caption,
+    fontSize: FontSize.small,
     fontWeight: "800",
-    color: Colors.accent,
+    color: Colors.accentDark,
   },
 });

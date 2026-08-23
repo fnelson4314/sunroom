@@ -1,13 +1,21 @@
 import FlowNav from "@/components/FlowNav";
+import Button, { IconButton } from "@/components/ui/Button";
+import Icon from "@/components/ui/Icon";
+import { Column } from "@/components/ui/Layout";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Hairline, Radius, Space } from "@/constants/Theme";
+import {
+  FontSize,
+  LineHeight,
+  Numeric,
+  leading,
+} from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getRefineStatus, refineRender } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Image,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -218,7 +226,7 @@ export default function EditorScreen() {
 
   const handleNewDesign = () => {
     confirmLeave(
-      "Start a new design? This design is saved in your sessions — you can reopen it from the home screen anytime.",
+      "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
       () => router.dismissAll(),
       { title: "Start a new design?", confirmText: "New Design" },
     );
@@ -285,19 +293,24 @@ export default function EditorScreen() {
           renderImageAt(0)
         )}
 
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backButtonText}>← Back</Text>
-        </Pressable>
+        <IconButton
+          name="arrow-left"
+          tone="onImage"
+          accessibilityLabel="Back"
+          onPress={() => router.back()}
+          style={styles.backButton}
+        />
 
         <View style={styles.renderBadge}>
-          <Text style={styles.renderBadgeText}>AI Generated Design</Text>
+          <Icon name="zap" size="xs" color={Colors.white} />
+          <Text style={styles.renderBadgeText}>AI generated</Text>
         </View>
 
         {isGallery && (
           <>
             <View style={styles.counter}>
               <Text style={styles.counterText}>
-                {selectedIndex + 1} / {urls.length}
+                {selectedIndex + 1} of {urls.length}
               </Text>
             </View>
             <View style={styles.dots}>
@@ -337,7 +350,7 @@ export default function EditorScreen() {
                   />
                 ) : (
                   <View style={styles.thumbFallback}>
-                    <Text style={styles.thumbFallbackText}>!</Text>
+                    <Icon name="image" size="md" color={Colors.text.tertiary} />
                   </View>
                 )}
                 <View style={styles.thumbIndexBadge}>
@@ -350,18 +363,22 @@ export default function EditorScreen() {
       )}
 
       <View style={styles.panel}>
-        <Text style={styles.panelTitle}>Your Sunroom Design</Text>
+        <Column style={styles.panelInner}>
+        <Text style={styles.panelTitle}>Your sunroom design</Text>
         <Text style={styles.panelSubtitle}>
           {isGallery
             ? "Swipe or tap a thumbnail to compare the AI variations. The one you're viewing is used for the quote and share."
             : "Review the design below. You can tweak the configuration, generate a quote, or share with the customer."}
         </Text>
 
-        {/* Follow-up change request — edits the render on screen in place. */}
+        {/* Follow-up change request, edits the render on screen in place. */}
         <View style={styles.changeBox}>
-          <Text style={styles.changeLabel}>Request a change</Text>
+          <View style={styles.changeHead}>
+            <Icon name="edit-2" size="sm" color={Colors.primary} />
+            <Text style={styles.changeLabel}>Request a change</Text>
+          </View>
           <Text style={styles.changeHint}>
-            Describe one small change in plain words — it edits the design you're
+            Describe one small change in plain words. It edits the design you're
             viewing and keeps it as a new version.
           </Text>
           <View style={styles.changeRow}>
@@ -375,24 +392,17 @@ export default function EditorScreen() {
               maxLength={300}
               multiline
             />
-            <Pressable
-              style={[
-                styles.changeButton,
-                (!changeText.trim() || refining) && styles.buttonDisabled,
-              ]}
+            <Button
+              label="Apply"
               onPress={requestChange}
-              disabled={!changeText.trim() || refining}
-            >
-              {refining ? (
-                <ActivityIndicator color={Colors.white} />
-              ) : (
-                <Text style={styles.changeButtonText}>Apply</Text>
-              )}
-            </Pressable>
+              disabled={!changeText.trim()}
+              loading={refining}
+              style={styles.changeButton}
+            />
           </View>
           {refining && (
             <Text style={styles.changeHint}>
-              Applying your change — this can take a minute or two.
+              Applying your change. This can take a minute or two.
             </Text>
           )}
           {!!changeError && (
@@ -401,39 +411,39 @@ export default function EditorScreen() {
         </View>
 
         <View style={styles.primaryActions}>
-          <Pressable style={styles.primaryButton} onPress={handleGoToQuote}>
-            <Text style={styles.primaryButtonText}>Generate Quote →</Text>
-          </Pressable>
+          <Button
+            label="Generate quote"
+            iconRight="arrow-right"
+            size="lg"
+            onPress={handleGoToQuote}
+            fill
+          />
         </View>
 
         <View style={styles.secondaryActions}>
-          <Pressable style={styles.secondaryButton} onPress={handleShare}>
-            <Text style={styles.secondaryButtonIcon}>↗</Text>
-            <Text style={styles.secondaryButtonText}>Share</Text>
-          </Pressable>
-
-          <Pressable style={styles.secondaryButton} onPress={handleReconfigure}>
-            <Text style={styles.secondaryButtonIcon}>✎</Text>
-            <Text style={styles.secondaryButtonText}>Tweak</Text>
-          </Pressable>
-
-          <Pressable style={styles.secondaryButton} onPress={handleNewDesign}>
-            <Text style={styles.secondaryButtonIcon}>+</Text>
-            <Text style={styles.secondaryButtonText}>New</Text>
-          </Pressable>
+          <Button label="Share" icon="share-2" variant="secondary" onPress={handleShare} fill />
+          <Button label="Tweak" icon="sliders" variant="secondary" onPress={handleReconfigure} fill />
+          <Button label="New" icon="plus" variant="secondary" onPress={handleNewDesign} fill />
         </View>
 
-        <Text style={styles.disclaimer}>
-          * AI renders are approximate visualizations. Final product may vary
-          slightly in color and material appearance.
-        </Text>
+        <View style={styles.disclaimerRow}>
+          <Icon name="info" size="xs" color={Colors.text.tertiary} />
+          <Text style={styles.disclaimer}>
+            AI renders are approximate visualizations. Final product may vary
+            slightly in color and material appearance.
+          </Text>
+        </View>
+        </Column>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#0a0a0a" },
+  // Dark surround so the render reads as a photograph on a mount, not a form
+  // field. This screen and the generate screen share the one dark treatment in
+  // the app, and for the same reason: the customer's image is the content.
+  container: { flex: 1, backgroundColor: "#0B1220" },
   imageContainer: { flex: 1, position: "relative" },
   swiper: { flex: 1 },
   renderImage: { width: "100%", height: "100%" },
@@ -444,7 +454,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   fallbackText: {
-    color: Colors.text.tertiary,
+    color: "rgba(255,255,255,0.6)",
     fontSize: FontSize.callout,
     textAlign: "center",
     marginTop: 40,
@@ -454,45 +464,52 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "rgba(220,38,38,0.8)",
-    padding: 10,
+    backgroundColor: "rgba(225,37,27,0.85)",
+    padding: Space.md,
   },
-  errorBannerText: { color: Colors.white, fontSize: FontSize.small, textAlign: "center" },
-  backButton: {
-    position: "absolute",
-    top: 16,
-    left: 16,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: 0.5,
-    borderColor: "rgba(255,255,255,0.2)",
+  errorBannerText: {
+    color: Colors.white,
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    textAlign: "center",
   },
-  backButtonText: { color: Colors.white, fontSize: FontSize.callout, fontWeight: "600" },
+  backButton: { position: "absolute", top: Space.lg, left: Space.lg },
   renderBadge: {
     position: "absolute",
-    top: 16,
-    right: 16,
-    backgroundColor: "rgba(10,74,159,0.85)",
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+    top: Space.lg,
+    right: Space.lg,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(10,74,159,0.9)",
+    paddingHorizontal: Space.md,
+    paddingVertical: 7,
+    borderRadius: Radius.pill,
   },
-  renderBadgeText: { color: Colors.white, fontSize: FontSize.body, fontWeight: "600" },
+  renderBadgeText: {
+    color: Colors.white,
+    fontSize: FontSize.caption,
+    fontWeight: "700",
+    letterSpacing: 0.3,
+  },
   counter: {
     position: "absolute",
-    bottom: 16,
-    right: 16,
-    backgroundColor: "rgba(0,0,0,0.55)",
-    paddingHorizontal: 12,
+    bottom: Space.lg,
+    right: Space.lg,
+    backgroundColor: "rgba(11,18,32,0.6)",
+    paddingHorizontal: Space.md,
     paddingVertical: 6,
-    borderRadius: 20,
+    borderRadius: Radius.pill,
   },
-  counterText: { color: Colors.white, fontSize: FontSize.body, fontWeight: "700" },
+  counterText: {
+    ...Numeric,
+    color: Colors.white,
+    fontSize: FontSize.caption,
+    fontWeight: "700",
+  },
   dots: {
     position: "absolute",
-    bottom: 20,
+    bottom: Space.xl,
     left: 0,
     right: 0,
     flexDirection: "row",
@@ -502,24 +519,29 @@ const styles = StyleSheet.create({
   dot: {
     width: 7,
     height: 7,
-    borderRadius: 4,
+    borderRadius: Radius.pill,
     backgroundColor: "rgba(255,255,255,0.4)",
   },
-  dotActive: { backgroundColor: Colors.white, width: 9, height: 9, borderRadius: 5 },
-  filmstrip: {
-    backgroundColor: "#111",
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
+  dotActive: {
+    backgroundColor: Colors.white,
+    width: 22,
+    height: 7,
+    borderRadius: Radius.pill,
   },
-  filmstripContent: { padding: 10, gap: 10 },
+  filmstrip: {
+    backgroundColor: "#070D18",
+    borderTopWidth: Hairline.thin,
+    borderTopColor: "rgba(255,255,255,0.1)",
+  },
+  filmstripContent: { padding: Space.md, gap: Space.md },
   thumb: {
-    width: 72,
-    height: 72,
-    borderRadius: 10,
+    width: 76,
+    height: 76,
+    borderRadius: Radius.sm,
     overflow: "hidden",
     borderWidth: 2,
     borderColor: "transparent",
-    backgroundColor: "#222",
+    backgroundColor: "rgba(255,255,255,0.06)",
   },
   thumbSelected: { borderColor: Colors.primary },
   thumbImage: { width: "100%", height: "100%" },
@@ -527,113 +549,102 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#333",
+    backgroundColor: "rgba(255,255,255,0.08)",
   },
-  thumbFallbackText: { color: Colors.text.tertiary, fontSize: FontSize.title, fontWeight: "700" },
   thumbIndexBadge: {
     position: "absolute",
-    top: 3,
-    left: 3,
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: "rgba(0,0,0,0.6)",
+    top: 4,
+    left: 4,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: Radius.pill,
+    backgroundColor: "rgba(11,18,32,0.7)",
     alignItems: "center",
     justifyContent: "center",
   },
-  thumbIndexText: { color: Colors.white, fontSize: FontSize.caption, fontWeight: "700" },
+  thumbIndexText: {
+    ...Numeric,
+    color: Colors.white,
+    fontSize: FontSize.tiny,
+    fontWeight: "700",
+  },
   panel: {
     backgroundColor: Colors.surface,
-    padding: 20,
-    paddingBottom: 36,
-    gap: 12,
-    borderTopWidth: 0.5,
+    paddingHorizontal: Space.lg,
+    paddingTop: Space.xl,
+    paddingBottom: Space.xxl + Space.sm,
+    borderTopWidth: Hairline.thin,
     borderTopColor: Colors.border,
   },
-  panelTitle: { fontSize: FontSize.title, fontWeight: "700", color: Colors.text.primary },
-  panelSubtitle: {
-    fontSize: FontSize.body,
-    color: Colors.text.secondary,
-    lineHeight: 20,
-    marginTop: -6,
-  },
-  changeBox: {
-    marginTop: 4,
-    marginBottom: 16,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    backgroundColor: Colors.background,
-    gap: 8,
-  },
-  changeLabel: {
-    fontSize: FontSize.label,
-    fontWeight: "600",
+  panelInner: { gap: Space.md },
+  panelTitle: {
+    fontSize: FontSize.title,
+    fontWeight: "700",
     color: Colors.text.primary,
   },
-  changeHint: { fontSize: FontSize.small, color: Colors.text.secondary },
-  changeRow: { flexDirection: "row", gap: 10, alignItems: "flex-start" },
+  panelSubtitle: {
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.small, LineHeight.body),
+    marginTop: -Space.sm,
+  },
+  changeBox: {
+    marginTop: Space.xs,
+    marginBottom: Space.sm,
+    padding: Space.lg,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    backgroundColor: Colors.background,
+    gap: Space.sm,
+  },
+  changeHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  changeLabel: {
+    fontSize: FontSize.callout,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
+  changeHint: {
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
+    lineHeight: leading(FontSize.small, LineHeight.body),
+  },
+  changeRow: { flexDirection: "row", gap: Space.sm, alignItems: "flex-start" },
   changeInput: {
     flex: 1,
-    minHeight: 46,
-    maxHeight: 90,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1,
+    minHeight: 48,
+    maxHeight: 96,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.md,
+    borderRadius: Radius.sm,
+    borderWidth: Hairline.base,
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
     color: Colors.text.primary,
-    fontSize: FontSize.body,
+    fontSize: FontSize.callout,
   },
-  changeButton: {
-    minWidth: 88,
-    paddingHorizontal: 18,
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: Colors.primary,
-  },
+  changeButton: { minWidth: 96 },
   buttonDisabled: { opacity: 0.4 },
-  changeError: { fontSize: FontSize.small, color: Colors.status.failed },
-  changeButtonText: {
-    fontSize: FontSize.label,
+  changeError: {
+    fontSize: FontSize.small,
     fontWeight: "600",
-    color: Colors.white,
+    color: Colors.status.failed,
   },
-  primaryActions: { marginTop: 4 },
-  primaryButton: {
-    backgroundColor: Colors.primary,
-    padding: 17,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  primaryButtonText: { color: Colors.white, fontSize: FontSize.subhead, fontWeight: "700" },
-  secondaryActions: { flexDirection: "row", gap: 10 },
-  secondaryButton: {
-    flex: 1,
-    backgroundColor: Colors.background,
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: "center",
-    gap: 4,
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  secondaryButtonIcon: { fontSize: FontSize.heading, color: Colors.text.primary },
-  secondaryButtonText: {
-    fontSize: FontSize.body,
-    fontWeight: "600",
-    color: Colors.text.secondary,
+  primaryActions: { marginTop: Space.xs },
+  secondaryActions: { flexDirection: "row", gap: Space.sm },
+  disclaimerRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "center",
+    gap: 6,
+    marginTop: Space.sm,
+    paddingHorizontal: Space.sm,
   },
   disclaimer: {
-    fontSize: FontSize.small,
+    flexShrink: 1,
+    fontSize: FontSize.tiny,
     color: Colors.text.tertiary,
-    textAlign: "center",
-    lineHeight: 18,
-    marginTop: 4,
+    lineHeight: leading(FontSize.tiny, LineHeight.body),
   },
 });
