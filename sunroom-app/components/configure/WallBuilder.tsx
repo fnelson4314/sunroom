@@ -1381,8 +1381,7 @@ export default function WallBuilder({
         {baseWallTypeOptions.length > 0 && (
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionLabel}>Base Wall Type</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={styles.chipRow}>
+            <View style={styles.chipRow}>
                 {baseWallTypeOptions.map((opt) => {
                   const isSelected = selectedWallType?.id === opt.id;
                   return (
@@ -1408,8 +1407,7 @@ export default function WallBuilder({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
-            </ScrollView>
+            </View>
           </View>
         )}
         {isTanBronzeWallType && (
@@ -1911,10 +1909,7 @@ export default function WallBuilder({
                 <Text style={styles.dimLabel}>
                   Adjust individual unit widths (in)
                 </Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View
-                    style={{ flexDirection: "row", gap: 6, paddingVertical: 4 }}
-                  >
+                  <View style={styles.unitWidthsRow}>
                     {Array.from({ length: activeWall.units }).map((_, i) => {
                       const uw =
                         activeWall.unitWidths[i] ??
@@ -1955,7 +1950,6 @@ export default function WallBuilder({
                       );
                     })}
                   </View>
-                </ScrollView>
               </View>
             )}
           </View>
@@ -2147,14 +2141,24 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: Colors.text.secondary,
   },
-  chipRow: { flexDirection: "row", gap: 8, paddingBottom: 2 },
+  // Wraps rather than scrolling: see the note on wallTypeChip.
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
+  // flexBasis + flexGrow rather than a fixed minWidth, so the options fill
+  // whatever width is available: four across on a wide iPad, two across on a
+  // phone, and never one clipped in half at the right edge.
   wallTypeChip: {
     backgroundColor: Colors.background,
-    borderRadius: 8,
-    padding: 10,
-    borderWidth: 1.5,
+    borderRadius: Radius.sm,
+    padding: Space.md,
+    borderWidth: Hairline.thick,
     borderColor: Colors.border,
-    minWidth: 130,
+    // A PERCENTAGE basis with a pixel floor. The percentage keeps rows even
+    // (three across on a tablet or browser, so six product lines make two tidy
+    // rows); the floor takes over on a phone, where 31% would be unreadably
+    // narrow, and lets a single chip fill the width instead of sitting short.
+    flexGrow: 1,
+    flexBasis: "31%",
+    minWidth: 160,
     gap: 2,
   },
   wallTypeChipSelected: {
@@ -2602,6 +2606,14 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
   },
   unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
+  // Wraps instead of scrolling sideways: a per-unit width input that is off
+  // screen with no scrollbar is an input nobody fills in.
+  unitWidthsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Space.sm,
+    paddingVertical: Space.xs,
+  },
   unitWidthInputLocked: {
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,

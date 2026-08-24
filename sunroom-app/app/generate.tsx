@@ -11,7 +11,6 @@ import {
   Numeric,
   leading,
 } from "@/constants/Typography";
-import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useDesignSession } from "@/contexts/DesignSession";
 import {
   cancelGeneration,
@@ -23,18 +22,15 @@ import {
 } from "@/services/api";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import {
-  Animated,
+  ActivityIndicator,
   BackHandler,
-  Easing,
   Image,
   StyleSheet,
   Text,
@@ -504,89 +500,49 @@ export default function GenerateScreen() {
  */
 type MarkPhase = "busy" | "done" | "failed";
 
-const StatusMark = memo(function StatusMark({ phase }: { phase: MarkPhase }) {
-  const reduced = useReducedMotion();
-  const spin = useRef(new Animated.Value(0)).current;
-  const pop = useRef(new Animated.Value(0)).current;
-  const settled = phase !== "busy";
-
-  // The interpolations are built ONCE and reused. Creating them inline in the
-  // render body looked harmless but froze the spinner: every status change
-  // (uploading -> saving -> queued -> generating) re-rendered this component and
-  // built a NEW animated node, while the already-running native-driver loop kept
-  // driving the OLD one. The ring stopped moving the moment the job reached the
-  // queue and never started again.
-  //
-  // `phase` is deliberately narrower than the job status for the same reason:
-  // the four in-flight statuses all map to "busy", so with the memo() wrapper
-  // this component does not re-render at all while the ring is spinning.
-  const rotate = useMemo(
-    () => spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }),
-    [spin],
-  );
-  const scale = useMemo(
-    () => pop.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }),
-    [pop],
-  );
-
-  useEffect(() => {
-    if (settled || reduced) return;
-    const loop = Animated.loop(
-      Animated.timing(spin, {
-        toValue: 1,
-        duration: 1100,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [settled, reduced, spin]);
-
-  useEffect(() => {
-    if (!settled) return;
-    if (reduced) {
-      pop.setValue(1);
-      return;
-    }
-    pop.setValue(0);
-    const anim = Animated.spring(pop, {
-      toValue: 1,
-      stiffness: 190,
-      damping: 13,
-      mass: 0.9,
-      useNativeDriver: true,
-    });
-    anim.start();
-    return () => anim.stop();
-  }, [settled, reduced, pop]);
-
-  if (settled) {
-    const done = phase === "done";
+/**
+ * The status mark at the top of the screen.
+ *
+ * The busy state uses ActivityIndicator, NOT a hand-rolled Animated ring.
+ *
+ * That is a deliberate step back from the fancier version, and the reason is
+ * measured rather than assumed. On web, react-native-web renders
+ * ActivityIndicator as an SVG driven by a CSS @keyframes animation (verified in
+ * the running app: `playState: "running"`, a compositor-driven animation). RN's
+ * `Animated` on web is driven by requestAnimationFrame on the JS thread, so it
+ * stops whenever rAF does — and this screen is exactly where that hurts, since
+ * it holds a rep in front of a customer for two to three minutes while a poll
+ * fires every four seconds.
+ *
+ * Two attempts to keep the Animated ring alive (memoizing the interpolation,
+ * then memo()-ing the component so status ticks could not re-render it) both
+ * failed against the real app. A spinner that has to keep moving for minutes
+ * should not depend on the JS thread when the platform will do it in CSS for
+ * free.
+ *
+ * The settled mark is static for the same reason: a one-shot spring that never
+ * runs would leave the mark stuck at 60% scale. The completion moment still
+ * reads through the green fill, the check, and the status copy.
+ */
+function StatusMark({ phase }: { phase: MarkPhase }) {
+  if (phase === "busy") {
     return (
-      <Animated.View
-        style={[
-          styles.mark,
-          done ? styles.markDone : styles.markFailed,
-          { transform: [{ scale }] },
-        ]}
-      >
-        <Icon
-          name={done ? "check" : "alert-triangle"}
-          size="hero"
-          color={Colors.white}
-        />
-      </Animated.View>
+      <View style={styles.mark}>
+        <ActivityIndicator size="large" color={Colors.white} />
+      </View>
     );
   }
-
+  const done = phase === "done";
   return (
-    <View style={styles.mark}>
-      <Animated.View style={[styles.ring, { transform: [{ rotate }] }]} />
-      <Icon name="home" size="xl" color="rgba(255,255,255,0.9)" />
+    <View style={[styles.mark, done ? styles.markDone : styles.markFailed]}>
+      <Icon
+        name={done ? "check" : "alert-triangle"}
+        size="hero"
+        color={Colors.white}
+      />
     </View>
   );
-});
+}
 
 /** Counts up from mount. One tick per second, so it costs nothing. */
 function ElapsedTime() {
@@ -663,18 +619,6 @@ const styles = StyleSheet.create({
   markFailed: {
     backgroundColor: Colors.status.failed,
     borderColor: Colors.status.failed,
-  },
-  // A single arc, rotating. Reads as "working" without claiming a percentage
-  // the backend never gives us.
-  ring: {
-    position: "absolute",
-    width: 108,
-    height: 108,
-    borderRadius: Radius.pill,
-    borderWidth: 3,
-    borderColor: "transparent",
-    borderTopColor: Colors.white,
-    borderRightColor: "rgba(255,255,255,0.35)",
   },
   statusMessage: {
     fontSize: FontSize.largeTitle,

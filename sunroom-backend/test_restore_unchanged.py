@@ -4,6 +4,13 @@ A follow-up edit must land where it was asked for and NOWHERE else: everything
 outside the changed region has to come back bit-identical from the previous
 render, otherwise a chain of edits keeps re-softening the whole structure.
 
+THE LOAD-BEARING ONE IS "no blended pixels". Every output pixel must come wholly
+from the new render or wholly from the previous one. The version of this function
+before 2026-08-23 feathered its mask, which left 6.6-14.3% of every real frame at
+partial alpha (measured over 12 refine steps across 4 sessions) — and a pixel that
+is the average of two independent generations is exactly what a doubled, hazy,
+see-through structure is made of. The code meant to stop ghosting was causing it.
+
     python test_restore_unchanged.py      (no network, no credits)
 """
 import io
@@ -52,6 +59,25 @@ print(f"untouched area drift vs previous render: {kept:.2f}  (want ~0)")
 print(f"requested edit applied, error vs model:  {took:.2f}  (want ~0)")
 assert kept < 1.0, f"ghosting would still accumulate: untouched area moved {kept:.2f}"
 assert took < 2.0, f"the requested change did not survive: {took:.2f}"
+
+# THE INVARIANT: no pixel may be a mix of the two renders. Checked against the
+# real inputs above, not a toy pair.
+both = np.stack([np.abs(out - new).max(2) <= 1, np.abs(out - prev).max(2) <= 1])
+blended = ~both.any(0)
+print(f"pixels blended between the two renders:  {blended.mean() * 100:.4f}%  (want 0)")
+assert not blended.any(), (
+    f"{blended.mean():.2%} of the frame is an average of two generations — "
+    "that is the ghost; the mask must stay strictly binary"
+)
+
+# A re-framed answer cannot be registered, so it must pass through untouched
+# rather than being diffed against a stretched previous render.
+tall = np.clip(np.asarray(Image.fromarray(prev.astype(np.uint8)).resize((640, 360)), float), 0, 255)
+assert restore_unchanged(png(tall), png(prev)) == png(tall), "a re-frame must pass through"
+
+# A global pixel shift means the previous render no longer registers.
+shifted = np.roll(new, 9, axis=1)
+assert restore_unchanged(png(shifted), png(prev)) == png(shifted), "an offset frame must pass through"
 
 # Guards: nothing changed, and everything changed, both pass straight through.
 same = png(prev)

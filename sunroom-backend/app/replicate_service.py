@@ -497,56 +497,152 @@ def composite_bytes_masked(top_bytes: bytes, base_bytes: bytes, mask_bytes: byte
     return buf.getvalue()
 
 
+def _global_shift(a: "Image.Image", b: "Image.Image", max_dim: int = 256):
+    """Best-fit (dx, dy) between two frames, by phase correlation.
+
+    Cheap insurance for the one assumption restore_unchanged rests on: that the
+    model returned the SAME framing, so the previous render still registers over
+    the new one. When it does not (gpt-image sometimes re-frames or re-scales a
+    refine), a pixel diff compares unrelated pixels and every guard downstream is
+    reading noise. numpy's FFT, no new dependency.
+    """
+    import numpy as np
+
+    small = (max_dim, int(max_dim * a.size[1] / a.size[0])) if a.size[0] >= a.size[1] \
+        else (int(max_dim * a.size[0] / a.size[1]), max_dim)
+    fa = np.asarray(a.convert("L").resize(small, Image.BILINEAR), dtype=float)
+    fb = np.asarray(b.convert("L").resize(small, Image.BILINEAR), dtype=float)
+    fa -= fa.mean()
+    fb -= fb.mean()
+    A, B = np.fft.fft2(fa), np.fft.fft2(fb)
+    r = A * np.conj(B)
+    r /= np.abs(r) + 1e-9
+    cc = np.fft.ifft2(r).real
+    dy, dx = np.unravel_index(int(np.argmax(cc)), cc.shape)
+    h, w = cc.shape
+    if dy > h // 2:
+        dy -= h
+    if dx > w // 2:
+        dx -= w
+    # back to full-resolution pixels
+    return dx * a.size[0] / small[0], dy * a.size[1] / small[1]
+
+
 def restore_unchanged(
     new_bytes: bytes,
     prev_bytes: bytes,
     thresh: int = 26,
-    grow: int = 9,
-    feather: int = 7,
+    open_px: int = 9,
+    grow_px: int = 5,
 ) -> bytes:
     """Keep every pixel a follow-up edit did not actually touch.
 
     gpt-image redraws the WHOLE frame on every call — it is not a local inpaint.
     So a chain of refinements re-reconstructs the untouched structure once per
     edit, and each pass lays down slightly softer, slightly wobblier frame lines.
-    That accumulation is the "faint glimpse of the past renders" the user sees;
-    it is the MODEL's generation loss, not compression (the JPEG/letterbox fix on
-    2026-08-21 removed the encode losses and the ghosting survived).
 
-    Measured on a real 3-edit chain (session 9f8f730c, 2026-08-22):
-      - the background was already pixel-identical — the structure-mask re-lock
-        works — but EVERY frame line inside the structure was a doubled edge;
-      - phase correlation between consecutive versions gives a (0, 0) shift, so
-        the drift is local reconstruction noise, NOT a global offset. That is
-        what makes this fix safe: the previous render still registers exactly,
-        so restoring it outside the changed region leaves no seam;
-      - the blurred diff of a real edit is a COHERENT region (the wall that was
-        asked about) sitting at 30-90, while untouched structure idles at 10-16.
-        Hence a threshold in between, grown and feathered.
+    THE MASK IS STRICTLY BINARY, AND THAT IS THE WHOLE POINT (rewritten
+    2026-08-23). Every pixel comes wholly from the new render or wholly from the
+    previous one. Never a mix.
 
-    Guard rails: if the mask covers almost nothing the edit did not take, and if
-    it covers most of the frame the request was global ("make it evening") — in
-    both cases pass the model's output straight through rather than fight it.
+    The previous version thresholded the diff and then ran MaxFilter(9) +
+    GaussianBlur(7) over it. It was tuned on one session where the diff was
+    cleanly bimodal (a coherent edited wall at 30-90, untouched structure idling
+    at 10-16). In the general case the diff along frame lines is FRAGMENTED —
+    thin broken slivers — so blurring never drove those areas to solid white.
+    They settled mid-grey, and Image.composite at mid-grey means AVERAGE THE TWO
+    RENDERS. Measured over 12 real refine steps across 4 sessions: 6.6% to 14.3%
+    of every frame was partial alpha, in several cases a larger area than the
+    part that actually received the new render. Averaging two independent
+    generations of the same scene is precisely how you get doubled edges and a
+    see-through structure — the code written to prevent ghosting was
+    manufacturing it on every single edit.
+
+    So: threshold, then OPEN (erode then dilate) to delete anything thinner than
+    open_px, which is what removes the slivers without touching a real edited
+    region; CLOSE to fill pinholes; grow a small safety margin so the edit's own
+    soft boundary lands inside the mask; then hard-binarise. No feather. A seam
+    is not a risk here because outside the edit the two renders are nearly
+    identical anyway — that is the entire premise of restoring them.
+
+    A binary mask also makes CHAINING lossless: pixels outside an edit are now
+    bit-identical to the previous render, so generation loss cannot accumulate
+    across a sequence of edits the way it did when every pass re-averaged.
+
+    Guard rails, in order — each one returns the model's output untouched rather
+    than compositing, because shipping one clean generation always beats
+    blending two:
+      - the frames disagree on aspect ratio (the model re-framed);
+      - they do not register to within a couple of pixels (phase correlation);
+      - after cleaning there is no coherent changed region, i.e. the model
+        nudged everything a little and nothing in particular — nothing to
+        localise, so nothing to restore;
+      - the change covers most of the frame, i.e. the request was global
+        ("make it evening").
     """
     from PIL import ImageChops, ImageStat
 
     new = Image.open(io.BytesIO(new_bytes)).convert("RGB")
     prev = Image.open(io.BytesIO(prev_bytes)).convert("RGB")
+
+    # A re-frame cannot be undone by resizing — it would stretch the previous
+    # render and diff unrelated pixels.
+    ar_new = new.size[0] / new.size[1]
+    ar_prev = prev.size[0] / prev.size[1]
+    if abs(ar_new - ar_prev) / ar_new > 0.02:
+        logger.info(
+            f"restore_unchanged: aspect changed {ar_prev:.3f} -> {ar_new:.3f} "
+            "(model re-framed) — passing output through"
+        )
+        return new_bytes
     if prev.size != new.size:
         prev = prev.resize(new.size, Image.LANCZOS)
 
-    d = ImageChops.difference(new, prev).convert("L").filter(ImageFilter.GaussianBlur(9))
-    mask = (
-        d.point(lambda v: 255 if v > thresh else 0)
-        .filter(ImageFilter.MaxFilter(grow))
-        .filter(ImageFilter.GaussianBlur(feather))
+    try:
+        dx, dy = _global_shift(new, prev)
+        if max(abs(dx), abs(dy)) > 2.5:
+            logger.info(
+                f"restore_unchanged: frames offset by ({dx:.1f}, {dy:.1f})px — "
+                "previous render no longer registers, passing output through"
+            )
+            return new_bytes
+    except Exception as e:  # registration is insurance, never a hard failure
+        logger.warning(f"restore_unchanged: registration check skipped ({e})")
+
+    d = ImageChops.difference(new, prev).convert("L").filter(ImageFilter.GaussianBlur(3))
+    hard = d.point(lambda v: 255 if v > thresh else 0)
+
+    # OPEN: erode then dilate. Anything thinner than open_px (the sliver noise
+    # along every frame line) disappears; a real edited region survives at
+    # roughly its original size.
+    opened = hard.filter(ImageFilter.MinFilter(open_px)).filter(ImageFilter.MaxFilter(open_px))
+    # CLOSE: dilate then erode, to fill pinholes inside what survived.
+    closed = opened.filter(ImageFilter.MaxFilter(open_px)).filter(ImageFilter.MinFilter(open_px))
+    # Small safety margin so the edit's own soft edge is inside the mask, then
+    # hard-binarise. Growing costs nothing now: extra pixels simply come from
+    # the new render, and out there the two renders agree anyway.
+    mask = closed.filter(ImageFilter.MaxFilter(grow_px)).point(
+        lambda v: 255 if v >= 128 else 0
     )
+
     coverage = ImageStat.Stat(mask).mean[0] / 255
-    if not 0.005 <= coverage <= 0.60:
-        logger.info(f"restore_unchanged: coverage {coverage:.1%} — passing output through")
+    if coverage < 0.002:
+        logger.info(
+            f"restore_unchanged: no coherent changed region (coverage {coverage:.2%}) — "
+            "passing output through rather than blending"
+        )
+        return new_bytes
+    if coverage > 0.60:
+        logger.info(
+            f"restore_unchanged: change covers {coverage:.1%} — treating as a global "
+            "request, passing output through"
+        )
         return new_bytes
 
-    logger.info(f"restore_unchanged: edit covers {coverage:.1%}, rest kept from previous render")
+    logger.info(
+        f"restore_unchanged: edit covers {coverage:.1%}, rest restored bit-exact "
+        "from the previous render"
+    )
     buf = io.BytesIO()
     Image.composite(new, prev, mask).save(buf, format="PNG")
     return buf.getvalue()

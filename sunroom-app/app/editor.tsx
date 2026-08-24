@@ -378,8 +378,9 @@ export default function EditorScreen() {
             <Text style={styles.changeLabel}>Request a change</Text>
           </View>
           <Text style={styles.changeHint}>
-            Describe one small change in plain words. It edits the design you're
-            viewing and keeps it as a new version.
+            Best for lighting, surroundings and small touch-ups. For materials,
+            colours or layout use Tweak below: regenerating from the
+            configuration is cleaner than editing the image.
           </Text>
           <View style={styles.changeRow}>
             <TextInput

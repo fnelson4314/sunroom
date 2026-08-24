@@ -1013,7 +1013,23 @@
           // So: keep the deep box (it has to reach behind the stiles) but push it
           // BACK until its face clears frameBorder by a hair and no more. Depth
           // out the back is free — that side is inside the room.
-          const knFace = (D * 1.4) / 2 + 0.006; // just proud of frameBorder
+          // CENTRED ON THE PLANE, not offset forward. This box used to be pushed
+          // to `knFace - 0.16/2` so its FRONT face sat just proud of frameBorder
+          // — which is right for wall B and silently wrong for wall C. At depth
+          // 0.16 centred on -0.025 it spans -0.105..+0.055: it sticks out 0.105
+          // on the back and only 0.055 on the front. Wall C is drawn MIRRORED
+          // (rotation.y=PI + scale.x=-1), so the camera sees the back face there,
+          // and that face was 0.015 PROUDER than the lap courses at -0.09 — the
+          // band swallowed its own siding lines. Hardieboard showed on B and not
+          // on C (user 2026-08-23), which is a hard bug to see because the band
+          // itself renders fine either way.
+          //
+          // Centred, it spans +/-0.08, which is proud of frameBorder (+/-0.049)
+          // on BOTH faces — so it still buries the per-unit side stiles, which is
+          // the thing the offset existed for — and still sits inside the corner
+          // post (+/-0.10) on both faces, so the band still terminates at a
+          // corner. Both failure modes in the note above stay closed, on both
+          // walls this time.
           g.add(
             box(
               kW,
@@ -1022,21 +1038,37 @@
               kmat,
               kInL + kW / 2,
               kH / 2,
-              isSolidKnee ? knFace - 0.16 / 2 : 0,
+              0,
             ),
           );
           // Lap-siding courses on a solid kneewall (vinyl/hardieboard). Canny
           // only — kontext/photoreal carry the courses in the lapSkirtMat
           // texture itself (drawn seam boxes over it would double the lines).
+          // The courses must share the BAND's width and inset, not the unit's.
+          // They used to be drawn at full `w` centred on `w / 2` while the band
+          // itself is inset by sfw at a wall end — so at a corner the lines ran
+          // on past the band and straight across the corner post, which is the
+          // "kneewall poking through the frame" the user circled (2026-08-23),
+          // and it carried into the AI render because the model copies pixels.
+          //
+          // DEPTH stays symmetric (0.08 tall, 0.18 deep, centred on z=0) and that
+          // is NOT an oversight — same reason buildGable's seam lines are: WALL C
+          // is drawn mirrored (rotation.y=PI + scale.x=-1 flips local +z), so a
+          // course box parked on the +z face of the band shows on wall B and
+          // disappears inside the room on wall C. Tried exactly that on
+          // 2026-08-23 and hardieboard promptly vanished from the C wall while
+          // still showing on B. Centred on the plane, it reads on both faces.
+          // Depth was never what put the lines on the corner post; the full-width
+          // box was.
           if (isSolidKnee && !texturedLap)
             for (const y of lapCourseYs(unit.kneewall_solid_style, 0, kH))
               g.add(
                 box(
-                  w,
+                  kW,
                   0.08,
                   0.18,
                   seamMat(unit.kneewall_solid_style),
-                  w / 2,
+                  kInL + kW / 2,
                   y,
                   0,
                 ),

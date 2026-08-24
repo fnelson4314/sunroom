@@ -13,11 +13,66 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Image,
+  ImageStyle,
   ScrollView,
+  StyleProp,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+
+/**
+ * An image that adopts the aspect ratio of whatever it actually loaded.
+ *
+ * A hardcoded ratio is wrong here: the render comes back at the SOURCE PHOTO's
+ * ratio (gpt-image-2 preserves it), so it is 16:9 for one customer and 4:3 for
+ * the next. Measured on a real session: both the house photo and its render
+ * were 1.778, so a fixed 4:3 box letterboxed away a quarter of the height. And
+ * the previous fixed-HEIGHT box cropped ~80% of the picture, which is what made
+ * the images unreadable in the first place.
+ *
+ * 4:3 is only the placeholder until the real size arrives, so the layout does
+ * not jump far on load.
+ */
+function RatioImage({
+  uri,
+  style,
+  onError,
+}: {
+  uri: string;
+  style?: StyleProp<ImageStyle>;
+  onError?: () => void;
+}) {
+  const [ratio, setRatio] = useState(4 / 3);
+
+  // Image.getSize, not the onLoad event: react-native-web's onLoad payload does
+  // not carry source.width/height (verified against the running app — the box
+  // stayed at the 4:3 placeholder), while getSize is implemented on both web
+  // and native. Failure just leaves the placeholder ratio in place.
+  useEffect(() => {
+    if (!uri) return;
+    let alive = true;
+    Image.getSize(
+      uri,
+      (w, h) => {
+        if (alive && w && h) setRatio(w / h);
+      },
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [uri]);
+
+  return (
+    <Image
+      source={{ uri }}
+      style={[style, { aspectRatio: ratio }]}
+      resizeMode="contain"
+      onError={onError}
+    />
+  );
+}
 
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -89,20 +144,59 @@ export default function SessionDetailScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Render image */}
-        {session.render_url ? (
-          <Image
-            source={{ uri: session.render_url }}
-            style={styles.renderImage}
-            resizeMode="cover"
-          />
+        <Column style={styles.column}>
+        {/* WHO, first. Opening a saved session, the very first question is
+            "is this the right customer" — that used to be answered by a card
+            halfway down the page, under a render and a status row. */}
+        <View style={styles.header}>
+          <View style={styles.headerTop}>
+            <Text style={styles.customerName}>
+              {session.customer_name || "Unnamed Customer"}
+            </Text>
+            <StatusBadge status={session.status} />
+          </View>
+          {session.customer_email ? (
+            <Text style={styles.customerEmail}>{session.customer_email}</Text>
+          ) : null}
+          <View style={styles.metaRow}>
+            <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
+            <Text style={styles.dateText}>{createdAt}</Text>
+          </View>
+        </View>
+
+        {/* THE VISUAL. Before and after sit side by side, the same way the
+            quote does it, instead of the render at the top and the "before"
+            card buried below the dimensions. */}
+        {session.render_url && session.house_photo_url ? (
+          <View style={styles.photoRow}>
+            <View style={styles.photoCard}>
+              <Text style={styles.photoLabel}>Before</Text>
+              <RatioImage uri={session.house_photo_url} style={styles.pairImage} />
+            </View>
+            <View style={styles.photoCard}>
+              <Text style={[styles.photoLabel, styles.photoLabelAfter]}>
+                After
+              </Text>
+              <View style={styles.photoContainer}>
+                <RatioImage uri={session.render_url} style={styles.pairImage} />
+                <View style={styles.renderBadge}>
+                  <Icon name="zap" size="xs" color={Colors.white} />
+                  <Text style={styles.renderBadgeText}>AI render</Text>
+                </View>
+              </View>
+            </View>
+          </View>
+        ) : session.render_url ? (
+          <View style={styles.photoContainer}>
+            <RatioImage uri={session.render_url} style={styles.renderImage} />
+            <View style={styles.renderBadge}>
+              <Icon name="zap" size="xs" color={Colors.white} />
+              <Text style={styles.renderBadgeText}>AI render</Text>
+            </View>
+          </View>
         ) : session.house_photo_url ? (
           <View style={styles.photoContainer}>
-            <Image
-              source={{ uri: session.house_photo_url }}
-              style={styles.renderImage}
-              resizeMode="cover"
-            />
+            <RatioImage uri={session.house_photo_url} style={styles.renderImage} />
             <View style={styles.noRenderBanner}>
               <Text style={styles.noRenderBannerText}>
                 {session.status === "generating" || session.status === "queued"
@@ -113,28 +207,22 @@ export default function SessionDetailScreen() {
           </View>
         ) : (
           <View style={styles.noImagePlaceholder}>
+            <Icon name="image" size="xl" color={Colors.text.tertiary} />
             <Text style={styles.noImageText}>No image available</Text>
           </View>
         )}
 
-        {/* Status badge */}
-        <View style={styles.statusRow}>
-          <StatusBadge status={session.status} />
-          <Text style={styles.dateText}>{createdAt}</Text>
-        </View>
+        {/* THE NUMBER. Above the specs: it is what the rep is looking for. */}
+        {session.total_price ? (
+          <Card style={styles.priceCard}>
+            <Text style={styles.priceLabel}>Estimated total</Text>
+            <Text style={styles.priceValue}>
+              ${Number(session.total_price).toLocaleString()}
+            </Text>
+          </Card>
+        ) : null}
 
-        {/* Customer info */}
-        <Card>
-          <Text style={styles.cardLabel}>Customer</Text>
-          <Text style={styles.cardTitle}>
-            {session.customer_name || "Unnamed Customer"}
-          </Text>
-          {session.customer_email && (
-            <Text style={styles.cardSub}>{session.customer_email}</Text>
-          )}
-        </Card>
-
-        {/* Dimensions */}
+        {/* Specs */}
         {(session.width_ft || session.depth_ft) && (
           <Card>
             <Text style={styles.cardLabel}>Dimensions</Text>
@@ -175,29 +263,6 @@ export default function SessionDetailScreen() {
           </Card>
         )}
 
-        {/* Before photo: the original house photo, shown alongside the render
-            so the completed session keeps both before and after. */}
-        {session.render_url && session.house_photo_url && (
-          <Card>
-            <Text style={styles.cardLabel}>Before</Text>
-            <Image
-              source={{ uri: session.house_photo_url }}
-              style={styles.beforeImage}
-              resizeMode="cover"
-            />
-          </Card>
-        )}
-
-        {/* Price */}
-        {session.total_price && (
-          <Card style={styles.priceCard}>
-            <Text style={styles.priceLabel}>Estimated Total</Text>
-            <Text style={styles.priceValue}>
-              ${Number(session.total_price).toLocaleString()}
-            </Text>
-          </Card>
-        )}
-
         {/* Notes */}
         {session.notes && (
           <Card>
@@ -206,12 +271,11 @@ export default function SessionDetailScreen() {
           </Card>
         )}
 
-        {/* Session ID for reference */}
+        {/* Reference, last and quiet. */}
         <Text style={styles.sessionId}>
           Session ID: {session.id.slice(0, 8).toUpperCase()}
         </Text>
-
-        <View style={{ height: 120 }} />
+        </Column>
       </ScrollView>
 
       {/* Footer actions */}
@@ -318,39 +382,81 @@ const styles = StyleSheet.create({
     color: Colors.status.failed,
     textAlign: "center",
   },
-  backButton: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 10,
-  },
-  backButtonText: {
-    color: Colors.white,
-    fontSize: FontSize.label,
-    fontWeight: "600",
-  },
   scroll: {
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-    gap: 12,
+    padding: Space.lg,
+    paddingBottom: Space.xxl,
   },
+  column: { gap: Space.md },
+
+  // Page header: who this session is for. Not a Card — a card would make the
+  // customer's name look like one more equal item in a stack of cards, which
+  // is exactly how it read before.
+  header: { gap: Space.xs, paddingBottom: Space.xs },
+  headerTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.md,
+  },
+  customerName: {
+    flexShrink: 1,
+    fontSize: FontSize.title,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    letterSpacing: -0.3,
+  },
+  customerEmail: { fontSize: FontSize.callout, color: Colors.text.secondary },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+
+  // Before and after, side by side, the same arrangement the quote uses.
+  photoRow: { flexDirection: "row", gap: Space.md },
+  photoCard: { flex: 1, gap: Space.xs },
+  photoLabel: { ...Overline, color: Colors.text.tertiary },
+  // "After" is the rendered result, one of the two moments Champion red is
+  // spent on (the other is the quote header's stripe).
+  photoLabelAfter: { color: Colors.accent },
+  pairImage: {
+    width: "100%",
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surfaceAlt,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
+  },
+  // Sized by ASPECT RATIO, not a fixed height. These were `height: 260` with
+  // resizeMode "cover": in a wide browser window that is a 7:1 letterbox holding
+  // a 4:3 render, so cover threw away about 85% of the picture and left a
+  // horizontal sliver of the sunroom (user, 2026-08-23). A ratio box plus
+  // "contain" shows the whole render at any window width, and letterboxes
+  // rather than crops if a render comes back at a different ratio — gpt-image-2
+  // emits the source photo's ratio, which is not always 4:3.
   renderImage: {
     width: "100%",
-    height: 260,
-    borderRadius: 14,
-    marginBottom: 4,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceAlt,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.border,
   },
-  beforeImage: {
-    width: "100%",
-    height: 180,
-    borderRadius: 10,
-    marginTop: 6,
+  photoContainer: { position: "relative" },
+  renderBadge: {
+    position: "absolute",
+    top: Space.md,
+    right: Space.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(10,74,159,0.9)",
+    paddingHorizontal: Space.md,
+    paddingVertical: 6,
+    borderRadius: Radius.pill,
   },
-  photoContainer: {
-    position: "relative",
-    marginBottom: 4,
+  renderBadgeText: {
+    color: Colors.white,
+    fontSize: FontSize.caption,
+    fontWeight: "700",
+    letterSpacing: 0.3,
   },
   noRenderBanner: {
     position: "absolute",
@@ -370,7 +476,8 @@ const styles = StyleSheet.create({
   },
   noImagePlaceholder: {
     width: "100%",
-    height: 200,
+    aspectRatio: 4 / 3,
+    gap: Space.sm,
     backgroundColor: Colors.surface,
     borderRadius: 14,
     alignItems: "center",
@@ -383,26 +490,11 @@ const styles = StyleSheet.create({
     fontSize: FontSize.callout,
     color: Colors.text.tertiary,
   },
-  statusRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 4,
-  },
   dateText: {
     fontSize: FontSize.body,
     color: Colors.text.tertiary,
   },
   cardLabel: { ...Overline, color: Colors.text.tertiary },
-  cardTitle: {
-    fontSize: FontSize.heading,
-    fontWeight: "700",
-    color: Colors.text.primary,
-  },
-  cardSub: {
-    fontSize: FontSize.body,
-    color: Colors.text.secondary,
-  },
   dimensionRow: {
     flexDirection: "row",
     gap: 12,
@@ -456,54 +548,8 @@ const styles = StyleSheet.create({
     fontFamily: "monospace",
     marginTop: 4,
   },
-  footer: {
-    backgroundColor: Colors.surface,
-    padding: 16,
-    paddingBottom: 36,
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
-    gap: 10,
-  },
-  primaryButton: {
-    backgroundColor: Colors.primary,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  primaryButtonText: {
-    color: Colors.white,
-    fontSize: FontSize.label,
-    fontWeight: "700",
-  },
-  retryButton: {
-    backgroundColor: Colors.background,
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  retryButtonText: {
-    color: Colors.text.secondary,
-    fontSize: FontSize.label,
-    fontWeight: "600",
-  },
   secondaryButtons: {
     flexDirection: "row",
     gap: 8,
-  },
-  secondaryButton: {
-    flex: 1,
-    backgroundColor: Colors.background,
-    borderRadius: 10,
-    padding: 12,
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: Colors.border,
-  },
-  secondaryButtonText: {
-    fontSize: FontSize.body,
-    fontWeight: "600",
-    color: Colors.text.secondary,
   },
 });

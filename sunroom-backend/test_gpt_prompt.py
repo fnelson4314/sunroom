@@ -3,9 +3,20 @@
 Two things it must get right, both of which cost a paid render if wrong:
   - the frame colour is stated (without it the model took colour purely from the
     pixels and repainted a tan composite charcoal);
-  - the "match the house" siding clause appears ONLY for real siding. "panel" is
-    the system's own always-white aluminium panel — pulling it to the house's
-    colour would repaint a white skirt.
+  - the prompt says NOTHING about siding, for any material.
+
+    It used to tell the model to match the house's siding "unless the house is
+    brick". On a real brick job it did the opposite: it pulled the siding to a
+    brick colour AND bled that colour onto the gable and transom glass. Asking
+    this model to perceive the house's material, judge it, and conditionally
+    recolour one region is the failure mode. The clause was removed outright
+    (user, 2026-08-23) rather than reworded — the composite already draws the
+    siding, and a rep who wants it matched can ask for that on the editor, where
+    the model can see the house and the sunroom in one image.
+
+    These asserts exist so nobody reintroduces it. If a siding colour is ever
+    added to the configurator, state it here the way the FRAME colour is stated
+    — a known value from the config, never something the model has to infer.
 
     python test_gpt_prompt.py        (no network, no credits)
 """
@@ -41,20 +52,27 @@ MATCH = "same colour as the house"
 assert "pale almond" in build_gpt_instruction(wall_color="tan", wall_data=wall_data())
 assert "are white" in build_gpt_instruction(wall_color="white", wall_data=wall_data())
 
-# panel is NOT siding — no house-matching clause, and the prompt stays short.
+# The prompt is short and says nothing about siding, whatever the config uses.
 panel_only = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
-assert MATCH not in panel_only, "panel must never be matched to the house"
 assert len(panel_only) < 340, len(panel_only)
 
-# Real siding gets the clause, names the material, and carries the brick escape.
-for style in ("vinyl", "hardieboard"):
-    p = build_gpt_instruction(wall_color="tan", wall_data=wall_data(knee=style))
-    assert MATCH in p and style in p, style
-    assert "brick" in p, "the brick exception must survive"
+# No siding wording for ANY material, anywhere in the config — kneewall, transom
+# or gable wing. The composite already draws it; the model only has to copy it.
+for wd in (
+    wall_data(),
+    wall_data(knee="vinyl"),
+    wall_data(knee="hardieboard"),
+    wall_data(transom="vinyl"),
+    wall_data(wing="hardieboard"),
+):
+    p = build_gpt_instruction(wall_color="tan", wall_data=wd)
+    assert MATCH not in p, "the house-matching clause must stay gone"
+    assert "brick" not in p, "no brick judgement — the model cannot make it"
+    assert "siding" not in p, "no siding wording at all"
 
-# Siding anywhere counts: transom and gable wing, not just the kneewall.
-assert MATCH in build_gpt_instruction(wall_data=wall_data(transom="vinyl"))
-assert MATCH in build_gpt_instruction(wall_data=wall_data(wing="hardieboard"))
+# Both sentences must stay separated — they ran together once, giving the model
+# "...are white.Change ONLY...".
+assert "white. Change" in build_gpt_instruction(wall_color="white", wall_data=wall_data())
 
 # Missing / unparseable wall_data must not explode or invent siding.
 for bad in ("", "not json", "[]", None):
@@ -71,5 +89,5 @@ longest = build_gpt_instruction(
 )
 assert len(longest) < 600, len(longest)
 
-print(f"ok — colour always stated, siding clause only for real siding "
+print(f"ok — frame colour always stated, no siding wording at all "
       f"({len(panel_only)}-{len(longest)} chars)")

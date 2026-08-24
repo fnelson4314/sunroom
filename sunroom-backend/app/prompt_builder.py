@@ -632,31 +632,47 @@ def build_gpt_instruction(
       panel-only job pays nothing for it. "panel" never gets this clause: it is
       the system's own always-white aluminium panel, not siding.
 
-    The brick condition is the one thing here the model has to JUDGE rather than
-    copy (nothing in the config records the house's material, so it has to read it
-    off the photo). It is also prohibition-shaped, which is the exact category
-    that degrades this model's adherence — so if a brick job comes back wrong,
-    suspect this clause first.
+    SIDING CLAUSE, REVISED 2026-08-23 — it used to say "give it the same colour
+    as the house's siding, unless the house is brick". That was wrong twice over
+    and a real brick job proved it:
+
+      1. It asked the model to PERCEIVE (what is the house made of?), JUDGE (is
+         that brick?) and then apply a CONDITIONAL colour change. Perception +
+         condition + negation is the worst possible shape for this model's
+         adherence, and the previous version of this docstring already called it
+         out as the first thing to suspect. It was.
+      2. A colour instruction does not respect region boundaries. To recolour
+         "the siding" the model must first segment the siding out of the
+         composite, and it does not do that reliably — on the brick test it
+         pulled the gable glass and transom glass to the siding colour too.
+
+    It also contradicted the product: the real install photos show a brick house
+    with the sunroom in Champion's OWN tan lap siding. Nobody matches brick.
+
+    The wording is now a PRESERVE instruction, not a change instruction: name the
+    material (so the boards read as lap siding rather than a flat panel) and pin
+    the colour to what is already drawn. The frame-colour clause above is safe
+    for the opposite reason — it states a KNOWN value from the config instead of
+    asking the model to derive one from the photo.
+
+    If matching the house is wanted for real, the fix is a siding COLOUR in the
+    configurator (the rep is standing at the house and can see it), stated here
+    the same way the frame colour is, and drawn into the composite so the pixels
+    and the text agree. Until that field exists, the rep's own follow-up edit on
+    the editor screen is the right tool: it works on the render, where the model
+    can see both the house and the sunroom, and restore_unchanged() keeps the
+    edit from disturbing anything else.
     """
     noun = "screened porch" if wall_system == "2_inch" else "sunroom"
     colour = _frame_color_word(wall_color)
 
-    siding = _siding_materials(wall_data)
-    siding_clause = ""
-    if siding:
-        which = " and ".join(sorted(siding))
-        siding_clause = (
-            f" The solid siding is {which} — give it the same colour as the "
-            "house's siding, unless the house is brick, in which case leave it "
-            "the colour it is drawn."
-        )
-
     return (
         f"Take this 3d composite config wall design and turn it into a "
         f"photorealistic {noun}: keep the exact structure, framing and panel "
-        f"layout that is drawn. The frames and posts are {colour}."
-        f"{siding_clause} Change ONLY the drawn {noun} itself — the house, "
+        f"layout that is drawn. The frames and posts are {colour}. "
+        f"Change ONLY the drawn {noun} itself — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo."
+        f"Make sure that the sunroom roof is done with shingles matching the house."
     )
 
 

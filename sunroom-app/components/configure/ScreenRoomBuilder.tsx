@@ -1,6 +1,7 @@
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
+import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import type {
   GableGlassConfig,
@@ -800,8 +801,7 @@ export default function ScreenRoomBuilder({
         <View style={styles.sectionCard}>
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionLabel}>Base Wall Type</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-              <View style={{ flexDirection: "row", gap: 8, paddingBottom: 2 }}>
+            <View style={styles.chipRow}>
                 {baseWallTypeOptions.map((opt) => {
                   const sel = selectedWallType?.id === opt.id;
                   return (
@@ -827,8 +827,7 @@ export default function ScreenRoomBuilder({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
-            </ScrollView>
+            </View>
           </View>
         </View>
       )}
@@ -1068,7 +1067,7 @@ export default function ScreenRoomBuilder({
                             : Colors.border,
                         backgroundColor:
                           effectiveGable.count > 1
-                            ? "#EEF2FF"
+                            ? Colors.primaryTint
                             : Colors.background,
                       }}
                     >
@@ -1285,14 +1284,7 @@ export default function ScreenRoomBuilder({
                   <Text style={styles.dimLabel}>
                     Adjust individual unit widths (in)
                   </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        gap: 6,
-                        paddingVertical: 4,
-                      }}
-                    >
+                    <View style={styles.unitWidthsRow}>
                       {unitWidths.map((uw, i) => (
                         <View key={i} style={{ alignItems: "center", gap: 2 }}>
                           <View style={styles.unitLabelRow}>
@@ -1323,7 +1315,6 @@ export default function ScreenRoomBuilder({
                         </View>
                       ))}
                     </View>
-                  </ScrollView>
                 </View>
               )}
             </View>
@@ -1551,16 +1542,36 @@ const styles = StyleSheet.create({
   },
   sectionHint: { fontSize: FontSize.caption, color: Colors.text.tertiary },
 
+  // Wraps rather than scrolling sideways — a clipped option reads as broken
+  // and hides a product line the rep may not know exists.
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
+  unitWidthsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Space.sm,
+    paddingVertical: Space.xs,
+  },
   wallTypeChip: {
     backgroundColor: Colors.background,
-    borderRadius: 8,
-    padding: 10,
-    borderWidth: 1.5,
+    borderRadius: Radius.sm,
+    padding: Space.md,
+    borderWidth: Hairline.thick,
     borderColor: Colors.border,
-    minWidth: 120,
+    // A PERCENTAGE basis with a pixel floor. The percentage keeps rows even
+    // (three across on a tablet or browser, so six product lines make two tidy
+    // rows); the floor takes over on a phone, where 31% would be unreadably
+    // narrow, and lets a single chip fill the width instead of sitting short.
+    flexGrow: 1,
+    flexBasis: "31%",
+    minWidth: 160,
     gap: 2,
   },
-  wallTypeChipSel: { borderColor: Colors.primary, backgroundColor: "#EEF2FF" },
+  // Was a one-off #EEF2FF that existed nowhere else; the app's selected fill is
+  // the Champion blue wash.
+  wallTypeChipSel: {
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryTint,
+  },
   wallTypeChipText: {
     fontSize: FontSize.small,
     fontWeight: "600",
@@ -1612,7 +1623,7 @@ const styles = StyleSheet.create({
   dimSqFt: {
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#EEF2FF",
+    backgroundColor: Colors.primaryTint,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
@@ -1645,7 +1656,7 @@ const styles = StyleSheet.create({
   unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
   unitWidthInputLocked: {
     borderColor: Colors.primary,
-    backgroundColor: "#EEF2FF",
+    backgroundColor: Colors.primaryTint,
   },
 
   // Checkbox rows
@@ -1763,7 +1774,7 @@ const styles = StyleSheet.create({
   },
 
   priceNote: {
-    backgroundColor: "#EEF2FF",
+    backgroundColor: Colors.primaryTint,
     borderRadius: 8,
     padding: 10,
     alignItems: "center",
