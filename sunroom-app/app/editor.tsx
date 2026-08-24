@@ -96,6 +96,11 @@ export default function EditorScreen() {
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const [containerWidth, setContainerWidth] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
+  // A page we owe the pager a jump to, once that page actually exists. When a
+  // refine lands we append a URL and select it in the same tick, but the new
+  // page has not been laid out yet, so scrolling right here would target a page
+  // that is not there. The effect below does it after the commit.
+  const pendingScrollRef = useRef<number | null>(null);
 
   const selectedUrl = urls[selectedIndex] ?? renderUrl ?? null;
 
@@ -146,6 +151,10 @@ export default function EditorScreen() {
             const next = st.render_urls?.length ? st.render_urls : urls;
             setUrls(next);
             setSelectedIndex(next.length - 1);
+            // Without this the counter and dots moved to the new version while
+            // the pager stayed on page 0, so the OLD render sat on screen until
+            // you tapped a thumbnail (which does scroll). User report 2026-08-23.
+            pendingScrollRef.current = next.length - 1;
             setLastRender({ key: "", sessionId, renderUrls: next });
             setRefining(false);
           } else if (st.refine_status === "failed") {
@@ -171,6 +180,16 @@ export default function EditorScreen() {
       setRefining(false);
     }
   };
+
+  // Perform a deferred jump once the new page is in the tree and we know how
+  // wide a page is. Not animated: sliding across several versions to reach the
+  // newest one reads as a glitch, not as motion.
+  useEffect(() => {
+    const target = pendingScrollRef.current;
+    if (target == null || containerWidth <= 0 || target >= urls.length) return;
+    pendingScrollRef.current = null;
+    scrollRef.current?.scrollTo({ x: target * containerWidth, animated: false });
+  }, [urls, containerWidth]);
 
   const markFailed = (i: number) =>
     setFailed((prev) => (prev[i] ? prev : { ...prev, [i]: true }));

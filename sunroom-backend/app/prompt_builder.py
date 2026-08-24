@@ -671,7 +671,7 @@ def build_gpt_instruction(
         f"photorealistic {noun}: keep the exact structure, framing and panel "
         f"layout that is drawn. The frames and posts are {colour}. "
         f"Change ONLY the drawn {noun} itself — the house, "
-        f"yard, patio, plants and sky stay exactly as they are in the photo."
+        f"yard, patio, plants and sky stay exactly as they are in the photo. "
         f"Make sure that the sunroom roof is done with shingles matching the house."
     )
 
