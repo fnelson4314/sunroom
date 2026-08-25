@@ -571,6 +571,34 @@ def _kontext_config_details(
     return material_detail, door_detail
 
 
+KNEEWALL_PANEL_TYPES = {
+    "fixed_kneewall",
+    "fixed_tk",
+    "oper_kneewall",
+    "oper_tk",
+}
+
+
+def _has_kneewall(wall_data: str) -> bool:
+    """Does any unit in this config carry a kneewall?
+
+    Gates the kneewall clause in build_gpt_instruction so a config without one
+    pays nothing for it - the same conditional shape the siding clause used.
+    """
+    if not wall_data:
+        return False
+    try:
+        walls = json.loads(wall_data) or []
+    except Exception:
+        logger.warning("gpt: could not parse wall_data - skipping kneewall clause")
+        return False
+    for wall in walls:
+        for pt in wall.get("panelTypes", []) or []:
+            if str(pt) in KNEEWALL_PANEL_TYPES:
+                return True
+    return False
+
+
 def _siding_materials(wall_data: str) -> set:
     """Which real SIDING materials this config uses — vinyl and/or hardieboard.
 
@@ -666,10 +694,43 @@ def build_gpt_instruction(
     noun = "screened porch" if wall_system == "2_inch" else "sunroom"
     colour = _frame_color_word(wall_color)
 
+    # KNEEWALL CLAUSE (user-requested, 2026-08-25). Only when the config
+    # actually has one, so a kneewall-free job pays nothing for it.
+    #
+    # The kneewall is the last real source of variance in this pipeline. Measured
+    # over 17 saved renders BEFORE the composite work of 2026-08-24 (lap texture,
+    # contact shadow, tone-match): median 71% of the drawn band retained, and 8 of
+    # 17 lost more than 30% of it - the model turning a knee-high solid wall into
+    # a thin sill. The failure is bimodal, so it is a discrete "wall or sill"
+    # decision rather than a proportion being misjudged, and nothing about the
+    # input predicts which way it goes (not the drawn proportion, not the source
+    # resolution, not input_fidelity - see TODO.md).
+    #
+    # It points at the COMPOSITE rather than asserting the band is continuous.
+    # That matters: a clause saying the kneewall "runs the full length of the
+    # base" would invite the model to carry it straight across a door, which is a
+    # failure this project has already had (2026-08-19, a full-height glass door
+    # buried in siding). Wording failed to fix that twice; what fixed it was
+    # drawing a trim board at the door jamb, and that is still doing the job. So
+    # the extent stays a pixel question and this clause stays out of it.
+    #
+    # SCORE IT, don't assume it. `python measure_kneewall.py` reads retention off
+    # any saved render for free, and the baseline above is what to beat. Note the
+    # prompt is short on purpose - test_gpt_prompt.py caps it, because the
+    # 1900-char Kontext instruction measurably LOST an A/B against the short one.
+    kneewall_clause = (
+        "Pay very close attention to the kneewall: keep the solid kneewall "
+        "sections exactly the height and position they are drawn in the "
+        "composite. "
+        if _has_kneewall(wall_data)
+        else ""
+    )
+
     return (
         f"Take this 3d composite config wall design and turn it into a "
         f"photorealistic {noun}: keep the exact structure, framing and panel "
         f"layout that is drawn. The frames and posts are {colour}. "
+        f"{kneewall_clause}"
         f"Change ONLY the drawn {noun} itself — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo. "
         f"Make sure that the sunroom roof is done with shingles matching the house."

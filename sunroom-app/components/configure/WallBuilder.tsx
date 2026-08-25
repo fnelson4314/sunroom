@@ -1543,9 +1543,15 @@ export default function WallBuilder({
             </View>
             <View style={styles.dimField}>
               <Text style={styles.dimLabel}>Units</Text>
+              {/* setWallUnits clamps to 1-12. Grey the stepper at the ends so
+                  the limit is visible instead of the button just not working. */}
               <View style={styles.unitsRow}>
                 <TouchableOpacity
-                  style={styles.unitsBtn}
+                  style={[
+                    styles.unitsBtn,
+                    activeWall.units <= 1 && styles.unitsBtnOff,
+                  ]}
+                  disabled={activeWall.units <= 1}
                   onPress={() =>
                     onWallUnitsChange(activeWall.id, activeWall.units - 1)
                   }
@@ -1554,7 +1560,11 @@ export default function WallBuilder({
                 </TouchableOpacity>
                 <Text style={styles.unitsCount}>{activeWall.units}</Text>
                 <TouchableOpacity
-                  style={styles.unitsBtn}
+                  style={[
+                    styles.unitsBtn,
+                    activeWall.units >= 12 && styles.unitsBtnOff,
+                  ]}
+                  disabled={activeWall.units >= 12}
                   onPress={() =>
                     onWallUnitsChange(activeWall.id, activeWall.units + 1)
                   }
@@ -1562,6 +1572,9 @@ export default function WallBuilder({
                   <Text style={styles.unitsBtnText}>+</Text>
                 </TouchableOpacity>
               </View>
+              {activeWall.units >= 12 && (
+                <Text style={styles.dimConvert}>Max 12 units per wall</Text>
+              )}
               {pricingSqFt > 0 && (
                 <Text style={styles.dimConvert}>{pricingSqFt} sq ft</Text>
               )}
@@ -1744,12 +1757,18 @@ export default function WallBuilder({
                       color: Colors.text.tertiary,
                     }}
                   >
-                    (auto: {activeWall.units})
+                    (auto: {activeWall.units}, max 6)
                   </Text>
                 </Text>
                 <View style={styles.unitsRow}>
+                  {/* Grey at the limit rather than silently clamping: a button
+                      that visibly does nothing reads as a bug. Range is 1-6. */}
                   <TouchableOpacity
-                    style={styles.unitsBtn}
+                    style={[
+                      styles.unitsBtn,
+                      effectiveGableConfig.count <= 1 && styles.unitsBtnOff,
+                    ]}
+                    disabled={effectiveGableConfig.count <= 1}
                     onPress={() =>
                       onGableGlassChange(activeWall.id, {
                         ...effectiveGableConfig,
@@ -1763,7 +1782,11 @@ export default function WallBuilder({
                     {effectiveGableConfig.count}
                   </Text>
                   <TouchableOpacity
-                    style={styles.unitsBtn}
+                    style={[
+                      styles.unitsBtn,
+                      effectiveGableConfig.count >= 6 && styles.unitsBtnOff,
+                    ]}
+                    disabled={effectiveGableConfig.count >= 6}
                     onPress={() =>
                       onGableGlassChange(activeWall.id, {
                         ...effectiveGableConfig,
@@ -2442,6 +2465,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     overflow: "hidden",
   },
+  unitsBtnOff: { opacity: 0.35 },
   unitsBtn: {
     width: 38,
     height: 42,

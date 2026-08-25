@@ -1,3 +1,4 @@
+import BlockedNote from "@/components/ui/BlockedNote";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { StickyFooter } from "@/components/ui/Layout";
@@ -232,6 +233,19 @@ export default function PreviewScreen() {
       </ScrollView>
 
       <StickyFooter>
+        {/* The generate button waits on the free 3D composite. Without a reason
+            it reads as broken while the renderer is still working, and reads as
+            broken FOREVER when the renderer failed - the error card is up the
+            page and easy to scroll past on a phone. */}
+        <BlockedNote
+          reasons={
+            compositeUrl
+              ? []
+              : error
+                ? ["The 3D preview failed - fix the error above, then retry"]
+                : ["Waiting for the 3D preview to finish rendering"]
+          }
+        />
         <View style={styles.footerRow}>
           <Button
             label="Edit config"

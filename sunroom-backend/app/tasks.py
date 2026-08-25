@@ -98,23 +98,33 @@ def _photo_dimensions(photo_bytes: bytes) -> tuple[int, int]:
     return img.size  # (width, height)
 
 
-def _parse_capture(wall_corners: str) -> tuple[list | None, bool, list | None]:
-    """Camera capture JSON → (pts, single_wall, roofline).
+def _parse_capture(
+    wall_corners: str,
+) -> tuple[list | None, bool, bool, list | None]:
+    """Camera capture JSON → (pts, single_wall, three_wall, roofline).
 
-    5-point L-shaped capture under "_5pt"; a 1-wall "nook fill" stores the 4
-    opening corners under "B" instead (planar pose, only wall B is drawn).
+    Three capture shapes, each under its own key so they can never be confused
+    for one another (a 6-long "_5pt" would read as an L plus a corner-top):
+
+      "_5pt"  2-wall L, 5 points (+ optional 6th, the shared corner post's top)
+      "_6pt"  3-wall on a flat house wall: the 4-point square where the room
+              meets the house, then 2 ground flags at the outer corners
+      "B"     1-wall "nook fill", the 4 opening corners (planar pose)
+
     "_roofline" is the traced existing-roof underside for under-existing rooms.
     """
     if not wall_corners:
-        return None, False, None
+        return None, False, False, None
     try:
         parsed = json.loads(wall_corners)
     except Exception:
         logger.warning("Could not parse wall_corners")
-        return None, False, None
+        return None, False, False, None
 
-    pts, single_wall = None, False
-    if "_5pt" in parsed:
+    pts, single_wall, three_wall = None, False, False
+    if "_6pt" in parsed:
+        pts, three_wall = parsed["_6pt"], True
+    elif "_5pt" in parsed:
         pts = parsed["_5pt"]
     else:
         b = parsed.get("B")
@@ -124,13 +134,14 @@ def _parse_capture(wall_corners: str) -> tuple[list | None, bool, list | None]:
     roofline = parsed.get("_roofline")
     if not isinstance(roofline, list):
         roofline = None
-    return pts, single_wall, roofline
+    return pts, single_wall, three_wall, roofline
 
 
 def _render_payload(
     photo_bytes: bytes,
     pts: list,
     single_wall: bool,
+    three_wall: bool,
     roofline: list | None,
     wall_data: str,
     wall_system: str,
@@ -162,6 +173,7 @@ def _render_payload(
         "includeGableWings": include_gable_wings,
         "wallCombo":         wall_combo,
         "singleWall":        single_wall,
+        "threeWall":         three_wall,
         "screenOptions":     parsed_screen_options,
         "repaintMode":       FLUX_REPAINT_MODE,
     }
@@ -198,7 +210,7 @@ def render_composite_preview(
         except Exception:
             logger.warning("preview: could not parse screen_options")
 
-    pts, single_wall, roofline = _parse_capture(wall_corners)
+    pts, single_wall, three_wall, roofline = _parse_capture(wall_corners)
     if pts is None:
         raise ValueError("No perspective markers in wall_corners")
 
@@ -209,7 +221,7 @@ def render_composite_preview(
         photo_bytes = client.get(resized_image_url).content
 
     payload = _render_payload(
-        photo_bytes, pts, single_wall, roofline, wall_data, wall_system,
+        photo_bytes, pts, single_wall, three_wall, roofline, wall_data, wall_system,
         wall_color, roof_style, mount_height, projection_distance,
         include_gable_wings, wall_combo, parsed_screen_options,
     )
@@ -320,7 +332,7 @@ def refine_render(
     # Background re-lock, same as a generate. Rebuild the mask from the config.
     try:
         photo_url = row.get("house_photo_url") or meta.get("photoUri")
-        pts, single_wall, roofline = _parse_capture(meta.get("wall_corners") or "")
+        pts, single_wall, three_wall, roofline = _parse_capture(meta.get("wall_corners") or "")
         if photo_url and pts:
             resized_url, _ = prepare_and_mask(
                 photo_url,
@@ -331,7 +343,7 @@ def refine_render(
                 photo_bytes = c.get(resized_url).content
             pl = ds.get("selectedProductLine") or {}
             payload = _render_payload(
-                photo_bytes, pts, single_wall, roofline,
+                photo_bytes, pts, single_wall, three_wall, roofline,
                 json.dumps(ds.get("walls") or []), pl.get("wall_system") or "4_inch",
                 ds.get("wallColor") or "white", ds.get("roofStyle") or "gable",
                 str((float(ds.get("mountHeight") or 0)) / 12),
@@ -477,7 +489,7 @@ def generate_sunroom(
         # Shared with the pre-generation preview (see _parse_capture): 5-point
         # capture, the 1-wall "nook fill" 4-corner form, and the under-existing
         # roofline the renderer clips the walls to.
-        pts, single_wall, roofline = _parse_capture(wall_corners)
+        pts, single_wall, three_wall, roofline = _parse_capture(wall_corners)
 
         # -- Step 5: 3D render via Node.js service --------------------------------
         # The 3D composite is the ONLY supported render path. No 5-point capture,
@@ -494,7 +506,7 @@ def generate_sunroom(
         logger.info(f"[{session_id}] Calling 3D renderer service at {RENDERER_3D_URL}")
         try:
             render_payload = _render_payload(
-                photo_bytes, pts, single_wall, roofline, wall_data, wall_system,
+                photo_bytes, pts, single_wall, three_wall, roofline, wall_data, wall_system,
                 wall_color, roof_style, mount_height, projection_distance,
                 include_gable_wings, wall_combo, parsed_screen_options,
             )

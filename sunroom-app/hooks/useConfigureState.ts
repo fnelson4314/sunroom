@@ -1899,38 +1899,145 @@ export function useConfigureState() {
 
   // ─── Validation ────────────────────────────────────────────────────────────
 
-  const canGenerate = (): boolean => {
-    if (!state.selectedProductLine) return false;
-    if (!state.roofStyle) return false;
+  /**
+   * WHY generate/preview is blocked, in the order the rep would fix it. Empty
+   * means ready.
+   *
+   * `canGenerate()` is derived from this rather than duplicating the rules —
+   * a separate boolean would drift from the reasons the moment someone adds a
+   * requirement to one and not the other, which is how the gable pane count
+   * went wrong (see gableLineFor).
+   *
+   * Step numbers are in the strings on purpose: the rep is looking at a greyed
+   * button on step 9 and needs to know where to go back to.
+   */
+  const generateBlockers = (): string[] => {
+    const out: string[] = [];
+    if (!state.selectedProductLine) out.push("Step 1: choose a product line");
+    if (!state.roofStyle) out.push("Step 1: choose a roof style");
+    if (!state.selectedProductLine || !state.roofStyle) return out;
 
     // EVERY wall needs dimensions, not just B. Checking only B let a 3-wall room
     // generate with A/C blank (their tabs were never opened), and a blank height
-    // silently zeroed that wall's gable/wing flat base — see screenGableFlatIn.
-    const allDimensioned = (ws: { widthIn: string; heightIn: string }[]) =>
-      ws.length > 0 && ws.every((w) => !!w.widthIn && !!w.heightIn);
+    // silently zeroed that wall's gable/wing flat base - see screenGableFlatIn.
+    // Naming the wall and the missing field matters: a rep who never opened the
+    // A tab has no way to guess that A is what is holding it up.
+    const dimBlockers = (ws: { id: string; widthIn: string; heightIn: string }[]) => {
+      if (ws.length === 0) return ["Step 5: add at least one wall"];
+      const missing = ws
+        .filter((w) => !w.widthIn || !w.heightIn)
+        .map((w) => {
+          const what =
+            !w.widthIn && !w.heightIn
+              ? "width and height"
+              : !w.widthIn
+                ? "a width"
+                : "a height";
+          return `wall ${w.id} needs ${what}`;
+        });
+      return missing.length ? [`Step 5: ${missing.join(", ")}`] : [];
+    };
 
-    // Screen room (2_inch)
+    /**
+     * A unit that HAS a transom or kneewall must have a height for it, either
+     * its own or the structure-wide default.
+     *
+     * Blank does not fail loudly - `scene.html` quietly substitutes a fraction
+     * of the wall (transom 18%, kneewall 22%; see the tH/kH lines in
+     * buildPanel), so the composite draws a plausible band that is not the band
+     * the customer is buying, and the quote is built on it. A transom height
+     * also SETS the gable/wing flat base, so a blank one silently zeroes that
+     * too (see screenGableFlatIn). Guessed geometry that looks right is worse
+     * than an empty field, so require it.
+     *
+     * Only units that actually carry the feature - a fixed_glass unit has
+     * neither, and its height boxes are irrelevant.
+     */
+    const heightBlockers = (walls: WallSelection[]) => {
+      const missing: Record<string, string[]> = { transom: [], kneewall: [] };
+      walls.forEach((w) => {
+        w.panelTypes.forEach((pt, i) => {
+          const feats = PANEL_TYPE_FEATURE_MAP[pt] || [];
+          const check = (
+            feature: "transom" | "kneewall",
+            perUnit: string[],
+            fallback: string,
+          ) => {
+            if (!feats.includes(feature)) return;
+            if (perUnit[i] || fallback) return;
+            missing[feature].push(`wall ${w.id} unit ${i + 1}`);
+          };
+          check("transom", w.unitTransomHeights, state.defaultTransomHeightIn);
+          check("kneewall", w.unitKneewallHeights, state.defaultKneewallHeightIn);
+        });
+      });
+      return (["transom", "kneewall"] as const)
+        .filter((f) => missing[f].length > 0)
+        .map(
+          (f) =>
+            `Step 5: set a ${f} height - ${missing[f].join(", ")} (or one default for all)`,
+        );
+    };
+
+    // A 3-wall room sits on a FLAT house wall, so its footprint is a rectangle
+    // and the two side walls are the same run. They are separate fields, and the
+    // first real 3-wall capture had them a foot apart (A 132in, C 144in) — which
+    // draws wall C running past the front wall and reads as the walls being
+    // detached from one another. The renderer's auto-fit now forces both to the
+    // flagged depth, but that only fires when the typed dims disagree with the
+    // photo; unequal sides that happen to fit would still draw an open box.
+    // Cheaper to refuse the impossible shape than to silently pick a side.
+    if (state.numberOfWalls === 3) {
+      const ws = state.selectedProductLine.wall_system === "2_inch"
+        ? state.screenRoom.walls
+        : state.walls;
+      const a = ws.find((w) => w.id === "A");
+      const c = ws.find((w) => w.id === "C");
+      if (a?.widthIn && c?.widthIn && a.widthIn !== c.widthIn)
+        out.push(
+          `Step 5: walls A and C must be the same width (${a.widthIn}in vs ${c.widthIn}in) — they are the two sides of one rectangle`,
+        );
+    }
+
+    // Branch order mirrors the old canGenerate() exactly. Screen rooms are
+    // checked FIRST and need no roof type at any roof style; roof-only needs no
+    // walls; under-existing builds beneath the roof that is already there.
     if (state.selectedProductLine.wall_system === "2_inch") {
-      if (!state.wallType) return false;
-      return allDimensioned(state.screenRoom.walls);
+      if (!state.wallType) out.push("Step 5: choose a screen system");
+      // Screen rooms carry ONE structure-wide transom/kneewall/chairrail rather
+      // than per-unit ones, so turning a rail on without a height is the same
+      // guessed-geometry problem in a single field. Handrail has no height.
+      const sr = state.screenRoom;
+      if (sr.transom.enabled && !sr.transom.heightIn)
+        out.push("Step 5: transom is on but has no height");
+      if (sr.kneewall.enabled && !sr.kneewall.heightIn)
+        out.push("Step 5: kneewall is on but has no height");
+      if (sr.chairrail.enabled && !sr.chairrail.heightIn)
+        out.push("Step 5: chairrail is on but has no height");
+      return [...out, ...dimBlockers(sr.walls)];
     }
-
-    // Roof-only: no wall config needed, just roof type
     if (state.roofStyle === "roof_only") {
-      return !!state.roofType;
+      if (!state.roofType) out.push("Step 6: choose a roof type");
+      return out;
     }
-
-    // Under-existing: no roof type needed, but needs walls
     if (state.roofStyle === "under_existing") {
-      if (!state.wallType) return false;
-      return allDimensioned(state.walls);
+      if (!state.wallType) out.push("Step 5: choose a wall type");
+      return [
+        ...out,
+        ...dimBlockers(state.walls),
+        ...heightBlockers(state.walls),
+      ];
     }
-
-    // Standard: needs roof type + wall type + walls
-    if (!state.roofType) return false;
-    if (!state.wallType) return false;
-    return allDimensioned(state.walls);
+    if (!state.roofType) out.push("Step 6: choose a roof type");
+    if (!state.wallType) out.push("Step 5: choose a wall type");
+    return [
+      ...out,
+      ...dimBlockers(state.walls),
+      ...heightBlockers(state.walls),
+    ];
   };
+
+  const canGenerate = (): boolean => generateBlockers().length === 0;
 
   // ─── Build generate params ─────────────────────────────────────────────────
 
@@ -2274,6 +2381,7 @@ export function useConfigureState() {
     setScreenKneewallSolidStyle,
     calculateTotal,
     canGenerate,
+    generateBlockers,
     buildGenerateParams,
     serializeForDraft,
     hydrateFromDraft,

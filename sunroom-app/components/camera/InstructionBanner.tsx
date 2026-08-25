@@ -82,6 +82,13 @@ export default function InstructionBanner({
         : `Now trace the underside of the existing roof: tap along its slope from point 1 (top of Wall ${left}) across to point 2 (top of Wall ${right}), following the eave. Then tap “Done Tracing”.`;
   } else if (isUnderExisting && !allPlaced && pointsPlaced === 0) {
     subLine = `Under-Existing: two walls form an L. Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
+  } else if (!isUnderExisting && wallCount === 3 && pointsPlaced === 0) {
+    subLine =
+      "Three walls on a flat house wall. First trace the SQUARE where the room " +
+      "meets the house (points 1-4: top-left, top-right, bottom-right, " +
+      "bottom-left) - use a siding course or brick line to keep it straight. " +
+      "Then tap the two ground flags marking the outer corners: point 5 on the " +
+      "RIGHT (walls B and C), point 6 on the LEFT (walls A and B).";
   } else if (!isUnderExisting && wallCount !== 1 && pointsPlaced === 0) {
     subLine = `The two visible walls form an L: Wall ${side} is the SIDE wall running back to the house, Wall ${front} runs parallel to the house. Place points 1-4 at their top and bottom corners (top-left, top-right, bottom-right, bottom-left), then point 5 (green) on the ground at the nearest corner where the two walls meet.${
       wallCount === 3

@@ -1,0 +1,304 @@
+// Runnable check for generate/preview gating. Mirrors generateBlockers() in
+// hooks/useConfigureState.ts — if you change a rule there, change it here.
+//   node __test_blockers.mjs
+//
+// canGenerate() is DERIVED from generateBlockers() now. Turning a boolean into
+// a reason list is exactly where behaviour changes by accident: the first
+// attempt hoisted the roof-only branch above the screen-room branch and started
+// demanding a roof type for screen rooms, which the old code never did. Part (a)
+// pins the original truth table; part (b) covers the transom/kneewall height
+// requirement layered on top of it.
+import assert from "node:assert";
+
+const FEATURES = {
+  fixed_glass: [],
+  fixed_transom: ["transom"],
+  fixed_kneewall: ["kneewall"],
+  fixed_tk: ["transom", "kneewall"],
+  oper_kneewall: ["kneewall"],
+  oper_tk: ["transom", "kneewall"],
+  door: [],
+  door_t: ["transom"],
+  solid_panel: [],
+};
+
+const oldCanGenerate = (s) => {
+  if (!s.productLine) return false;
+  if (!s.roofStyle) return false;
+  const dimd = (ws) =>
+    ws.length > 0 && ws.every((w) => !!w.widthIn && !!w.heightIn);
+  if (s.productLine === "2_inch") {
+    if (!s.wallType) return false;
+    return dimd(s.screenWalls);
+  }
+  if (s.roofStyle === "roof_only") return !!s.roofType;
+  if (s.roofStyle === "under_existing") {
+    if (!s.wallType) return false;
+    return dimd(s.walls);
+  }
+  if (!s.roofType) return false;
+  if (!s.wallType) return false;
+  return dimd(s.walls);
+};
+
+const blockers = (s) => {
+  const out = [];
+  if (!s.productLine) out.push("Step 1: choose a product line");
+  if (!s.roofStyle) out.push("Step 1: choose a roof style");
+  if (!s.productLine || !s.roofStyle) return out;
+
+  const dimBlockers = (ws) => {
+    if (ws.length === 0) return ["Step 5: add at least one wall"];
+    const missing = ws
+      .filter((w) => !w.widthIn || !w.heightIn)
+      .map((w) => {
+        const what =
+          !w.widthIn && !w.heightIn
+            ? "width and height"
+            : !w.widthIn
+              ? "a width"
+              : "a height";
+        return `wall ${w.id} needs ${what}`;
+      });
+    return missing.length ? [`Step 5: ${missing.join(", ")}`] : [];
+  };
+
+  const heightBlockers = (walls) => {
+    const missing = { transom: [], kneewall: [] };
+    walls.forEach((w) => {
+      (w.panelTypes || []).forEach((pt, i) => {
+        const feats = FEATURES[pt] || [];
+        const check = (feature, perUnit, fallback) => {
+          if (!feats.includes(feature)) return;
+          if ((perUnit || [])[i] || fallback) return;
+          missing[feature].push(`wall ${w.id} unit ${i + 1}`);
+        };
+        check("transom", w.unitTransomHeights, s.defTransom);
+        check("kneewall", w.unitKneewallHeights, s.defKneewall);
+      });
+    });
+    return ["transom", "kneewall"]
+      .filter((f) => missing[f].length > 0)
+      .map(
+        (f) =>
+          `Step 5: set a ${f} height - ${missing[f].join(", ")} (or one default for all)`,
+      );
+  };
+
+  if (s.productLine === "2_inch") {
+    if (!s.wallType) out.push("Step 5: choose a screen system");
+    const sr = s.screen || { transom: {}, kneewall: {}, chairrail: {} };
+    if (sr.transom?.enabled && !sr.transom.heightIn)
+      out.push("Step 5: transom is on but has no height");
+    if (sr.kneewall?.enabled && !sr.kneewall.heightIn)
+      out.push("Step 5: kneewall is on but has no height");
+    if (sr.chairrail?.enabled && !sr.chairrail.heightIn)
+      out.push("Step 5: chairrail is on but has no height");
+    return [...out, ...dimBlockers(s.screenWalls)];
+  }
+  if (s.roofStyle === "roof_only") {
+    if (!s.roofType) out.push("Step 6: choose a roof type");
+    return out;
+  }
+  if (s.roofStyle === "under_existing") {
+    if (!s.wallType) out.push("Step 5: choose a wall type");
+    return [...out, ...dimBlockers(s.walls), ...heightBlockers(s.walls)];
+  }
+  if (!s.roofType) out.push("Step 6: choose a roof type");
+  if (!s.wallType) out.push("Step 5: choose a wall type");
+  return [...out, ...dimBlockers(s.walls), ...heightBlockers(s.walls)];
+};
+
+// ── (a) The old truth table, unchanged ───────────────────────────────────────
+// Walls here use panel types that carry NO transom or kneewall, so the new
+// height rule cannot fire and any disagreement is a real regression.
+const W = (id, w, h) => ({
+  id,
+  widthIn: w,
+  heightIn: h,
+  panelTypes: ["fixed_glass"],
+  unitTransomHeights: [""],
+  unitKneewallHeights: [""],
+});
+const full = [W("B", "120", "96")];
+const halfDone = [W("A", "120", "96"), W("B", "", "96"), W("C", "120", "")];
+
+let cases = 0;
+for (const productLine of [null, "2_inch", "4_inch", "6_inch"])
+  for (const roofStyle of [
+    null,
+    "gable",
+    "studio",
+    "under_existing",
+    "roof_only",
+  ])
+    for (const roofType of [null, "r1"])
+      for (const wallType of [null, "w1"])
+        for (const walls of [[], full, halfDone])
+          for (const screenWalls of [[], full, halfDone]) {
+            const s = {
+              productLine,
+              roofStyle,
+              roofType,
+              wallType,
+              walls,
+              screenWalls,
+            };
+            assert.strictEqual(
+              blockers(s).length === 0,
+              oldCanGenerate(s),
+              `canGenerate changed for ${JSON.stringify({ productLine, roofStyle, roofType, wallType, walls: walls.length, screenWalls: screenWalls.length })}`,
+            );
+            cases++;
+          }
+
+// A screen room never needs a roof type — the case the first rewrite broke.
+assert.strictEqual(
+  blockers({
+    productLine: "2_inch",
+    roofStyle: "gable",
+    roofType: null,
+    wallType: "w1",
+    walls: [],
+    screenWalls: full,
+  }).length,
+  0,
+  "screen room must generate without a roof type",
+);
+// The reason names the wall AND the field, not just "walls incomplete".
+assert.deepStrictEqual(
+  blockers({
+    productLine: "4_inch",
+    roofStyle: "gable",
+    roofType: "r1",
+    wallType: "w1",
+    walls: halfDone,
+    screenWalls: [],
+  }),
+  ["Step 5: wall B needs a width, wall C needs a height"],
+);
+
+// ── (b) Transom / kneewall heights ───────────────────────────────────────────
+// Blank does not fail loudly: scene.html substitutes 18% / 22% of the wall and
+// draws a band nobody chose, then the quote is built on it.
+const base = {
+  productLine: "4_inch",
+  roofStyle: "gable",
+  roofType: "r1",
+  wallType: "w1",
+  screenWalls: [],
+};
+const tkWall = (t, k) => [
+  {
+    id: "B",
+    widthIn: "120",
+    heightIn: "96",
+    panelTypes: ["fixed_tk", "fixed_glass"],
+    unitTransomHeights: [t, ""],
+    unitKneewallHeights: [k, ""],
+  },
+];
+
+assert.deepStrictEqual(blockers({ ...base, walls: tkWall("", "") }), [
+  "Step 5: set a transom height - wall B unit 1 (or one default for all)",
+  "Step 5: set a kneewall height - wall B unit 1 (or one default for all)",
+]);
+assert.strictEqual(blockers({ ...base, walls: tkWall("18", "24") }).length, 0);
+// The structure-wide default satisfies every unit.
+assert.strictEqual(
+  blockers({
+    ...base,
+    walls: tkWall("", ""),
+    defTransom: "18",
+    defKneewall: "24",
+  }).length,
+  0,
+  "a global default must count as the height",
+);
+// Unit 2 is plain glass: no transom, no kneewall, so it is never asked for one.
+assert.ok(
+  !blockers({ ...base, walls: tkWall("18", "24") }).some((b) =>
+    b.includes("unit 2"),
+  ),
+  "units without the feature must not be required to have its height",
+);
+
+// Screen rooms carry ONE structure-wide rail set, checked only when switched on.
+const sBase = {
+  productLine: "2_inch",
+  roofStyle: "gable",
+  wallType: "w1",
+  walls: [],
+  screenWalls: full,
+};
+assert.deepStrictEqual(
+  blockers({
+    ...sBase,
+    screen: {
+      transom: { enabled: true, heightIn: "" },
+      kneewall: {},
+      chairrail: {},
+    },
+  }),
+  ["Step 5: transom is on but has no height"],
+);
+assert.strictEqual(
+  blockers({
+    ...sBase,
+    screen: {
+      transom: { enabled: true, heightIn: "12" },
+      kneewall: {},
+      chairrail: {},
+    },
+  }).length,
+  0,
+);
+assert.strictEqual(
+  blockers({
+    ...sBase,
+    screen: {
+      transom: { enabled: false, heightIn: "" },
+      kneewall: {},
+      chairrail: {},
+    },
+  }).length,
+  0,
+  "a rail that is switched off needs no height",
+);
+
+console.log(
+  `blockers: old table held across ${cases} states; transom/kneewall heights now required`,
+);
+
+// ── (c) A 3-wall room is a rectangle: its two sides must match ───────────────
+// First real 3-wall capture had A=132in and C=144in, which draws wall C a foot
+// past the front wall and reads as the walls being detached from each other.
+const threeWall = (aW, cW) => ({
+  productLine: "4_inch", roofStyle: "gable", roofType: "r1", wallType: "w1",
+  numberOfWalls: 3, screenWalls: [],
+  walls: [
+    { id: "A", widthIn: aW, heightIn: "96", panelTypes: ["fixed_glass"], unitTransomHeights: [""], unitKneewallHeights: [""] },
+    { id: "B", widthIn: "168", heightIn: "96", panelTypes: ["fixed_glass"], unitTransomHeights: [""], unitKneewallHeights: [""] },
+    { id: "C", widthIn: cW, heightIn: "96", panelTypes: ["fixed_glass"], unitTransomHeights: [""], unitKneewallHeights: [""] },
+  ],
+});
+const threeBlockers = (s) => {
+  const out = [];
+  if (s.numberOfWalls === 3) {
+    const a = s.walls.find((w) => w.id === "A");
+    const c = s.walls.find((w) => w.id === "C");
+    if (a?.widthIn && c?.widthIn && a.widthIn !== c.widthIn)
+      out.push(
+        `Step 5: walls A and C must be the same width (${a.widthIn}in vs ${c.widthIn}in) - they are the two sides of one rectangle`,
+      );
+  }
+  return out;
+};
+assert.strictEqual(threeBlockers(threeWall("132", "144")).length, 1, "unequal sides must block");
+assert.strictEqual(threeBlockers(threeWall("144", "144")).length, 0, "equal sides must pass");
+// A 2-wall room's A and C are unrelated; never complain there.
+assert.strictEqual(
+  threeBlockers({ ...threeWall("132", "144"), numberOfWalls: 2 }).length, 0,
+  "only a 3-wall room is a rectangle",
+);
+console.log("3-wall: the two side walls must be equal (a rectangle has two equal sides)");

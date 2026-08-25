@@ -90,6 +90,29 @@
       // canny glass (low reflection so white frames keep edge contrast).
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var GLASS_STYLE;
+      // Does the repaint model READ THE COMPOSITE'S PIXELS, or only an edge map?
+      //
+      // kontext, photoreal and gpt all reproduce what is drawn, so every realism
+      // pass below is worth paying for under all three. Legacy canny/controlnet
+      // consumes a Canny edge map and never sees a texture or a tone, so those
+      // passes are wasted there and some actively hurt the edge map.
+      //
+      // This exists because the gates used to be hand-written lists of mode
+      // strings (`=== "kontext" || === "photoreal"`), and when "gpt" was added as
+      // a mode nobody went back and added it to them. The live pipeline was
+      // therefore rendering with THREE realism passes silently switched off:
+      // photoreal lap siding on solids, the contact shadow under the structure,
+      // and the tone-match to the photo's light. All three were built for exactly
+      // this kind of model and none of them were reaching it (found 2026-08-24
+      // while chasing the kneewall). A predicate cannot drift the way a list can.
+      //
+      // NOT included here on purpose: glassMat's own photoreal/kontext branches
+      // and the door hardware. Those are tuned per mode rather than gated on
+      // "is it worth doing" - glass tone sets the glass-to-solid value gap, and
+      // the small C-shaped pull is the documented gpt door. Change either
+      // deliberately, with a render, not as part of this.
+      const PIXEL_MODES = new Set(["kontext", "photoreal", "gpt"]);
+      const readsPixels = () => PIXEL_MODES.has(GLASS_STYLE);
       // Feet the roof rises above the eave: the gable peak, the studio shed's
       // high (house) end, and the gable/wing infill all measure from here.
       // Derived in renderScene from the configured mountHeight (ground → peak /
@@ -149,6 +172,19 @@
       //
       // ↓↓ CHANGE THIS to make the frames between units thinner/thicker ↓↓
       const SIDE_FW = 2;
+      // How hard the lap-siding courses read on vinyl / hardieboard solids.
+      // A TASTE KNOB the user re-tunes - like SIDE_FW, do not trust a value
+      // quoted in a doc, read the file. 1.0 was the original (measured DEAD FLAT
+      // at 1280px: the band on session 9f8f730c came back luma 209-212 across
+      // its whole height, no course visible at all).
+      //
+      // Calibrate against a RENDER, not the tile: one 8in hardieboard course maps
+      // 64 texels onto roughly 8 screen pixels on a 22in kneewall in a 512px
+      // composite, so anything under ~15% of the board is sub-pixel and the mip
+      // chain eats it. That is why this is exaggerated well past a real lap
+      // shadow - the alternative is no shadow at all.
+      //   python _comp_only.py <session_id> out.jpg     (free, no AI credits)
+      const LAP_SHADE = 1.8;
 
       // The plain vertical post where two units meet, everywhere except the king.
       //
@@ -476,10 +512,29 @@
         c.width = 256;
         c.height = 64;
         const x = c.getContext("2d");
+        // PER-BOARD SHADING, deepened 2026-08-24 (user: "make the shading for
+        // hardieboard and vinyl more noticeable").
+        //
+        // Measured first, because the obvious read was wrong. The seam was not
+        // too pale - it was too THIN to survive minification. One 8in
+        // hardieboard course maps 64 texels onto ~8 screen pixels, so the old
+        // 5-texel shadow landed at ~0.6px and the mip chain averaged it out of
+        // existence: the band on session 9f8f730c measured DEAD FLAT at luma
+        // 216-217 across its whole interior, with no course visible at all.
+        //
+        // So the fix is three things, not "darker":
+        //   1. this gradient, deepened. It is LOW FREQUENCY, so unlike the seam
+        //      it survives every mip level - each board reads as a shaded plane
+        //      even when the seam between boards is gone.
+        //   2. the seam below, widened as a FRACTION of the board.
+        //   3. anisotropy on the texture. The wall is seen at a grazing angle,
+        //      which is the exact case anisotropic filtering exists for; without
+        //      it the vertical axis is averaged far harder than the horizontal.
+        const k = LAP_SHADE;
         const g = x.createLinearGradient(0, 0, 0, 64);
-        g.addColorStop(0, css(lighten(base, 10)));
-        g.addColorStop(0.72, css(base));
-        g.addColorStop(0.9, css(darken(base, 14)));
+        g.addColorStop(0, css(lighten(base, Math.round(14 * k))));
+        g.addColorStop(0.58, css(base));
+        g.addColorStop(0.86, css(darken(base, Math.round(28 * k))));
         x.fillStyle = g;
         x.fillRect(0, 0, 256, 64);
         for (let i = 0; i < 90; i++) {
@@ -492,13 +547,20 @@
           x.lineTo(256, y);
           x.stroke();
         }
-        x.fillStyle = css(lighten(base, 24)); // lit bottom lip of the board
-        x.fillRect(0, 56, 256, 3);
-        x.fillStyle = css(darken(base, hard ? 140 : 105)); // shadow it casts
-        x.fillRect(0, 59, 256, 5);
+        // Lit lip over cast shadow. Widened from 3+5 to 5+10 of the 64-texel
+        // board: at ~8 screen pixels per course the old pair was sub-pixel. A
+        // LIGHT band above a DARK one also survives filtering better than a lone
+        // dark line, because averaging the pair still leaves a gradient step.
+        x.fillStyle = css(lighten(base, Math.round(20 * k))); // lit bottom lip
+        x.fillRect(0, 48, 256, 5);
+        x.fillStyle = css(darken(base, Math.round((hard ? 95 : 78) * k)));
+        x.fillRect(0, 53, 256, 11); // the shadow the board above casts on it
         const t = new THREE.CanvasTexture(c);
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.repeat.set(1, Math.max(1, heightFt / boardFt));
+        // Grazing-angle surface: without this the courses are averaged away down
+        // the vertical axis. Three.js clamps to the device maximum.
+        t.anisotropy = 8;
         const m = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           roughness: 0.7,
@@ -720,8 +782,7 @@
           tH = kH = h * 0.25;
         }
         if (hasTransom) {
-          const texturedLapT =
-            GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal";
+          const texturedLapT = readsPixels();
           const tmat = isScreen
             ? screenMat()
             : unit.transom_mat === "glass"
@@ -1229,8 +1290,7 @@
         // symmetric. Do not "simplify" any of that.
         {
           const sfw = fw * SIDE_FW;
-          const texturedLap =
-            GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal";
+          const texturedLap = readsPixels();
           for (let i = 0; i < kneeInfo.length; i++) {
             const k = kneeInfo[i];
             if (!k.solid) continue;
@@ -1418,7 +1478,7 @@
             const style = kn.solidStyle || "panel";
             // kontext/photoreal: photoreal course texture; canny: flat + seam boxes.
             const texturedLapK =
-              GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal";
+              readsPixels();
             const kmat = texturedLapK
               ? lapSkirtMat(style, kH)
               : kneewallMat(style, true); // ao: box UVs 0..1
@@ -2153,7 +2213,7 @@
         // tasks.py re-locks the background through structure ∪ shadow, so the
         // shadow survives to the final image (it was being erased by the photo
         // re-lock, leaving the base floating — user report 2026-08-15).
-        if (GLASS_STYLE === "photoreal" || GLASS_STYLE === "kontext") {
+        if (readsPixels()) {
           const mkGrad = (color) => {
             const c = document.createElement("canvas");
             c.width = c.height = 128;
@@ -2611,9 +2671,10 @@
           );
         });
 
-        // At most TWO walls are drawn (the ones facing the camera); any others are
-        // priced but not rendered. WHICH two is the camera "wall combo": AB draws
-        // walls A+B, BC draws B+C. This is independent of how many walls were
+        // Which walls are drawn. "AB" and "BC" are the 2-wall L captures - at any
+        // angle you only see two, so the third of a 3-wall room used to be priced
+        // but never rendered. "ABC" is the 3-wall capture (4 points on the flat
+        // house wall + 2 ground flags), where all three ARE drawn. This is independent of how many walls were
         // designed (a 3-wall room prices A+B+C but still renders just the AB or BC
         // pair). bSpec = the left/side wall (X=0, carries the gable when it's B),
         // cSpec = the front wall (faces the camera).
@@ -2623,16 +2684,33 @@
         // z=0 plane facing the camera — no side wall, no depth, no roof.
         const singleWall = payload.singleWall === true;
         let combo = payload.wallCombo;
-        if (!singleWall && combo !== "AB" && combo !== "BC") {
+        // "ABC" (a 3-wall capture) must be in this allow-list or the fallback
+        // below silently rewrites it to "BC" and draws an L instead of a room.
+        if (
+          !singleWall &&
+          combo !== "AB" &&
+          combo !== "BC" &&
+          combo !== "ABC"
+        ) {
           const ids = new Set(walls.map((w) => w.wall_id));
           combo = ids.has("A") && !ids.has("C") ? "AB" : "BC";
         }
         const pick = (id, idx) =>
           walls.find((w) => w.wall_id === id) || walls[idx];
-        let bSpec, cSpec;
+        let bSpec, cSpec, dSpec; // dSpec = the far side wall, 3-wall captures only
         if (singleWall) {
           bSpec = pick("B", 0);
           cSpec = null;
+        } else if (combo === "ABC") {
+          // THREE WALLS on a flat house wall: all three are drawn, so there is
+          // no combo to resolve. A is the left side, B the front (parallel to
+          // the house), C the right side - the configurator's own letters.
+          // bSpec/cSpec keep their geometric meaning (left side / front), so
+          // wallW_B still reads the DEPTH and wallW_C the front width, and
+          // gableOnFront comes out true on its own because cSpec IS wall B.
+          bSpec = pick("A", 0);
+          cSpec = pick("B", 1);
+          dSpec = pick("C", 2);
         } else if (combo === "AB") {
           bSpec = pick("A", 0);
           cSpec = pick("B", 1);
@@ -2666,10 +2744,16 @@
         // chairrail sat at 3.0ft absolute in a 7.85ft-fitted 7ft wall → 38% instead
         // of the configured 43%, i.e. "way shorter" than the 2D — user report).
         const hScale = configuredWallH > 0 ? wallH / configuredWallH : 1;
-        // CRITICAL: buildWall reads wall.height_in internally, so override both
-        // wall specs to the fitted height — otherwise the walls stay at the
+        // CRITICAL: buildWall reads wall.height_in internally, so override EVERY
+        // wall spec to the fitted height — otherwise a wall stays at the
         // configured height while the roof sits at the fitted height, and they
         // visibly disconnect.
+        //
+        // This bit the 3-wall path the moment it existed: dSpec was added to the
+        // draw code and not here, so the far side wall stayed at its configured
+        // 96in under a roof seated at the fitted height and left a gap along its
+        // whole top edge (user, first 3-wall preview). Any future wall slot goes
+        // in this list too — the comment above was already warning about it.
         if (camera.solvedHeight) {
           const scaleSpec = (spec) => {
             if (!spec) return;
@@ -2682,6 +2766,7 @@
           };
           scaleSpec(bSpec);
           scaleSpec(cSpec);
+          scaleSpec(dSpec); // no-op unless this is a 3-wall capture
         }
         // Roof rise above the eave, from the configured mountHeight (ground →
         // peak / wing-top). Scaled by the same factor the PnP auto-fit applied to
@@ -2757,6 +2842,7 @@
           `[scene] combo=${combo} roof=${roofStyle} rise=${ROOF_RISE.toFixed(2)}ft` +
             ` | side slot=${bSpec?.wall_id} flat=${bSpec?.gable_flat_in || 0}in` +
             ` | front slot=${cSpec?.wall_id} flat=${cSpec?.gable_flat_in || 0}in` +
+            (dSpec ? ` | far-side slot=${dSpec.wall_id}` : "") +
             ` | wing=${roofStyle === "studio" ? (gableOnFront ? bSpec?.wall_id : cSpec?.wall_id) : "n/a"}`,
         );
 
@@ -3031,6 +3117,36 @@
             wallC.position.set(0, 0, wallW_B);
             sunroom.add(wallC);
           }
+
+          if (dSpec) {
+            // FAR SIDE WALL (3-wall only), the mirror of bSpec at x=wallW_C.
+            //
+            // rotation.y=PI/2 alone maps local +x to world -z, which would run
+            // the wall from the front corner BACK to the house - its unit 1
+            // would sit at the far corner while bSpec's unit 1 sits at the
+            // house, so the two sides would read in opposite directions. The
+            // scale.x=-1 puts it back: local +x runs house -> front corner on
+            // BOTH sides, matching how the configurator lists them.
+            //
+            // scale.x=-1 flips handedness, so this wall is `mirrored` in
+            // buildWall's sense (same as the front wall) - see the mirrored-wall
+            // note above, anything drawn on one z-face only must account for it.
+            const wallD = buildWall(
+              dSpec,
+              fc,
+              roofStyle,
+              shHex,
+              !gableOnFront,
+              includeGableWings,
+              true,
+              screenOpts,
+              studioWing && gableOnFront,
+            );
+            wallD.rotation.y = Math.PI / 2;
+            wallD.scale.x = -1;
+            wallD.position.set(wallW_C, 0, 0);
+            sunroom.add(wallD);
+          }
         }
 
         if (!underExisting && !singleWall) {
@@ -3258,11 +3374,12 @@
         shHiddenL.forEach((o) => (o.visible = true));
         scene.background = savedBg;
 
-        // Tone-match the structure to the photo's light (kontext/photoreal — the
-        // modes whose composite pixels the AI actually reproduces; legacy canny
-        // reads edges only, skip it). BEFORE the under-existing clip, which may
-        // re-cover part of the adjusted region with photo — harmless.
-        if (GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal") {
+        // Tone-match the structure to the photo's light — for every mode whose
+        // composite pixels the AI actually reproduces (see readsPixels; legacy
+        // canny reads edges only, so it is skipped). BEFORE the under-existing
+        // clip, which may re-cover part of the adjusted region with photo —
+        // harmless.
+        if (readsPixels()) {
           try {
             compositeURL = await toneMatchStructure(
               compositeURL,

@@ -5,6 +5,7 @@ import Step5Walls from "@/components/configure/steps/Step5Walls";
 import Step6Roof from "@/components/configure/steps/Step6Roof";
 import Step9Summary from "@/components/configure/steps/Step9Summary";
 import StepLineItems from "@/components/configure/steps/StepLineItems";
+import BlockedNote from "@/components/ui/BlockedNote";
 import Button from "@/components/ui/Button";
 import { Column, StickyFooter } from "@/components/ui/Layout";
 import { Colors } from "@/constants/Colors";
@@ -537,6 +538,11 @@ export default function ConfigureScreen() {
           <Text style={styles.footerTotalLabel}>Total</Text>
           <Text style={styles.footerTotalValue}>${total.toLocaleString()}</Text>
         </View>
+
+        {/* Why Preview/Generate are grey. Only on the last step, where those
+            buttons actually appear - listing blockers on step 2 would just be
+            noise for a form the rep has not finished filling in yet. */}
+        {isLastStep && <BlockedNote reasons={configure.generateBlockers()} />}
 
         <View style={styles.footerButtons}>
           {!isFirstStep && (

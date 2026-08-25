@@ -405,6 +405,98 @@ function lmSolveLevel(initParams, fovYfixed, worldPts, imagePts, aspect, W, H, i
 
 // ─── public API ───────────────────────────────────────────────────────────────
 
+// ─── shared pose pipeline ─────────────────────────────────────────────────────
+//
+// Seed sweep -> LM -> focal polish -> optional leveling -> Three.js camera.
+// Every solver below feeds it a different world-point set; NOTHING else about
+// the pipeline differs between them. It is a shared function rather than a
+// third copy because there were already two near-identical copies (the L solve
+// and the flat solve) and a 3-wall capture would have made three, which is how
+// a fix lands in one and not the others.
+//
+// `test_pnp_synth.js` pins this: with zero click noise every solver must
+// recover its camera EXACTLY (0.0px), so a change that breaks one shows up
+// immediately instead of as a wrong render weeks later.
+function solvePose(opts) {
+  const {
+    worldPts, imagePts, weights, wallH, center, spanX, span,
+    aspect, photoW, photoH, fovCandidates, comparator, level, label,
+  } = opts;
+  const eyes = [];
+  for (const dz of [0.8 * span, 1.5 * span]) {
+    for (const dx of [-spanX, 0, spanX, 2 * spanX]) {
+      for (const hy of [0.5 * wallH, 0.9 * wallH, 1.4 * wallH]) {
+        eyes.push([center[0] + dx, hy, center[2] + dz]);
+      }
+    }
+  }
+
+  let best = null;
+  for (const fovY of fovCandidates) {
+    for (const eye of eyes) {
+      const Rc = lookAtRc(eye, center);
+      const init = [...eye, ...rmatToRodrigues(Rc)];
+      const sol = lmSolve(init, fovY, worldPts, imagePts, aspect, photoW, photoH, 60, weights);
+      sol.penalty = plausibilityPenalty(sol, wallH);
+      if (!best || comparator(sol, best)) best = sol;
+    }
+  }
+
+  const polished = lmSolve(
+    [...best.params.slice(0, 6), best.fovY],
+    best.fovY, worldPts, imagePts, aspect, photoW, photoH, 120, weights,
+  );
+  polished.penalty = plausibilityPenalty(polished, wallH);
+  if (comparator(polished, best)) best = polished;
+
+  if (level) {
+    const b0 = [best.Rc[0][2], best.Rc[1][2], best.Rc[2][2]];
+    const pitch0 = -Math.asin(Math.max(-1, Math.min(1, b0[1])));
+    const yaw0 = Math.atan2(b0[0], b0[2]);
+    const lev = lmSolveLevel(
+      [...best.eye, yaw0, pitch0, best.fovY],
+      best.fovY, worldPts, imagePts, aspect, photoW, photoH, 120, weights,
+    );
+    lev.penalty = plausibilityPenalty(lev, wallH);
+    const moved = Math.hypot(
+      lev.eye[0] - best.eye[0], lev.eye[1] - best.eye[1], lev.eye[2] - best.eye[2],
+    );
+    const ok =
+      lev.front &&
+      moved <= 0.35 * span &&
+      lev.groundErr <= best.groundErr + 4 &&
+      lev.meanErr <= best.meanErr * 1.5 + 3;
+    if (ok) best = lev;
+    else
+      console.log(
+        `[pnp] leveling kept free pose (moved=${moved.toFixed(1)}ft ` +
+          `gnd=${lev.groundErr.toFixed(1)}px mean=${lev.meanErr.toFixed(1)}px)`,
+      );
+  }
+
+  const eye = best.eye, Rc = best.Rc;
+  const back = [Rc[0][2], Rc[1][2], Rc[2][2]];
+  const up = [Rc[0][1], Rc[1][1], Rc[2][1]];
+  const target = sub3(eye, back);
+  console.log(
+    `[pnp] ${label}: fovY=${best.fovY.toFixed(1)}° err=${best.meanErr.toFixed(1)}px ` +
+      `groundErr=${best.groundErr.toFixed(1)}px cheirality=${best.front ? "ok" : "FAIL"} ` +
+      `pos=(${eye.map((v) => v.toFixed(2)).join(",")})`,
+  );
+  return {
+    fovY: best.fovY, aspect,
+    position: { x: eye[0], y: eye[1], z: eye[2] },
+    target: { x: target[0], y: target[1], z: target[2] },
+    up: { x: up[0], y: up[1], z: up[2] },
+    near: 0.1, far: 500,
+    worldPts, imagePts, photoW, photoH,
+    meanReprojErr: best.meanErr,
+    groundReprojErr: best.groundErr,
+    plausibility: best.penalty || 0,
+    cheirality: best.front,
+  };
+}
+
 function solveCamera(pts, dims, photoW, photoH) {
   const { wallW_B, wallW_C, wallH } = dims;
 
@@ -457,115 +549,135 @@ function solveCamera(pts, dims, photoW, photoH) {
   // (base floats). Don't expect it to beat the ~14px floor; it only moves it.
   const weights = pts.length >= 6 ? [3, 3, 8, 8, 8, 8] : [1, 1, 8, 8, 8];
 
-  // Seed camera positions: out in front (+Z), a spread of sideways offsets and
-  // standing-ish heights. The real photographer is somewhere in this volume.
-  const span = Math.max(wallW_B, wallW_C);
-  const eyes = [];
-  for (const dz of [0.8 * span, 1.5 * span]) {
-    for (const dx of [-wallW_C, 0, wallW_C, 2 * wallW_C]) {
-      for (const hy of [0.5 * wallH, 0.9 * wallH, 1.4 * wallH]) {
-        eyes.push([center[0] + dx, hy, center[2] + dz]);
-      }
-    }
-  }
-  const fovCandidates = [40, 50, 60, 70, 80];
+  return solvePose({
+    worldPts, imagePts, weights,
+    wallH,
+    center,
+    // Seed sideways spread: the real photographer is somewhere in this volume.
+    spanX: wallW_C,
+    // Seed distance scale. Kept as the ORIGINAL max(depth, width) rather than
+    // anything derived from worldPts: it feeds both the seed ring and the
+    // leveling trust region, and changing it moved a high-noise case in
+    // test_pnp_synth.js from 6.5px to 7.8px. Same-basin sensitivity, not a bug,
+    // but there is no reason to perturb a shipping solver.
+    span: Math.max(wallW_B, wallW_C),
+    aspect, photoW, photoH,
+    fovCandidates: [40, 50, 60, 70, 80],
+    // GROUND-SEATING comparator, and leveling ON: a hand-held L capture rolls a
+    // few degrees and leans the structure if it is not re-levelled.
+    comparator: betterGround,
+    level: true,
+    label: "solved",
+  });
+}
 
-  // Coarse search: best (seed × fov) by reprojection, preferring cheirality.
-  let best = null;
-  for (const fovY of fovCandidates) {
-    for (const eye of eyes) {
-      const Rc = lookAtRc(eye, center);
-      const init = [...eye, ...rmatToRodrigues(Rc)];
-      const sol = lmSolve(init, fovY, worldPts, imagePts, aspect, photoW, photoH, 60, weights);
-      sol.penalty = plausibilityPenalty(sol, wallH);
-      if (!best || betterGround(sol, best)) best = sol;
-    }
-  }
+// ─── Three walls on a FLAT house wall ─────────────────────────────────────────
+//
+// A 3-wall room does not tuck into an existing corner the way the 2-wall L does
+// — it sits on a flat run of siding or brick, so there are no real corners at
+// the house end to click. The capture is instead:
+//
+//   4 points on the HOUSE WALL, where the two side walls will land. There is
+//     nothing physically there, but the salesperson can place them accurately
+//     off a siding course or a brick line.
+//   2 points in the YARD, marker flags stuck where the two outer corners go.
+//
+// Same world frame as the L solve: X across the front wall, Z out from the
+// house, Y up. dims.wallW_C is the FRONT wall's width, dims.wallW_B the side
+// walls' (= how far the room projects).
+//
+// CAPTURE ORDER (user-specified, 2026-08-25). The first four trace the square
+// on the house and are in the SAME order as the 1-wall nook capture, so it is
+// the same muscle memory; then the two flags, right one first:
+//
+//   0  (0,  H, 0)   top-left     on the house  ┐
+//   1  (Wb, H, 0)   top-right    on the house  │ all four COPLANAR,
+//   2  (Wb, 0, 0)   bottom-right on the house  │ on the house wall at Z=0
+//   3  (0,  0, 0)   bottom-left  on the house  ┘
+//   4  (Wb, 0, D)   ground flag where B meets C  (right)
+//   5  (0,  0, D)   ground flag where A meets B  (left)
+//
+// A is the left side wall, B the front wall parallel to the house, C the right
+// side wall — the same A/B/C the configurator uses. X=0 is image-left, matching
+// the L solve.
+//
+// WHY THE FLAGS ARE NOT OPTIONAL. The four house points are one plane, and a
+// 3-wall capture is taken standing more or less square-on to it — the
+// near-fronto-parallel case, where the foreshortening that encodes tilt and
+// depth nearly vanishes and small click errors turn into large depth errors.
+// The 1-wall solver gets away with four coplanar points only because a nook is
+// drawn FLAT with no depth, so its weak axis carries nothing. Here depth is the
+// whole structure. The two flags are what make the point set genuinely 3D.
+// test_pnp_synth.js measures both, so the claim is checkable rather than
+// asserted.
+//
+// KNOWN LIMITATION: with every off-plane observation on the GROUND, the room's
+// vertical extent is only ever seen at the house. That leaves a pitch-versus-
+// depth trade the clicks cannot resolve, and it lands on the two far top
+// corners — the same droop the L solve's optional 6th point exists to cure. A
+// known-height marker at either flag would pin it; until then expect the far
+// tops to be the softest part of the solve.
+function solveCameraThreeWall(pts, dims, photoW, photoH) {
+  const { wallW_B: D, wallW_C: Wb, wallH } = dims;
 
-  // Fine polish: also refine focal length (7th param), seeded from the best.
-  const polished = lmSolve(
-    [...best.params.slice(0, 6), best.fovY],
-    best.fovY,
+  const worldPts = [
+    [0, wallH, 0],
+    [Wb, wallH, 0],
+    [Wb, 0, 0],
+    [0, 0, 0],
+    [Wb, 0, D],
+    [0, 0, D],
+  ].slice(0, Math.max(4, pts.length));
+
+  const imagePts = pts
+    .slice(0, worldPts.length)
+    .map(([nx, ny]) => [nx * photoW, ny * photoH]);
+
+  // Ground-seating priority, same reasoning as the L solve: the rigid, reliable
+  // observations are the ones on the ground, and with equal weights the
+  // optimiser dumps its residual there and floats the base. The two TOP points
+  // are house-plane estimates off a siding line, so they are the ones that
+  // should absorb it.
+  const weights = worldPts.map((p) => (p[1] > 0 ? 3 : 8));
+
+  return solvePose({
     worldPts,
     imagePts,
-    aspect,
-    photoW,
-    photoH,
-    120,
     weights,
-  );
-  polished.penalty = plausibilityPenalty(polished, wallH);
-  if (betterGround(polished, best)) best = polished;
-
-  // TRUST-REGION LEVELING. The free pose can roll several degrees (click noise /
-  // box-model mismatch), which leans the rendered structure. A fully-free level
-  // solve drains to a wrong low-camera basin; a frozen-pose re-aim wrecks the
-  // base seating. Middle path: warm-start a level (yaw/pitch, eye and fov free)
-  // refit FROM the free winner, then accept it only if it stayed in the same
-  // basin (camera didn't move far) and kept both the seating and the overall
-  // fit reasonable. Otherwise keep the free pose � a slight lean beats a wrong
-  // camera.
-  {
-    const b0 = [best.Rc[0][2], best.Rc[1][2], best.Rc[2][2]];
-    const pitch0 = -Math.asin(Math.max(-1, Math.min(1, b0[1])));
-    const yaw0 = Math.atan2(b0[0], b0[2]);
-    const level = lmSolveLevel(
-      [...best.eye, yaw0, pitch0, best.fovY],
-      best.fovY, worldPts, imagePts, aspect, photoW, photoH, 120, weights,
-    );
-    level.penalty = plausibilityPenalty(level, wallH);
-    const moved = Math.hypot(
-      level.eye[0] - best.eye[0],
-      level.eye[1] - best.eye[1],
-      level.eye[2] - best.eye[2],
-    );
-    const span = Math.max(wallW_B, wallW_C);
-    const ok =
-      level.front &&
-      moved <= 0.35 * span &&            // same basin: camera stayed put-ish
-      level.groundErr <= best.groundErr + 4 && // base still seated
-      level.meanErr <= best.meanErr * 1.5 + 3; // overall fit sane
-    if (ok) {
-      best = level;
-    } else {
-      console.log(
-        `[pnp] leveling kept free pose (moved=${moved.toFixed(1)}ft ` +
-          `gnd=${level.groundErr.toFixed(1)}px mean=${level.meanErr.toFixed(1)}px)`,
-      );
-    }
-  }
-
-  // Convert pose → Three.js camera params (position / target / up / fovY).
-  const eye = best.eye,
-    Rc = best.Rc;
-  const back = [Rc[0][2], Rc[1][2], Rc[2][2]]; // camera +Z (points away from scene)
-  const up = [Rc[0][1], Rc[1][1], Rc[2][1]]; // camera +Y
-  const target = sub3(eye, back); // a point along the optical axis (forward = -back)
-
-  console.log(
-    `[pnp] solved: fovY=${best.fovY.toFixed(1)}° err=${best.meanErr.toFixed(1)}px ` +
-      `groundErr=${best.groundErr.toFixed(1)}px ` +
-      `cheirality=${best.front ? "ok" : "FAIL"} ` +
-      `pos=(${eye.map((v) => v.toFixed(2)).join(",")})`,
-  );
-
-  return {
-    fovY: best.fovY,
-    aspect,
-    position: { x: eye[0], y: eye[1], z: eye[2] },
-    target: { x: target[0], y: target[1], z: target[2] },
-    up: { x: up[0], y: up[1], z: up[2] },
-    near: 0.1,
-    far: 500,
-    worldPts,
-    imagePts,
+    wallH,
+    center: [Wb / 2, wallH / 2, D / 2],
+    spanX: Wb,
+    span: Math.max(D, Wb),
+    aspect: photoW / photoH,
     photoW,
     photoH,
-    meanReprojErr: best.meanErr,
-    groundReprojErr: best.groundErr,
-    plausibility: best.penalty || 0,
-    cheirality: best.front,
-  };
+    fovCandidates: [40, 50, 60, 70, 80],
+    comparator: betterGround,
+    level: true,
+    label: "3-wall solved",
+  });
+}
+
+// Height sweep, mirroring solveCameraAutoHeight: the clicked quad's shape, not
+// the typed height, decides where the tops land.
+function solveCameraThreeWallAutoHeight(pts, dims, photoW, photoH) {
+  const score = (c) => c.meanReprojErr + (c.plausibility || 0);
+  const baseH = dims.wallH || 8;
+  const heights = [7, 7.5, 8, 8.5, 9, 9.5, 10, 10.5, 11, 12];
+  if (!heights.includes(baseH)) heights.push(baseH);
+  let best = null;
+  for (const h of heights) {
+    const cam = solveCameraThreeWall(
+      pts, Object.assign({}, dims, { wallH: h }), photoW, photoH,
+    );
+    cam.solvedHeight = h;
+    if (!best || score(cam) < score(best)) best = cam;
+  }
+  console.log(
+    `[pnp] 3-wall auto-height: ${best.solvedHeight.toFixed(2)}ft ` +
+      `reproj=${best.meanReprojErr.toFixed(1)}px`,
+  );
+  return best;
 }
 
 // Physical plausibility of a candidate pose for a HAND-HELD CAPTURE PHOTO,
@@ -742,6 +854,57 @@ function solveCameraAutoFit(pts, dims, photoW, photoH) {
   return base;
 }
 
+// Footprint auto-fit for the 3-wall capture, mirroring solveCameraAutoFit.
+//
+// This is not optional polish — it is what keeps the structure from LEANING.
+// The first real 3-wall capture (session 6cf59b6b) had wall A typed as 11ft
+// while the flags were planted about 15ft out. Forced to make an 11ft-deep box
+// reach those flags, the solver has nowhere to put the error except the camera,
+// and the whole structure tilts: measured 15.2px mean reprojection at the typed
+// footprint versus 4.7px at the one the clicks imply.
+//
+// The flags are the ground truth here. A rep pacing out where the corners go and
+// sticking a flag in is more reliable than a number typed into a form, and
+// unlike the 2-wall L there is nothing else holding the depth.
+function solveCameraThreeWallAutoFit(pts, dims, photoW, photoH) {
+  const base = solveCameraThreeWallAutoHeight(pts, dims, photoW, photoH);
+  base.fittedDims = { wallW_B: dims.wallW_B, wallW_C: dims.wallW_C };
+  const baseScore = base.meanReprojErr + (base.plausibility || 0);
+  if (baseScore <= 8) return base; // typed footprint already matches the photo
+
+  // Wider scan than the L's: a mis-typed DEPTH is the common failure here (the
+  // front width is measured along the house and is usually right), and the
+  // observed miss was 11ft vs 15ft — a factor of 1.4, the very edge of the L's
+  // range.
+  const depthFactors = [0.6, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0];
+  const frontFactors = [0.8, 0.9, 1.0, 1.1, 1.2];
+  let cand = null;
+  for (const fs of depthFactors) {
+    for (const ff of frontFactors) {
+      const d = {
+        wallW_B: dims.wallW_B * fs,
+        wallW_C: dims.wallW_C * ff,
+        wallH: dims.wallH,
+      };
+      const c = solveCameraThreeWall(pts, d, photoW, photoH);
+      const cScore = c.meanReprojErr + (c.plausibility || 0);
+      if (!cand || cScore < cand.err) cand = { err: cScore, d };
+    }
+  }
+  const refined = solveCameraThreeWallAutoHeight(pts, cand.d, photoW, photoH);
+  if (refined.meanReprojErr <= base.meanReprojErr * 0.6 && refined.meanReprojErr <= 10) {
+    console.log(
+      `[pnp] 3-wall auto-fit: footprint ${dims.wallW_B.toFixed(1)}x${dims.wallW_C.toFixed(1)}ft ` +
+        `-> ${cand.d.wallW_B.toFixed(1)}x${cand.d.wallW_C.toFixed(1)}ft ` +
+        `(typed dims didn't match the flags: ${base.meanReprojErr.toFixed(1)}px -> ` +
+        `${refined.meanReprojErr.toFixed(1)}px)`,
+    );
+    refined.fittedDims = { wallW_B: cand.d.wallW_B, wallW_C: cand.d.wallW_C };
+    return refined;
+  }
+  return base;
+}
+
 // ─── Single flat wall (1-wall "nook fill") ────────────────────────────────────
 // A 1-wall room fills a rectangular opening: 4 coplanar corners, NO side wall
 // and NO depth. Because the drawn wall is COPLANAR with the 4 fit points, any
@@ -884,6 +1047,9 @@ module.exports = {
   solveCameraAutoHeight,
   solveCameraAutoFit,
   solveCameraFlatAutoHeight,
+  solveCameraThreeWall,
+  solveCameraThreeWallAutoHeight,
+  solveCameraThreeWallAutoFit,
   reprojectionError,
   projectPoint,
 };

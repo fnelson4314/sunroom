@@ -37,11 +37,20 @@ type PlacedPoint = { x: number; y: number };
 // 1-wall and 3-wall: 4 points (rectangle)
 
 function getPointCount(wallCount: WallCount): number {
-  // 2- AND 3-wall use the angled 5-point capture (front + near side). At any
-  // angle you can only see two walls, so we capture/render the two visible ones;
-  // a 3rd wall is config/pricing-only (the hidden far return). Only 1-wall (a
-  // recessed nook) is captured as a flat 4-point rectangle.
-  return wallCount === 1 ? 4 : 5;
+  //  1 wall — a recessed nook: the flat 4-point rectangle of the opening.
+  //  2 walls — the angled 5-point L: two walls meeting at a near corner, tucked
+  //            into an existing corner of the house, so the far ends land on
+  //            real house corners you can see.
+  //  3 walls — a rectangle on a FLAT run of house wall. There are no corners at
+  //            the house end to click, so it is captured as the square where the
+  //            room meets the house (4 points, traced off a siding course or
+  //            brick line) plus the two outer corners marked with ground flags.
+  //            The flags are not optional: the four house points are coplanar,
+  //            and a 3-wall capture is taken standing square-on to that plane,
+  //            which is the ill-conditioned case. Measured in
+  //            sunroom-3d/test_pnp_synth.js — dropping them costs ~40x.
+  if (wallCount === 1) return 4;
+  return wallCount === 3 ? 6 : 5;
 }
 
 // OPTIONAL 6th point: the TOP of the near corner post. The 5 required markers
@@ -64,7 +73,9 @@ function getMaxPointCount(
   isUnderExisting: boolean,
 ): number {
   const required = getPointCount(wallCount);
-  return CAPTURE_CORNER_TOP_POINT && wallCount !== 1 && !isUnderExisting
+  // Only the 2-wall L has an optional extra (the shared corner post's top). The
+  // nook and the 3-wall square have fixed point sets.
+  return CAPTURE_CORNER_TOP_POINT && wallCount === 2 && !isUnderExisting
     ? required + 1
     : required;
 }
@@ -81,7 +92,20 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
       "Bottom-left corner of the nook, down on the ground",
     ];
   }
-  // 2- and 3-wall: the angled 5-point L (the front wall + the visible side wall).
+  if (wallCount === 3) {
+    // Square on the house first, in the same order as the nook above, then the
+    // two ground flags. A = left side wall, B = front (parallel to the house),
+    // C = right side wall — the same letters the configurator uses.
+    return [
+      "Top-left corner on the house wall, where the room's left side will land",
+      "Top-right corner on the house wall, where the right side will land",
+      "Bottom-right, straight down on the ground at the house",
+      "Bottom-left, straight down on the ground at the house",
+      "Flag on the ground at the RIGHT outer corner, where walls B and C meet",
+      "Flag on the ground at the LEFT outer corner, where walls A and B meet",
+    ];
+  }
+  // 2-wall: the angled 5-point L (the front wall + the visible side wall).
   // Capture order is top-left, top-right, bottom-right, bottom-left, front corner.
   // LEFT/RIGHT, not side/front: these labels describe where the point sits in
   // the photo, and on BC the left wall is the FRONT one. See wallLetters.
@@ -112,7 +136,16 @@ function buildWallCorners(
     return { B: [p(0), p(1), p(2), p(3)] };
   }
 
-  // 2- and 3-wall: pass all 5 points — renderer uses them for perspective
+  // 3-wall: the house square (pt0-3, TL/TR/BR/BL) plus the two ground flags
+  // (pt4 = right, where B meets C; pt5 = left, where A meets B). Stored under
+  // its OWN key so the renderer routes it to solveCameraThreeWall instead of
+  // the L solve — the two point sets mean completely different things and a
+  // 6-length _5pt would silently be read as an L plus a corner-top.
+  if (wallCount === 3) {
+    return { _6pt: [p(0), p(1), p(2), p(3), p(4), p(5)] };
+  }
+
+  // 2-wall: pass all 5 points — renderer uses them for perspective
   // placement and draws the two visible walls (front + near side). A 3rd wall is
   // priced/built via the configurator but never rendered (it's off-camera).
   // pt0=left-top, pt1=right-top, pt2=right-bottom, pt3=left-bottom,
@@ -144,6 +177,20 @@ function GuideLines({
       [1, 2],
       [2, 3],
       [3, 0],
+    ];
+  } else if (wallCount === 3) {
+    // 3-wall: the square on the house, then the footprint out to the two ground
+    // flags. Drawing 3→5 and 2→4 (each bottom house corner to ITS flag) is what
+    // makes a mis-ordered flag obvious on screen — the footprint crosses over
+    // itself if the rep taps them the wrong way round.
+    pairs = [
+      [0, 1], // top of the house square
+      [1, 2], // right side
+      [2, 3], // bottom, along the house
+      [3, 0], // left side
+      [2, 4], // house bottom-right → right flag  (wall C footprint)
+      [3, 5], // house bottom-left  → left flag   (wall A footprint)
+      [4, 5], // right flag → left flag           (wall B footprint)
     ];
   } else {
     // 2-wall: house wall rectangle + lines to front corner
@@ -560,7 +607,8 @@ export default function CameraScreen() {
       box_y2: String(box_y2),
       wall_corners: JSON.stringify(normalizedCorners),
       preset_wall_count: String(wallCount),
-      preset_wall_combo: wallCount === 1 ? "" : (wallCombo ?? ""),
+      // No combo for 1-wall (a nook) or 3-wall (the whole room is captured).
+      preset_wall_combo: wallCount === 2 ? (wallCombo ?? "") : "",
       preset_roof_style: isUnderExisting ? "under_existing" : "",
       preset_existing_roof: isUnderExisting ? existingRoof : "",
       // Carry the design's row forward so configure hydrates the EXISTING wall
@@ -614,7 +662,10 @@ export default function CameraScreen() {
               </Text>
             </TouchableOpacity>
           ))}
-          {(wallCount === 2 || wallCount === 3) && (
+          {/* AB/BC only applies to the 2-wall L, where the combo says which
+              corner of the house you are standing at. A 3-wall capture takes
+              the whole room, so there is nothing to choose. */}
+          {wallCount === 2 && (
             <>
               <View style={styles.wallCountDivider} />
               {(["AB", "BC"] as WallCombo[]).map((combo) => (
@@ -856,7 +907,13 @@ export default function CameraScreen() {
             label={
               readyToConfirm
                 ? "Confirm"
-                : `${points.length} of ${totalPoints} points`
+                : allPlaced
+                  ? // Every point is down but under-existing still wants the
+                    // roofline traced. Without this the button read "5 of 5
+                    // points" and stayed grey, which looks broken rather than
+                    // unfinished.
+                    "Trace the roofline first"
+                  : `${points.length} of ${totalPoints} points`
             }
             iconRight={readyToConfirm ? "arrow-right" : undefined}
             size="lg"

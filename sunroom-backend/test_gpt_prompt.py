@@ -22,16 +22,17 @@ Two things it must get right, both of which cost a paid render if wrong:
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app.prompt_builder import build_gpt_instruction  # noqa: E402
 
 
-def wall_data(knee="panel", transom="panel", wing=None):
+def wall_data(knee="panel", transom="panel", wing=None, panel_type="oper_kneewall"):
     w = {
         "id": "B",
-        "panelTypes": ["oper_kneewall"],
+        "panelTypes": [panel_type],
         "unitMaterials": [
             {
                 "kneewall": "solid",
@@ -60,7 +61,37 @@ panel_only = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
 # constraints instead of the image. Raise this when a clause genuinely earns its
 # place (the roof/shingles sentence did, 2026-08-23), but treat a big jump as a
 # signal to re-run that comparison rather than as a number to bump.
-assert len(panel_only) < 480, len(panel_only)
+# 620: the base prompt plus the kneewall clause (user-requested 2026-08-25,
+# ~140 chars, and only on configs that HAVE a kneewall). Bumped from 480 with
+# that clause, not because a number was in the way.
+assert len(panel_only) < 620, len(panel_only)
+
+# ── The kneewall clause ──────────────────────────────────────────────────────
+# Conditional: a config with no kneewall must not pay for it.
+no_knee = build_gpt_instruction(
+    wall_color="tan", wall_data=wall_data(panel_type="fixed_glass")
+)
+assert "kneewall" not in no_knee, "no kneewall in the config, no kneewall clause"
+assert len(no_knee) < 480, len(no_knee)  # base prompt stays where it was
+
+has_knee = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
+assert "kneewall" in has_knee
+# It must point at the COMPOSITE, never assert the band is continuous. Saying it
+# runs the full length of the base invites the model to carry it across a door -
+# a failure this project already had (2026-08-19, a glass door buried in siding),
+# which wording failed to fix twice and the drawn jamb trim did fix.
+assert "composite" in has_knee
+for banned in ("full length", "entire base", "all the way around", "continuous"):
+    assert banned not in has_knee, f"must not imply continuity: {banned!r}"
+# And no door reasoning: perception + condition + negation is the shape this
+# model's adherence degrades on, and it is what killed the siding clause.
+assert "door" not in has_knee, "the clause must not make the model think about doors"
+
+# Every kneewall panel type earns it; a plain glass or door-only wall does not.
+for pt in ("fixed_kneewall", "fixed_tk", "oper_kneewall", "oper_tk"):
+    assert "kneewall" in build_gpt_instruction(wall_data=wall_data(panel_type=pt)), pt
+for pt in ("fixed_glass", "fixed_transom", "door", "door_t"):
+    assert "kneewall" not in build_gpt_instruction(wall_data=wall_data(panel_type=pt)), pt
 
 # No siding wording for ANY material, anywhere in the config — kneewall, transom
 # or gable wing. The composite already draws it; the model only has to copy it.
@@ -76,9 +107,15 @@ for wd in (
     assert "brick" not in p, "no brick judgement — the model cannot make it"
     assert "siding" not in p, "no siding wording at all"
 
-# Both sentences must stay separated — they ran together once, giving the model
-# "...are white.Change ONLY...".
-assert "white. Change" in build_gpt_instruction(wall_color="white", wall_data=wall_data())
+# Sentences must never run together — they did once, giving the model
+# "...are white.Change ONLY...". Asserted as the CLASS rather than one adjacency:
+# the original checked "white. Change" literally, which broke the moment a clause
+# was inserted between those two sentences even though the spacing was fine.
+for wd in (wall_data(), wall_data(panel_type="fixed_glass"), wall_data(knee="vinyl")):
+    for colour in ("white", "tan", "bronze"):
+        p_ = build_gpt_instruction(wall_color=colour, wall_data=wd)
+        run_on = re.search(r"[.:][A-Za-z]", p_)
+        assert not run_on, f"sentences ran together: {p_[max(0, run_on.start() - 30):run_on.start() + 30]!r}"
 
 # Missing / unparseable wall_data must not explode or invent siding.
 for bad in ("", "not json", "[]", None):
@@ -93,7 +130,7 @@ assert "sunroom" in build_gpt_instruction(wall_system="4_inch")
 longest = build_gpt_instruction(
     wall_color="tan", wall_data=wall_data(knee="vinyl", wing="hardieboard")
 )
-assert len(longest) < 600, len(longest)
+assert len(longest) < 700, len(longest)
 
-print(f"ok — frame colour always stated, no siding wording at all "
-      f"({len(panel_only)}-{len(longest)} chars)")
+print(f"ok — frame colour always stated, no siding wording, kneewall clause "
+      f"only when the config has one ({len(no_knee)}-{len(longest)} chars)")

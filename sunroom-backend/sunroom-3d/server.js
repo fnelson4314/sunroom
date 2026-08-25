@@ -38,6 +38,7 @@ const {
   solveCameraAutoHeight,
   solveCameraAutoFit,
   solveCameraFlatAutoHeight,
+  solveCameraThreeWallAutoFit,
   reprojectionError,
 } = require("./pnp");
 
@@ -308,7 +309,32 @@ async function render3D(body) {
   // wall and no combo. Solve a planar pose against wall B and draw only that
   // wall facing the camera — no footprint auto-fit (there's no depth to fit).
   let combo, dims, camParams;
-  if (body.singleWall) {
+  if (body.threeWall) {
+    // Three walls on a FLAT house wall: 4 points tracing the square where the
+    // room meets the house, then 2 ground flags at the outer corners. No combo
+    // to resolve - all three walls are captured and drawn. See
+    // solveCameraThreeWall in pnp.js for the world frame and why the flags are
+    // required rather than derived from the configured depth.
+    const front = spec.walls.find((w) => w.wall_id === "B") || spec.walls[0];
+    const side = spec.walls.find((w) => w.wall_id === "A") ||
+      spec.walls.find((w) => w.wall_id === "C") || spec.walls[1];
+    dims = {
+      wallW_C: (front?.width_in || 168) / 12, // front wall, across the house
+      wallW_B: (side?.width_in || 144) / 12,  // side walls = how far it projects
+      wallH: (front?.height_in || 96) / 12,
+    };
+    // Auto-fit, not just auto-height: the flags are the ground truth for how
+    // far the room projects, and a depth typed into the form that disagrees
+    // with them has nowhere to go but into the camera, which LEANS the whole
+    // structure. First real capture: 11ft typed vs ~15ft flagged, 15.2px ->
+    // 5.3px once the drawn footprint follows the flags.
+    camParams = solveCameraThreeWallAutoFit(pts, dims, photoW, photoH);
+    if (camParams.fittedDims) {
+      dims.wallW_B = camParams.fittedDims.wallW_B;
+      dims.wallW_C = camParams.fittedDims.wallW_C;
+    }
+    combo = "ABC";
+  } else if (body.singleWall) {
     const bWall = spec.walls.find((w) => w.wall_id === "B") || spec.walls[0];
     dims = {
       wallW_C: (bWall?.width_in || 120) / 12,
@@ -332,12 +358,17 @@ async function render3D(body) {
   // DRAWN walls must use them too (scene.html reads the spec widths). Pricing
   // is untouched — this only affects the render. (Single-wall never auto-fits.)
   if (!body.singleWall && camParams.fittedDims) {
-    const sideWall = combo === "AB"
-      ? spec.walls.find((w) => w.wall_id === "A") || spec.walls[0]
-      : spec.walls.find((w) => w.wall_id === "B") || spec.walls[0];
-    const frontWall = combo === "AB"
-      ? spec.walls.find((w) => w.wall_id === "B") || spec.walls[1]
-      : spec.walls.find((w) => w.wall_id === "C") || spec.walls[1];
+    const byId = (id) => spec.walls.find((w) => w.wall_id === id);
+    // 3-wall: BOTH side walls take the fitted depth. That is also the only
+    // thing keeping the box closed — A and C are separate fields in the
+    // configurator and the first real capture had them 1ft apart (132in vs
+    // 144in), which draws wall C running a foot past the front wall and reads
+    // as the walls being detached from each other.
+    const sideWall = combo === "ABC" ? byId("A") : combo === "AB" ? byId("A") || spec.walls[0] : byId("B") || spec.walls[0];
+    const farSideWall = combo === "ABC" ? byId("C") : null;
+    const frontWall = combo === "ABC" ? byId("B")
+      : combo === "AB" ? byId("B") || spec.walls[1]
+      : byId("C") || spec.walls[1];
     // Scale the wall frame AND its panel units by the same factor — the units
     // carry absolute widths from the config, and leaving them unscaled makes
     // the panels overflow past the resized frame.
@@ -348,6 +379,7 @@ async function render3D(body) {
       for (const u of wall.units || []) u.width_in *= f;
     };
     rescale(sideWall, dims.wallW_B * 12);
+    rescale(farSideWall, dims.wallW_B * 12); // no-op unless 3-wall
     rescale(frontWall, dims.wallW_C * 12);
   }
 
@@ -401,6 +433,7 @@ async function render3D(body) {
     // Single flat wall (1-wall "nook fill"): scene.html draws only wall B in the
     // z=0 plane facing the camera — no side wall, no roof, no gable.
     singleWall: body.singleWall === true,
+    threeWall: body.threeWall === true,
     // Screen rooms (2_inch): structure-wide kneewall / chairrail / handrail.
     // These span whole walls rather than individual units, so they arrive
     // alongside wallData rather than inside it. Null for every other line.
@@ -521,8 +554,9 @@ app.post("/render", async (req, res) => {
     const { pts, photoBase64, photoW, photoH } = req.body;
 
     // 5+ points for the L-shaped 2-wall capture; a single flat wall sends 4.
-    if (!pts || pts.length < (req.body.singleWall ? 4 : 5))
-      return res.status(400).json({ error: req.body.singleWall ? "Need 4 pts" : "Need 5 pts" });
+    const needPts = req.body.singleWall ? 4 : req.body.threeWall ? 6 : 5;
+    if (!pts || pts.length < needPts)
+      return res.status(400).json({ error: `Need ${needPts} pts` });
     if (!photoBase64)
       return res.status(400).json({ error: "Need photoBase64" });
     if (!photoW || !photoH)
