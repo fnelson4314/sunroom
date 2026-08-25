@@ -3,16 +3,38 @@ import { StyleSheet, Text, View } from "react-native";
 
 type WallCombo = "AB" | "BC" | null;
 
-// The two visible walls form an L. Side wall runs back toward the house; front
-// wall faces the camera. Mirrors camera.tsx's own wallLetters (kept in sync —
-// see GuideLines/buildWallCorners there for why AB→A/B and BC→B/C) — this is
-// a small, stable, pure formatting helper duplicated here rather than
-// imported from the route module, so this file never touches camera.tsx's
-// touch/geometry code.
-function wallLetters(wallCombo: WallCombo): { side: string; front: string } {
+// The two visible walls form an L. Two DIFFERENT questions about them, which
+// used to be conflated into one `{side, front}` and gave BC the wrong words:
+//
+//   left/right — where the wall sits IN THE PHOTO. Point 1 is always the far
+//     top-left and point 2 the far top-right, so the point LABELS need this.
+//   side/front — what the wall IS. The FRONT wall runs parallel to the house;
+//     the SIDE wall runs back to the house. The banner text needs this.
+//
+// Letter convention (matches Step1Setup's "A + B = Left side + Front" /
+// "B + C = Front + Right side", and the renderer's own bSpec/cSpec pick):
+//   A = left side wall,  B = FRONT wall (parallel to the house),  C = right side.
+// So the combo says which corner of the room you are standing at:
+//   AB → you see the left side (A) then the front (B): left=A, right=B.
+//   BC → you see the front (B) then the right side (C): left=B, right=C.
+//
+// left/right is therefore the SAME for both combos as it always was — the bug
+// was only that BC called its left wall the "side" wall and its right wall the
+// "front" wall, which is backwards (user 2026-08-24). Under AB the two happen
+// to coincide, which is why AB always read correctly and hid this.
+//
+// Exported so camera.tsx uses this exact mapping instead of its own copy. The
+// copy is how the two drifted apart in the first place; this file stays pure
+// formatting and never touches camera.tsx's touch/geometry code.
+export function wallLetters(wallCombo: WallCombo): {
+  left: string;
+  right: string;
+  side: string;
+  front: string;
+} {
   return wallCombo === "AB"
-    ? { side: "A", front: "B" }
-    : { side: "B", front: "C" };
+    ? { left: "A", right: "B", side: "A", front: "B" }
+    : { left: "B", right: "C", side: "C", front: "B" };
 }
 
 type Props = {
@@ -48,14 +70,16 @@ export default function InstructionBanner({
   wallCombo,
   cornerTopOpen,
 }: Props) {
-  const { side, front } = wallLetters(wallCombo);
+  const { left, right, side, front } = wallLetters(wallCombo);
 
   let subLine: string | null = null;
   if (inTracePhase) {
+    // Points 1 and 2 are POSITIONAL (far-left top, far-right top), so these name
+    // the walls by letter — "the side wall" would point at the wrong one on BC.
     subLine =
       existingRoof === "gable"
-        ? "Now trace the underside of the existing roof: start at point 1 (top of the side wall), tap upward to the roof PEAK, then back down to point 2 (top of the front wall). Then tap “Done Tracing”."
-        : "Now trace the underside of the existing roof: tap along its slope from point 1 (top of the side wall) across to point 2 (top of the front wall), following the eave. Then tap “Done Tracing”.";
+        ? `Now trace the underside of the existing roof: start at point 1 (top of Wall ${left}), tap upward to the roof PEAK, then back down to point 2 (top of Wall ${right}). Then tap “Done Tracing”.`
+        : `Now trace the underside of the existing roof: tap along its slope from point 1 (top of Wall ${left}) across to point 2 (top of Wall ${right}), following the eave. Then tap “Done Tracing”.`;
   } else if (isUnderExisting && !allPlaced && pointsPlaced === 0) {
     subLine = `Under-Existing: two walls form an L. Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
   } else if (!isUnderExisting && wallCount !== 1 && pointsPlaced === 0) {

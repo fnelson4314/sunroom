@@ -134,16 +134,18 @@
       // read 1.2in, a 3.3x difference.)
       //
       // Held as a fraction of fw so it tracks the rest of the cosmetic frame
-      // system. 0.87 puts the band at 3.48in.
+      // system: band = fw * SIDE_FW * 2, so at fw = 2in a value of 1 is a 4in
+      // band and 2 is an 8in band.
       //
-      // CALIBRATED AGAINST THE RENDER, NOT THE GEOMETRY (user brief: "make it 2x
-      // the operable meeting stile"). Those two cannot be matched on paper: the
-      // meeting stile is drawn PROUD of the glass, so it catches its own side
-      // face and renders about 25% wider than its nominal 1.2in. Measured with
-      // the colour-probe method over three sessions at 1280px, 0.87 gives a mean
-      // 2.02x (2.24 / 2.09 / 1.72 — the spread is perspective and anti-aliasing
-      // on a sub-2px feature, so re-tune on the MEAN of several walls, never one).
-      // Nominal geometry at this value is 2.9x; that number is the misleading one.
+      // IF YOU RE-TUNE, CALIBRATE AGAINST THE RENDER, NOT THE GEOMETRY. The two
+      // disagree: the operable meeting stile people compare against is drawn
+      // PROUD of the glass, so it catches its own side face and renders about
+      // 25% wider than its nominal 1.2in. When the brief was "twice the meeting
+      // stile", the colour-probe method over three sessions at 1280px put that
+      // at SIDE_FW 0.87 — which is 2.02x measured and 2.9x on paper. The paper
+      // number is the misleading one. Re-tune on the MEAN of several walls,
+      // never one: the per-wall spread was 1.72x to 2.24x from perspective and
+      // anti-aliasing on a sub-2px feature.
       //
       // ↓↓ CHANGE THIS to make the frames between units thinner/thicker ↓↓
       const SIDE_FW = 2;
@@ -377,7 +379,14 @@
       // transom band). NEVER for ShapeGeometry faces (gable/wing) — their UVs are
       // world coordinates, so with RepeatWrapping the vignette would TILE into a
       // visible grid of dark bands across the face.
-      function grainTex(style, ao = false) {
+      // `sideAo=false` drops the LEFT/RIGHT vignettes. A solid kneewall skirt runs
+      // the full unit width and abuts its neighbour's skirt, so those two edge
+      // shadows land back to back and draw a soft dark seam straight down the band
+      // at every unit joint — the "random vertical splits" the user reported
+      // (2026-08-24). The side vignette models a frame reveal; the skirt has no
+      // side frame (it buries the stiles on purpose), so it was never right there.
+      // Top/bottom stay: the cap rail above really does cast into the band.
+      function grainTex(style, ao = false, sideAo = true) {
         const c = document.createElement("canvas");
         c.width = c.height = 128;
         const x = c.getContext("2d");
@@ -426,24 +435,26 @@
           g.addColorStop(1, "rgba(0,0,0,0)");
           x.fillStyle = g;
           x.fillRect(0, 119, 128, 9); // bottom
-          g = x.createLinearGradient(0, 0, 8, 0);
-          g.addColorStop(0, "rgba(0,0,0,0.07)");
-          g.addColorStop(1, "rgba(0,0,0,0)");
-          x.fillStyle = g;
-          x.fillRect(0, 0, 8, 128); // left
-          g = x.createLinearGradient(128, 0, 120, 0);
-          g.addColorStop(0, "rgba(0,0,0,0.07)");
-          g.addColorStop(1, "rgba(0,0,0,0)");
-          x.fillStyle = g;
-          x.fillRect(120, 0, 8, 128); // right
+          if (sideAo) {
+            g = x.createLinearGradient(0, 0, 8, 0);
+            g.addColorStop(0, "rgba(0,0,0,0.07)");
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            x.fillStyle = g;
+            x.fillRect(0, 0, 8, 128); // left
+            g = x.createLinearGradient(128, 0, 120, 0);
+            g.addColorStop(0, "rgba(0,0,0,0.07)");
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            x.fillStyle = g;
+            x.fillRect(120, 0, 8, 128); // right
+          }
         }
         const t = new THREE.CanvasTexture(c);
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         return t;
       }
-      function kneewallMat(solidStyle, ao = false) {
+      function kneewallMat(solidStyle, ao = false, sideAo = true) {
         const m = solidMat(kneewallHex(solidStyle));
-        m.map = grainTex(solidStyle, ao);
+        m.map = grainTex(solidStyle, ao, sideAo);
         return m;
       }
       // Photoreal lap siding for kontext/photoreal solid skirts (Phase "finish
@@ -454,10 +465,10 @@
       // The material is LIT (so the sun/shade shape survives) with a WHITE base
       // color — the tile canvas carries the actual siding color.
       // Canny keeps the old flat+seam look (its hard edges feed the edge map).
-      function lapSkirtMat(style, heightFt) {
+      function lapSkirtMat(style, heightFt, sideAo = true) {
         const boardFt =
           style === "vinyl" ? 4 / 12 : style === "hardieboard" ? 8 / 12 : 0;
-        if (boardFt <= 0) return kneewallMat(style, true); // smooth panel
+        if (boardFt <= 0) return kneewallMat(style, true, sideAo); // smooth panel
         const base = kneewallHex(style);
         const hard = style === "vinyl"; // near-white base needs harder contrast
         const css = (h) => "#" + h.toString(16).padStart(6, "0");
@@ -632,17 +643,30 @@
         m.castShadow = m.receiveShadow = true;
         return m;
       }
-      function frameBorder(w, h, d, fw, mat, skipTop) {
+      // `y0` = the height the SIDE frames start at, and below which no bottom
+      // rail is drawn. A unit with a solid kneewall passes the band height: the
+      // band is one continuous piece across the whole run and covers this
+      // panel's own bottom rail and the lower part of its stiles, so those
+      // members are geometry buried INSIDE a solid box. Buried is not hidden —
+      // the frame sits at z ±0.049 and the band's front face at ±0.08, and in
+      // the software renderer's depth buffer 0.03ft at ~25ft does not always
+      // resolve, so the stile punched through the band as a thin dark vertical
+      // streak at some unit joints and not others. That is the "random black
+      // streaks" (user 2026-08-24). Isolated by probe: flattening the stiles to
+      // 0.01 deep, or deleting them, removed the streak; disabling the band's
+      // received shadows did not. Don't draw what the band covers.
+      function frameBorder(w, h, d, fw, mat, skipTop, y0 = 0) {
         const g = new THREE.Group();
         const sfw = fw * SIDE_FW; // side frames are thinner — see SIDE_FW
-        g.add(box(w, fw, d, mat, w / 2, fw / 2, 0)); // bottom rail
+        if (y0 <= 0) g.add(box(w, fw, d, mat, w / 2, fw / 2, 0)); // bottom rail
         // Top rail optional: panels skip it so it doesn't stack with the wall's
         // own top rail into a double-thick band under the gable.
         if (!skipTop) g.add(box(w, fw, d, mat, w / 2, h - fw / 2, 0));
         // Left/right mullions use the THIN side width: at a unit boundary these
         // two butt together and ARE the band the user sees, so they set it.
-        g.add(box(sfw, h, d, mat, sfw / 2, h / 2, 0)); // left mullion
-        g.add(box(sfw, h, d, mat, w - sfw / 2, h / 2, 0)); // right mullion
+        const sh = h - y0; // side frames run from y0 up — see the note above
+        g.add(box(sfw, sh, d, mat, sfw / 2, y0 + sh / 2, 0)); // left mullion
+        g.add(box(sfw, sh, d, mat, w - sfw / 2, y0 + sh / 2, 0)); // right mullion
         return g;
       }
 
@@ -655,13 +679,6 @@
         mirrored = false,
         splitTransom = false,
         splitKneewall = false,
-        // Is this unit's left/right side the END of the wall (a corner) rather
-        // than a seam with the next unit? Only the solid kneewall cares — see the
-        // skirt box below. Default true = inset both sides, the safe shape.
-        // edgeL/edgeR: "this side has nothing to abut" — a wall end, or a
-        // neighbouring unit with no solid kneewall. Drives the band's side inset.
-        edgeL = true,
-        edgeR = true,
       ) {
         const g = new THREE.Group(),
           fmat = frameMat(fc),
@@ -978,13 +995,6 @@
         }
         if (hasKneewall) {
           const isSolidKnee = unit.kneewall_mat === "solid";
-          const texturedLap =
-            GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal";
-          const kmat = isSolidKnee
-            ? texturedLap
-              ? lapSkirtMat(unit.kneewall_solid_style, kH)
-              : kneewallMat(unit.kneewall_solid_style, true) // ao: box UVs 0..1
-            : glassMat(0x2b4754, 0.8);
           // BOLDER CAP RAIL. Measured on a real composite (2026-08-23): the
           // step at the kneewall's TOP edge — the single thing that encodes how
           // tall the kneewall is — was about 6 levels, while its bottom edge
@@ -995,126 +1005,44 @@
           // and the same fix it got: a bolder, deeper rail (see the "bolder
           // divider rail" note above). Same centre line, so the glass boundary
           // (botY = kH + fw) does not move — only the rail's weight changes.
+          //
+          // THIS DID NOT FIX IT (measured 2026-08-24, session 530bae44). The
+          // rail and reveal are still here and the repaint still collapses the
+          // band: drawn 21.5% of unit height, rendered 7.9% — it keeps ~1/3, not
+          // half. Edge contrast alone does not hold the height. Open item with
+          // the measurement, what has been tried, and the prompt-side next lever
+          // at the top of TODO.md. Do not re-tune this rail expecting it to help.
           g.add(box(w, fw * 1.3, D * 1.3, fmat, w / 2, kH + fw / 2, 0));
-          // A SOLID kneewall runs the FULL unit width (not inset by the frame) and
-          // stands proud (deeper), so adjacent units' skirts abut into one
-          // continuous band and cover the thin per-unit side stiles behind them —
-          // solid kneewalls read as one piece across units (buildWall also stops
-          // the between-unit post above them). Glass kneewalls stay framed per unit.
-          // A SOLID kneewall runs the FULL unit width at a SEAM, so adjacent
-          // units' skirts abut into one continuous band and bury the thin
-          // per-unit side stiles behind them (drop it to w - fw*2 everywhere and
-          // the stile line reappears straight through the band). But at a WALL
-          // END that extra fw has nothing to abut — it runs on past the corner
-          // post and shows up as a pale strip standing in front of the NEXT
-          // wall's glass (user 2026-08-22, twice). Measured: insetting the width
-          // removes it; flattening the DEPTH does not, so it is the width, not
-          // how proud the box sits.
-          const kInL = isSolidKnee && !edgeL ? 0 : sfw;
-          const kInR = isSolidKnee && !edgeR ? 0 : sfw;
-          const kW = Math.max(0.01, w - kInL - kInR);
-          // DEPTH. The skirt must sit JUST in front of the panel's own border
-          // (frameBorder is drawn at D * 1.4, so its face is D * 0.7) — that is
-          // what buries each unit's side stiles and lets adjacent skirts read as
-          // ONE continuous band instead of a row of framed white rectangles.
-          // Getting this wrong in either direction is visible:
-          //   too far back  -> the stiles draw over the band and split it at
-          //                    every unit joint (user 2026-08-22);
-          //   too far proud -> the leading edge wraps a corner post and shows as
-          //                    a pale strip in front of the next wall's glass.
-          // So: keep the deep box (it has to reach behind the stiles) but push it
-          // BACK until its face clears frameBorder by a hair and no more. Depth
-          // out the back is free — that side is inside the room.
-          // CENTRED ON THE PLANE, not offset forward. This box used to be pushed
-          // to `knFace - 0.16/2` so its FRONT face sat just proud of frameBorder
-          // — which is right for wall B and silently wrong for wall C. At depth
-          // 0.16 centred on -0.025 it spans -0.105..+0.055: it sticks out 0.105
-          // on the back and only 0.055 on the front. Wall C is drawn MIRRORED
-          // (rotation.y=PI + scale.x=-1), so the camera sees the back face there,
-          // and that face was 0.015 PROUDER than the lap courses at -0.09 — the
-          // band swallowed its own siding lines. Hardieboard showed on B and not
-          // on C (user 2026-08-23), which is a hard bug to see because the band
-          // itself renders fine either way.
-          //
-          // Centred, it spans +/-0.08, which is proud of frameBorder (+/-0.049)
-          // on BOTH faces — so it still buries the per-unit side stiles, which is
-          // the thing the offset existed for — and still sits inside the corner
-          // post (+/-0.10) on both faces, so the band still terminates at a
-          // corner. Both failure modes in the note above stay closed, on both
-          // walls this time.
-          g.add(
-            box(
-              kW,
-              kH,
-              isSolidKnee ? 0.16 : D,
-              kmat,
-              kInL + kW / 2,
-              kH / 2,
-              0,
-            ),
-          );
-          // SHADOW REVEAL directly under the cap rail. The rail alone is white
-          // on a near-white band, so the boundary was a tone step; this makes it
-          // a hard dark/light transition, which is what the repaint actually
-          // follows. seamMat is the lap-course shadow gradient — already tuned
-          // to read as a cast shadow under a lit edge, already DoubleSide for
-          // the mirrored wall — so the reveal matches the siding it sits on
-          // instead of introducing a new colour.
-          //
-          // Width/inset follow the BAND (kW, kInL), and the depth is symmetric
-          // at 0.18 so it shows on wall C too: both of those are the lessons
-          // from the corner-post and vanishing-hardieboard bugs above. Do not
-          // "simplify" either one.
-          if (isSolidKnee)
-            g.add(
-              box(
-                kW,
-                fw * 0.3,
-                0.18,
-                seamMat(unit.kneewall_solid_style),
-                kInL + kW / 2,
-                kH - fw * 0.3,
-                0,
-              ),
-            );
-          // Lap-siding courses on a solid kneewall (vinyl/hardieboard). Canny
-          // only — kontext/photoreal carry the courses in the lapSkirtMat
-          // texture itself (drawn seam boxes over it would double the lines).
-          // The courses must share the BAND's width and inset, not the unit's.
-          // They used to be drawn at full `w` centred on `w / 2` while the band
-          // itself is inset by sfw at a wall end — so at a corner the lines ran
-          // on past the band and straight across the corner post, which is the
-          // "kneewall poking through the frame" the user circled (2026-08-23),
-          // and it carried into the AI render because the model copies pixels.
-          //
-          // DEPTH stays symmetric (0.08 tall, 0.18 deep, centred on z=0) and that
-          // is NOT an oversight — same reason buildGable's seam lines are: WALL C
-          // is drawn mirrored (rotation.y=PI + scale.x=-1 flips local +z), so a
-          // course box parked on the +z face of the band shows on wall B and
-          // disappears inside the room on wall C. Tried exactly that on
-          // 2026-08-23 and hardieboard promptly vanished from the C wall while
-          // still showing on B. Centred on the plane, it reads on both faces.
-          // Depth was never what put the lines on the corner post; the full-width
-          // box was.
-          if (isSolidKnee && !texturedLap)
-            for (const y of lapCourseYs(unit.kneewall_solid_style, 0, kH))
-              g.add(
-                box(
-                  kW,
-                  0.08,
-                  0.18,
-                  seamMat(unit.kneewall_solid_style),
-                  kInL + kW / 2,
-                  y,
-                  0,
-                ),
-              );
+          // A GLASS kneewall is a framed pane per unit, so it is drawn here.
+          // A SOLID one is NOT: it is one continuous band across every adjacent
+          // unit that has one, so buildWall draws it as a SINGLE box per run —
+          // see buildSolidKneewallRuns(). It used to be one box per unit, butted
+          // edge to edge. That looks continuous in the geometry and is not in the
+          // raster: two separately-rasterized boxes sharing an edge do not sum to
+          // full coverage, so the dark frame stile behind bled through as a
+          // hairline black streak down the band at some seams and not others
+          // (user 2026-08-24, "random vertical splits"; probe: colouring the
+          // stiles magenta turned the streak pink). One box, no seam, no bleed.
+          if (!isSolidKnee)
+            g.add(box(w - sfw * 2, kH, D, glassMat(0x2b4754, 0.8), w / 2, kH / 2, 0));
           // Split kneewall: a center mullion divides the band into two panes
           // (per-wall toggle, matches the 2D configurator). Drawn proud so it reads
           // over the solid kneewall skirt and on the mirrored front wall.
           if (splitKneewall) g.add(box(fw, kH, 0.2, fmat, w / 2, kH / 2, 0));
         }
-        g.add(frameBorder(w, h, D * 1.4, fw, fmat, true)); // skip top rail (wall provides it)
+        // Skip top rail (the wall provides it). y0: a solid kneewall band covers
+        // this panel's bottom rail and the foot of its stiles — see frameBorder.
+        g.add(
+          frameBorder(
+            w,
+            h,
+            D * 1.4,
+            fw,
+            fmat,
+            true,
+            hasKneewall && unit.kneewall_mat === "solid" ? kH : 0,
+          ),
+        );
         return g;
       }
 
@@ -1183,24 +1111,6 @@
         const isScreenWall = (wall.units || []).some((u) =>
           (u.panel_type || "").startsWith("screen"),
         );
-        // Which units carry a SOLID kneewall. Needed BEFORE the panel loop,
-        // because whether a unit's band runs out to its own edge depends on
-        // whether the NEIGHBOUR has a band to abut — see the edgeL/edgeR note in
-        // buildPanel. Previously those flags only asked "am I at a wall end", so
-        // a band sitting next to a DOOR (which has no kneewall) still ran to its
-        // full edge with nothing to meet, and poked into the door's frame (user
-        // 2026-08-23, circled). Same class as the wall-end strip, one boundary
-        // over.
-        const solidKnee = (wall.units || []).map((u) => {
-          const pt = u.panel_type || "";
-          const hasK = [
-            "fixed_kneewall",
-            "fixed_tk",
-            "oper_kneewall",
-            "oper_tk",
-          ].includes(pt);
-          return hasK && u.kneewall_mat === "solid";
-        });
         let curX = fw;
         const dividers = []; // x of each frame BETWEEN units, for gable alignment
         const unitSpans = []; // {x0, x1, isDoor} — for skirt/rail gaps at doors
@@ -1217,10 +1127,6 @@
             mirrored,
             wall.split_transom,
             wall.split_kneewall,
-            // "nothing to abut on this side": a wall end, OR a neighbour
-            // with no solid kneewall (a door, or a glass-kneewall unit).
-            ui === 0 || !solidKnee[ui - 1],
-            ui === wall.units.length - 1 || !solidKnee[ui + 1],
           );
           panel.position.set(curX, fw, 0);
           g.add(panel);
@@ -1243,6 +1149,8 @@
           kneeInfo.push({
             solid: hasKnee && unit.kneewall_mat === "solid",
             top: fw + kH + fw,
+            kH,
+            style: unit.kneewall_solid_style,
           });
           curX += uw;
           dividers.push(curX);
@@ -1290,6 +1198,93 @@
           if (ph > 0.05)
             g.add(box(pw, ph, 0.16, fmat, dx, (bottom + top) / 2, 0.03));
         });
+        // ── SOLID KNEEWALL: one box per continuous RUN ────────────────────
+        // The band is ONE piece across every adjacent unit that has a solid
+        // kneewall — a real install is one skirt, not a row of framed panels —
+        // so it is drawn here, where the run's full span is known, and NOT in
+        // buildPanel. Drawing it per unit (butted edge to edge) looked identical
+        // in the geometry and was not in the raster: two boxes sharing an edge
+        // are rasterized separately, their antialiased coverage does not sum to
+        // 1, and the dark frame stile sitting behind at z ±0.049 bled through as
+        // a hairline black streak — at some seams and not others, depending on
+        // where the edge fell inside a pixel, which is exactly the "random
+        // vertical splits" the user reported (2026-08-24). Confirmed by probe:
+        // colouring the stiles magenta turned the streak pink. One box per run
+        // has no internal edge to bleed through, and the grain/lap texture runs
+        // unbroken across the whole band instead of restarting each unit.
+        //
+        // A run BREAKS at any unit without a solid kneewall (a door, a glass
+        // kneewall) and at a change of style or height — those are real joints
+        // and get the end cap below. `sfw` matches buildPanel's side frame: the
+        // run is inset by it only at its OUTER ends, where there is nothing to
+        // abut. Left flush there and the band runs on past the corner post as a
+        // pale strip in front of the next wall's glass (user 2026-08-22, twice).
+        //
+        // DEPTH 0.16 centred on z=0 — proud of frameBorder (±0.049) on BOTH
+        // faces so it buries the per-unit side stiles, still inside the corner
+        // post (±0.10) so it terminates at a corner. Centred, not offset
+        // forward: wall C is drawn mirrored, so an asymmetric box shows its back
+        // face there and swallows its own siding lines (the vanishing
+        // hardieboard, 2026-08-23). Same reason the reveal and course boxes are
+        // symmetric. Do not "simplify" any of that.
+        {
+          const sfw = fw * SIDE_FW;
+          const texturedLap =
+            GLASS_STYLE === "kontext" || GLASS_STYLE === "photoreal";
+          for (let i = 0; i < kneeInfo.length; i++) {
+            const k = kneeInfo[i];
+            if (!k.solid) continue;
+            let j = i;
+            while (
+              j + 1 < kneeInfo.length &&
+              kneeInfo[j + 1].solid &&
+              kneeInfo[j + 1].style === k.style &&
+              Math.abs(kneeInfo[j + 1].kH - k.kH) < 1e-6
+            )
+              j++;
+            const x0 = unitSpans[i].x0 + sfw; // outer ends inset — see above
+            const x1 = unitSpans[j].x1 - sfw;
+            const bw = Math.max(0.01, x1 - x0);
+            const cx = x0 + bw / 2;
+            const kH = k.kH;
+            const kmat = texturedLap
+              ? lapSkirtMat(k.style, kH, false)
+              : kneewallMat(k.style, true, false);
+            const band = box(bw, kH, 0.16, kmat, cx, fw + kH / 2, 0);
+            // The band deliberately BURIES the per-unit side stiles at z ±0.049
+            // — that is how a run reads as one piece. Buried geometry inside a
+            // LIT box is shadow-map acne: the stile casts onto the band's own
+            // front face and draws a thin dark vertical streak at some unit
+            // joints and not others, depending on where the depth bias lands.
+            // That is the "random black streaks" (user 2026-08-24). Isolated by
+            // probe: deleting the stiles removed the streaks, and so did pushing
+            // the band's front face past them (depth 0.40) — neither is a fix,
+            // this is. Nothing legitimately shadows the band from INSIDE it.
+            band.receiveShadow = false;
+            g.add(band);
+            // Shadow reveal under the cap rail: the rail is white on a near-white
+            // band, so the boundary was a tone step; this makes it a hard
+            // dark/light transition, which is what the repaint actually follows.
+            g.add(
+              box(
+                bw,
+                fw * 0.3,
+                0.18,
+                seamMat(k.style),
+                cx,
+                fw + kH - fw * 0.3,
+                0,
+              ),
+            );
+            // Lap courses (vinyl/hardieboard). kontext/photoreal carry them in
+            // the lapSkirtMat texture, so drawn boxes there would double them.
+            if (!texturedLap)
+              for (const y of lapCourseYs(k.style, 0, kH))
+                g.add(box(bw, 0.08, 0.18, seamMat(k.style), cx, fw + y, 0));
+            i = j;
+          }
+        }
+
         // Under-existing skips the wall's own top rail: the eave header beam
         // (drawn thin below) is the single top member there, so they don't stack
         // into a chunky band at the roofline (user asked to thin the top frame,

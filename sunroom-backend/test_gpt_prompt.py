@@ -54,7 +54,13 @@ assert "are white" in build_gpt_instruction(wall_color="white", wall_data=wall_d
 
 # The prompt is short and says nothing about siding, whatever the config uses.
 panel_only = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
-assert len(panel_only) < 340, len(panel_only)
+# The bound is not style policing: this prompt is SHORT on purpose. The 1900-char
+# Kontext instruction measurably LOST a head-to-head against a ~270-char one on the
+# same composite, because a model that follows literally spends attention on the
+# constraints instead of the image. Raise this when a clause genuinely earns its
+# place (the roof/shingles sentence did, 2026-08-23), but treat a big jump as a
+# signal to re-run that comparison rather than as a number to bump.
+assert len(panel_only) < 480, len(panel_only)
 
 # No siding wording for ANY material, anywhere in the config — kneewall, transom
 # or gable wing. The composite already draws it; the model only has to copy it.

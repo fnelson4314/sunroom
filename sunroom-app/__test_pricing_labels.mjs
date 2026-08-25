@@ -1,0 +1,101 @@
+// Runnable checks for the three fixes of 2026-08-24. Mirrors the rules in
+// components/camera/InstructionBanner.tsx (wallLetters) and
+// hooks/useConfigureState.ts (gableLineFor / lineItemDims) — if you change a
+// rule there, change it here.
+//   node __test_pricing_labels.mjs
+import assert from "node:assert";
+
+// ── 1. Camera wall letters ───────────────────────────────────────────────────
+// A = left side wall, B = FRONT wall (parallel to the house), C = right side.
+// The combo says which corner you're standing at, so left/right (where the wall
+// is in the PHOTO) and side/front (what the wall IS) are different questions.
+const wallLetters = (combo) =>
+  combo === "AB"
+    ? { left: "A", right: "B", side: "A", front: "B" }
+    : { left: "B", right: "C", side: "C", front: "B" };
+
+// B is the wall parallel to the house in BOTH combos. This is the bug: BC used
+// to call B the side wall.
+for (const combo of ["AB", "BC"]) {
+  assert.strictEqual(
+    wallLetters(combo).front,
+    "B",
+    `${combo}: B must be the FRONT wall (parallel to the house)`,
+  );
+}
+assert.strictEqual(wallLetters("BC").side, "C", "BC: C runs back to the house");
+assert.strictEqual(wallLetters("AB").side, "A", "AB: A runs back to the house");
+// Point labels are positional and must NOT change — point 1 is the far top-left.
+assert.deepStrictEqual(wallLetters("AB"), {
+  left: "A",
+  right: "B",
+  side: "A",
+  front: "B",
+});
+assert.deepStrictEqual(wallLetters("BC"), {
+  left: "B",
+  right: "C",
+  side: "C",
+  front: "B",
+});
+console.log("camera: B is the parallel/front wall in both combos; A/C run back");
+
+// ── 2. Gable/wing pricing is DERIVED from the wall's own config ──────────────
+const OPTS = {
+  g1: { name: "Gable or Wing Glass Comfort G1 (8ft max)", unit_price: 3065 },
+  uni: {
+    name: "Gable or Wing Glass Uninsulated Single Pane (8ft max)",
+    unit_price: 2538,
+  },
+  solid: { name: "Solid Wing Panel (per wall)", unit_price: 970 },
+};
+function gableLineFor(wallId, config, priceGlass) {
+  if (!config) return null;
+  if (config.glassType === "solid")
+    return { option: OPTS.solid, qty: wallId === "B" ? 2 : 1 };
+  if (!priceGlass) return null;
+  const option = config.glassType === "g1" ? OPTS.g1 : OPTS.uni;
+  return { option, qty: config.count };
+}
+
+// The reported bug: setWallUnits raises gableGlass.count with the unit count.
+// Pricing must follow it with no separate write, because there is no longer a
+// second copy to forget. Real case from the draft scan: 9f8f730c, wall B, 4
+// panes charged as 1 (undercharged $7,614).
+let wall = { id: "B", units: 1, gableGlass: { glassType: "uninsulated", count: 1 } };
+assert.strictEqual(gableLineFor(wall.id, wall.gableGlass, true).qty, 1);
+wall = { ...wall, units: 4, gableGlass: { ...wall.gableGlass, count: 4 } };
+const line = gableLineFor(wall.id, wall.gableGlass, true);
+assert.strictEqual(line.qty, 4, "pane count must follow the unit count");
+assert.strictEqual(line.option.unit_price * line.qty, 10152);
+
+// No gable configured -> no charge (the ghost-gable direction).
+assert.strictEqual(gableLineFor("B", null, true), null);
+// Screen rooms: mesh gable is not glass and has no catalog line; solid still is.
+assert.strictEqual(
+  gableLineFor("B", { glassType: "uninsulated", count: 3 }, false),
+  null,
+);
+assert.strictEqual(gableLineFor("B", { glassType: "solid", count: 3 }, false).qty, 2);
+assert.strictEqual(gableLineFor("C", { glassType: "solid", count: 3 }, false).qty, 1);
+console.log("gable: qty derived from gableGlass; solid B=2/wing=1; screen glass free");
+
+// ── 3. Line-item dimension inputs survive a remount ──────────────────────────
+// The row is unmounted every time the rep leaves the step, so the raw W/L must
+// live in configure state. The derived quantity cannot be inverted back into
+// them, which is why storing only the quantity lost the numbers.
+const sqFtQty = (w, l) =>
+  Math.ceil((parseFloat(w) || 0) / 12) * Math.ceil((parseFloat(l) || 0) / 12);
+const dims = ["30", "40"];
+assert.strictEqual(sqFtQty(...dims), 12);
+// 12 sq ft is also 3x4, 2x6, 1x12 — the inputs are NOT recoverable from it.
+const inversions = [
+  ["36", "48"],
+  ["24", "72"],
+  ["12", "144"],
+].filter((d) => sqFtQty(...d) === 12);
+assert.ok(
+  inversions.length > 1,
+  "quantity must be many-to-one, so raw dims have to be stored",
+);
+console.log("line items: raw sq_ft/lin_ft inputs must be stored, not derived");

@@ -61,8 +61,12 @@ export default function StepLineItems({ step, configure, allOptions }: Props) {
           unitType={option.unit_type}
           isChecked={configure.isLineItemChecked(option.id)}
           quantity={configure.getLineItemQuantity(option.id)}
+          dims={configure.getLineItemDims(option.id)}
           onToggle={() => configure.toggleLineItem(option.id)}
           onQuantityChange={(val) => configure.setLineItemQuantity(option.id, val)}
+          onDimsChange={(dims, qty) =>
+            configure.setLineItemDims(option.id, dims, qty)
+          }
         />
       ))}
     </View>

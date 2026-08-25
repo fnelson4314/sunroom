@@ -1,0 +1,67 @@
+{
+  "version": "2.0.0",
+  // No "group" here on purpose: tasks that share a presentation group get SPLIT
+  // into one panel side by side. Without it each task gets its own full-width
+  // terminal in the dropdown list.
+  "presentation": { "panel": "dedicated", "reveal": "always" },
+  "tasks": [
+    {
+      "label": "API (uvicorn)",
+      "type": "shell",
+      "command": "${workspaceFolder}/sunroom-backend/venv/Scripts/python.exe -m uvicorn app.main:app --reload",
+      "options": { "cwd": "${workspaceFolder}/sunroom-backend" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      // Windows needs --pool=solo (prefork doesn't work), and Celery does NOT
+      // autoreload — restart this task after editing tasks.py / prompt_builder.py
+      // / anything it imports.
+      "label": "Celery worker",
+      "type": "shell",
+      "command": "${workspaceFolder}/sunroom-backend/venv/Scripts/celery.exe -A app.worker.celery_app worker --loglevel=info --pool=solo",
+      "options": { "cwd": "${workspaceFolder}/sunroom-backend" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      // Not run with --watch: server.js and pnp.js load once at process start,
+      // so restart this task after editing them. scene.html is re-read per render.
+      "label": "3D renderer",
+      "type": "shell",
+      "command": "node ./server.js",
+      "options": { "cwd": "${workspaceFolder}/sunroom-backend/sunroom-3d" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Expo",
+      "type": "shell",
+      "command": "npx expo start --clear",
+      "options": { "cwd": "${workspaceFolder}/sunroom-app" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Ports: what's running",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/scripts/ports.ps1",
+      "problemMatcher": []
+    },
+    {
+      // Kills the TASK SHELLS too, so these terminals close. That's intended —
+      // re-run "Start all" for fresh ones. Redis is a service and is left alone.
+      "label": "Ports: kill all",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/scripts/ports.ps1 -Kill",
+      "problemMatcher": []
+    },
+    {
+      "label": "Start all",
+      "dependsOn": ["API (uvicorn)", "Celery worker", "3D renderer", "Expo"],
+      "dependsOrder": "parallel",
+      "problemMatcher": [],
+      "group": { "kind": "build", "isDefault": true }
+    }
+  ]
+}

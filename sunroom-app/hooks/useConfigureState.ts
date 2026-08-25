@@ -54,15 +54,66 @@ export function gableGlassTypeForWallType(
     : "uninsulated";
 }
 
+const GABLE_OPTION_NAMES = [
+  "Gable or Wing Glass Uninsulated",
+  "Gable or Wing Glass Comfort",
+  "Solid Wing Panel",
+];
+
+/** The three gable/wing catalog option ids, whatever the room is configured as. */
+function gableOptionIds(allOptions: Option[]): Set<string> {
+  const ids = new Set<string>();
+  GABLE_OPTION_NAMES.forEach((n) => {
+    const o = allOptions.find((opt) => opt.name.includes(n));
+    if (o) ids.add(o.id);
+  });
+  return ids;
+}
+
 /**
- * Replace ONE wall's priced gable/wing add-on in `wallOptions`. Shared by the
- * glass-room setter, the screen-room setter and setWallType (which must re-price
- * when the base wall type changes), so a gable can never be priced as one glass
- * grade while the wall is another.
+ * The priced gable/wing line for ONE wall, DERIVED from that wall's gableGlass.
+ *
+ * The quantity used to be WRITTEN into `wallAddOns` by every setter that touched
+ * a gable, so the pane count lived in two places and stayed correct only as long
+ * as all four writers remembered to re-price. `setWallUnits` did not: it keeps
+ * `gableGlass.count` in step with the unit count (see `newGable` there) and
+ * never touched `wallAddOns`, so the wall step showed "$2,538 x 2" read off the
+ * config while the summary and the TOTAL charged the stale "1" (user
+ * 2026-08-24). A scan of 55 saved drafts found 11 undercharged exactly this way,
+ * some by 4 and 6 panes. Deriving at pricing time deletes the second copy, so no
+ * future setter can desync it either.
  *
  * `priceGlass=false` for SCREEN rooms: their non-solid gable is screen mesh, not
- * glass — there is no catalog line for it, and charging the $2.5k glass option
+ * glass - there is no catalog line for it, and charging the $2.5k glass option
  * would be flatly wrong. Solid wing panels are priced for both room types.
+ */
+function gableLineFor(
+  wallId: string,
+  config: GableGlassConfig | null,
+  allOptions: Option[],
+  priceGlass: boolean,
+): { option: Option; qty: number } | null {
+  if (!config) return null;
+  const find = (s: string) => allOptions.find((o) => o.name.includes(s));
+  if (config.glassType === "solid") {
+    const solidOpt = find("Solid Wing Panel");
+    // Fixed price regardless of pane count - B (gable) is 2 pieces, wings are 1.
+    return solidOpt ? { option: solidOpt, qty: wallId === "B" ? 2 : 1 } : null;
+  }
+  if (!priceGlass) return null;
+  const glassOpt =
+    config.glassType === "g1"
+      ? find("Gable or Wing Glass Comfort")
+      : find("Gable or Wing Glass Uninsulated");
+  return glassOpt ? { option: glassOpt, qty: config.count } : null;
+}
+
+/**
+ * Strip any stored gable/wing entry from a wall's add-ons. The quantity is
+ * DERIVED now (see gableLineFor), so a stored copy is always either redundant or
+ * wrong - and every draft saved before this change carries a stale one. Kept as
+ * a function, and still called from the setters that used to write here, so that
+ * hydrating an old draft and touching a gable cleans the stale entry up.
  */
 function applyGableAddOn(
   wallId: string,
@@ -72,24 +123,7 @@ function applyGableAddOn(
   priceGlass = true,
 ): Record<string, string> {
   const next = { ...wallOptions };
-  const find = (s: string) => allOptions.find((o) => o.name.includes(s));
-  const uninsulatedOpt = find("Gable or Wing Glass Uninsulated");
-  const g1Opt = find("Gable or Wing Glass Comfort");
-  const solidOpt = find("Solid Wing Panel");
-
-  [uninsulatedOpt, g1Opt, solidOpt].forEach((o) => {
-    if (o) delete next[o.id];
-  });
-  if (!config) return next;
-
-  if (config.glassType === "solid") {
-    // Fixed price regardless of pane count — B (gable) is 2 pieces, wings are 1.
-    if (solidOpt) next[solidOpt.id] = wallId === "B" ? "2" : "1";
-    return next;
-  }
-  if (!priceGlass) return next;
-  const glassOpt = config.glassType === "g1" ? g1Opt : uninsulatedOpt;
-  if (glassOpt) next[glassOpt.id] = String(config.count); // priced per pane
+  gableOptionIds(allOptions).forEach((id) => delete next[id]);
   return next;
 }
 
@@ -195,6 +229,21 @@ export type ConfigureState = {
   mountHeight: string; // total height ground→peak/wing-top, in INCHES (converted to ft at the API boundary)
   wallColor: "white" | "tan" | "bronze" | null;
   lineItems: Record<string, string>;
+  // RAW sub-inputs behind a line item's computed quantity, keyed by SCOPE:
+  //   "<optionId>"                  line-item steps (demo/concrete/deck/...)
+  //   "roof:<optionId>"             roof add-ons
+  //   "wall:<wallId>:<optionId>"    per-wall additional options
+  // One map rather than three, because the row component is one component and
+  // all three scopes had the identical bug. See lineItemDimsKey().
+  // sq_ft → [widthIn, lengthIn], lin_ft → [aIn, bIn, cIn]. `lineItems` only ever
+  // held the DERIVED total (e.g. "12" sq ft), and the boxes the rep typed into
+  // were local component state — so leaving the step unmounted the row and the
+  // numbers vanished, while the checkmark and the price (both read from
+  // `lineItems`) survived. That is the "amounts randomly disappear" report
+  // (user 2026-08-24): not random, just every sq_ft / lin_ft item, every time
+  // you navigate away. The derived total cannot be inverted back into W and L,
+  // so the raw entries have to be stored.
+  lineItemDims: Record<string, string[]>;
   wallType: Option | null;
   // Remembered base wall type per product line id, so switching lines and back
   // restores the previously selected wall type for that line.
@@ -408,6 +457,7 @@ const initialState: ConfigureState = {
   mountHeight: "",
   wallColor: null,
   lineItems: {},
+  lineItemDims: {},
   wallType: null,
   wallTypeByLine: {},
   walls: [],
@@ -988,11 +1038,39 @@ export function useConfigureState() {
   const toggleLineItem = (optionId: string) => {
     setState((prev) => {
       const next = { ...prev.lineItems };
-      if (next[optionId] !== undefined) delete next[optionId];
-      else next[optionId] = "";
-      return { ...prev, lineItems: next };
+      const dims = { ...prev.lineItemDims };
+      if (next[optionId] !== undefined) {
+        delete next[optionId];
+        delete dims[optionId]; // unchecking clears the typed dimensions too
+      } else next[optionId] = "";
+      return { ...prev, lineItems: next, lineItemDims: dims };
     });
   };
+
+  // Store the raw sub-inputs AND the quantity they compute to, in one update —
+  // two setters would make the row re-render between them and fight the input.
+  const setLineItemDims = (
+    optionId: string,
+    dims: string[],
+    quantity: string,
+  ) =>
+    setState((prev) => ({
+      ...prev,
+      lineItems: { ...prev.lineItems, [optionId]: quantity },
+      lineItemDims: { ...prev.lineItemDims, [optionId]: dims },
+    }));
+
+  const getLineItemDims = (key: string): string[] =>
+    state.lineItemDims[key] || [];
+
+  // Store raw dims for a scope whose QUANTITY lives somewhere other than
+  // `lineItems` (roof add-ons, per-wall add-ons). The caller still writes the
+  // quantity through its own setter; this only remembers what was typed.
+  const setDimsOnly = (key: string, dims: string[]) =>
+    setState((prev) => ({
+      ...prev,
+      lineItemDims: { ...prev.lineItemDims, [key]: dims },
+    }));
 
   const setLineItemQuantity = (optionId: string, quantity: string) =>
     setState((prev) => ({
@@ -1397,10 +1475,13 @@ export function useConfigureState() {
     setState((prev) => {
       const wallAddOns = { ...prev.wallAddOns };
       const wallOptions = { ...(wallAddOns[wallId] || {}) };
-      if (wallOptions[optionId] !== undefined) delete wallOptions[optionId];
-      else wallOptions[optionId] = "";
+      const dims = { ...prev.lineItemDims };
+      if (wallOptions[optionId] !== undefined) {
+        delete wallOptions[optionId];
+        delete dims[`wall:${wallId}:${optionId}`]; // unchecking clears the dims
+      } else wallOptions[optionId] = "";
       wallAddOns[wallId] = wallOptions;
-      return { ...prev, wallAddOns };
+      return { ...prev, wallAddOns, lineItemDims: dims };
     });
   };
 
@@ -1581,6 +1662,13 @@ export function useConfigureState() {
       total += option.unit_price * (parseFloat(qty) || 0);
     });
 
+    // Gable/wing is DERIVED from each wall's gableGlass, never read from
+    // wallAddOns - see gableLineFor. Stored copies (stale, in every pre-fix
+    // draft) are skipped so they can't double-count or undercount.
+    const gableIds = gableOptionIds(allOptions);
+    const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
+    const gableWalls = isScreenRoom ? state.screenRoom.walls : state.walls;
+
     activeWalls().forEach((wall) => {
       const wFt = inToCeilFt(wall.widthIn);
       const hFt = inToCeilFt(wall.heightIn);
@@ -1588,6 +1676,7 @@ export function useConfigureState() {
       const wallOptions = state.wallAddOns[wall.id] || {};
 
       Object.entries(wallOptions).forEach(([optionId, qty]) => {
+        if (gableIds.has(optionId)) return;
         const option = getOption(optionId);
         if (!option) return;
         const isTransomOrKneewall =
@@ -1596,6 +1685,16 @@ export function useConfigureState() {
         const quantity = isTransomOrKneewall ? wallSqft : parseFloat(qty) || 0;
         total += option.unit_price * quantity;
       });
+    });
+
+    gableWalls.forEach((wall) => {
+      const line = gableLineFor(
+        wall.id,
+        wall.gableGlass,
+        allOptions,
+        !isScreenRoom,
+      );
+      if (line) total += line.option.unit_price * line.qty;
     });
 
     Object.entries(state.roofAddOns).forEach(([optionId, qty]) => {
@@ -1725,12 +1824,22 @@ export function useConfigureState() {
         });
     });
 
+    // Same derivation as calculateTotal - the two MUST agree, which is exactly
+    // what a stored second copy of the pane count stopped doing.
+    const gableIds = gableOptionIds(allOptions);
+    const breakdownIsScreen =
+      state.selectedProductLine?.wall_system === "2_inch";
+    const breakdownGableWalls = breakdownIsScreen
+      ? state.screenRoom.walls
+      : state.walls;
+
     activeWalls().forEach((wall) => {
       const wallOptions = state.wallAddOns[wall.id] || {};
       const wFt = inToCeilFt(wall.widthIn);
       const hFt = inToCeilFt(wall.heightIn);
       const wallSqft = wFt * hFt;
       Object.entries(wallOptions).forEach(([optionId, qty]) => {
+        if (gableIds.has(optionId)) return;
         const option = getOption(optionId);
         if (!option) return;
         const isArea =
@@ -1745,6 +1854,23 @@ export function useConfigureState() {
             detail: `${quantity} ${option.unit_type.replace(/_/g, " ")}`,
           });
       });
+    });
+
+    breakdownGableWalls.forEach((wall) => {
+      const line = gableLineFor(
+        wall.id,
+        wall.gableGlass,
+        allOptions,
+        !breakdownIsScreen,
+      );
+      if (!line) return;
+      const cost = line.option.unit_price * line.qty;
+      if (cost > 0)
+        items.push({
+          name: `Wall ${wall.id} - ${line.option.name}`,
+          amount: cost,
+          detail: `${line.qty} ${line.option.unit_type.replace(/_/g, " ")}`,
+        });
     });
 
     Object.entries(state.roofAddOns).forEach(([optionId, qty]) => {
@@ -2151,6 +2277,9 @@ export function useConfigureState() {
     buildGenerateParams,
     serializeForDraft,
     hydrateFromDraft,
+    setLineItemDims,
+    getLineItemDims,
+    setDimsOnly,
     setWallUnitWidth,
   };
 }

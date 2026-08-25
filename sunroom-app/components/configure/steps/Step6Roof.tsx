@@ -63,8 +63,13 @@ export default function Step6Roof({ configure, allOptions }: Props) {
           unitType={option.unit_type}
           isChecked={configure.state.roofAddOns[option.id] !== undefined}
           quantity={configure.state.roofAddOns[option.id] || ""}
+          dims={configure.getLineItemDims(`roof:${option.id}`)}
           onToggle={() => configure.toggleRoofAddOn(option.id)}
           onQuantityChange={(val) => configure.setRoofAddOnQuantity(option.id, val)}
+          onDimsChange={(dims, qty) => {
+            configure.setDimsOnly(`roof:${option.id}`, dims);
+            configure.setRoofAddOnQuantity(option.id, qty);
+          }}
         />
       ))}
     </View>

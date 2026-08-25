@@ -963,14 +963,20 @@ function WallAddOnsSection({
   wallId,
   allOptions,
   wallAddOns,
+  getDims,
   onToggle,
   onQuantityChange,
+  onDimsChange,
 }: {
   wallId: string;
   allOptions: Option[];
   wallAddOns: Record<string, string>;
+  // Raw sq_ft / lin_ft sub-inputs, persisted in configure state. Local state
+  // here lost them on every step change - see LineItemRow.
+  getDims: (optId: string) => string[];
   onToggle: (id: string) => void;
   onQuantityChange: (id: string, qty: string) => void;
+  onDimsChange: (id: string, dims: string[], qty: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const addOnOptions = allOptions.filter((o) => {
@@ -1013,7 +1019,9 @@ function WallAddOnsSection({
                 onToggle(opt.id);
                 if (!isChecked && isEach) onQuantityChange(opt.id, "1");
               }}
+              dims={getDims(opt.id)}
               onQuantityChange={(q) => onQuantityChange(opt.id, q)}
+              onDimsChange={(dims, qty) => onDimsChange(opt.id, dims, qty)}
             />
           );
         })}
@@ -1030,6 +1038,8 @@ interface WallBuilderProps {
   allOptions: Option[];
   selectedWallType: Option | null;
   wallAddOns: Record<string, Record<string, string>>;
+  getLineItemDims: (key: string) => string[];
+  onDimsOnlyChange: (key: string, dims: string[]) => void;
   defaultTransomHeightIn: string;
   defaultKneewallHeightIn: string;
   onWallTypeSelect: (o: Option) => void;
@@ -1125,6 +1135,8 @@ export default function WallBuilder({
   allOptions,
   selectedWallType,
   wallAddOns,
+  getLineItemDims,
+  onDimsOnlyChange,
   defaultTransomHeightIn,
   defaultKneewallHeightIn,
   wallColor,
@@ -1765,6 +1777,12 @@ export default function WallBuilder({
               </View>
             </View>
             {(() => {
+              // Price off the REAL config, not effectiveGableConfig. That
+              // fallback exists so the +/- buttons have a value to write before
+              // the wall has a gable; pricing it would print a charge the
+              // summary does not have, which is the same wall-step-disagrees-
+              // with-summary bug this section already caused once (2026-08-24).
+              if (!activeWall.gableGlass) return null;
               const count = effectiveGableConfig.count;
               if (effectiveGableConfig.glassType === "solid") {
                 const opt = allOptions.find((o) =>
@@ -2052,10 +2070,15 @@ export default function WallBuilder({
           wallId={activeWall.id}
           allOptions={allOptions}
           wallAddOns={wallAddOns[activeWall.id] ?? {}}
+          getDims={(optId) => getLineItemDims(`wall:${activeWall.id}:${optId}`)}
           onToggle={(optId) => onWallAddOnToggle(activeWall.id, optId)}
           onQuantityChange={(optId, qty) =>
             onWallAddOnQuantityChange(activeWall.id, optId, qty)
           }
+          onDimsChange={(optId, dims, qty) => {
+            onDimsOnlyChange(`wall:${activeWall.id}:${optId}`, dims);
+            onWallAddOnQuantityChange(activeWall.id, optId, qty);
+          }}
         />
       )}
         </>

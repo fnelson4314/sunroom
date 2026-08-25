@@ -128,6 +128,8 @@ export default function Step5Walls({
           allOptions={allOptions}
           selectedWallType={configure.state.wallType}
           wallAddOns={configure.state.wallAddOns}
+          getLineItemDims={configure.getLineItemDims}
+          onDimsOnlyChange={configure.setDimsOnly}
           defaultTransomHeightIn={configure.state.defaultTransomHeightIn}
           defaultKneewallHeightIn={configure.state.defaultKneewallHeightIn}
           activeWallId={activeWallId}

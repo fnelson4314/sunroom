@@ -2,7 +2,6 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric } from "@/constants/Typography";
-import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 type Props = {
@@ -11,8 +10,15 @@ type Props = {
   unitType: string;
   isChecked: boolean;
   quantity: string;
+  // Raw sub-inputs for sq_ft ([w, l]) and lin_ft ([a, b, c]), in inches. These
+  // live in configure state, NOT local state: the row unmounts every time the
+  // rep leaves the step, and local state took the typed numbers with it while
+  // the checkmark and price stayed (user 2026-08-24). `quantity` is derived
+  // from these and cannot be inverted back into them.
+  dims: string[];
   onToggle: () => void;
   onQuantityChange: (value: string) => void;
+  onDimsChange: (dims: string[], quantity: string) => void;
 };
 
 const formatUnitType = (unitType: string): string => {
@@ -35,20 +41,16 @@ export default function LineItemRow({
   unitType,
   isChecked,
   quantity,
+  dims,
   onToggle,
   onQuantityChange,
+  onDimsChange,
 }: Props) {
   const isSqFt = unitType === "sq_ft";
   const isLinFt = unitType === "lin_ft";
 
-  // sq_ft sub-inputs (in inches)
-  const [sqW, setSqW] = useState("");
-  const [sqL, setSqL] = useState("");
-
-  // lin_ft sub-inputs (in inches)
-  const [linA, setLinA] = useState("");
-  const [linB, setLinB] = useState("");
-  const [linC, setLinC] = useState("");
+  const [sqW, sqL] = [dims[0] ?? "", dims[1] ?? ""];
+  const [linA, linB, linC] = [dims[0] ?? "", dims[1] ?? "", dims[2] ?? ""];
 
   // Inputs are in inches. Convert to ceiling feet for pricing.
   // sq ft: ceil(W_in / 12) × ceil(L_in / 12)
@@ -56,7 +58,7 @@ export default function LineItemRow({
     const wFt = Math.ceil((parseFloat(w) || 0) / 12);
     const lFt = Math.ceil((parseFloat(l) || 0) / 12);
     const result = wFt * lFt;
-    onQuantityChange(result > 0 ? String(result) : "");
+    onDimsChange([w, l], result > 0 ? String(result) : "");
   };
 
   // lin ft: ceil(sum of all inches / 12)
@@ -64,7 +66,7 @@ export default function LineItemRow({
     const totalIn =
       (parseFloat(a) || 0) + (parseFloat(b) || 0) + (parseFloat(c) || 0);
     const result = totalIn > 0 ? Math.ceil(totalIn / 12) : 0;
-    onQuantityChange(result > 0 ? String(result) : "");
+    onDimsChange([a, b, c], result > 0 ? String(result) : "");
   };
 
   const lineTotal = isChecked ? unitPrice * (parseFloat(quantity) || 0) : 0;
@@ -97,10 +99,7 @@ export default function LineItemRow({
               <TextInput
                 style={styles.quantityInput}
                 value={sqW}
-                onChangeText={(v) => {
-                  setSqW(v);
-                  handleSqChange(v, sqL);
-                }}
+                onChangeText={(v) => handleSqChange(v, sqL)}
                 keyboardType="decimal-pad"
                 placeholder="Width in"
                 placeholderTextColor={Colors.text.tertiary}
@@ -109,10 +108,7 @@ export default function LineItemRow({
               <TextInput
                 style={styles.quantityInput}
                 value={sqL}
-                onChangeText={(v) => {
-                  setSqL(v);
-                  handleSqChange(sqW, v);
-                }}
+                onChangeText={(v) => handleSqChange(sqW, v)}
                 keyboardType="decimal-pad"
                 placeholder="Length in"
                 placeholderTextColor={Colors.text.tertiary}
@@ -128,10 +124,7 @@ export default function LineItemRow({
               <TextInput
                 style={styles.quantityInput}
                 value={linA}
-                onChangeText={(v) => {
-                  setLinA(v);
-                  handleLinChange(v, linB, linC);
-                }}
+                onChangeText={(v) => handleLinChange(v, linB, linC)}
                 keyboardType="decimal-pad"
                 placeholder="in"
                 placeholderTextColor={Colors.text.tertiary}
@@ -140,10 +133,7 @@ export default function LineItemRow({
               <TextInput
                 style={styles.quantityInput}
                 value={linB}
-                onChangeText={(v) => {
-                  setLinB(v);
-                  handleLinChange(linA, v, linC);
-                }}
+                onChangeText={(v) => handleLinChange(linA, v, linC)}
                 keyboardType="decimal-pad"
                 placeholder="in"
                 placeholderTextColor={Colors.text.tertiary}
@@ -152,10 +142,7 @@ export default function LineItemRow({
               <TextInput
                 style={styles.quantityInput}
                 value={linC}
-                onChangeText={(v) => {
-                  setLinC(v);
-                  handleLinChange(linA, linB, v);
-                }}
+                onChangeText={(v) => handleLinChange(linA, linB, v)}
                 keyboardType="decimal-pad"
                 placeholder="in"
                 placeholderTextColor={Colors.text.tertiary}

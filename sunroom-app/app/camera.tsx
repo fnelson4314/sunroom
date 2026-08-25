@@ -1,4 +1,6 @@
-import InstructionBanner from "@/components/camera/InstructionBanner";
+import InstructionBanner, {
+  wallLetters,
+} from "@/components/camera/InstructionBanner";
 import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
 import { Colors } from "@/constants/Colors";
@@ -69,17 +71,6 @@ function getMaxPointCount(
 
 // ─── Labels ───────────────────────────────────────────────────────────────────
 
-// The two visible walls form an L. The SIDE wall runs back toward the house; the
-// FRONT wall faces the camera. Which letters they carry depends on the combo:
-//   AB → side = A, front = B.    BC → side = B, front = C.
-// (Confirmed by the footprint guide lines: pt3→pt4 is the side wall, pt2→pt4 the
-// front wall — see GuideLines / buildWallCorners.)
-function wallLetters(wallCombo: WallCombo): { side: string; front: string } {
-  return wallCombo === "AB"
-    ? { side: "A", front: "B" }
-    : { side: "B", front: "C" };
-}
-
 function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
   if (wallCount === 1) {
     // Recessed nook: the four corners of the opening the sunroom fills.
@@ -92,13 +83,15 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
   }
   // 2- and 3-wall: the angled 5-point L (the front wall + the visible side wall).
   // Capture order is top-left, top-right, bottom-right, bottom-left, front corner.
-  const { side, front } = wallLetters(wallCombo);
+  // LEFT/RIGHT, not side/front: these labels describe where the point sits in
+  // the photo, and on BC the left wall is the FRONT one. See wallLetters.
+  const { left, right } = wallLetters(wallCombo);
   return [
-    `Wall ${side} top left`,
-    `Wall ${front} top right`,
-    `Wall ${front} bottom right`,
-    `Wall ${side} bottom left`,
-    `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${side} and Wall ${front} meet at the ground`,
+    `Wall ${left} top left`,
+    `Wall ${right} top right`,
+    `Wall ${right} bottom right`,
+    `Wall ${left} bottom left`,
+    `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${left} and Wall ${right} meet at the ground`,
     `OPTIONAL, corner post TOP (orange): straight up from the green point, where the two wall tops meet at the eave. Only if it's really there (an existing structure); skip it on a new build`,
   ];
 }
