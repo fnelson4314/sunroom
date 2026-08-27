@@ -1,5 +1,6 @@
 from app.worker import celery_app
 from app.database import supabase
+from app import checkpoints
 from app.prompt_builder import (
     build_prompt,
     build_gpt_instruction,
@@ -249,6 +250,47 @@ def render_composite_preview(
     }
 
 
+def _append_checkpoint(session_id: str, render_urls: list, render_key: str = "") -> None:
+    """Record a completed generation as a restore point on the session row.
+
+    Deliberately a SEPARATE write from the one that lands the render, and
+    deliberately non-fatal: an un-migrated `checkpoints` column, or any error in
+    here, must never cost the user the render they just paid for.
+
+    Runs at COMPLETION rather than before the next generation starts, and that
+    ordering is the whole trick. `autoSaveDraft` fires on every flow-menu jump,
+    so by the time the user presses Generate the row's draft_state is usually
+    ALREADY the tweaked config — snapshotting then would file the new
+    configuration against the old render. At this point the row's draft_state is,
+    by construction, the config these renders were just made from.
+    """
+    try:
+        rows = supabase.table("configurations")\
+            .select("draft_state, total_price, checkpoints")\
+            .eq("id", session_id).execute().data
+        row = rows[0] if rows else {}
+        existing = checkpoints.normalize(row.get("checkpoints"))
+        entry = checkpoints.make_entry(
+            row, existing, render_urls=render_urls, render_key=render_key or ""
+        )
+        supabase.table("configurations")\
+            .update({
+                "checkpoints": [*existing, entry],
+                "active_checkpoint": entry["id"],
+            })\
+            .eq("id", session_id).execute()
+        logger.info(
+            f"[{session_id}] Checkpoint {entry['label']} saved "
+            f"({len(entry['render_urls'])} render(s))"
+        )
+    except Exception as e:
+        logger.warning(
+            f"[{session_id}] Could not save checkpoint ({e}) — run the migration: "
+            f"ALTER TABLE configurations ADD COLUMN checkpoints jsonb, "
+            f"ADD COLUMN active_checkpoint text;"
+        )
+
+
 @celery_app.task(bind=True, max_retries=0, name="app.tasks.refine_render_task")
 def refine_render_task(self, session_id: str, request_text: str,
                        source_render_url: str = None) -> dict:
@@ -364,7 +406,13 @@ def refine_render(
                 except Exception:
                     pass
             if lock:
-                final_bytes = composite_bytes_masked(final_bytes, photo_bytes, lock)
+                # reference="top": keep the REFINED RENDER's resolution. The
+                # default scales top down to the base, and here the base is the
+                # resized house photo - which threw away half of every refined
+                # render (and all of FINAL_UPSCALE's work) on the first edit.
+                final_bytes = composite_bytes_masked(
+                    final_bytes, photo_bytes, lock, reference="top"
+                )
     except Exception as relock_err:
         # The edit itself is still valid without the re-lock; ship it rather than
         # failing the whole request.
@@ -380,12 +428,21 @@ def refine_render(
     out_url = supabase.storage.from_("renders").get_public_url(path)
 
     # Append, never replace — every version stays reachable in the editor gallery
-    # so a bad request costs nothing but the one call.
+    # so a bad request costs nothing but the one call. The same URL is recorded
+    # on the ACTIVE checkpoint: V2's wording edits must not follow you back to V1.
     new_urls = [*urls, out_url]
     try:
-        supabase.table("configurations").update(
-            {"render_urls": new_urls, "render_url": out_url}
-        ).eq("id", session_id).execute()
+        patch = {"render_urls": new_urls, "render_url": out_url}
+        try:
+            cps = checkpoints.with_appended_render(
+                row.get("checkpoints"), row.get("active_checkpoint"), out_url
+            )
+            if cps:
+                patch["checkpoints"] = cps
+        except Exception as cp_err:
+            logger.warning(f"[{session_id}] refine checkpoint update skipped: {cp_err}")
+        supabase.table("configurations").update(patch)\
+            .eq("id", session_id).execute()
     except Exception:
         supabase.table("configurations").update({"render_url": out_url})            .eq("id", session_id).execute()
     return {"render_url": out_url, "render_urls": new_urls}
@@ -413,6 +470,7 @@ def generate_sunroom(
     wall_combo: str = None,
     wall_corners: str = "",
     screen_options: str = "",
+    render_key: str = "",
 ):
     def is_cancelled() -> bool:
         result = supabase.table("configurations")\
@@ -1050,6 +1108,8 @@ def generate_sunroom(
                 .update({"status": "complete", "render_url": primary_url})\
                 .eq("id", session_id)\
                 .execute()
+
+        _append_checkpoint(session_id, render_urls, render_key)
 
         logger.info(
             f"[{session_id}] Generation complete: {len(render_urls)}/{n} "

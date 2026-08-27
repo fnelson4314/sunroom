@@ -72,6 +72,21 @@ type DesignSessionValue = {
   setLastRender: (r: LastRender) => void;
   // Wipe everything when a brand-new design starts (Home → new capture).
   resetSession: (draftId?: string | null) => void;
+  // Re-open an EXISTING design from its saved row (Home → session detail, or a
+  // direct link / refresh on /quote). The forward flow fills this context screen
+  // by screen; nothing filled it on the way back IN, so a revisited session had
+  // draftId null and lastRender null — which locked Design and Quote in the flow
+  // menu, made its Configure jump hydrate a BLANK configurator from draftId "",
+  // and made its Photo jump call resetSession (camera treats a missing draftId
+  // as a brand-new capture). Seeds the whole thing from the row instead.
+  enterSavedSession: (row: SavedSessionRow) => void;
+};
+
+export type SavedSessionRow = {
+  id: string;
+  render_url?: string | null;
+  render_urls?: string[] | null;
+  house_photo_url?: string | null;
 };
 
 const DesignSessionContext = createContext<DesignSessionValue>({
@@ -84,6 +99,7 @@ const DesignSessionContext = createContext<DesignSessionValue>({
   lastRender: null,
   setLastRender: () => {},
   resetSession: () => {},
+  enterSavedSession: () => {},
 });
 
 export function DesignSessionProvider({ children }: { children: ReactNode }) {
@@ -94,6 +110,37 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
 
   const reachStep = (step: number) =>
     setFurthestStep((prev) => (step > prev ? step : prev));
+
+  const enterSavedSession = (row: SavedSessionRow) => {
+    // Already the active design — mid-flow (editor → quote) this fires with the
+    // session we are ALREADY on, and re-seeding would replace a lastRender that
+    // carries a real renderKey with one keyed "", losing Generate's reuse check.
+    if (row.id === draftId) return;
+    setDraftId(row.id);
+    // Assigned, not merged: the persistent Supabase URL when the row has one,
+    // otherwise CLEARED so configure falls back to the draft's own stored photo
+    // — never left holding the previous design's.
+    setPhotoUri(row.house_photo_url ?? "");
+    const urls = (
+      row.render_urls?.length
+        ? row.render_urls
+        : row.render_url
+          ? [row.render_url]
+          : []
+    ).filter(Boolean);
+    // Switching designs, so this ASSIGNS progress rather than advancing it —
+    // opening a render-less draft after a completed one must not leave the
+    // previous design's render showing behind the Design step.
+    if (urls.length > 0) {
+      // key "" — the inputs behind this render aren't known here, so Generate
+      // can never mistake it for a cache hit on the current config.
+      setLastRender({ key: "", sessionId: row.id, renderUrls: urls });
+      setFurthestStep(FLOW_STEPS.length - 1);
+    } else {
+      setLastRender(null);
+      setFurthestStep(1);
+    }
+  };
 
   const resetSession = (id: string | null = null) => {
     setDraftId(id);
@@ -114,6 +161,7 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
         lastRender,
         setLastRender,
         resetSession,
+        enterSavedSession,
       }}
     >
       {children}

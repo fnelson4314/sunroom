@@ -15,8 +15,8 @@ import {
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { deleteSession, getSessionsBySalesperson } from "@/services/api";
-import { router } from "expo-router";
-import { useEffect, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -43,7 +43,7 @@ type Session = {
 };
 
 export default function HomeScreen() {
-  const { setPhotoUri } = useDesignSession();
+  const { enterSavedSession } = useDesignSession();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -54,7 +54,7 @@ export default function HomeScreen() {
     null,
   );
 
-  const fetchSessions = async () => {
+  const fetchSessions = useCallback(async () => {
     try {
       setError(null);
       const data = await getSessionsBySalesperson(SALESPERSON_ID);
@@ -65,11 +65,28 @@ export default function HomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchSessions();
   }, []);
+
+  // Refetch every time this screen comes into FOCUS, not just on mount.
+  //
+  // Home is a tab, so it stays mounted for the whole app session - a mount-only
+  // effect fetched once at launch and then never again, and a generation that
+  // finished while the rep was on another screen never appeared until they
+  // pulled to refresh or restarted the app.
+  //
+  // The callback MUST be memoised: useFocusEffect re-runs whenever its argument
+  // changes identity, so an inline arrow would refetch on every render.
+  //
+  // Deliberately silent - it does not set `loading`. That flag drives the
+  // skeleton, which is right on a cold start but would flash the whole list away
+  // every time the rep came back from a session. The existing list stays on
+  // screen and is replaced when the new data lands; pull-to-refresh still has
+  // its own spinner via `refreshing`.
+  useFocusEffect(
+    useCallback(() => {
+      fetchSessions();
+    }, [fetchSessions]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -95,9 +112,12 @@ export default function HomeScreen() {
   };
 
   const handleContinueDraft = (item: Session) => {
-    // Clear the shared photo so configure falls back to the draft's stored one
-    // (the photo is never a route param, see DesignSession).
-    setPhotoUri("");
+    // Point the shared design session at THIS row before navigating. It clears
+    // the photo so configure falls back to the draft's stored one (the photo is
+    // never a route param, see DesignSession), and — the part that used to be
+    // missing — drops any previous design's render, which the flow menu would
+    // otherwise still offer as this draft's "Design".
+    enterSavedSession(item);
     // Navigate back to configure, passing the draftId so it can reload state
     router.push({
       pathname: "/configure",

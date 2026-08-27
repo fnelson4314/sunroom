@@ -5,12 +5,7 @@ import { Column } from "@/components/ui/Layout";
 import StepDots, { StepDotItem, StepDotState } from "@/components/ui/StepDots";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Motion, Radius, Space } from "@/constants/Theme";
-import {
-  FontSize,
-  LineHeight,
-  Numeric,
-  leading,
-} from "@/constants/Typography";
+import { FontSize, LineHeight, Numeric, leading } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import {
   cancelGeneration,
@@ -52,7 +47,7 @@ const STATUS_MESSAGES: Record<GenerateStatus, string> = {
   uploading: "Uploading house photo...",
   creating_session: "Saving your configuration...",
   queued: "Your design is queued...",
-  generating: "AI is generating your sunroom...",
+  generating: "Generating your sunroom...",
   complete: "Your design is ready!",
   failed: "Generation failed",
 };
@@ -306,6 +301,10 @@ export default function GenerateScreen() {
         wall_combo: params.wallCombo || null,
         wall_corners: params.wall_corners || "",
         screen_options: params.screenOptions || "",
+        // Rides along so the checkpoint this generation creates knows which
+        // inputs produced it — switching back to it later then reuses the
+        // render instead of paying for the same picture twice.
+        render_key: (params.renderKey as string) || "",
       });
 
       // Step 4 — Start polling for status

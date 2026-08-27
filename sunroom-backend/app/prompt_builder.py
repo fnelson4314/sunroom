@@ -191,6 +191,57 @@ DOOR_STYLE_EMPHASIS = {
 }
 
 
+# Door wording for the GPT path — SEPARATE from DOOR_STYLE_EMPHASIS above,
+# because scene.html draws different door hardware per repaint mode and the words
+# have to match the pixels the model is actually looking at.
+#
+# Verified against scene.html on 2026-08-25 (the mode-aware blocks are gated on
+# GLASS_STYLE === "kontext", and the live mode is "gpt", so gpt takes every else
+# branch):
+#
+#   sliding  bold central meeting stile (fw*1.7) + a near-black, vertically
+#            stretched C-shaped pull on the LEFT leaf. NO leaf frame, NO kick
+#            rail, NO threshold - those are kontext-only.
+#   french   bold central meeting stile + a dark vertical bar pull at the centre.
+#   entry    nothing door-specific is drawn at all: it is a plain glass pane.
+#   storm    likewise nothing.
+#   screen   full leaf frame, a MID RAIL across the middle, and a GREY lever
+#            handle on the latch stile (white only under kontext).
+#
+# DOOR_STYLE_EMPHASIS still describes the KONTEXT composite, which does get a
+# leaf frame and a long vertical bar pull - it is right for that path and wrong
+# for this one. That is why this is a second table rather than an edit.
+#
+# entry/storm carry no geometry, so for those the TEXT is the only thing telling
+# the model what the door is. Worth knowing if a hinged door ever comes out wrong:
+# there are no pixels backing it up.
+#
+# AFFIRMATIVE ONLY, same rule as DOOR_STYLE_EMPHASIS - never say what the door is
+# NOT. Including "not a hinged entry door" once doubled that noun and the model
+# painted hinged doors (2026-07-12).
+GPT_DOOR_PHRASES = {
+    "sliding": (
+        "a wide sliding glass patio door, two full-height glass panels split by "
+        "a central stile with a small dark C-shaped pull on the left panel"
+    ),
+    "french": (
+        "french double doors, two glass leaves meeting at a central stile with a "
+        "dark pull at the centre"
+    ),
+    "entry": "a single hinged entry door",
+    "storm": "a storm door",
+    "screen_door": (
+        "a hinged full-view screen door of insect mesh with a horizontal mid rail "
+        "across the middle and a lever handle on the latch side"
+    ),
+    "screen_door_t": (
+        "a hinged full-view screen door of insect mesh with a horizontal mid rail "
+        "across the middle, a screen transom above, and a lever handle on the "
+        "latch side"
+    ),
+}
+
+
 def _solid_style_phrase(style: str) -> str:
     """Siding description for a solid transom / kneewall / gable-wing section.
     The style is structure-wide per feature (panel/vinyl/hardieboard)."""
@@ -579,6 +630,38 @@ KNEEWALL_PANEL_TYPES = {
 }
 
 
+def _door_styles(wall_data: str) -> list:
+    """Distinct door styles this config actually uses, in a stable order.
+
+    Screen-door panel types carry their style in the PANEL TYPE rather than in
+    unitDoorStyles, so they are read from there instead.
+    """
+    out = []
+    if not wall_data:
+        return out
+    try:
+        walls = json.loads(wall_data) or []
+    except Exception:
+        logger.warning("gpt: could not parse wall_data - skipping door clause")
+        return out
+    for wall in walls:
+        panel_types = wall.get("panelTypes", []) or []
+        styles = wall.get("unitDoorStyles", []) or []
+        for i, pt in enumerate(panel_types):
+            pt = str(pt)
+            if "door" not in pt:
+                continue
+            key = (
+                pt
+                if pt.startswith("screen_door")
+                else str(styles[i]).lower() if i < len(styles) and styles[i]
+                else "sliding"
+            )
+            if key in GPT_DOOR_PHRASES and key not in out:
+                out.append(key)
+    return out
+
+
 def _has_kneewall(wall_data: str) -> bool:
     """Does any unit in this config carry a kneewall?
 
@@ -726,11 +809,36 @@ def build_gpt_instruction(
         else ""
     )
 
+    # DOOR CLAUSE (user-requested, 2026-08-25). Same conditional shape as the
+    # kneewall one: only when the config has a door.
+    #
+    # The composite draws the right door - a sliding leaf with its own pull - but
+    # the model still sometimes repaints it as a hinged entry door with a lever
+    # (user render, 2026-08-25). Door style is a KNOWN value from the config, so
+    # this states it rather than asking the model to read it off the pixels.
+    #
+    # Wording comes from GPT_DOOR_PHRASES, which describes the hardware THIS mode
+    # actually draws — not DOOR_STYLE_EMPHASIS (that one describes the kontext
+    # composite, which gets a leaf frame and a long vertical bar pull the gpt
+    # composite does not draw) and not DOOR_STYLE_DESCRIPTIONS (its sliding entry
+    # ends "not a hinged entry door", and including that negation once DOUBLED
+    # the "hinged entry door" noun and made the model paint hinged doors,
+    # 2026-07-12). Say what the door IS, never what it is not.
+    doors = _door_styles(wall_data)
+    door_clause = (
+        "Pay very close attention to the door: it is "
+        + " and ".join(GPT_DOOR_PHRASES[d] for d in doors)
+        + ", exactly as drawn in the composite. "
+        if doors
+        else ""
+    )
+
     return (
         f"Take this 3d composite config wall design and turn it into a "
         f"photorealistic {noun}: keep the exact structure, framing and panel "
         f"layout that is drawn. The frames and posts are {colour}. "
         f"{kneewall_clause}"
+        f"{door_clause}"
         f"Change ONLY the drawn {noun} itself — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo. "
         f"Make sure that the sunroom roof is done with shingles matching the house."

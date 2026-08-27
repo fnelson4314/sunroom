@@ -136,6 +136,11 @@ export const startGeneration = async (data: {
   // Screen rooms (2_inch) only: structure-wide kneewall / chairrail / handrail.
   // JSON string; "" for every other product line.
   screen_options?: string;
+  // Fingerprint of the render-affecting inputs (contexts/DesignSession
+  // renderKey). Stored on the checkpoint this generation creates, so switching
+  // back to it later and pressing Generate reuses the render instead of paying
+  // for the same picture twice.
+  render_key?: string;
 }) => {
   try {
     const response = await api.post("/generate/", data);
@@ -235,6 +240,66 @@ export const getRefineStatus = async (
   sessionId: string,
 ): Promise<RefineStatus> => {
   const response = await api.get(`/generate/refine/status/${sessionId}`);
+  return response.data;
+};
+
+// ─── Checkpoints ─────────────────────────────────────────────
+// Restore points inside one session: each is a config plus the renders it
+// produced. The session row's live columns always mirror the ACTIVE one, so
+// every other screen keeps reading render_url / draft_state / total_price with
+// no idea checkpoints exist.
+
+export type Checkpoint = {
+  id: string;
+  label: string;
+  created_at: string;
+  render_urls: string[];
+  render_url: string | null;
+  total_price: number | null;
+  render_key?: string;
+  // draft_state rides along on the wire but the app never reads it — restoring
+  // it is the BACKEND's job (activateCheckpoint), so there is exactly one copy
+  // of "what a switch restores" and the two can't drift.
+};
+
+/**
+ * Materialize a pre-checkpoint session's current state as its first checkpoint.
+ * Idempotent server-side (refuses when the list is non-empty), so a re-mount
+ * can't fill the list with copies of one design.
+ */
+export const createCheckpoint = async (
+  sessionId: string,
+): Promise<{ checkpoints: Checkpoint[]; active_checkpoint: string | null }> => {
+  const response = await api.post(`/sessions/${sessionId}/checkpoints`);
+  return response.data;
+};
+
+/** Make a checkpoint live again — its config, renders and price all together. */
+export const activateCheckpoint = async (
+  sessionId: string,
+  checkpointId: string,
+): Promise<{
+  active_checkpoint: string;
+  render_url: string | null;
+  render_urls: string[];
+  total_price: number | null;
+  checkpoints: Checkpoint[];
+}> => {
+  const response = await api.post(
+    `/sessions/${sessionId}/checkpoints/${checkpointId}/activate`,
+  );
+  return response.data;
+};
+
+export const renameCheckpoint = async (
+  sessionId: string,
+  checkpointId: string,
+  label: string,
+): Promise<{ checkpoints: Checkpoint[] }> => {
+  const response = await api.patch(
+    `/sessions/${sessionId}/checkpoints/${checkpointId}`,
+    { label },
+  );
   return response.data;
 };
 

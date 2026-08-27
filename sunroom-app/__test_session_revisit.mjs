@@ -1,0 +1,113 @@
+// Runnable check for RE-ENTERING a saved design. Mirrors enterSavedSession()
+// in contexts/DesignSession.tsx and the `disabled` predicate in
+// components/FlowNav.tsx — change a rule there, change it here.
+//   node __test_session_revisit.mjs
+//
+// The bug this pins: the flow context was only ever filled by the FORWARD flow,
+// so opening a saved session left draftId and lastRender null. Design and Quote
+// stayed locked in the jump menu, the Configure jump carried draftId "" (blank
+// configurator, plus a stray new draft row), and the Photo jump hit camera's
+// "no draftId = brand new capture" branch and reset the whole session.
+import assert from "node:assert";
+
+const FLOW_STEPS = [
+  { route: "/camera" },
+  { route: "/configure" },
+  { route: "/generate", nonNavigable: true },
+  { route: "/editor" },
+  { route: "/quote" },
+];
+
+// contexts/DesignSession.tsx
+const enterSavedSession = (ctx, row) => {
+  if (row.id === ctx.draftId) return ctx; // already the active design
+  const urls = (
+    row.render_urls?.length
+      ? row.render_urls
+      : row.render_url
+        ? [row.render_url]
+        : []
+  ).filter(Boolean);
+  return {
+    draftId: row.id,
+    photoUri: row.house_photo_url ?? "",
+    lastRender: urls.length
+      ? { key: "", sessionId: row.id, renderUrls: urls }
+      : null,
+    furthestStep: urls.length ? FLOW_STEPS.length - 1 : 1,
+  };
+};
+
+// components/FlowNav.tsx
+const navigable = (ctx, current) =>
+  FLOW_STEPS.map((step, idx) => {
+    const needsRender = step.route === "/editor" || step.route === "/quote";
+    const disabled =
+      idx === current ||
+      idx > ctx.furthestStep ||
+      (needsRender && !ctx.lastRender) ||
+      !!step.nonNavigable;
+    return disabled ? null : step.route;
+  }).filter(Boolean);
+
+const EMPTY = { draftId: null, photoUri: "", lastRender: null, furthestStep: 0 };
+
+// ── A completed session: every step reachable, and every jump carries the row ──
+const done = enterSavedSession(EMPTY, {
+  id: "sess-A",
+  render_url: "https://x/a.png",
+  house_photo_url: "https://x/photo.jpg",
+});
+assert.equal(done.draftId, "sess-A", "the jump target must know which row to load");
+assert.equal(done.photoUri, "https://x/photo.jpg");
+assert.deepEqual(done.lastRender, {
+  key: "",
+  sessionId: "sess-A",
+  renderUrls: ["https://x/a.png"],
+});
+// key "" so Generate never mistakes a reopened render for a cache hit.
+assert.equal(done.lastRender.key, "");
+// Standing on Quote, everything else except the transient Generate is open.
+assert.deepEqual(navigable(done, 4), ["/camera", "/configure", "/editor"]);
+// Standing on Configure — the reported failure was Design/Quote greyed out here.
+assert.deepEqual(navigable(done, 1), ["/camera", "/editor", "/quote"]);
+
+// ── render_urls wins over render_url, and blanks are dropped ──
+const multi = enterSavedSession(EMPTY, {
+  id: "sess-M",
+  render_url: "https://x/old.png",
+  render_urls: ["https://x/1.png", "", "https://x/2.png"],
+});
+assert.deepEqual(multi.lastRender.renderUrls, ["https://x/1.png", "https://x/2.png"]);
+
+// ── A saved draft with no render: Design/Quote stay locked, Configure opens ──
+const draft = enterSavedSession(EMPTY, { id: "sess-B" });
+assert.equal(draft.draftId, "sess-B");
+assert.equal(draft.lastRender, null);
+assert.deepEqual(navigable(draft, 1), ["/camera"]);
+
+// ── Switching designs ASSIGNS progress, never merges it ──
+// Opening a render-less draft right after a completed session must not leave
+// the previous design's render behind the Design step.
+const switched = enterSavedSession(done, { id: "sess-B" });
+assert.equal(switched.lastRender, null, "stale render carried into another design");
+assert.equal(switched.photoUri, "", "stale photo carried into another design");
+assert.equal(switched.furthestStep, 1);
+assert.deepEqual(navigable(switched, 1), ["/camera"]);
+
+// ── Re-seeding the design we are ALREADY on is a no-op ──
+// Mid-flow (editor → quote) this fires with the current session; overwriting
+// would replace a lastRender holding a real renderKey with one keyed "", and
+// Generate would stop reusing the render it already paid for.
+const midFlow = {
+  draftId: "sess-A",
+  photoUri: "file:///local.jpg",
+  lastRender: { key: "real|key", sessionId: "sess-A", renderUrls: ["u"] },
+  furthestStep: 4,
+};
+assert.deepEqual(
+  enterSavedSession(midFlow, { id: "sess-A", render_url: "https://x/a.png" }),
+  midFlow,
+);
+
+console.log("session revisit: all checks passed");

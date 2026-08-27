@@ -476,16 +476,41 @@ def union_masks(a_bytes: bytes, b_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-def composite_bytes_masked(top_bytes: bytes, base_bytes: bytes, mask_bytes: bytes) -> bytes:
-    """Image.composite with all three inputs as bytes: mask=255 → top, 0 → base."""
+def composite_bytes_masked(
+    top_bytes: bytes,
+    base_bytes: bytes,
+    mask_bytes: bytes,
+    reference: str = "base",
+) -> bytes:
+    """Image.composite with all three inputs as bytes: mask=255 → top, 0 → base.
+
+    `reference` picks whose resolution the result takes.
+
+    "base" (default) is right when the BASE is the truth being protected — the
+    canny path composites the AI output over the original photo precisely so
+    everything outside the mask stays pixel-identical to it.
+
+    "top" is for the refine re-lock, where the top image IS the deliverable. The
+    default silently halved every refined render: the re-lock passes the refined
+    render as `top` and the RESIZED HOUSE PHOTO as `base`, and on a session whose
+    photo is 512x384 that dragged a 1024x768 render (FINAL_UPSCALE had just
+    doubled it) back down to 512x384. Measured on session 530bae44: render 1 was
+    1024x768, every refine after it 512x384, and the chain visibly softened —
+    reported as "faint overlaps between consecutive generations". The second
+    refine lost nothing more (renders 2 and 3 are 83.5% bit-identical, so
+    restore_unchanged was doing its job); the damage was all in the first one.
+    """
     top = Image.open(io.BytesIO(top_bytes)).convert("RGB")
     base = Image.open(io.BytesIO(base_bytes)).convert("RGB")
     mask = Image.open(io.BytesIO(mask_bytes)).convert("L")
 
-    if top.size != base.size:
-        top = top.resize(base.size, Image.LANCZOS)
-    if mask.size != base.size:
-        mask = mask.resize(base.size, Image.LANCZOS)
+    target = top.size if reference == "top" else base.size
+    if top.size != target:
+        top = top.resize(target, Image.LANCZOS)
+    if base.size != target:
+        base = base.resize(target, Image.LANCZOS)
+    if mask.size != target:
+        mask = mask.resize(target, Image.LANCZOS)
 
     out = Image.composite(top, base, mask)
 

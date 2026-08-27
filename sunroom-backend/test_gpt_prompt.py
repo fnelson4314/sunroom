@@ -29,10 +29,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from app.prompt_builder import build_gpt_instruction  # noqa: E402
 
 
-def wall_data(knee="panel", transom="panel", wing=None, panel_type="oper_kneewall"):
+def wall_data(
+    knee="panel", transom="panel", wing=None, panel_type="oper_kneewall", door=None
+):
     w = {
         "id": "B",
         "panelTypes": [panel_type],
+        "unitDoorStyles": [door or ""],
         "unitMaterials": [
             {
                 "kneewall": "solid",
@@ -93,6 +96,57 @@ for pt in ("fixed_kneewall", "fixed_tk", "oper_kneewall", "oper_tk"):
 for pt in ("fixed_glass", "fixed_transom", "door", "door_t"):
     assert "kneewall" not in build_gpt_instruction(wall_data=wall_data(panel_type=pt)), pt
 
+# ── The door clause ─────────────────────────────────────────────────────────
+# Conditional, same as the kneewall clause.
+for pt in ("fixed_glass", "fixed_tk", "oper_kneewall"):
+    assert "the door" not in build_gpt_instruction(wall_data=wall_data(panel_type=pt)), pt
+
+# The style is STATED, from the config, per style.
+sliding = build_gpt_instruction(wall_data=wall_data(panel_type="door", door="sliding"))
+assert "sliding glass patio door" in sliding
+# The hardware wording must match what THIS mode's composite draws. scene.html is
+# mode-aware: the leaf frame, kick rail, threshold and long vertical bar pull are
+# all gated on GLASS_STYLE === "kontext", and the live mode is "gpt", which draws
+# a bold central stile and a small dark C-SHAPED pull instead. Describing the
+# kontext hardware here put a handle in the prompt that is not in the picture
+# (user, 2026-08-25).
+assert "C-shaped pull" in sliding, "gpt draws a C-shaped pull, not a bar"
+assert "central stile" in sliding
+for kontext_only in ("kick rail", "threshold", "leaf frame", "vertical pull handle"):
+    assert kontext_only not in sliding, f"kontext-only hardware in a gpt prompt: {kontext_only}"
+
+# The kontext table must NOT be dragged along: it describes the kontext
+# composite, which really does get a leaf frame and a long vertical bar pull.
+from app.prompt_builder import DOOR_STYLE_EMPHASIS, GPT_DOOR_PHRASES  # noqa: E402
+
+assert "vertical pull handle" in DOOR_STYLE_EMPHASIS["sliding"], (
+    "kontext wording changed — it describes a different composite"
+)
+assert GPT_DOOR_PHRASES["sliding"] != DOOR_STYLE_EMPHASIS["sliding"]
+assert set(GPT_DOOR_PHRASES) == set(DOOR_STYLE_EMPHASIS), (
+    "both paths must cover the same door styles"
+)
+assert "french double doors" in build_gpt_instruction(
+    wall_data=wall_data(panel_type="door_t", door="french")
+)
+assert "hinged entry door" in build_gpt_instruction(
+    wall_data=wall_data(panel_type="door", door="entry")
+)
+
+# AFFIRMATIVE ONLY. DOOR_STYLE_DESCRIPTIONS' sliding entry ends "not a hinged
+# entry door"; including that negation once DOUBLED the "hinged entry door" noun
+# and the model painted hinged doors (2026-07-12). A sliding door must never put
+# that noun in the prompt at all.
+assert "not a hinged" not in sliding, "no negations in the door clause"
+assert "hinged" not in sliding, "a sliding door must not mention hinged doors"
+for style, phrase in GPT_DOOR_PHRASES.items():
+    assert " not " not in phrase and "n't" not in phrase, f"negation in {style}: {phrase}"
+
+# A door with no style recorded still gets the default the renderer draws.
+assert "sliding glass patio door" in build_gpt_instruction(
+    wall_data=wall_data(panel_type="door")
+), "an unset door style must fall back to sliding, like the renderer"
+
 # No siding wording for ANY material, anywhere in the config — kneewall, transom
 # or gable wing. The composite already draws it; the model only has to copy it.
 for wd in (
@@ -130,7 +184,18 @@ assert "sunroom" in build_gpt_instruction(wall_system="4_inch")
 longest = build_gpt_instruction(
     wall_color="tan", wall_data=wall_data(knee="vinyl", wing="hardieboard")
 )
+# 780: base + kneewall clause + the longest door clause (sliding, ~150 chars).
+# Two clauses were added on 2026-08-25 and this is now the third bump. Treat a
+# further one as a signal to re-run the short-vs-long comparison rather than as a
+# number to raise: length is not free on this model, it is just cheaper than the
+# config coming out wrong.
+longest_with_door = build_gpt_instruction(
+    wall_color="tan",
+    wall_data=wall_data(knee="vinyl", wing="hardieboard", panel_type="door", door="sliding"),
+)
+assert len(longest_with_door) < 780, len(longest_with_door)
 assert len(longest) < 700, len(longest)
 
 print(f"ok — frame colour always stated, no siding wording, kneewall clause "
-      f"only when the config has one ({len(no_knee)}-{len(longest)} chars)")
+      f"and door clause only when the config has one "
+      f"({len(no_knee)}-{len(longest_with_door)} chars)")

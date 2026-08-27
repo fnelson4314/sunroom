@@ -15,13 +15,7 @@ import {
 import { confirmLeave } from "@/utils/confirm";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import {
-  Image,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 // Module scope so they survive this screen unmounting: Preview → Back to the
 // configurator → Preview again with nothing composite-affecting changed reuses
@@ -181,7 +175,7 @@ export default function PreviewScreen() {
       });
     if (lastRender && lastRender.renderUrls.length > 0) {
       confirmLeave(
-        "This uses AI credits and replaces your current design render. Generate now?",
+        "This replaces your current design render. Generate now?",
         push,
         { title: "Regenerate design?", confirmText: "Generate" },
       );
@@ -196,7 +190,7 @@ export default function PreviewScreen() {
         <Text style={styles.title}>Check the design</Text>
         <Text style={styles.hint}>
           This is the exact structure that will be rendered. Check the walls,
-          panels, doors and roof line against the house. No AI credits used yet.
+          panels, doors and roof line against the house.
         </Text>
 
         {!compositeUrl && !error && (
@@ -212,7 +206,11 @@ export default function PreviewScreen() {
 
         {error && (
           <View style={styles.placeholder}>
-            <Icon name="alert-triangle" size="xl" color={Colors.status.failed} />
+            <Icon
+              name="alert-triangle"
+              size="xl"
+              color={Colors.status.failed}
+            />
             <Text style={styles.errorText}>{error}</Text>
             <Button
               label="Try again"

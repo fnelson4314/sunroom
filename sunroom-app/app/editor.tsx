@@ -1,3 +1,4 @@
+import CheckpointStrip from "@/components/CheckpointStrip";
 import FlowNav from "@/components/FlowNav";
 import Button, { IconButton } from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
@@ -78,6 +79,9 @@ export default function EditorScreen() {
   // Held in state, not derived: a change request APPENDS a new version, and the
   // gallery has to show it without leaving the screen.
   const [urls, setUrls] = useState<string[]>(initialUrls);
+  // Set once a checkpoint switch has replaced the live config — see
+  // handleGoToQuote, which must then stop forwarding the price it arrived with.
+  const [restored, setRestored] = useState(false);
 
   // Mark Design reached and keep the shared session pointed at this render so the
   // back-nav menu can return here / go to Quote. Don't clobber a real render key
@@ -224,8 +228,12 @@ export default function EditorScreen() {
       params: {
         sessionId,
         renderUrl: selectedUrl ?? "",
-        totalPrice,
-        priceBreakdown,
+        // Dropped once a checkpoint has been restored: these params are the
+        // price of whichever design we ARRIVED with, and forwarding them would
+        // put V2's total on V1's picture. Empty makes the quote rebuild both
+        // the total and the line items from the row's now-restored config.
+        totalPrice: restored ? "" : totalPrice,
+        priceBreakdown: restored ? "" : priceBreakdown,
       },
     });
   };
@@ -343,6 +351,26 @@ export default function EditorScreen() {
           </>
         )}
       </View>
+
+      {/* Restore points across CONFIGS. The filmstrip below is the other axis —
+          variations and text edits WITHIN one config. Hidden until there are two
+          designs to switch between. */}
+      <CheckpointStrip
+        sessionId={sessionId}
+        onActivated={(next, renderKey) => {
+          setUrls(next);
+          setSelectedIndex(0);
+          setFailed({});
+          pendingScrollRef.current = 0;
+          setRestored(true);
+          if (sessionId && next.length > 0) {
+            // Keyed with the restored design's own fingerprint, so pressing
+            // Generate on it unchanged reuses this render instead of paying
+            // for the same picture a second time.
+            setLastRender({ key: renderKey, sessionId, renderUrls: next });
+          }
+        }}
+      />
 
       {isGallery && (
         <View style={styles.filmstrip}>

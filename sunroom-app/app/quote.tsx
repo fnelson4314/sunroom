@@ -13,12 +13,14 @@ import {
   leading,
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { getSession } from "@/services/api";
+import type { Option } from "@/hooks/useConfigureState";
+import { useConfigureState } from "@/hooks/useConfigureState";
+import { getFullCatalog, getSession } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import * as Print from "expo-print";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Sharing from "expo-sharing";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   Image,
   Platform,
@@ -106,7 +108,12 @@ export default function QuoteScreen() {
     }>();
 
   const navigation = useNavigation();
-  const { reachStep, photoUri } = useDesignSession();
+  const { reachStep, photoUri, enterSavedSession } = useDesignSession();
+
+  // Only used when this screen is reached WITHOUT a priceBreakdown param — see
+  // the rebuild effect below. Mid-flow it stays empty and costs nothing.
+  const configure = useConfigureState();
+  const [allOptions, setAllOptions] = useState<Option[]>([]);
 
   useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <FlowNav current={4} /> });
@@ -135,6 +142,11 @@ export default function QuoteScreen() {
         if (sessionId) {
           const data = await getSession(sessionId);
           setSession(data);
+          // Re-entering from a saved session (Home → session detail, or a
+          // refresh on this URL): the shared design session is empty, so the
+          // flow menu would lock Design and Quote and jump to a blank
+          // configurator. No-ops when this is already the active design.
+          enterSavedSession(data);
         }
       } catch (e) {
         console.warn("Could not load session:", e);
@@ -144,6 +156,17 @@ export default function QuoteScreen() {
     };
     fetchSession();
   }, [sessionId]);
+
+  // Rebuild the pricing from the row's own draft_state when no priceBreakdown
+  // param came with us. Costs one catalog fetch and only on the revisit path.
+  useEffect(() => {
+    if (priceBreakdown || !session?.draft_state) return;
+    configure.hydrateFromDraft(session.draft_state);
+    getFullCatalog()
+      .then((d) => setAllOptions(d.options))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, priceBreakdown]);
 
   const today = new Date().toLocaleDateString("en-US", {
     year: "numeric",
@@ -158,9 +181,17 @@ export default function QuoteScreen() {
   const customerName = session?.customer_name || "Valued Customer";
   const customerEmail = session?.customer_email || "";
 
-  // Price comes from the param (computed at configure time), fall back to session
+  // Price comes from the param (computed at configure time). On the revisit
+  // path it is recomputed alongside the line items — a stored total_price can
+  // predate a pricing fix (the gable undercharge auto-corrects on load), and a
+  // total that disagrees with the rows printed above it is worse than either.
+  // The stored total is the last resort, for a row with no usable draft_state.
+  const rebuiltTotal =
+    allOptions.length > 0 ? configure.calculateTotal(allOptions) : 0;
   const parsedTotal =
-    parseFloat(totalPrice || "0") || parseFloat(session?.total_price || "0");
+    parseFloat(totalPrice || "0") ||
+    rebuiltTotal ||
+    parseFloat(session?.total_price || "0");
   const totalFormatted =
     parsedTotal > 0 ? `$${parsedTotal.toLocaleString()}` : "TBD";
 
@@ -247,13 +278,23 @@ export default function QuoteScreen() {
   const depthFt = session?.depth_ft;
   const heightFt = session?.height_ft;
 
-  const breakdown: LineItem[] = (() => {
-    try {
-      return priceBreakdown ? JSON.parse(priceBreakdown) : [];
-    } catch {
-      return [];
+  // The line items are normally handed over as a param by the screen that
+  // priced them. Arriving from a SAVED session there is no param, which left
+  // the quote showing one generic "Sunroom Installation" row under a real total
+  // — the config was on the row all along, in draft_state. Rebuilt with the
+  // SAME builder the configurator and the PDF use, so nothing has to be
+  // migrated and old sessions work.
+  const breakdown: LineItem[] = useMemo(() => {
+    if (priceBreakdown) {
+      try {
+        return JSON.parse(priceBreakdown);
+      } catch {
+        return [];
+      }
     }
-  })();
+    return allOptions.length > 0 ? configure.buildPriceBreakdown(allOptions) : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [priceBreakdown, allOptions, configure.state]);
 
   const afterUrl = renderUrl || session?.render_url || "";
   // Fall back to the session's stored house photo when arriving from a saved
@@ -380,8 +421,11 @@ export default function QuoteScreen() {
     border-bottom: 1px solid #f0f2f5;
     vertical-align: top;
   }
-  tbody td:first-child { font-weight: 600; color: #1b232e; }
-  tbody td:last-child { text-align: right; font-weight: 600; color: #1b232e; white-space: nowrap; }
+  /* Item bold, detail and amount normal weight in the same near-black — kept
+     in sync with priceRowName / priceRowDetail / priceRowValue on screen. */
+  tbody td { color: #1b232e; }
+  tbody td:first-child { font-weight: 700; }
+  tbody td:last-child { text-align: right; font-weight: 400; white-space: nowrap; }
   .total-row td {
     border-bottom: none; border-top: 2px solid #1b232e;
     padding-top: 13px; font-weight: 800; font-size: 14px;
@@ -434,6 +478,10 @@ export default function QuoteScreen() {
   .invest-line.strong span:first-child { color: #0A4A9F; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; font-size: 13px; }
   .invest-line.strong .amt { font-size: 22px; color: #1C6B45; }
   .fin-basis { font-size: 10.5px; font-weight: 600; color: #6b7280; margin: 12px 0 8px; }
+  /* YES! Program — the same-day close, in Champion red and set larger than the
+     sections around it. Mirrors styles.yesLabel on screen; page 2 of this
+     template and that screen are hand-synced. */
+  .label.yes { font-size: 15px; letter-spacing: 0.5px; color: #E1251B; }
 </style>
 </head>
 <body>
@@ -540,7 +588,7 @@ ${
   ${financeCardsHTML(factoryDirectInvestment)}
 
   <div class="divider"></div>
-  <div class="label" style="margin-bottom:8px">YES! Program</div>
+  <div class="label yes" style="margin-bottom:8px">YES! Program</div>
   <div class="promo-line"><span>Additional Savings${yesPct ? " (" + yesPct + "%)" : ""}</span><span class="save">&minus;${money(yesSavings)}</span></div>
   <div class="invest-line strong"><span>Total Investment</span><span class="amt">${money(totalInvestment)}</span></div>
   ${
@@ -851,7 +899,7 @@ ${
 
         {/* ─── YES! Program ─── */}
         <View style={styles.divider} />
-        <Text style={styles.sectionLabel}>YES! PROGRAM</Text>
+        <Text style={styles.yesLabel}>YES! PROGRAM</Text>
         <View style={styles.promoRow}>
           <View style={styles.pctFieldWrap}>
             <TextInput
@@ -1192,6 +1240,18 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     letterSpacing: -1,
   },
+  // YES! Program's section label, in place of sectionLabel: the same-day close
+  // is what the customer reads to decide whether to buy today, so it is set in
+  // Champion red and large enough to outrank the sections around it. Not an
+  // Overline like they are — and the text is already literal caps, so it needs
+  // no textTransform. The label ONLY; the block below it stays as-is.
+  yesLabel: {
+    fontSize: FontSize.heading,
+    fontWeight: "800",
+    letterSpacing: 0.6,
+    color: Colors.accent,
+    marginBottom: Space.sm,
+  },
   depositLabel: {
     fontSize: FontSize.callout,
     fontWeight: "600",
@@ -1322,20 +1382,24 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
+  // Item leads in bold; detail and amount sit at normal weight in the same
+  // near-black, so the eye scans down the item column and the numbers read as
+  // plain figures rather than competing with it.
   priceRowName: {
     fontSize: FontSize.body,
-    fontWeight: "600",
+    fontWeight: "700",
     color: Colors.text.primary,
   },
   priceRowDetail: {
     fontSize: FontSize.small,
-    color: Colors.text.tertiary,
+    fontWeight: "400",
+    color: Colors.text.primary,
     lineHeight: leading(FontSize.small, LineHeight.body),
   },
   priceRowValue: {
     ...Numeric,
     fontSize: FontSize.body,
-    fontWeight: "700",
+    fontWeight: "400",
     color: Colors.text.primary,
   },
   totalRow: {

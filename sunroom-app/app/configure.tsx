@@ -112,10 +112,28 @@ export default function ConfigureScreen() {
     ]);
   };
 
+  // FlowNav lives in the NAVIGATION HEADER, set once per [navigation, currentStep]
+  // — so whatever `autoSaveDraft` it captured is frozen until the step changes.
+  // On mount that is the FIRST render's closure, whose `configure.state` is the
+  // empty default because the draft has not hydrated yet. Opening a saved session
+  // and jumping via the flow menu therefore serialized an EMPTY config over the
+  // row: two completed sessions were wiped that way (see autoSaveDraft).
+  //
+  // Adding autoSaveDraft to the deps would re-run setOptions on every render, so
+  // keep the handler stable and read the LATEST function out of a ref instead.
+  // Seeded with a no-op rather than autoSaveDraft itself: that is declared far
+  // below this point, so using it as the initial value is a temporal-dead-zone
+  // error. The effect fills it in after the first render, which is before any
+  // navigation can fire.
+  const autoSaveRef = useRef<() => Promise<string | null>>(async () => null);
+  useEffect(() => {
+    autoSaveRef.current = autoSaveDraft;
+  });
+
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
-        <FlowNav current={1} onBeforeNavigate={autoSaveDraft} />
+        <FlowNav current={1} onBeforeNavigate={() => autoSaveRef.current()} />
       ),
       headerLeft: () =>
         currentStep === 1 ? (
@@ -282,6 +300,31 @@ export default function ConfigureScreen() {
     let activeDraftId = draftId;
     try {
       const state = configure.serializeForDraft();
+
+      // NEVER overwrite an existing row with an empty configuration.
+      //
+      // This destroyed two real completed sessions (8b59c26f, 89f67fd9): both
+      // came back with only `_meta` and the three defaulted objects, no product
+      // line and no walls, while still holding their renders and a five-figure
+      // total. Reopening them showed a blank configurator, which is what the
+      // user reported as "nothing populates" on a partner's session.
+      //
+      // The stale-closure cause is fixed below, but the guard stays: an
+      // auto-save is a CONVENIENCE, and there is no version of it that should be
+      // able to delete a config the user actually built. If the state really is
+      // empty, the row already has the better copy.
+      const looksEmpty =
+        !state.selectedProductLine &&
+        ((state.walls as unknown[]) || []).length === 0 &&
+        (((state.screenRoom as { walls?: unknown[] }) || {}).walls || []).length === 0;
+      if (activeDraftId && looksEmpty) {
+        console.warn(
+          "[configure] auto-save skipped: refusing to overwrite draft " +
+            `${activeDraftId} with an empty configuration`,
+        );
+        return activeDraftId;
+      }
+
       const draftState = { ...state, _meta: buildMeta() };
       const name = configure.state.customerName
         ? `${configure.state.customerName} draft`
@@ -386,7 +429,11 @@ export default function ConfigureScreen() {
     // the editor. Changing only the customer name/email/notes or pricing line
     // items leaves this key identical, so those edits never re-render.
     const key = renderKey({ ...generateParams, wall_corners: wallCorners });
-    if (lastRender && lastRender.key === key && lastRender.renderUrls.length > 0) {
+    if (
+      lastRender &&
+      lastRender.key === key &&
+      lastRender.renderUrls.length > 0
+    ) {
       router.replace({
         pathname: "/editor",
         params: {
@@ -431,7 +478,7 @@ export default function ConfigureScreen() {
     // carries the confirmation the preview screen would otherwise show.
     if (direct && lastRender && lastRender.renderUrls.length > 0) {
       confirmLeave(
-        "This uses AI credits and replaces your current design render. Generate now?",
+        "This replaces your current design render. Generate now?",
         go,
         { title: "Regenerate design?", confirmText: "Generate" },
       );
@@ -475,7 +522,11 @@ export default function ConfigureScreen() {
       case 7:
       case 8:
         return (
-          <StepLineItems step={currentStep} configure={configure} allOptions={allOptions} />
+          <StepLineItems
+            step={currentStep}
+            configure={configure}
+            allOptions={allOptions}
+          />
         );
 
       case 5:
@@ -672,5 +723,9 @@ const styles = StyleSheet.create({
   prevButton: { flex: 1 },
   nextButton: { flex: 2 },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },
-  errorText: { fontSize: FontSize.label, color: Colors.status.failed, textAlign: "center" },
+  errorText: {
+    fontSize: FontSize.label,
+    color: Colors.status.failed,
+    textAlign: "center",
+  },
 });

@@ -8,7 +8,7 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
-import { getSession } from "@/services/api";
+import { createCheckpoint, getSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
@@ -76,7 +76,7 @@ function RatioImage({
 
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { setPhotoUri } = useDesignSession();
+  const { enterSavedSession } = useDesignSession();
 
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -87,6 +87,24 @@ export default function SessionDetailScreen() {
       try {
         const data = await getSession(id);
         setSession(data);
+
+        // Preserve this design as a checkpoint before anything can overwrite
+        // it. "Edit configuration" below reaches the configurator WITHOUT
+        // passing through the editor, so the editor's own seeding never runs on
+        // this path and the next generation would destroy the render one last
+        // time. Now is the last moment the render and the config that produced
+        // it are still known to belong together — one tweak in the configurator
+        // breaks that pairing with nothing to detect it by. Idempotent
+        // server-side, and fire-and-forget: a session's history is never worth
+        // blocking the screen that shows it.
+        const hasRenders =
+          !!data?.render_url ||
+          (Array.isArray(data?.render_urls) && data.render_urls.length > 0);
+        if (hasRenders && !(data?.checkpoints?.length > 0)) {
+          createCheckpoint(id).catch((e) =>
+            console.warn("Could not seed checkpoint:", e),
+          );
+        }
       } catch (e) {
         setError("Could not load this session.");
       } finally {
@@ -287,15 +305,16 @@ export default function SessionDetailScreen() {
             iconRight="arrow-right"
             size="lg"
             fill
-            onPress={() =>
+            onPress={() => {
+              enterSavedSession(session);
               router.push({
                 pathname: "/quote",
                 params: {
                   sessionId: session.id,
                   renderUrl: session.render_url,
                 },
-              })
-            }
+              });
+            }}
           />
         )}
 
@@ -321,9 +340,11 @@ export default function SessionDetailScreen() {
             variant="tinted"
             fill
             onPress={() => {
-              // The persistent Supabase URL, so the photo survives even if the
-              // original local file is gone. Set on the session, not a param.
-              setPhotoUri(session.house_photo_url ?? "");
+              // Seeds the shared design session: the persistent Supabase photo
+              // URL (so the photo survives a stale local file), the draft row id
+              // and the existing render — without which the flow menu on the
+              // configurator locks Design and Quote and strands the user there.
+              enterSavedSession(session);
               router.push({
                 pathname: "/configure",
                 params: {

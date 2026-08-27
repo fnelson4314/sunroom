@@ -50,6 +50,11 @@ class GenerateRequest(BaseModel):
     # Screen rooms (2_inch): structure-wide kneewall / chairrail / handrail as a
     # JSON string. They run across every wall, so they can't ride in wall_data.
     screen_options: Optional[str] = ""
+    # Opaque fingerprint of the render-affecting inputs, computed by the frontend
+    # (contexts/DesignSession renderKey). Stored on the checkpoint so switching
+    # back to an earlier design and pressing Generate can reuse its render
+    # instead of paying for the same picture twice.
+    render_key: Optional[str] = ""
 
     class Config:
         extra = "ignore"
@@ -92,6 +97,7 @@ async def start_generation(
             wall_combo=body.wall_combo,
             wall_corners=body.wall_corners or "",
             screen_options=body.screen_options or "",
+            render_key=body.render_key or "",
         )
         logger.info(f"Task enqueued: {task.id} (wall_system={body.wall_system}, roof_style={body.roof_style})")
 
