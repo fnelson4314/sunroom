@@ -224,6 +224,24 @@ GPT_DOOR_PHRASES = {
         "a wide sliding glass patio door, two full-height glass panels split by "
         "a central stile with a small dark C-shaped pull on the left panel"
     ),
+    # A door WITH a transom is a different phrase, not the same phrase plus a
+    # note. "two full-height glass panels" is affirmatively wrong over a transom
+    # — the door's glass stops at its head rail — and it arrives under "Pay very
+    # close attention to the door", the highest-emphasis sentence in the whole
+    # instruction. On a real tan job (2026-08-26) the model did exactly as told
+    # and ran that door's glass to the top, deleting a transom the composite had
+    # drawn correctly. The words have to match the pixels; here they argued with
+    # them, and the words won.
+    #
+    # Keyed "<style>_t" and resolved in _door_styles, the same way screen doors
+    # already key on their panel type — which is why screen_door_t was the one
+    # entry in this table that mentioned a transom at all.
+    "sliding_t": (
+        "a wide sliding glass patio door, two glass panels split by a central "
+        "stile with a small dark C-shaped pull on the left panel, under a "
+        "separate glass transom panel spanning the full width above the door's "
+        "head rail"
+    ),
     "french": (
         "french double doors, two glass leaves meeting at a central stile with a "
         "dark pull at the centre"
@@ -651,12 +669,21 @@ def _door_styles(wall_data: str) -> list:
             pt = str(pt)
             if "door" not in pt:
                 continue
-            key = (
-                pt
-                if pt.startswith("screen_door")
-                else str(styles[i]).lower() if i < len(styles) and styles[i]
-                else "sliding"
-            )
+            if pt.startswith("screen_door"):
+                key = pt
+            else:
+                style = (
+                    str(styles[i]).lower()
+                    if i < len(styles) and styles[i]
+                    else "sliding"
+                )
+                # door_t needs the transom-aware wording. This used to collapse
+                # door and door_t onto the same style key, so a sliding door with
+                # a transom was described as two FULL-HEIGHT glass panels and the
+                # model erased the transom. Falls back to the plain style where no
+                # _t variant exists, so french/entry/storm keep today's wording.
+                t_key = f"{style}_t"
+                key = t_key if pt == "door_t" and t_key in GPT_DOOR_PHRASES else style
             if key in GPT_DOOR_PHRASES and key not in out:
                 out.append(key)
     return out

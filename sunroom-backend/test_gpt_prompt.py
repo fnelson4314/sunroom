@@ -123,8 +123,13 @@ assert "vertical pull handle" in DOOR_STYLE_EMPHASIS["sliding"], (
     "kontext wording changed — it describes a different composite"
 )
 assert GPT_DOOR_PHRASES["sliding"] != DOOR_STYLE_EMPHASIS["sliding"]
-assert set(GPT_DOOR_PHRASES) == set(DOOR_STYLE_EMPHASIS), (
-    "both paths must cover the same door styles"
+# The gpt table is keyed more finely than the kontext one — it distinguishes a
+# door WITH a transom ("<style>_t"), which the kontext table has no need to do
+# because its instruction names the transom itself. So the invariant is coverage,
+# not equality: every style kontext knows must have gpt wording.
+assert set(DOOR_STYLE_EMPHASIS) <= set(GPT_DOOR_PHRASES), (
+    "a door style the kontext path covers has no gpt wording: "
+    f"{set(DOOR_STYLE_EMPHASIS) - set(GPT_DOOR_PHRASES)}"
 )
 assert "french double doors" in build_gpt_instruction(
     wall_data=wall_data(panel_type="door_t", door="french")
@@ -141,6 +146,43 @@ assert "not a hinged" not in sliding, "no negations in the door clause"
 assert "hinged" not in sliding, "a sliding door must not mention hinged doors"
 for style, phrase in GPT_DOOR_PHRASES.items():
     assert " not " not in phrase and "n't" not in phrase, f"negation in {style}: {phrase}"
+
+# ── A door WITH a transom (door_t) ──────────────────────────────────────────
+# The bug this pins (real render, 2026-08-26): _door_styles collapsed door and
+# door_t onto the same style key, so a sliding door under a transom was described
+# as "two FULL-HEIGHT glass panels". buildPanel draws that unit's glass stopping
+# at its head rail with a transom band above, so the prompt was arguing with the
+# picture on the one unit that had both — and the words won. The model ran the
+# glass to the top and the transom vanished from a config that had one.
+sliding_t = build_gpt_instruction(wall_data=wall_data(panel_type="door_t", door="sliding"))
+assert "full-height" not in sliding_t, (
+    "a door under a transom must never be called full-height — that is the "
+    "instruction that deleted one"
+)
+assert "transom" in sliding_t, "the transom the composite draws must be stated"
+assert "sliding glass patio door" in sliding_t
+# Same hardware wording as the plain sliding door: the composite draws the same
+# stile and pull whether or not there is a transom above.
+assert "C-shaped pull" in sliding_t and "central stile" in sliding_t
+for kontext_only in ("kick rail", "threshold", "leaf frame", "vertical pull handle"):
+    assert kontext_only not in sliding_t, kontext_only
+assert "hinged" not in sliding_t, "a sliding door must not mention hinged doors"
+
+# A door WITHOUT a transom keeps saying full-height — that is correct there, and
+# losing it would invite a transom onto a unit that has none.
+assert "full-height" in sliding, "a plain sliding door is full-height glass"
+
+# Styles with no _t variant fall back to their own wording rather than dropping
+# the door clause entirely. Their phrases make no claim about panel height, so
+# there is nothing for a transom to contradict.
+for style, noun in (
+    ("french", "french double doors"),
+    ("entry", "hinged entry door"),
+    ("storm", "storm door"),
+):
+    p_t = build_gpt_instruction(wall_data=wall_data(panel_type="door_t", door=style))
+    assert noun in p_t, f"{style} door_t lost its door clause"
+    assert "full-height" not in p_t, style
 
 # A door with no style recorded still gets the default the renderer draws.
 assert "sliding glass patio door" in build_gpt_instruction(
@@ -191,7 +233,7 @@ longest = build_gpt_instruction(
 # config coming out wrong.
 longest_with_door = build_gpt_instruction(
     wall_color="tan",
-    wall_data=wall_data(knee="vinyl", wing="hardieboard", panel_type="door", door="sliding"),
+    wall_data=wall_data(knee="vinyl", wing="hardieboard", panel_type="door_t", door="sliding"),
 )
 assert len(longest_with_door) < 780, len(longest_with_door)
 assert len(longest) < 700, len(longest)
