@@ -10,7 +10,8 @@ type Props = {
   title: string;
   body: React.ReactNode;
   confirmLabel: string;
-  cancelLabel?: string;
+  /** null hides the cancel button entirely, making this a one-button notice. */
+  cancelLabel?: string | null;
   destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -46,7 +47,9 @@ export default function ConfirmModal({
           </View>
           {typeof body === "string" ? <Text style={styles.body}>{body}</Text> : body}
           <View style={styles.buttons}>
-            <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
+            {cancelLabel === null ? null : (
+              <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
+            )}
             <Button
               label={confirmLabel}
               variant={destructive ? "danger" : "primary"}

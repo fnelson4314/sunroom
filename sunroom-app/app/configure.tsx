@@ -13,7 +13,7 @@ import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
 import { renderKey, useDesignSession } from "@/contexts/DesignSession";
-import { confirmLeave } from "@/utils/confirm";
+import { confirmLeave, notice } from "@/utils/confirm";
 import type { Option } from "@/hooks/useConfigureState";
 import { useConfigureState } from "@/hooks/useConfigureState";
 import {
@@ -27,8 +27,6 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -97,24 +95,16 @@ export default function ConfigureScreen() {
   }, [wallIdSignature]);
 
   // Intercept the header back button on step 1 and confirm before discarding.
-  // NOTE: react-native-web's Alert.alert ignores custom buttons (it only shows a
-  // single OK), so on web the "Discard" callback never fired and Back appeared
-  // broken. Use window.confirm on web and the native Alert on iOS/Android.
-  const confirmDiscardAndBack = () => {
-    const message =
-      "Going back will lose all unsaved configuration. Save a draft first if you want to keep your work.";
-    if (Platform.OS === "web") {
-      // eslint-disable-next-line no-alert
-      if (typeof window !== "undefined" && window.confirm(message)) {
-        router.back();
-      }
-      return;
-    }
-    Alert.alert("Discard session?", message, [
-      { text: "Stay", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: () => router.back() },
-    ]);
-  };
+  // Goes through the app's own dialog (utils/confirm.ts) like every other
+  // confirmation: react-native-web's Alert.alert ignores custom buttons, and the
+  // window.confirm this used instead could be switched off permanently by the
+  // browser, which silently turned Back into a dead button.
+  const confirmDiscardAndBack = () =>
+    confirmLeave(
+      "Going back will lose all unsaved configuration. Save a draft first if you want to keep your work.",
+      () => router.back(),
+      { title: "Discard session?", confirmText: "Discard" },
+    );
 
   // FlowNav lives in the NAVIGATION HEADER, set once per [navigation, currentStep]
   // — so whatever `autoSaveDraft` it captured is frozen until the step changes.
@@ -423,9 +413,10 @@ export default function ConfigureScreen() {
         });
         setIsSavingDraft(false);
         setShowSaveModal(false);
-        alert(
-          "No connection - this draft is saved on the phone and will sync by " +
-            "itself once you have signal.",
+        notice(
+          "This draft is saved on the phone and will sync by itself once you " +
+            "have signal.",
+          "No connection",
         );
         router.replace("/");
         return;
@@ -433,8 +424,9 @@ export default function ConfigureScreen() {
         console.warn("Could not queue draft:", qe);
       }
       setIsSavingDraft(false);
-      alert(
+      notice(
         `Could not save draft: ${e?.message ?? "Unknown error"}. Check that the backend is running.`,
+        "Save failed",
       );
       return;
     }

@@ -9,11 +9,12 @@ import {
   renameCheckpoint,
   type Checkpoint,
 } from "@/services/api";
-import { confirmLeave } from "@/utils/confirm";
+import { confirmLeave, notice } from "@/utils/confirm";
 import { useEffect, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import {
   ActivityIndicator,
+  useWindowDimensions,
   Image,
   Modal,
   Pressable,
@@ -115,8 +116,9 @@ export default function CheckpointStrip({
           onActivated(res.render_urls ?? [], cp.render_key ?? "");
         } catch (e: any) {
           console.warn("Could not switch checkpoint:", e);
-          alert(
+          notice(
             `Could not switch to ${cp.label}: ${e?.message ?? "Unknown error"}`,
+            "Could not switch",
           );
         } finally {
           setBusyId(null);
@@ -290,6 +292,11 @@ function CompareModal({
     items[activeIdx === 0 ? Math.min(1, items.length - 1) : activeIdx - 1];
   const right = items.find((c) => c.id === rightId) ?? items[activeIdx];
 
+  // Side by side is the whole point, but two halves of a phone screen are worse
+  // than one design at a time. Below tablet width they stack.
+  const { width } = useWindowDimensions();
+  const narrow = width < 700;
+
   const delta =
     (Number(right?.total_price) || 0) - (Number(left?.total_price) || 0);
   const deltaText =
@@ -322,7 +329,13 @@ function CompareModal({
           ? "$" + Number(cp.total_price).toLocaleString()
           : "No price"}
       </Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      {/* flexGrow 0, or the ScrollView competes with the image for the column's
+          spare height and the picture ends up smaller than the chips under it. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.cmpPickerScroll}
+      >
         <View style={styles.cmpPicker}>
           {items.map((c) => (
             <Pressable
@@ -373,7 +386,7 @@ function CompareModal({
               <Icon name="x" size="md" color={Colors.text.secondary} />
             </Pressable>
           </View>
-          <View style={styles.cmpRow}>
+          <View style={[styles.cmpRow, narrow && styles.cmpRowStacked]}>
             {side(left, setLeftId)}
             {side(right, setRightId)}
           </View>
@@ -399,11 +412,16 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    padding: Space.lg,
+    // A thin margin rather than a centred dialog: the renders ARE the content,
+    // and at dialog size a rep could not actually tell the two designs apart.
+    padding: Space.md,
   },
   cmpCard: {
+    flex: 1,
     width: "100%",
-    maxWidth: 720,
+    // Wide enough to use a laptop or iPad in landscape, capped so the two
+    // images do not drift so far apart that they stop reading as a pair.
+    maxWidth: 1500,
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
     padding: Space.lg,
@@ -419,23 +437,31 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: Colors.text.primary,
   },
-  cmpRow: { flexDirection: "row", gap: Space.md },
-  cmpCol: { flex: 1, gap: Space.xs },
-  // aspectRatio, never a fixed height: a render comes back at the source
-  // photo's ratio, and a fixed box crops most of the picture away.
+  // flex: 1 so the images take every pixel the card is not using for its title,
+  // labels and the price delta.
+  cmpRow: { flex: 1, flexDirection: "row", gap: Space.md },
+  cmpRowStacked: { flexDirection: "column" },
+  cmpCol: { flex: 1, gap: Space.xs, minHeight: 0 },
+  // The image FLEXES to fill its column and is drawn with resizeMode="contain".
+  // Not a fixed aspect ratio: a render comes back at the source photo's ratio,
+  // which is 16:9 as often as 4:3, so a 4/3 box wasted a band of the card on
+  // every wide render. Not a fixed height either, and never "cover" - that
+  // crops, and the whole job here is showing two designs in full.
   cmpImage: {
+    flex: 1,
     width: "100%",
-    aspectRatio: 4 / 3,
+    minHeight: 160,
     borderRadius: Radius.sm,
     backgroundColor: Colors.background,
   },
   cmpImageEmpty: { alignItems: "center", justifyContent: "center" },
   cmpLabel: {
-    fontSize: FontSize.callout,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
     color: Colors.text.primary,
   },
-  cmpPrice: { ...Numeric, fontSize: FontSize.callout, color: Colors.primary },
+  cmpPrice: { ...Numeric, fontSize: FontSize.subhead, color: Colors.primary },
+  cmpPickerScroll: { flexGrow: 0 },
   cmpPicker: { flexDirection: "row", gap: Space.xs, paddingVertical: Space.xs },
   cmpPick: {
     paddingHorizontal: Space.sm,
@@ -453,7 +479,7 @@ const styles = StyleSheet.create({
   cmpPickTextActive: { color: Colors.primary, fontWeight: "700" },
   cmpDelta: {
     ...Numeric,
-    fontSize: FontSize.callout,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
     color: Colors.text.primary,
     textAlign: "center",

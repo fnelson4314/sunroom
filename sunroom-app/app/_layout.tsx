@@ -1,3 +1,4 @@
+import DialogHost from "@/components/DialogHost";
 import ExitToHome from "@/components/ExitToHome";
 import { Colors } from "@/constants/Colors";
 import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
@@ -42,6 +43,9 @@ export default function RootLayout() {
       <AuthGate>
         <RootNavigator />
       </AuthGate>
+      {/* Outside the gate and above the navigator: a dialog has to outlive the
+          screen that opened it, since confirming is usually what navigates. */}
+      <DialogHost />
     </AuthProvider>
   );
 }

@@ -23,7 +23,7 @@ import {
   shareUrlFor,
   updateSession,
 } from "@/services/api";
-import { confirmLeave } from "@/utils/confirm";
+import { confirmLeave, notice } from "@/utils/confirm";
 import { localImageDataUri } from "@/services/localFiles";
 import * as Print from "expo-print";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -687,16 +687,17 @@ ${
           await nav.share({ title: "Your sunroom design", url });
         } else {
           await nav?.clipboard?.writeText?.(url);
-          alert(`Link copied:\n${url}`);
+          notice(url, "Link copied");
         }
       } else {
         await Share.share({ message: url });
       }
     } catch (e: any) {
       console.warn("Share failed:", e);
-      alert(
+      notice(
         "Could not create a share link. If this keeps happening the database " +
           "may be missing the `share_token` column - see the migration in TODO.md.",
+        "Share failed",
       );
     } finally {
       setSharing(false);

@@ -27,6 +27,7 @@ import {
   updateSession,
 } from "@/services/api";
 import { useAuth } from "@/contexts/Auth";
+import { notice } from "@/utils/confirm";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
@@ -193,10 +194,11 @@ export default function HomeScreen() {
       setSessions((prev) =>
         prev.map((s) => (s.id === item.id ? { ...s, archived: !archived } : s)),
       );
-      alert(
+      notice(
         `Could not ${archived ? "archive" : "restore"} this session. If this ` +
           `keeps happening the database may be missing the \`archived\` column ` +
           `— see the migration in TODO.md.`,
+        "Could not save",
       );
     }
   };
@@ -211,7 +213,10 @@ export default function HomeScreen() {
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
     } catch (e: any) {
       console.error("Delete failed:", e);
-      alert(`Could not delete session: ${e?.message ?? "Unknown error"}`);
+      notice(
+        `Could not delete session: ${e?.message ?? "Unknown error"}`,
+        "Delete failed",
+      );
     } finally {
       setDeletingId(null);
     }
