@@ -22,6 +22,7 @@ import {
   saveDraft,
   updateDraft,
 } from "@/services/api";
+import { queueDraft } from "@/services/offlineQueue";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -78,6 +79,9 @@ export default function ConfigureScreen() {
     setDraftId: setSessionDraftId,
     photoUri,
     setPhotoUri,
+    localId,
+    setDraftState,
+    setQuoteDraft,
   } = useDesignSession();
 
   // Persists the active wall tab across step navigation so returning to step 5
@@ -296,6 +300,21 @@ export default function ConfigureScreen() {
   // before jumping away via the flow-nav menu, so in-progress edits (line
   // items, customer info, wall config) are never silently lost just because
   // the user hopped to Design/Quote instead of pressing Generate/Save.
+
+  // The emptiness rule, in one place: both the save and the offline queue have
+  // to refuse the same thing. An auto-save is a convenience and must never be
+  // able to replace a real configuration with a blank one - that destroyed two
+  // completed sessions (8b59c26f, 89f67fd9).
+  const looksEmptyConfig = (state: any) =>
+    !state.selectedProductLine &&
+    ((state.walls as unknown[]) || []).length === 0 &&
+    (((state.screenRoom as { walls?: unknown[] }) || {}).walls || []).length === 0;
+
+  const draftNameNow = () =>
+    configure.state.customerName
+      ? `${configure.state.customerName} draft`
+      : sessionName || "Untitled Configuration";
+
   const autoSaveDraft = async (): Promise<string | null> => {
     let activeDraftId = draftId;
     try {
@@ -313,10 +332,7 @@ export default function ConfigureScreen() {
       // auto-save is a CONVENIENCE, and there is no version of it that should be
       // able to delete a config the user actually built. If the state really is
       // empty, the row already has the better copy.
-      const looksEmpty =
-        !state.selectedProductLine &&
-        ((state.walls as unknown[]) || []).length === 0 &&
-        (((state.screenRoom as { walls?: unknown[] }) || {}).walls || []).length === 0;
+      const looksEmpty = looksEmptyConfig(state);
       if (activeDraftId && looksEmpty) {
         console.warn(
           "[configure] auto-save skipped: refusing to overwrite draft " +
@@ -326,9 +342,11 @@ export default function ConfigureScreen() {
       }
 
       const draftState = { ...state, _meta: buildMeta() };
-      const name = configure.state.customerName
-        ? `${configure.state.customerName} draft`
-        : sessionName || "Untitled Configuration";
+      const name = draftNameNow();
+      // Publish it: with no signal the generate screen has to park this whole
+      // configuration itself, and it is far too big to pass through navigation
+      // params (expo-router serializes those into the URL).
+      setDraftState(draftState);
       if (activeDraftId) {
         await updateDraft(activeDraftId, {
           session_name: name,
@@ -337,7 +355,6 @@ export default function ConfigureScreen() {
       } else {
         const result = await saveDraft({
           session_name: name,
-          salesperson_id: "dev-salesperson-1",
           draft_state: draftState,
         });
         activeDraftId = result.id;
@@ -345,6 +362,22 @@ export default function ConfigureScreen() {
       }
     } catch (e) {
       console.warn("Auto-save failed:", e);
+      // Park it. A rep in a driveway with one bar would otherwise lose the
+      // configuration they just built, silently.
+      try {
+        const state = configure.serializeForDraft();
+        if (!looksEmptyConfig(state)) {
+          setDraftState({ ...state, _meta: buildMeta() });
+          await queueDraft({
+            draftId: activeDraftId,
+            localId: localId,
+            sessionName: draftNameNow(),
+            draftState: { ...state, _meta: buildMeta() },
+          });
+        }
+      } catch (qe) {
+        console.warn("Could not queue draft:", qe);
+      }
     }
     return activeDraftId;
   };
@@ -366,7 +399,6 @@ export default function ConfigureScreen() {
       } else {
         const result = await saveDraft({
           session_name: name,
-          salesperson_id: "dev-salesperson-1",
           draft_state: draftState,
         });
         setDraftId(result.id);
@@ -377,6 +409,29 @@ export default function ConfigureScreen() {
       router.replace("/");
     } catch (e: any) {
       console.error("Save draft failed:", e);
+      // Explicit saves queue too, and SAY so - the rep has to know whether the
+      // thing they just pressed Save on actually exists anywhere yet.
+      try {
+        await queueDraft({
+          draftId,
+          localId: localId,
+          sessionName: name,
+          draftState: {
+            ...configure.serializeForDraft(),
+            _meta: buildMeta(),
+          },
+        });
+        setIsSavingDraft(false);
+        setShowSaveModal(false);
+        alert(
+          "No connection - this draft is saved on the phone and will sync by " +
+            "itself once you have signal.",
+        );
+        router.replace("/");
+        return;
+      } catch (qe) {
+        console.warn("Could not queue draft:", qe);
+      }
       setIsSavingDraft(false);
       alert(
         `Could not save draft: ${e?.message ?? "Unknown error"}. Check that the backend is running.`,
@@ -415,6 +470,14 @@ export default function ConfigureScreen() {
 
     const total = configure.calculateTotal(allOptions);
     const breakdown = configure.buildPriceBreakdown(allOptions);
+    // The Quote is normally reached THROUGH a render. With no signal there is
+    // no render, and the quote is the one thing the appointment cannot do
+    // without — so the price travels in the shared session and the flow menu
+    // opens Quote on the strength of it.
+    setQuoteDraft({
+      totalPrice: String(Math.round(total)),
+      priceBreakdown: JSON.stringify(breakdown),
+    });
 
     const generateParams = configure.buildGenerateParams(
       photoUri,

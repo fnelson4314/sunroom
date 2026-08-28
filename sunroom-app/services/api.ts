@@ -1,8 +1,13 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 import { API_KEY, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
+import { accessToken } from "./auth";
 
 // const BASE_URL = "https://sunroom-backend-production.up.railway.app";
-const BASE_URL = "http://localhost:8000";
+export const BASE_URL = "http://localhost:8000";
+
+// The on-disk catalog. Bumped only if the payload shape changes.
+const CATALOG_KEY = "sunroom.catalog.v1";
 
 const api = axios.create({
   baseURL: BASE_URL,
@@ -13,24 +18,86 @@ const api = axios.create({
   },
 });
 
+// Every request carries the caller's identity when there is one.
+//
+// Read fresh per request, never cached: accessToken() goes through
+// supabase-js's getSession(), which refreshes an expired token instead of
+// handing back one the backend will reject. A token captured once at module
+// load is a session that works for an hour and then quietly stops.
+//
+// With auth off there is no session and no header, and the backend does not
+// look for one — the same client code serves both modes.
+api.interceptors.request.use(async (cfg) => {
+  const token = await accessToken();
+  if (token) cfg.headers.Authorization = `Bearer ${token}`;
+  return cfg;
+});
+
+// A 401 means the session is gone (expired past refresh, or signed out
+// elsewhere). supabase-js's onAuthStateChange already drops the app back to the
+// login screen when that happens, so this only has to make the failure legible
+// instead of surfacing as a bare "Request failed with status code 401".
+api.interceptors.response.use(
+  (r) => r,
+  (error) => {
+    if (error?.response?.status === 401) {
+      error.message = "Your session has expired — sign in again.";
+    }
+    return Promise.reject(error);
+  },
+);
+
 // ─── Catalog ─────────────────────────────────────────────
 
 let catalogCache: any = null;
 
 export async function deleteSession(sessionId: string): Promise<void> {
   // Use fetch directly to avoid axios redirect behavior that can change DELETE to GET
+  // — which also means the axios interceptor isn't in play, so the token goes on
+  // by hand here. Without it this route 401s the moment auth is turned on.
+  const token = await accessToken();
   const res = await fetch(`${BASE_URL}/sessions/${sessionId}`, {
     method: "DELETE",
-    headers: { "X-API-Key": API_KEY },
+    headers: {
+      "X-API-Key": API_KEY,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
   });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
 }
 
+/**
+ * Product lines, options and dimensions — everything the configurator and the
+ * pricing need.
+ *
+ * Cached to DISK, not just to the module. Without that, a rep who opens the app
+ * in a driveway with no signal cannot configure anything at all: the
+ * configurator's first act is this call, and its failure path is a dead-end
+ * "Could not load catalog" screen. The catalog changes rarely and a stale price
+ * list beats no appointment, so a cached copy is served whenever the network
+ * cannot be reached.
+ *
+ * Every successful fetch refreshes the copy, and home warms it on focus, so the
+ * disk copy is normally minutes old by the time signal disappears.
+ */
 export const getFullCatalog = async () => {
   if (catalogCache) return catalogCache;
-  const response = await api.get("/catalog/full");
-  catalogCache = response.data;
-  return catalogCache;
+  try {
+    const response = await api.get("/catalog/full");
+    catalogCache = response.data;
+    AsyncStorage.setItem(CATALOG_KEY, JSON.stringify(catalogCache)).catch(
+      () => {},
+    );
+    return catalogCache;
+  } catch (e) {
+    const raw = await AsyncStorage.getItem(CATALOG_KEY).catch(() => null);
+    if (raw) {
+      console.warn("Catalog: serving the cached copy (offline)");
+      catalogCache = JSON.parse(raw);
+      return catalogCache;
+    }
+    throw e;
+  }
 };
 
 export const getProductLines = async () => {
@@ -56,12 +123,34 @@ export const createSession = async (data: {
   total_price?: number;
   customer_name?: string;
   customer_email?: string;
-  salesperson_id?: string;
+  // NO salesperson_id — the backend stamps the owner from the verified
+  // identity. A client that can name its own owner can claim anyone's rows.
   notes?: string;
   house_photo_url?: string;
 }) => {
   const response = await api.post("/sessions/", data);
   return response.data;
+};
+
+/**
+ * Every salesperson's sessions. 403 unless the token carries the admin role, so
+ * only call it behind that check. Deliberately separate from getMySessions:
+ * folding "see everything" into the normal list would silently break the
+ * separation between the two accounts for whoever happened to be admin.
+ */
+export const getAllSessions = async () => {
+  const response = await api.get("/sessions/all");
+  return response.data;
+};
+
+/**
+ * salesperson_id -> email, for the admin dashboard. Admin only; answers {} when
+ * there are no accounts to list (auth off), so the caller must cope with a
+ * missing name rather than treat it as an error.
+ */
+export const getRepEmails = async (): Promise<Record<string, string>> => {
+  const response = await api.get("/sessions/reps");
+  return response.data ?? {};
 };
 
 export const getSession = async (sessionId: string) => {
@@ -74,8 +163,15 @@ export const updateSession = async (sessionId: string, data: object) => {
   return response.data;
 };
 
-export const getSessionsBySalesperson = async (salespersonId: string) => {
-  const response = await api.get(`/sessions/salesperson/${salespersonId}`);
+/**
+ * This salesperson's sessions. Takes no id: the backend derives the owner from
+ * the verified identity. The old `/sessions/salesperson/{id}` took it from the
+ * URL, so anyone could list anyone's sessions by guessing an id.
+ *
+ * Always filtered by the caller, admin included — see getAllSessions.
+ */
+export const getMySessions = async () => {
+  const response = await api.get("/sessions/mine");
   return response.data;
 };
 
@@ -83,7 +179,6 @@ export const getSessionsBySalesperson = async (salespersonId: string) => {
 
 export const saveDraft = async (data: {
   session_name: string;
-  salesperson_id: string;
   draft_state: Record<string, unknown>;
 }): Promise<{ id: string; status: string; session_name: string }> => {
   const response = await api.post("/sessions/draft/save", data);
@@ -141,6 +236,10 @@ export const startGeneration = async (data: {
   // back to it later and pressing Generate reuses the render instead of paying
   // for the same picture twice.
   render_key?: string;
+  // Expo push token of the device that started this generation, when there is
+  // one. Sent per generation rather than kept in a device registry: the only
+  // thing anyone wants notifying about is the render they just asked for.
+  push_token?: string;
 }) => {
   try {
     const response = await api.post("/generate/", data);
@@ -302,6 +401,22 @@ export const renameCheckpoint = async (
   );
   return response.data;
 };
+
+/**
+ * The customer-facing link for a session. Idempotent server-side, so tapping
+ * Share twice cannot invalidate a link the customer already has open.
+ */
+export const createShareLink = async (sessionId: string): Promise<string> => {
+  const response = await api.post(`/sessions/${sessionId}/share`);
+  return `${BASE_URL}/share/${response.data.share_token}`;
+};
+
+/** Kill the link. A share you cannot take back is a publication. */
+export const revokeShareLink = async (sessionId: string): Promise<void> => {
+  await api.delete(`/sessions/${sessionId}/share`);
+};
+
+export const shareUrlFor = (token: string) => `${BASE_URL}/share/${token}`;
 
 export const getGenerationStatus = async (sessionId: string) => {
   const response = await api.get(`/generate/status/${sessionId}`);

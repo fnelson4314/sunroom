@@ -1,9 +1,77 @@
 import ExitToHome from "@/components/ExitToHome";
 import { Colors } from "@/constants/Colors";
+import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
 import { DesignSessionProvider } from "@/contexts/DesignSession";
+import LoginScreen from "@/app/login";
+import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
+import { useEffect } from "react";
+import { ActivityIndicator, AppState, Platform, View } from "react-native";
+
+/**
+ * The gate. Renders the login screen INSTEAD of the navigator rather than
+ * redirecting to it, so there is no route to the app to slip past and no
+ * half-second of the real UI showing before the redirect lands.
+ *
+ * With auth off (AUTH_ENABLED=false on the backend) `useSignedIn` is always
+ * true and this is a pass-through — no login screen, nothing to sign into,
+ * exactly today's behaviour.
+ */
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const { loading } = useAuth();
+  const signedIn = useSignedIn();
+
+  // Held blank until the backend has said whether it wants a login. Rendering
+  // the app first and the login screen a moment later would flash the whole UI
+  // at someone who has not signed in.
+  if (loading) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center",
+                     backgroundColor: Colors.background }}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+      </View>
+    );
+  }
+  if (!signedIn) return <LoginScreen />;
+  return <>{children}</>;
+}
 
 export default function RootLayout() {
+  return (
+    <AuthProvider>
+      <AuthGate>
+        <RootNavigator />
+      </AuthGate>
+    </AuthProvider>
+  );
+}
+
+function RootNavigator() {
+  // Drain the offline draft queue whenever there is a plausible reason to think
+  // the network came back: app launch, returning from the background, the
+  // browser's own online event, and a slow heartbeat for the case where none of
+  // those fire (the rep never leaves the app, signal returns silently).
+  //
+  // Lives HERE, inside the gate, so it only ever runs signed in - a flush
+  // against a login screen would 401 every entry.
+  useEffect(() => {
+    const run = () => {
+      flushQueue().catch((e) => console.warn("Offline sync failed:", e));
+    };
+    run();
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") run();
+    });
+    const beat = setInterval(run, 60_000);
+    const g: any = globalThis;
+    if (Platform.OS === "web") g.addEventListener?.("online", run);
+    return () => {
+      sub.remove();
+      clearInterval(beat);
+      if (Platform.OS === "web") g.removeEventListener?.("online", run);
+    };
+  }, []);
+
   return (
     <DesignSessionProvider>
       <Stack
@@ -66,6 +134,10 @@ export default function RootLayout() {
           options={{ title: "Quote", headerRight: () => <ExitToHome /> }}
         />
         <Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+        <Stack.Screen name="admin" options={{ title: "Team stats" }} />
+        {/* Rendered by AuthGate, never navigated to. Declared here only so
+            expo-router does not warn about an undeclared route file. */}
+        <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="+not-found" />
       </Stack>
     </DesignSessionProvider>

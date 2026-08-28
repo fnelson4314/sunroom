@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.database import supabase
-from app.auth import require_api_key
+from app.auth import require_identity
 from app.config import validate_uuid
 import logging
 
@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 # Get all active product lines
 @router.get("/products")
-def get_product_lines(key: str = Depends(require_api_key)):
+def get_product_lines(_: object = Depends(require_identity)):
     try:
         result = supabase.table("product_lines")\
             .select(
@@ -30,7 +30,7 @@ def get_product_lines(key: str = Depends(require_api_key)):
 @router.get("/options")
 def get_options(
     category: str = None,
-    key: str = Depends(require_api_key)
+    _: object = Depends(require_identity)
 ):
     try:
         query = supabase.table("options")\
@@ -56,7 +56,7 @@ def get_options(
 @router.get("/dimensions/{product_line_id}")
 def get_dimensions(
     product_line_id: str,
-    key: str = Depends(require_api_key)
+    _: object = Depends(require_identity)
 ):
     validate_uuid(product_line_id)
     try:
@@ -81,7 +81,7 @@ def get_dimensions(
 
 # Get full catalog in one call (product lines + all options + dimensions)
 @router.get("/full")
-def get_full_catalog(key: str = Depends(require_api_key)):
+def get_full_catalog(_: object = Depends(require_identity)):
     try:
         products = supabase.table("product_lines")\
             .select(

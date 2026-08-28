@@ -7,6 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
+import { isNetworkError } from "@/services/offlineQueue";
 import {
   previewComposite,
   uploadHousePhoto,
@@ -45,6 +46,7 @@ export default function PreviewScreen() {
   const [fit, setFit] = useState<PreviewFit | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -104,12 +106,19 @@ export default function PreviewScreen() {
           setCompositeUrl(composite.url);
         }
       } catch (e: any) {
-        if (!cancelled)
-          setError(
-            e?.response?.data?.detail ??
+        if (cancelled) return;
+        // The composite is drawn by the 3D renderer on the server, so with no
+        // signal there is simply no preview to show. Say that plainly instead
+        // of an error the rep can only stare at: Generate still works from here
+        // (it parks the render for later) and so does the quote.
+        setOffline(isNetworkError(e));
+        setError(
+          isNetworkError(e)
+            ? "No signal, so the 3D preview can't be drawn here."
+            : (e?.response?.data?.detail ??
               e?.message ??
-              "Could not build the preview",
-          );
+              "Could not build the preview"),
+        );
       }
     };
     run();
@@ -207,11 +216,17 @@ export default function PreviewScreen() {
         {error && (
           <View style={styles.placeholder}>
             <Icon
-              name="alert-triangle"
+              name={offline ? "cloud-off" : "alert-triangle"}
               size="xl"
-              color={Colors.status.failed}
+              color={offline ? Colors.text.tertiary : Colors.status.failed}
             />
             <Text style={styles.errorText}>{error}</Text>
+            {offline ? (
+              <Text style={styles.errorText}>
+                Carry on: Generate below saves the design and renders it as soon
+                as you have service.
+              </Text>
+            ) : null}
             <Button
               label="Try again"
               icon="refresh-cw"
@@ -237,7 +252,7 @@ export default function PreviewScreen() {
             page and easy to scroll past on a phone. */}
         <BlockedNote
           reasons={
-            compositeUrl
+            compositeUrl || offline
               ? []
               : error
                 ? ["The 3D preview failed - fix the error above, then retry"]
@@ -253,12 +268,15 @@ export default function PreviewScreen() {
             onPress={() => router.back()}
             style={styles.backButton}
           />
+          {/* Offline this is the ONLY way forward, so it must not stay disabled
+              behind a preview the server cannot draw. It parks the design and
+              the render happens later; the button says so. */}
           <Button
-            label="Looks right, generate"
+            label={offline ? "Save and render later" : "Looks right, generate"}
             iconRight="arrow-right"
             size="lg"
             onPress={goGenerate}
-            disabled={!compositeUrl}
+            disabled={!compositeUrl && !offline}
             style={styles.generateButton}
           />
         </View>

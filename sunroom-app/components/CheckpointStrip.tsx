@@ -11,8 +11,11 @@ import {
 } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import { useEffect, useRef, useState } from "react";
+import Button from "@/components/ui/Button";
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -53,6 +56,7 @@ export default function CheckpointStrip({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [comparing, setComparing] = useState(false);
   const [draftLabel, setDraftLabel] = useState("");
   // A rename commits on blur AND on submit; without this the two fire back to
   // back on web and the second one PATCHes a label that is already saved.
@@ -165,6 +169,14 @@ export default function CheckpointStrip({
       <View style={styles.head}>
         <Icon name="layers" size="xs" color={Colors.text.tertiary} />
         <Text style={styles.headText}>SAVED DESIGNS</Text>
+        <View style={styles.headSpacer} />
+        <Button
+          label="Compare"
+          icon="git-commit"
+          variant="ghost"
+          size="sm"
+          onPress={() => setComparing(true)}
+        />
       </View>
       <ScrollView
         horizontal
@@ -236,11 +248,216 @@ export default function CheckpointStrip({
           );
         })}
       </ScrollView>
+
+      <CompareModal
+        visible={comparing}
+        items={items}
+        activeId={activeId}
+        onClose={() => setComparing(false)}
+      />
     </View>
   );
 }
 
+/**
+ * Two checkpoints, side by side, with the money between them.
+ *
+ * Read-only on purpose: it changes nothing on the row, so a rep can put the
+ * gable next to the studio in front of a customer without risking the design
+ * that is currently live. Switching stays one deliberate action in the strip.
+ */
+function CompareModal({
+  visible,
+  items,
+  activeId,
+  onClose,
+}: {
+  visible: boolean;
+  items: Checkpoint[];
+  activeId: string | null;
+  onClose: () => void;
+}) {
+  // Default to the live design against the one before it - the comparison a rep
+  // almost always wants, and the reason this exists at all.
+  const activeIdx = Math.max(
+    0,
+    items.findIndex((c) => c.id === activeId),
+  );
+  const [leftId, setLeftId] = useState<string | null>(null);
+  const [rightId, setRightId] = useState<string | null>(null);
+  const left =
+    items.find((c) => c.id === leftId) ??
+    items[activeIdx === 0 ? Math.min(1, items.length - 1) : activeIdx - 1];
+  const right = items.find((c) => c.id === rightId) ?? items[activeIdx];
+
+  const delta =
+    (Number(right?.total_price) || 0) - (Number(left?.total_price) || 0);
+  const deltaText =
+    delta === 0
+      ? "Same price"
+      : (delta > 0 ? "+" : "-") +
+        "$" +
+        Math.abs(delta).toLocaleString() +
+        " for " +
+        (right?.label ?? "the right design");
+
+  const side = (cp: Checkpoint | undefined, onPick: (id: string) => void) => (
+    <View style={styles.cmpCol}>
+      {cp?.render_url ? (
+        <Image
+          source={{ uri: cp.render_url }}
+          style={styles.cmpImage}
+          resizeMode="contain"
+        />
+      ) : (
+        <View style={[styles.cmpImage, styles.cmpImageEmpty]}>
+          <Icon name="image" size="lg" color={Colors.text.tertiary} />
+        </View>
+      )}
+      <Text style={styles.cmpLabel} numberOfLines={1}>
+        {cp?.label ?? "-"}
+      </Text>
+      <Text style={styles.cmpPrice}>
+        {cp?.total_price
+          ? "$" + Number(cp.total_price).toLocaleString()
+          : "No price"}
+      </Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={styles.cmpPicker}>
+          {items.map((c) => (
+            <Pressable
+              key={c.id}
+              onPress={() => onPick(c.id)}
+              accessibilityRole="button"
+              accessibilityLabel={"Show " + c.label}
+              style={[styles.cmpPick, c.id === cp?.id && styles.cmpPickActive]}
+            >
+              <Text
+                style={[
+                  styles.cmpPickText,
+                  c.id === cp?.id && styles.cmpPickTextActive,
+                ]}
+                numberOfLines={1}
+              >
+                {c.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
+      <Pressable
+        style={styles.cmpBackdrop}
+        onPress={onClose}
+        accessibilityLabel="Dismiss"
+      />
+      <View style={styles.cmpWrap} pointerEvents="box-none">
+        <View style={styles.cmpCard}>
+          <View style={styles.cmpHead}>
+            <Text style={styles.cmpTitle}>Compare designs</Text>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <Icon name="x" size="md" color={Colors.text.secondary} />
+            </Pressable>
+          </View>
+          <View style={styles.cmpRow}>
+            {side(left, setLeftId)}
+            {side(right, setRightId)}
+          </View>
+          {/* The whole point of putting two designs next to each other. */}
+          <Text style={styles.cmpDelta}>{deltaText}</Text>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
+  headSpacer: { flex: 1 },
+  cmpBackdrop: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "rgba(11,27,51,0.55)",
+  },
+  cmpWrap: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: Space.lg,
+  },
+  cmpCard: {
+    width: "100%",
+    maxWidth: 720,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    padding: Space.lg,
+    gap: Space.md,
+  },
+  cmpHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  cmpTitle: {
+    fontSize: FontSize.subhead,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
+  cmpRow: { flexDirection: "row", gap: Space.md },
+  cmpCol: { flex: 1, gap: Space.xs },
+  // aspectRatio, never a fixed height: a render comes back at the source
+  // photo's ratio, and a fixed box crops most of the picture away.
+  cmpImage: {
+    width: "100%",
+    aspectRatio: 4 / 3,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.background,
+  },
+  cmpImageEmpty: { alignItems: "center", justifyContent: "center" },
+  cmpLabel: {
+    fontSize: FontSize.callout,
+    fontWeight: "700",
+    color: Colors.text.primary,
+  },
+  cmpPrice: { ...Numeric, fontSize: FontSize.callout, color: Colors.primary },
+  cmpPicker: { flexDirection: "row", gap: Space.xs, paddingVertical: Space.xs },
+  cmpPick: {
+    paddingHorizontal: Space.sm,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    maxWidth: 120,
+  },
+  cmpPickActive: {
+    backgroundColor: Colors.primary + "18",
+    borderColor: Colors.primary,
+  },
+  cmpPickText: { fontSize: FontSize.tiny, color: Colors.text.secondary },
+  cmpPickTextActive: { color: Colors.primary, fontWeight: "700" },
+  cmpDelta: {
+    ...Numeric,
+    fontSize: FontSize.callout,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    textAlign: "center",
+  },
   wrap: {
     backgroundColor: Colors.surface,
     borderBottomWidth: Hairline.base,

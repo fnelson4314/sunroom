@@ -31,6 +31,8 @@ from app.config_gate import (
     structure_edge_miss,
 )
 import httpx
+
+from app.push import send_push
 import uuid
 import base64
 import logging
@@ -471,6 +473,7 @@ def generate_sunroom(
     wall_corners: str = "",
     screen_options: str = "",
     render_key: str = "",
+    push_token: str = "",
 ):
     def is_cancelled() -> bool:
         result = supabase.table("configurations")\
@@ -1115,6 +1118,15 @@ def generate_sunroom(
             f"[{session_id}] Generation complete: {len(render_urls)}/{n} "
             f"variation(s), primary {primary_url}"
         )
+        # The rep is talking to the customer, not watching the spinner. No-ops
+        # when there is no token, and never raises — a finished render must not
+        # fail over a notification.
+        send_push(
+            push_token,
+            "Your design is ready",
+            "The sunroom render finished. Tap to view it.",
+            {"session_id": session_id},
+        )
         return {
             "status": "complete",
             "render_url": primary_url,
@@ -1130,4 +1142,10 @@ def generate_sunroom(
             .update({"status": "failed"})\
             .eq("id", session_id)\
             .execute()
+        send_push(
+            push_token,
+            "Generation failed",
+            "The sunroom render did not finish.",
+            {"session_id": session_id},
+        )
         raise self.retry(exc=e, countdown=10)

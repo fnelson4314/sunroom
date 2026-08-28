@@ -70,6 +70,21 @@ type DesignSessionValue = {
   reachStep: (step: number) => void;
   lastRender: LastRender;
   setLastRender: (r: LastRender) => void;
+  // ── Offline ───────────────────────────────────────────────────────────────
+  // One id per design, stable across screens, so the offline queue can tell
+  // "the configuration" and "the render request" for the SAME design apart from
+  // two different designs — before either has a server id to go by.
+  localId: string;
+  // The last serialized configuration. Kept in memory so the generate screen
+  // can park a whole render request with no signal: the config is far too big
+  // for navigation params, which expo-router serializes into the URL.
+  draftState: Record<string, unknown> | null;
+  setDraftState: (s: Record<string, unknown> | null) => void;
+  // The price and line items as last computed by the configurator. This is what
+  // makes the Quote reachable with no render behind it — the whole point of an
+  // offline appointment is that the customer still gets a number and a PDF.
+  quoteDraft: { totalPrice: string; priceBreakdown: string } | null;
+  setQuoteDraft: (q: { totalPrice: string; priceBreakdown: string } | null) => void;
   // Wipe everything when a brand-new design starts (Home → new capture).
   resetSession: (draftId?: string | null) => void;
   // Re-open an EXISTING design from its saved row (Home → session detail, or a
@@ -98,15 +113,32 @@ const DesignSessionContext = createContext<DesignSessionValue>({
   reachStep: () => {},
   lastRender: null,
   setLastRender: () => {},
+  localId: "",
+  draftState: null,
+  setDraftState: () => {},
+  quoteDraft: null,
+  setQuoteDraft: () => {},
   resetSession: () => {},
   enterSavedSession: () => {},
 });
+
+/** A stable client-side id for a design that may not have a server id yet. */
+const newLocalId = () =>
+  `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 export function DesignSessionProvider({ children }: { children: ReactNode }) {
   const [draftId, setDraftId] = useState<string | null>(null);
   const [photoUri, setPhotoUri] = useState("");
   const [furthestStep, setFurthestStep] = useState(0);
   const [lastRender, setLastRender] = useState<LastRender>(null);
+  const [localId, setLocalId] = useState(newLocalId);
+  const [draftState, setDraftState] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [quoteDraft, setQuoteDraft] = useState<{
+    totalPrice: string;
+    priceBreakdown: string;
+  } | null>(null);
 
   const reachStep = (step: number) =>
     setFurthestStep((prev) => (step > prev ? step : prev));
@@ -117,6 +149,11 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     // carries a real renderKey with one keyed "", losing Generate's reuse check.
     if (row.id === draftId) return;
     setDraftId(row.id);
+    // A different design: its own queue identity, and none of the previous
+    // one's config or price left behind to be quoted by mistake.
+    setLocalId(newLocalId());
+    setDraftState(null);
+    setQuoteDraft(null);
     // Assigned, not merged: the persistent Supabase URL when the row has one,
     // otherwise CLEARED so configure falls back to the draft's own stored photo
     // — never left holding the previous design's.
@@ -147,6 +184,9 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     setPhotoUri("");
     setFurthestStep(0);
     setLastRender(null);
+    setLocalId(newLocalId());
+    setDraftState(null);
+    setQuoteDraft(null);
   };
 
   return (
@@ -160,6 +200,11 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
         reachStep,
         lastRender,
         setLastRender,
+        localId,
+        draftState,
+        setDraftState,
+        quoteDraft,
+        setQuoteDraft,
         resetSession,
         enterSavedSession,
       }}

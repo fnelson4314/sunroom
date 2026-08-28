@@ -1,8 +1,25 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import catalog, sessions, generate
+
+from app.config import AUTH_ENABLED, DEV_SALESPERSON_ID
+from app.routers import catalog, sessions, generate, share
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Sunroom API")
+
+if not AUTH_ENABLED:
+    # Loud, every boot. The whole risk of a convenience switch is that a
+    # deployed instance quietly keeps running with it on, and nobody notices
+    # because nothing looks broken — everything just belongs to one fake user.
+    logger.warning(
+        "AUTH IS OFF — every request is treated as %r and sessions are NOT "
+        "separated. Set AUTH_ENABLED=true before "
+        "anyone but you can reach this host.",
+        DEV_SALESPERSON_ID,
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -14,7 +31,19 @@ app.add_middleware(
 app.include_router(catalog.router,  prefix="/catalog",  tags=["Catalog"])
 app.include_router(sessions.router, prefix="/sessions", tags=["Sessions"])
 app.include_router(generate.router, prefix="/generate", tags=["Generate"])
+# PUBLIC — the customer's read-only copy of one design, reached by an
+# unguessable token and nothing else. The only unauthenticated router; see
+# app/routers/share.py for the rules it keeps.
+app.include_router(share.router, prefix="/share", tags=["Share"])
 
 @app.get("/")
 def health_check():
-    return {"status": "ok"}
+    """Health, and whether this server expects a login.
+
+    `auth_required` is the frontend's SINGLE source of truth for the toggle — it
+    asks here at startup rather than carrying its own copy of the flag. A client
+    configured out of sync with its server is either a login screen you cannot
+    get past or, worse, no login screen in front of a server that wants one.
+    Flipping the .env now flips both halves.
+    """
+    return {"status": "ok", "auth_required": AUTH_ENABLED}

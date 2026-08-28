@@ -1,4 +1,4 @@
-import Button from "@/components/ui/Button";
+import Button, { IconButton } from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import Icon from "@/components/ui/Icon";
@@ -14,7 +14,19 @@ import {
   leading,
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { deleteSession, getSessionsBySalesperson } from "@/services/api";
+import {
+  flushQueue,
+  pendingCount,
+  pendingGenerations,
+} from "@/services/offlineQueue";
+import {
+  deleteSession,
+  getAllSessions,
+  getFullCatalog,
+  getMySessions,
+  updateSession,
+} from "@/services/api";
+import { useAuth } from "@/contexts/Auth";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import {
@@ -25,10 +37,10 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 
-const SALESPERSON_ID = "dev-salesperson-1";
 
 type Session = {
   id: string;
@@ -40,16 +52,41 @@ type Session = {
   depth_ft: number | null;
   created_at: string;
   render_url: string | null;
+  archived?: boolean | null;
+  deal_status?: string | null;
 };
+
+const FILTERS = [
+  { key: "all", label: "All" },
+  { key: "drafts", label: "Drafts" },
+  { key: "complete", label: "Complete" },
+  { key: "archived", label: "Archived" },
+] as const;
 
 export default function HomeScreen() {
   const { enterSavedSession } = useDesignSession();
+  const { required: authRequired, isAdmin, email, signOut } = useAuth();
+  // Admins can widen the list to everyone. OFF by default and per-session only:
+  // an admin whose normal list quietly contained everybody's work would break
+  // the separation between the two accounts for exactly one of them.
+  const [showAll, setShowAll] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [thumbFailed, setThumbFailed] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState("");
+  // Work written with no signal. Counted on every focus, because the sync that
+  // clears it runs on its own schedule in the root layout. `pendingRenders` is
+  // tracked separately so the wording can promise the right thing: a parked
+  // draft just syncs, a parked GENERATION also produces a design.
+  const [pending, setPending] = useState(0);
+  const [pendingRenders, setPendingRenders] = useState(0);
+  const [filter, setFilter] = useState<
+    "all" | "drafts" | "complete" | "archived"
+  >("all");
+  const [sort, setSort] = useState<"newest" | "price">("newest");
   const [pendingDeleteItem, setPendingDeleteItem] = useState<Session | null>(
     null,
   );
@@ -57,15 +94,27 @@ export default function HomeScreen() {
   const fetchSessions = useCallback(async () => {
     try {
       setError(null);
-      const data = await getSessionsBySalesperson(SALESPERSON_ID);
+      // Refresh the on-disk catalog while there is signal to do it with. The
+      // configurator's first act is to ask for it, and with no cached copy a
+      // rep who opens the app for the first time in a dead zone cannot start.
+      getFullCatalog().catch(() => {});
+      const data = showAll && isAdmin ? await getAllSessions() : await getMySessions();
       setSessions(data);
+      // A successful list means the network is back, so this is the cheapest
+      // honest moment to retry whatever is parked.
+      flushQueue()
+        .then(async (left) => {
+          setPending(left);
+          setPendingRenders(await pendingGenerations());
+        })
+        .catch(() => {});
     } catch (e) {
       setError("Could not load sessions. Is the backend running?");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [showAll, isAdmin]);
 
   // Refetch every time this screen comes into FOCUS, not just on mount.
   //
@@ -85,8 +134,43 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchSessions();
+      pendingCount().then(setPending).catch(() => {});
+      pendingGenerations().then(setPendingRenders).catch(() => {});
     }, [fetchSessions]),
   );
+
+  // Names only. A rep looking for "the Hendersons" types a name; matching on
+  // status or price would surface rows they can't see the reason for.
+  const q = query.trim().toLowerCase();
+  const visible = sessions
+    .filter(
+      (s) =>
+        !q ||
+        `${s.customer_name ?? ""} ${s.session_name ?? ""}`
+          .toLowerCase()
+          .includes(q),
+    )
+    // Archived rows are hidden from EVERY other view, including "All" — "all"
+    // means all the work in front of the rep, not everything ever filed away.
+    .filter((s) =>
+      filter === "archived"
+        ? !!s.archived
+        : !!s.archived
+          ? false
+          : filter === "all"
+            ? true
+            : filter === "drafts"
+              ? s.status === "saved_draft" || s.status === "draft"
+              : s.status === "complete",
+    )
+    // Newest is the backend's own ordering, so that branch sorts nothing.
+    // Price puts the biggest deal on top; rows with no price yet sink.
+    .sort((a, b) =>
+      sort === "price"
+        ? (b.total_price ?? 0) - (a.total_price ?? 0)
+        : 0,
+    );
+  const filtered = q !== "" || filter !== "all";
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -94,6 +178,28 @@ export default function HomeScreen() {
   };
 
   const handleDelete = (item: Session) => setPendingDeleteItem(item);
+
+  // Archive, not delete. Reversible, so no confirmation — the row goes to the
+  // Archived chip and comes back from it. Optimistic: the list re-filters at
+  // once and reverts if the write fails, since the only thing at stake is which
+  // tab a row sits in.
+  const handleArchive = async (item: Session, archived: boolean) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, archived } : s)),
+    );
+    try {
+      await updateSession(item.id, { archived });
+    } catch (e: any) {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === item.id ? { ...s, archived: !archived } : s)),
+      );
+      alert(
+        `Could not ${archived ? "archive" : "restore"} this session. If this ` +
+          `keeps happening the database may be missing the \`archived\` column ` +
+          `— see the migration in TODO.md.`,
+      );
+    }
+  };
 
   const confirmDelete = async () => {
     if (!pendingDeleteItem) return;
@@ -203,7 +309,13 @@ export default function HomeScreen() {
             </View>
 
             <View style={styles.cardRight}>
+              {/* Two pills, two different facts: how the render went, and where
+                  the deal stands. Same badge component — the deal keys live in
+                  the same status vocabulary. */}
               <StatusBadge status={item.status} />
+              {item.deal_status ? (
+                <StatusBadge status={item.deal_status} />
+              ) : null}
               {item.total_price ? (
                 <Text style={styles.price}>
                   ${item.total_price.toLocaleString()}
@@ -236,14 +348,35 @@ export default function HomeScreen() {
             )}
             {isDeleting ? (
               <ActivityIndicator size="small" color={Colors.status.failed} />
+            ) : item.archived ? (
+              <>
+                <Button
+                  label="Restore"
+                  icon="rotate-ccw"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => handleArchive(item, false)}
+                />
+                {/* Destroy lives ONLY here, behind archiving. Two sessions have
+                    already been lost to a bad write in this app; a one-tap
+                    permanent delete on a five-figure quote is not worth the
+                    convenience. */}
+                <Button
+                  label="Delete"
+                  icon="trash-2"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => handleDelete(item)}
+                  style={styles.deleteBtn}
+                />
+              </>
             ) : (
               <Button
-                label="Delete"
-                icon="trash-2"
+                label="Archive"
+                icon="archive"
                 variant="ghost"
                 size="sm"
-                onPress={() => handleDelete(item)}
-                style={styles.deleteBtn}
+                onPress={() => handleArchive(item, true)}
               />
             )}
           </View>
@@ -252,7 +385,20 @@ export default function HomeScreen() {
     );
   };
 
-  const renderEmpty = () => (
+  const renderEmpty = () =>
+    filtered ? (
+      <View style={styles.emptyContainer}>
+        <View style={styles.emptyBadge}>
+          <Icon name="search" size="xl" color={Colors.text.tertiary} />
+        </View>
+        <Text style={styles.emptyTitle}>No matches</Text>
+        <Text style={styles.emptySubtitle}>
+          {q
+            ? `Nothing here matches "${query.trim()}".`
+            : "No sessions in this view."}
+        </Text>
+      </View>
+    ) : (
     <View style={styles.emptyContainer}>
       <View style={styles.emptyBadge}>
         <Icon name="camera" size="xl" color={Colors.primary} />
@@ -263,7 +409,7 @@ export default function HomeScreen() {
         sunroom, and price it before you leave.
       </Text>
     </View>
-  );
+    );
 
   if (loading) {
     return (
@@ -290,8 +436,113 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
+      {authRequired ? (
+        <View style={styles.accountBar}>
+          <View style={styles.accountWho}>
+            <Icon name="user" size="xs" color={Colors.text.tertiary} />
+            <Text style={styles.accountEmail} numberOfLines={1}>
+              {email ?? "Signed in"}
+            </Text>
+          </View>
+          <View style={styles.accountActions}>
+            {isAdmin ? (
+              <Button
+                label="Stats"
+                icon="bar-chart-2"
+                variant="ghost"
+                size="sm"
+                onPress={() => router.push("/admin")}
+              />
+            ) : null}
+            {isAdmin ? (
+              <Button
+                label={showAll ? "My sessions" : "All sessions"}
+                icon={showAll ? "user" : "users"}
+                variant={showAll ? "tinted" : "ghost"}
+                size="sm"
+                onPress={() => setShowAll((v) => !v)}
+              />
+            ) : null}
+            <Button
+              label="Sign out"
+              icon="log-out"
+              variant="ghost"
+              size="sm"
+              onPress={signOut}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {pending > 0 ? (
+        <View style={styles.syncBar}>
+          <Icon name="cloud-off" size="xs" color={Colors.text.secondary} />
+          <Text style={styles.syncText}>
+            {pendingRenders > 0
+              ? `${pending} ${pending === 1 ? "design is" : "designs are"} saved on this device. ` +
+                `${pendingRenders === 1 ? "One will render" : `${pendingRenders} will render`} automatically once you have signal.`
+              : `${pending} ${pending === 1 ? "draft is" : "drafts are"} saved on this device and will sync when you have signal.`}
+          </Text>
+        </View>
+      ) : null}
+
+      {sessions.length > 0 ? (
+        <View style={styles.searchWrap}>
+          <View style={styles.searchBox}>
+            <Icon name="search" size="sm" color={Colors.text.tertiary} />
+            <TextInput
+              style={styles.searchInput}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search designs"
+              placeholderTextColor={Colors.text.tertiary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+              accessibilityLabel="Search designs"
+            />
+            {query ? (
+              <IconButton
+                name="x"
+                size="sm"
+                onPress={() => setQuery("")}
+                accessibilityLabel="Clear search"
+              />
+            ) : null}
+          </View>
+
+          {/* Chips, not a picker: three states worth one tap each. Selected is
+              the same tinted/ghost pair the admin toggle above already uses. */}
+          <View style={styles.chipRow}>
+            {FILTERS.map((f) => (
+              <Button
+                key={f.key}
+                label={f.label}
+                variant={filter === f.key ? "tinted" : "ghost"}
+                size="sm"
+                onPress={() => setFilter(f.key)}
+              />
+            ))}
+            <View style={styles.chipSpacer} />
+            <Button
+              label={sort === "price" ? "Price" : "Newest"}
+              icon={sort === "price" ? "dollar-sign" : "clock"}
+              variant="ghost"
+              size="sm"
+              onPress={() => setSort((v) => (v === "price" ? "newest" : "price"))}
+              accessibilityLabel={
+                sort === "price"
+                  ? "Sorted by price. Switch to newest first"
+                  : "Sorted newest first. Switch to price"
+              }
+            />
+          </View>
+        </View>
+      ) : null}
+
       <FlatList
-        data={sessions}
+        data={visible}
         keyExtractor={(item) => item.id}
         renderItem={renderSession}
         ListEmptyComponent={renderEmpty}
@@ -338,6 +589,77 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  // Only rendered when the server asks for a login — with auth off there is no
+  // account to show and nothing to sign out of.
+  accountBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.sm,
+    backgroundColor: Colors.surface,
+    borderBottomWidth: Hairline.base,
+    borderBottomColor: Colors.border,
+  },
+  accountWho: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    flexShrink: 1,
+  },
+  accountEmail: {
+    flexShrink: 1,
+    fontSize: FontSize.tiny,
+    color: Colors.text.secondary,
+  },
+  accountActions: { flexDirection: "row", alignItems: "center", gap: Space.xs },
+
+  syncBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.sm,
+    backgroundColor: Colors.surface,
+    borderBottomWidth: Hairline.base,
+    borderBottomColor: Colors.border,
+  },
+  syncText: { flex: 1, fontSize: FontSize.tiny, color: Colors.text.secondary },
+  chipRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: Space.xs,
+    paddingTop: Space.sm,
+  },
+  chipSpacer: { flex: 1, minWidth: Space.md },
+  searchWrap: {
+    width: "100%",
+    maxWidth: 820,
+    alignSelf: "center",
+    paddingHorizontal: Space.lg,
+    paddingTop: Space.lg,
+  },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    borderWidth: Hairline.thick,
+    borderColor: Colors.border,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Space.md,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: Space.md,
+    fontSize: FontSize.callout,
+    color: Colors.text.primary,
+    // RNW draws a focus ring on the wrapper we already border.
+    outlineStyle: "none" as any,
+  },
+
   container: { flex: 1, backgroundColor: Colors.background },
   centered: {
     flex: 1,

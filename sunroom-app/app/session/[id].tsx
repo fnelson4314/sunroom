@@ -8,9 +8,10 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
-import { createCheckpoint, getSession } from "@/services/api";
+import { DEAL_STATUSES } from "@/constants/Status";
+import { createCheckpoint, getSession, updateSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Image,
   ImageStyle,
@@ -18,6 +19,7 @@ import {
   StyleProp,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 
@@ -82,11 +84,47 @@ export default function SessionDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // ─── Sales pipeline ───────────────────────────────────────
+  // Where the deal stands, and the rep's own note about it. The note is private
+  // working memory, deliberately NOT `notes` — that one prints on the customer's
+  // quote PDF.
+  const [dealStatus, setDealStatus] = useState<string | null>(null);
+  const [dealNote, setDealNote] = useState("");
+  // What the server already holds. null until the row loads, so the debounce
+  // below cannot write an empty note over a real one in the gap.
+  const savedNote = useRef<string | null>(null);
+
+  const chooseDeal = (key: string) => {
+    // Tapping the current one clears it — the only way back to "no status set".
+    const next = dealStatus === key ? null : key;
+    setDealStatus(next);
+    if (id)
+      updateSession(id, { deal_status: next ?? "" }).catch((e) =>
+        console.warn("Could not save deal status:", e),
+      );
+  };
+
+  useEffect(() => {
+    if (!id || savedNote.current === null || dealNote === savedNote.current)
+      return;
+    const t = setTimeout(() => {
+      updateSession(id, { deal_note: dealNote })
+        .then(() => {
+          savedNote.current = dealNote;
+        })
+        .catch((e) => console.warn("Could not save note:", e));
+    }, 800);
+    return () => clearTimeout(t);
+  }, [id, dealNote]);
+
   useEffect(() => {
     const fetchSession = async () => {
       try {
         const data = await getSession(id);
         setSession(data);
+        setDealStatus(data?.deal_status || null);
+        setDealNote(data?.deal_note || "");
+        savedNote.current = data?.deal_note || "";
 
         // Preserve this design as a checkpoint before anything can overwrite
         // it. "Edit configuration" below reaches the configurator WITHOUT
@@ -239,6 +277,32 @@ export default function SessionDetailScreen() {
             </Text>
           </Card>
         ) : null}
+
+        {/* WHERE THE DEAL STANDS. Under the number, above the specs: after
+            "who" and "how much", the next question a rep opens a session to
+            answer is "did we win it". */}
+        <Card>
+          <Text style={styles.cardLabel}>Deal</Text>
+          <View style={styles.dealRow}>
+            {DEAL_STATUSES.map((d) => (
+              <Button
+                key={d.key}
+                label={d.label}
+                variant={dealStatus === d.key ? "tinted" : "ghost"}
+                size="sm"
+                onPress={() => chooseDeal(d.key)}
+              />
+            ))}
+          </View>
+          <TextInput
+            style={styles.dealNote}
+            value={dealNote}
+            onChangeText={setDealNote}
+            placeholder="Follow-up note (only you see this)"
+            placeholderTextColor={Colors.text.tertiary}
+            multiline
+          />
+        </Card>
 
         {/* Specs */}
         {(session.width_ft || session.depth_ft) && (
@@ -555,6 +619,23 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: Colors.text.primary,
     letterSpacing: -0.5,
+  },
+  dealRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Space.xs,
+    marginTop: Space.sm,
+  },
+  dealNote: {
+    marginTop: Space.md,
+    minHeight: 64,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.background,
+    padding: Space.md,
+    fontSize: FontSize.callout,
+    color: Colors.text.primary,
+    textAlignVertical: "top",
+    outlineStyle: "none" as any,
   },
   notesText: {
     fontSize: FontSize.callout,

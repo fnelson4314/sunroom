@@ -3,8 +3,14 @@ from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from app.config import validate_uuid
 from app.database import supabase
-from app.auth import require_api_key
+from app.auth import (
+    Identity,
+    load_owned_session,
+    require_admin,
+    require_identity,
+)
 from app import checkpoints as cp
+from app.routers.share import new_token
 import logging
 
 router = APIRouter()
@@ -22,7 +28,10 @@ class CreateSessionRequest(BaseModel):
     total_price: Optional[float] = None
     customer_name: Optional[str] = None
     customer_email: Optional[str] = None
-    salesperson_id: Optional[str] = None
+    # NO salesperson_id. It is derived from the verified identity and never from
+    # the payload — a client that can name its own owner can claim anyone's rows
+    # or plant one in someone else's list. Both models are extra="forbid", so the
+    # frontend must stop sending it in the same change.
     notes: Optional[str] = None
     house_photo_url: Optional[str] = None
 
@@ -32,6 +41,20 @@ class CreateSessionRequest(BaseModel):
 
 class UpdateSessionRequest(BaseModel):
     render_url: Optional[str] = None
+    # Archive, not delete. `status` is the GENERATION state machine (draft /
+    # saved_draft / queued / generating / complete / failed) — putting "put this
+    # away" in there would make a shelved session indistinguishable from an
+    # unfinished one, and the row still has to keep whichever status it earned.
+    archived: Optional[bool] = None
+    # The quote screen's manual sales inputs (discount %s, deposit). Their own
+    # column, NOT draft_state: that object is rewritten wholesale by the
+    # configurator's auto-save, which has already destroyed two sessions.
+    quote_inputs: Optional[Dict[str, Any]] = None
+    # Where the DEAL stands (quoted / sent / won / lost) and the rep's private
+    # note about it. `deal_note` is not `notes`: that one prints on the
+    # customer's quote PDF.
+    deal_status: Optional[str] = None
+    deal_note: Optional[str] = None
     house_photo_url: Optional[str] = None
     status: Optional[str] = None
     total_price: Optional[float] = None
@@ -46,7 +69,7 @@ class UpdateSessionRequest(BaseModel):
 
 class SaveDraftRequest(BaseModel):
     session_name: str
-    salesperson_id: str
+    # NO salesperson_id — see CreateSessionRequest.
     draft_state: Dict[str, Any]
 
     class Config:
@@ -71,13 +94,16 @@ class UpdateDraftRequest(BaseModel):
 # ─── Draft routes FIRST — before /{session_id} to avoid route shadowing ──────
 
 @router.post("/draft/save")
-def save_draft(body: SaveDraftRequest):
+def save_draft(
+    body: SaveDraftRequest,
+    me: Identity = Depends(require_identity),
+):
     """Create a new saved draft with full wizard state."""
     try:
         result = supabase.table("configurations").insert({
             "status": "saved_draft",
             "session_name": body.session_name,
-            "salesperson_id": body.salesperson_id,
+            "salesperson_id": me.salesperson_id,
             "draft_state": body.draft_state,
             "customer_name": body.draft_state.get("customerName"),
             "customer_email": body.draft_state.get("customerEmail"),
@@ -98,7 +124,11 @@ def save_draft(body: SaveDraftRequest):
 
 
 @router.patch("/draft/save/{session_id}")
-def update_draft(session_id: str, body: UpdateDraftRequest):
+def update_draft(
+    session_id: str,
+    body: UpdateDraftRequest,
+    me: Identity = Depends(require_identity),
+):
     """Update an existing saved draft."""
     validate_uuid(session_id)
     try:
@@ -117,6 +147,7 @@ def update_draft(session_id: str, body: UpdateDraftRequest):
         # a completed session (Tweak → change → regenerate), same reason as
         # load_draft above. The old status="saved_draft" filter silently dropped
         # config edits made on an already-generated design.
+        load_owned_session(session_id, me)
         result = supabase.table("configurations")\
             .update(updates)\
             .eq("id", session_id)\
@@ -135,7 +166,10 @@ def update_draft(session_id: str, body: UpdateDraftRequest):
 
 
 @router.get("/draft/load/{session_id}")
-def load_draft(session_id: str):
+def load_draft(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
     """Load a saved draft to resume configuration."""
     validate_uuid(session_id)
     try:
@@ -144,15 +178,9 @@ def load_draft(session_id: str):
         # "Tweak"/"Edit Configuration" must load draft_state regardless of status.
         # Filtering to status="saved_draft" (the old behaviour) 404'd after
         # generation and reset the configurator to step 1 with nothing restored.
-        result = supabase.table("configurations")\
-            .select("id, session_name, draft_state, created_at, salesperson_id")\
-            .eq("id", session_id)\
-            .execute()
-
-        if not result.data:
-            raise HTTPException(status_code=404, detail="Draft not found")
-
-        return result.data[0]
+        return load_owned_session(
+            session_id, me, "id, session_name, draft_state, created_at, salesperson_id"
+        )
 
     except HTTPException:
         raise
@@ -170,17 +198,10 @@ def load_draft(session_id: str):
 # "/<id>/checkpoints" and try to parse "checkpoints" as a uuid.
 
 
-def _load_row(session_id: str) -> Dict[str, Any]:
-    result = supabase.table("configurations").select("*").eq("id", session_id).execute()
-    if not result.data:
-        raise HTTPException(status_code=404, detail="Session not found")
-    return result.data[0]
-
-
 @router.post("/{session_id}/checkpoints")
 def create_checkpoint(
     session_id: str,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     """Materialize the row's CURRENT live state as its first checkpoint.
 
@@ -195,7 +216,7 @@ def create_checkpoint(
     """
     validate_uuid(session_id)
     try:
-        row = _load_row(session_id)
+        row = load_owned_session(session_id, me)
         existing = cp.normalize(row.get("checkpoints"))
         if existing:
             return {"checkpoints": existing, "active_checkpoint": row.get("active_checkpoint"), "created": False}
@@ -230,7 +251,7 @@ def create_checkpoint(
 def activate_checkpoint(
     session_id: str,
     checkpoint_id: str,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     """Make one checkpoint the live design again.
 
@@ -245,7 +266,7 @@ def activate_checkpoint(
     """
     validate_uuid(session_id)
     try:
-        row = _load_row(session_id)
+        row = load_owned_session(session_id, me)
         entries = cp.normalize(row.get("checkpoints"))
         entry = cp.find(entries, checkpoint_id)
         if entry is None:
@@ -272,7 +293,7 @@ def rename_checkpoint(
     session_id: str,
     checkpoint_id: str,
     body: RenameCheckpointRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     """Give a checkpoint a name a customer would recognise ("With gable")."""
     validate_uuid(session_id)
@@ -280,7 +301,7 @@ def rename_checkpoint(
     if not label:
         raise HTTPException(status_code=400, detail="Label cannot be empty")
     try:
-        row = _load_row(session_id)
+        row = load_owned_session(session_id, me)
         entries = cp.normalize(row.get("checkpoints"))
         if cp.find(entries, checkpoint_id) is None:
             raise HTTPException(status_code=404, detail="Checkpoint not found")
@@ -297,12 +318,64 @@ def rename_checkpoint(
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
+# ─── Sharing ──────────────────────────────────────────────────────────────────
+# Declared with the checkpoint routes, BEFORE the catch-all "/{session_id}".
+
+
+@router.post("/{session_id}/share")
+def create_share_link(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
+    """Mint (or return) the customer-facing link for this session.
+
+    Idempotent: an existing token is returned unchanged, so re-tapping Share
+    cannot invalidate a link the customer already has open.
+    """
+    validate_uuid(session_id)
+    row = load_owned_session(session_id, me)
+    try:
+        token = row.get("share_token")
+        if not token:
+            token = new_token()
+            supabase.table("configurations")\
+                .update({"share_token": token})\
+                .eq("id", session_id).execute()
+        return {"share_token": token, "path": f"/share/{token}"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Share link error: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create a share link (has the share_token migration run?)",
+        )
+
+
+@router.delete("/{session_id}/share")
+def revoke_share_link(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
+    """Kill the link. A share you cannot take back is a publication."""
+    validate_uuid(session_id)
+    load_owned_session(session_id, me)
+    try:
+        supabase.table("configurations")\
+            .update({"share_token": None})\
+            .eq("id", session_id).execute()
+        return {"share_token": None}
+    except Exception as e:
+        logger.error(f"Share revoke error: {str(e)}")
+        raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
 # ─── Standard session routes ──────────────────────────────────────────────────
 
 @router.post("/")
 def create_session(
     body: CreateSessionRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     try:
         result = supabase.table("configurations").insert({
@@ -314,7 +387,7 @@ def create_session(
             "total_price": body.total_price,
             "customer_name": body.customer_name,
             "customer_email": body.customer_email,
-            "salesperson_id": body.salesperson_id,
+            "salesperson_id": me.salesperson_id,
             "notes": body.notes,
             "house_photo_url": body.house_photo_url,
             "status": "draft",
@@ -325,39 +398,103 @@ def create_session(
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
-@router.get("/salesperson/{salesperson_id}")
-def get_sessions_by_salesperson(
-    salesperson_id: str,
-    key: str = Depends(require_api_key),
-):
+# Columns the home list needs. `archived` is newer than the table, so the query
+# falls back to the legacy set rather than 500ing the app's front door on a
+# database that has not run the migration — the same graceful degradation
+# render_urls and checkpoints use.
+_LIST_COLUMNS_LEGACY = (
+    "id, status, render_url, customer_name, session_name, total_price, "
+    # house_photo_url is here so enterSavedSession can seed the photo when a
+    # design is reopened from HOME. Without it that path left photoUri empty and
+    # the editor's before/after slider had no "before" to show.
+    "width_ft, depth_ft, created_at, salesperson_id, house_photo_url"
+)
+_LIST_COLUMNS = _LIST_COLUMNS_LEGACY + ", archived, deal_status"
+
+
+def _list_sessions(salesperson_id: Optional[str] = None):
+    """The one list query behind /mine and /all."""
+    for cols in (_LIST_COLUMNS, _LIST_COLUMNS_LEGACY):
+        try:
+            q = supabase.table("configurations").select(cols)
+            if salesperson_id is not None:
+                q = q.eq("salesperson_id", salesperson_id)
+            return q.order("created_at", desc=True).execute().data
+        except Exception:
+            if cols is _LIST_COLUMNS_LEGACY:
+                raise
+            logger.warning(
+                "Session list fell back to legacy columns — run the migration"
+            )
+    return []
+
+
+@router.get("/mine")
+def get_my_sessions(me: Identity = Depends(require_identity)):
+    """This caller's sessions.
+
+    Replaces GET /sessions/salesperson/{id}, which took the id straight from the
+    URL — so anyone could list anyone's sessions by guessing an id. The path
+    parameter is deleted rather than validated against the token: a route whose
+    parameter is ignored is a trap for whoever reads it next.
+
+    ALWAYS filtered by the caller, admin included. An admin's normal list showing
+    everybody's work would quietly break the separation this exists to provide;
+    the cross-salesperson view is /sessions/all, and it is deliberate.
+    """
     try:
-        result = supabase.table("configurations")\
-            .select("id, status, render_url, customer_name, session_name, total_price, width_ft, depth_ft, created_at, salesperson_id")\
-            .eq("salesperson_id", salesperson_id)\
-            .order("created_at", desc=True)\
-            .execute()
-        return result.data
+        return _list_sessions(me.salesperson_id)
     except Exception as e:
-        logger.error(f"Error in get_sessions_by_salesperson: {str(e)}")
+        logger.error(f"Error in get_my_sessions: {str(e)}")
         raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
+@router.get("/all")
+def get_all_sessions(me: Identity = Depends(require_admin)):
+    """Every salesperson's sessions. Admin only (403 otherwise).
+
+    Also the only way to see rows left on the dev id or on NULL after the switch
+    to real accounts, so a missed backfill surfaces here instead of looking like
+    lost data.
+    """
+    try:
+        return _list_sessions()
+    except Exception as e:
+        logger.error(f"Error in get_all_sessions: {str(e)}")
+        raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
+@router.get("/reps")
+def get_rep_emails(me: Identity = Depends(require_admin)):
+    """salesperson_id -> email, for the admin dashboard. Admin only.
+
+    The session list carries ids, not names, and a scoreboard of uuids is not a
+    scoreboard. Degrades to {} rather than failing: with auth off there are no
+    accounts to list, and the dashboard falls back to a shortened id.
+
+    Emails only — never the rest of the auth user record.
+    """
+    try:
+        users = supabase.auth.admin.list_users()
+        return {
+            str(u.id): (u.email or "")
+            for u in (users or [])
+            if getattr(u, "id", None)
+        }
+    except Exception as e:
+        logger.warning(f"Could not list rep emails: {e}")
+        return {}
 
 
 @router.get("/{session_id}")
 def get_session(
     session_id: str,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     validate_uuid(session_id)
     try:
-        result = supabase.table("configurations")\
-            .select("*")\
-            .eq("id", session_id)\
-            .execute()
-
-        if not result.data:
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        return result.data[0]
+        # Same "*" query it always ran, with the ownership check folded in.
+        return load_owned_session(session_id, me)
     except HTTPException:
         raise
     except Exception as e:
@@ -369,7 +506,7 @@ def get_session(
 def update_session(
     session_id: str,
     body: UpdateSessionRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
 ):
     validate_uuid(session_id)
     try:
@@ -377,6 +514,7 @@ def update_session(
         if not update_data:
             raise HTTPException(status_code=400, detail="No fields to update")
 
+        load_owned_session(session_id, me)
         result = supabase.table("configurations")\
             .update(update_data)\
             .eq("id", session_id)\
@@ -390,9 +528,15 @@ def update_session(
 
 
 @router.delete("/{session_id}")
-def delete_session(session_id: str):
+def delete_session(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
     validate_uuid(session_id)
     try:
+        # This route had NO auth dependency at all until now — anyone who could
+        # reach the host could delete any session by id.
+        load_owned_session(session_id, me)
         result = supabase.table("configurations")\
             .delete()\
             .eq("id", session_id)\

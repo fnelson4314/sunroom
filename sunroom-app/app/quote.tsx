@@ -15,16 +15,25 @@ import {
 import { useDesignSession } from "@/contexts/DesignSession";
 import type { Option } from "@/hooks/useConfigureState";
 import { useConfigureState } from "@/hooks/useConfigureState";
-import { getFullCatalog, getSession } from "@/services/api";
+import {
+  createShareLink,
+  getFullCatalog,
+  getSession,
+  revokeShareLink,
+  shareUrlFor,
+  updateSession,
+} from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
+import { localImageDataUri } from "@/services/localFiles";
 import * as Print from "expo-print";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Sharing from "expo-sharing";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -83,7 +92,12 @@ async function toBase64DataUri(uri: string): Promise<string> {
         reader.readAsDataURL(blob);
       });
     }
-    // Local file URI on native
+    // Local file URI on native. Read it through the file system rather than
+    // fetch: this is the ONLY image an offline quote has, so it cannot depend on
+    // fetch() being willing to open a file:// URL - and on the offline path the
+    // PDF is the entire deliverable.
+    const local = await localImageDataUri(uri);
+    if (local) return local;
     const res = await fetch(uri);
     const blob = await res.blob();
     return await new Promise((resolve) => {
@@ -129,12 +143,28 @@ export default function QuoteScreen() {
   const [beforeErr, setBeforeErr] = useState(false);
   const [afterErr, setAfterErr] = useState(false);
 
-  // Manual sales inputs (ephemeral — not persisted): the factory-direct discount %,
-  // the same-day YES-program discount %, and an optional deposit. These drive the
-  // discounted totals + financing on both the screen and the PDF's 2nd page.
+  // Manual sales inputs: the factory-direct discount %, the same-day YES-program
+  // discount %, and an optional deposit. These drive the discounted totals +
+  // financing on both the screen and the PDF's 2nd page.
+  //
+  // They persist to the row's `quote_inputs`. They used to be ephemeral, so a
+  // rep who reopened a quote lost the deal they had just negotiated in front of
+  // the customer — and the printed PDF and the app then disagreed about the
+  // price. Deliberately NOT in `draft_state`: that object is rewritten wholesale
+  // by the configurator's auto-save, and this repo has already destroyed two
+  // sessions with a stale write to it.
   const [fdPctStr, setFdPctStr] = useState("");
   const [yesPctStr, setYesPctStr] = useState("");
   const [depositStr, setDepositStr] = useState("");
+  // What the server already holds. Starts null so the debounce below cannot
+  // write empty strings over a real discount in the gap before the row loads.
+  const lastSavedInputs = useRef<string | null>(null);
+
+  // ─── Customer share link ──────────────────────────────────────────────────
+  // A read-only page the rep texts from the driveway. Held in state because it
+  // is created on demand: most quotes never get one.
+  const [shareToken, setShareToken] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     const fetchSession = async () => {
@@ -142,6 +172,16 @@ export default function QuoteScreen() {
         if (sessionId) {
           const data = await getSession(sessionId);
           setSession(data);
+          const qi = data?.quote_inputs ?? {};
+          setFdPctStr(qi.fd_pct ?? "");
+          setYesPctStr(qi.yes_pct ?? "");
+          setDepositStr(qi.deposit ?? "");
+          setShareToken(data?.share_token ?? null);
+          lastSavedInputs.current = JSON.stringify({
+            fd_pct: qi.fd_pct ?? "",
+            yes_pct: qi.yes_pct ?? "",
+            deposit: qi.deposit ?? "",
+          });
           // Re-entering from a saved session (Home → session detail, or a
           // refresh on this URL): the shared design session is empty, so the
           // flow menu would lock Design and Quote and jump to a blank
@@ -156,6 +196,28 @@ export default function QuoteScreen() {
     };
     fetchSession();
   }, [sessionId]);
+
+  // Save the sales inputs back to the row. Debounced — they are typed a
+  // character at a time — and skipped when nothing actually changed, so opening
+  // a quote and leaving it alone writes nothing.
+  useEffect(() => {
+    if (!sessionId || lastSavedInputs.current === null) return;
+    const payload = {
+      fd_pct: fdPctStr,
+      yes_pct: yesPctStr,
+      deposit: depositStr,
+    };
+    const json = JSON.stringify(payload);
+    if (json === lastSavedInputs.current) return;
+    const t = setTimeout(() => {
+      updateSession(sessionId, { quote_inputs: payload })
+        .then(() => {
+          lastSavedInputs.current = json;
+        })
+        .catch((e) => console.warn("Could not save quote inputs:", e));
+    }, 800);
+    return () => clearTimeout(t);
+  }, [sessionId, fdPctStr, yesPctStr, depositStr]);
 
   // Rebuild the pricing from the row's own draft_state when no priceBreakdown
   // param came with us. Costs one catalog fetch and only on the revisit path.
@@ -607,6 +669,56 @@ ${
 </html>`;
   };
 
+  const handleShare = async () => {
+    if (!sessionId || sharing) return;
+    setSharing(true);
+    try {
+      const url = shareToken
+        ? shareUrlFor(shareToken)
+        : await createShareLink(sessionId);
+      if (!shareToken) setShareToken(url.split("/share/")[1] ?? null);
+
+      // navigator.share needs a user gesture and only exists on some browsers;
+      // the clipboard is the fallback that always works. On native the OS sheet
+      // is the whole point - it puts the link straight into a text message.
+      if (Platform.OS === "web") {
+        const nav: any = globalThis.navigator;
+        if (nav?.share) {
+          await nav.share({ title: "Your sunroom design", url });
+        } else {
+          await nav?.clipboard?.writeText?.(url);
+          alert(`Link copied:\n${url}`);
+        }
+      } else {
+        await Share.share({ message: url });
+      }
+    } catch (e: any) {
+      console.warn("Share failed:", e);
+      alert(
+        "Could not create a share link. If this keeps happening the database " +
+          "may be missing the `share_token` column - see the migration in TODO.md.",
+      );
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleStopSharing = () => {
+    if (!sessionId) return;
+    confirmLeave(
+      "Stop sharing this design? The link you sent the customer will stop working.",
+      async () => {
+        try {
+          await revokeShareLink(sessionId);
+          setShareToken(null);
+        } catch (e) {
+          console.warn("Could not revoke share link:", e);
+        }
+      },
+      { title: "Stop sharing?", confirmText: "Stop sharing" },
+    );
+  };
+
   const handleExportPDF = async () => {
     setExporting(true);
     try {
@@ -964,6 +1076,23 @@ ${
           </>
         ) : null}
 
+        {/* Only once a link exists: a "stop sharing" for something never shared
+            is noise, and this is the one control that takes something back. */}
+        {shareToken ? (
+          <View style={styles.shareRow}>
+            <Icon name="link" size="xs" color={Colors.text.tertiary} />
+            <Text style={styles.shareText}>
+              A customer link is active for this design.
+            </Text>
+            <Button
+              label="Stop sharing"
+              variant="ghost"
+              size="sm"
+              onPress={handleStopSharing}
+            />
+          </View>
+        ) : null}
+
         {/* Validity */}
         <View style={styles.validityBadge}>
           <Text style={styles.validityText}>Valid for 30 days · {today}</Text>
@@ -988,6 +1117,19 @@ ${
           fill
         />
         <View style={styles.secondaryRow}>
+          {/* A customer link needs a row on the server. Offline there isn't
+              one yet, and a button that silently does nothing is worse than an
+              absent one - the PDF is the offline way to leave something behind. */}
+          {sessionId ? (
+            <Button
+              label={shareToken ? "Send link" : "Share"}
+              icon="share-2"
+              variant="secondary"
+              onPress={handleShare}
+              loading={sharing}
+              fill
+            />
+          ) : null}
           <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} fill />
           <Button
             label="Design"
@@ -1426,6 +1568,14 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
 
+  shareRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    marginTop: Space.lg,
+    flexWrap: "wrap",
+  },
+  shareText: { fontSize: FontSize.tiny, color: Colors.text.secondary, flexShrink: 1 },
   notesBox: {
     backgroundColor: Colors.surfaceAlt,
     borderRadius: Radius.sm,

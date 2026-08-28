@@ -23,6 +23,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { notify, pushToken } from "@/services/notify";
+import { isNetworkError, queueGeneration } from "@/services/offlineQueue";
 import {
   ActivityIndicator,
   BackHandler,
@@ -41,7 +43,10 @@ type GenerateStatus =
   | "queued"
   | "generating"
   | "complete"
-  | "failed";
+  | "failed"
+  // No signal. Not a failure: the design is safe on the phone and the render
+  // happens by itself later, so this state offers the quote instead of a retry.
+  | "offline";
 
 const STATUS_MESSAGES: Record<GenerateStatus, string> = {
   uploading: "Uploading house photo...",
@@ -50,6 +55,7 @@ const STATUS_MESSAGES: Record<GenerateStatus, string> = {
   generating: "Generating your sunroom...",
   complete: "Your design is ready!",
   failed: "Generation failed",
+  offline: "Saved - no signal here",
 };
 
 const STATUS_HINTS: Record<GenerateStatus, string> = {
@@ -59,6 +65,10 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
   generating: "This typically takes 2-3 minutes",
   complete: "Tap below to view your design",
   failed: "Something went wrong. You can try again.",
+  offline:
+    "Your photo and configuration are on this phone. The design renders by " +
+    "itself the moment you have service, and you'll get a notification. " +
+    "Carry on with the quote now.",
 };
 
 // The 5 job-progress steps shown as dots below the status message — distinct
@@ -109,7 +119,14 @@ export default function GenerateScreen() {
     uploadedPhotoUrl: string;
   }>();
 
-  const { setLastRender, setDraftId, photoUri } = useDesignSession();
+  const {
+    setLastRender,
+    setDraftId,
+    photoUri,
+    localId,
+    draftState,
+    quoteDraft,
+  } = useDesignSession();
   const navigation = useNavigation();
 
   // Same flow-position chrome every other screen in the wizard gets. Generate
@@ -242,7 +259,6 @@ export default function GenerateScreen() {
           selected_options: JSON.parse(params.selectedOptions || "[]"),
           customer_name: params.customerName || undefined,
           customer_email: params.customerEmail || undefined,
-          salesperson_id: "dev-salesperson-1",
           ...sharedFields,
         });
         newSessionId = session.id;
@@ -305,14 +321,104 @@ export default function GenerateScreen() {
         // inputs produced it — switching back to it later then reuses the
         // render instead of paying for the same picture twice.
         render_key: (params.renderKey as string) || "",
+        // null until this app has an EAS project id. The backend treats a
+        // missing token as "no remote push" rather than an error, so the
+        // remote half switches on by itself once `eas init` has been run.
+        push_token: (await pushToken()) || undefined,
       });
 
       // Step 4 — Start polling for status
       startPolling(newSessionId);
     } catch (e: any) {
+      // No signal is not a failure - it is the normal condition at a good
+      // appointment. Park the whole run (photo, config, render request) and
+      // send the rep on to the quote; the flusher in _layout replays it the
+      // moment there is service, and the push notification closes the loop.
+      if (isNetworkError(e)) {
+        const parked = await parkForLater();
+        if (parked) {
+          setStatus("offline");
+          return;
+        }
+      }
       setStatus("failed");
       setErrorMessage(e?.message || "Something went wrong");
     }
+  };
+
+  /** Everything startPipeline would have sent, saved for the flusher. */
+  const parkForLater = async (): Promise<boolean> => {
+    try {
+      const wallData = JSON.parse(params.wallData || "[]");
+      const wallB = wallData.find((w: any) => w.id === "B");
+      const sideWall = wallData.find((w: any) => w.id === "A" || w.id === "C");
+      if (!draftState) {
+        // Nothing to rebuild the row from. Refusing here is deliberate: a
+        // render with no configuration behind it is a picture nobody can price.
+        console.warn("Offline generate: no draft state to park");
+        return false;
+      }
+      await queueGeneration({
+        draftId: params.draftId || null,
+        localId,
+        sessionName: params.customerName
+          ? `${params.customerName} draft`
+          : "Untitled Configuration",
+        draftState,
+        photoUri,
+        sessionFields: {
+          width_ft: parseFloat(wallB?.widthFt || "0") || undefined,
+          depth_ft:
+            parseFloat(sideWall?.widthFt || params.projectionDistance || "0") ||
+            undefined,
+          height_ft: parseFloat(wallB?.heightFt || "0") || undefined,
+          total_price: parseFloat(params.totalPrice || "0") || undefined,
+          notes: params.notes || undefined,
+        },
+        // The same payload startGeneration takes, minus the two fields that do
+        // not exist yet: the session id and the uploaded photo's URL.
+        generation: {
+          selected_options: JSON.parse(params.selectedOptions || "[]"),
+          box_x1: parseFloat(params.box_x1),
+          box_y1: parseFloat(params.box_y1),
+          box_x2: parseFloat(params.box_x2),
+          box_y2: parseFloat(params.box_y2),
+          wall_data: params.wallData || "",
+          wall_system: params.wallSystem || "",
+          roof_style: params.roofStyle || "",
+          wall_color: params.wallColor || "white",
+          mount_height: params.mountHeight || "",
+          projection_distance: params.projectionDistance || "",
+          roof_only_sub_style: params.roofOnlySubStyle || null,
+          under_existing_shape: params.underExistingShape || null,
+          include_gable_wings: params.includeGableWings !== "false",
+          wall_combo: params.wallCombo || null,
+          wall_corners: params.wall_corners || "",
+          screen_options: params.screenOptions || "",
+          render_key: (params.renderKey as string) || "",
+          push_token: (await pushToken()) || undefined,
+        },
+      });
+      return true;
+    } catch (e) {
+      console.warn("Could not park the generation:", e);
+      return false;
+    }
+  };
+
+  const handleGoToQuote = () => {
+    router.replace({
+      pathname: "/quote",
+      params: {
+        // No sessionId: the row does not exist on the server yet. The quote
+        // prices itself from these two params and shows the customer's own
+        // photo, which is everything the PDF needs.
+        totalPrice: quoteDraft?.totalPrice ?? params.totalPrice ?? "",
+        priceBreakdown:
+          quoteDraft?.priceBreakdown ?? params.priceBreakdown ?? "",
+        draftId: params.draftId ?? "",
+      },
+    });
   };
 
   // ─── Polling ──────────────────────────────────────────────
@@ -335,6 +441,13 @@ export default function GenerateScreen() {
           setRenderUrls(urls);
           setRenderUrl(urls[0] ?? result.render_url ?? null);
           setStatus("complete");
+          // The rep is usually talking to the customer by now, not watching
+          // this screen. Fire-and-forget - see services/notify.ts for what this
+          // covers and what still needs an EAS project id.
+          notify(
+            "Your design is ready",
+            "The sunroom render finished. Tap to view it.",
+          );
           // Cache this render against its input key so going back to the
           // configurator and returning without visual changes reuses it instead
           // of regenerating (see contexts/DesignSession).
@@ -349,6 +462,7 @@ export default function GenerateScreen() {
           clearInterval(pollRef.current!);
           setStatus("failed");
           setErrorMessage("The AI generation failed. Please try again.");
+          notify("Generation failed", "The sunroom render did not finish.");
         } else if (result.status === "generating") {
           setStatus("generating");
         } else if (result.status === "queued") {
@@ -394,7 +508,8 @@ export default function GenerateScreen() {
 
   // ─── Render ───────────────────────────────────────────────
 
-  const isLoading = status !== "complete" && status !== "failed";
+  const isLoading =
+    status !== "complete" && status !== "failed" && status !== "offline";
 
   return (
     <View style={styles.container}>
@@ -428,9 +543,11 @@ export default function GenerateScreen() {
           phase={
             status === "complete"
               ? "done"
-              : status === "failed"
-                ? "failed"
-                : "busy"
+              : status === "offline"
+                ? "saved"
+                : status === "failed"
+                  ? "failed"
+                    : "busy"
           }
         />
 
@@ -465,6 +582,25 @@ export default function GenerateScreen() {
           />
         )}
 
+        {status === "offline" && (
+          <View style={styles.buttonRow}>
+            <Button
+              label="Try again"
+              icon="refresh-cw"
+              variant="secondary"
+              size="lg"
+              onDark
+              onPress={handleRetry}
+            />
+            <Button
+              label="Go to quote"
+              iconRight="arrow-right"
+              size="lg"
+              onPress={handleGoToQuote}
+            />
+          </View>
+        )}
+
         {status === "failed" && (
           <View style={styles.buttonRow}>
             <Button
@@ -497,7 +633,7 @@ export default function GenerateScreen() {
  * of the whole flow and it should land, not just appear. Both collapse to a
  * static mark under reduced motion.
  */
-type MarkPhase = "busy" | "done" | "failed";
+type MarkPhase = "busy" | "done" | "failed" | "saved";
 
 /**
  * The status mark at the top of the screen.
@@ -528,6 +664,17 @@ function StatusMark({ phase }: { phase: MarkPhase }) {
     return (
       <View style={styles.mark}>
         <ActivityIndicator size="large" color={Colors.white} />
+      </View>
+    );
+  }
+  // "saved" is its own mark, neither the green tick nor the warning triangle:
+  // nothing has gone wrong and nothing is finished. A spinner here would be the
+  // worst of the three - it would say "still working" for something that has
+  // stopped and is waiting on a cell tower.
+  if (phase === "saved") {
+    return (
+      <View style={[styles.mark, styles.markSaved]}>
+        <Icon name="cloud-off" size="hero" color={Colors.white} />
       </View>
     );
   }
@@ -618,6 +765,11 @@ const styles = StyleSheet.create({
   markFailed: {
     backgroundColor: Colors.status.failed,
     borderColor: Colors.status.failed,
+  },
+  // Neither success nor failure: the work is safe, the network is not there.
+  markSaved: {
+    backgroundColor: Colors.primary,
+    borderColor: Colors.primary,
   },
   statusMessage: {
     fontSize: FontSize.largeTitle,

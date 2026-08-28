@@ -27,7 +27,8 @@ type Props = {
 };
 
 export default function FlowNav({ current, onBeforeNavigate }: Props) {
-  const { furthestStep, draftId, lastRender } = useDesignSession();
+  const { furthestStep, draftId, lastRender, quoteDraft } =
+    useDesignSession();
   const [open, setOpen] = useState(false);
 
   const go = async (idx: number) => {
@@ -41,13 +42,12 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
       }
     }
     const step = FLOW_STEPS[idx];
-    // Editor/Quote need a render to show; only reachable if one exists.
-    if (
-      (step.route === "/editor" || step.route === "/quote") &&
-      !lastRender
-    ) {
-      return;
-    }
+    // The Editor needs a render - it IS the render. The Quote does not: with no
+    // signal there is no render, and the price, the line items and the PDF are
+    // exactly what the appointment cannot do without. A configured design
+    // (quoteDraft) opens it on its own.
+    if (step.route === "/editor" && !lastRender) return;
+    if (step.route === "/quote" && !lastRender && !quoteDraft) return;
     if (step.route === "/editor") {
       router.replace({
         pathname: "/editor",
@@ -63,11 +63,19 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
     if (step.route === "/quote") {
       router.replace({
         pathname: "/quote",
-        params: {
-          sessionId: lastRender!.sessionId,
-          renderUrl: lastRender!.renderUrls[0] ?? "",
-          draftId: draftId ?? "",
-        },
+        params: lastRender
+          ? {
+              sessionId: lastRender.sessionId,
+              renderUrl: lastRender.renderUrls[0] ?? "",
+              draftId: draftId ?? "",
+            }
+          : {
+              // No render yet (offline, or the rep skipped it). The quote
+              // prices itself from these and shows the customer's own photo.
+              totalPrice: quoteDraft!.totalPrice,
+              priceBreakdown: quoteDraft!.priceBreakdown,
+              draftId: draftId ?? "",
+            },
       });
       return;
     }
@@ -109,13 +117,17 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
               // themselves reached after a real render exists — it stays
               // reachable in both directions for the rest of the session.
               const reached = idx <= furthestStep;
-              const needsRender =
-                step.route === "/editor" || step.route === "/quote";
+              // Must agree with go() above, which is the thing that actually
+              // refuses: the Editor needs a render, the Quote needs either a
+              // render or a priced configuration.
+              const blocked =
+                (step.route === "/editor" && !lastRender) ||
+                (step.route === "/quote" && !lastRender && !quoteDraft);
               const isCurrent = idx === current;
               const disabled =
                 isCurrent ||
                 !reached ||
-                (needsRender && !lastRender) ||
+                blocked ||
                 // Transient job screens (Generate) are never a jump target —
                 // you can only ever be "here," not navigate here.
                 ("nonNavigable" in step && step.nonNavigable);

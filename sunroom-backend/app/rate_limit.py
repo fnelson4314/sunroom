@@ -14,27 +14,37 @@ is intentionally NOT limited — the frontend polls /status every 4s by design.
 import time
 from collections import defaultdict, deque
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+
+from app.auth import Identity, require_identity
 
 # client key -> deque of request timestamps (monotonic seconds)
 _hits: dict[str, deque] = defaultdict(deque)
 
 
-def _client_key(request: Request) -> str:
-    # Prefer the real client IP behind a proxy, fall back to the socket peer.
+def _client_key(request: Request, me=None) -> str:
+    """Who this budget belongs to.
+
+    Prefer the authenticated identity over the IP: two salespeople working out of
+    the same office share one NAT address, so an IP-keyed budget lets either of
+    them exhaust the other's generations. Falls back to the IP when auth is off
+    or the caller is anonymous.
+    """
+    if me is not None and getattr(me, "salesperson_id", None):
+        return f"user:{me.salesperson_id}"
     fwd = request.headers.get("x-forwarded-for")
     if fwd:
         return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return f"ip:{request.client.host}" if request.client else "unknown"
 
 
 def rate_limit(max_requests: int, window_seconds: int):
     """FastAPI dependency factory: allow at most `max_requests` per rolling
     `window_seconds` per client. Raises 429 when exceeded."""
 
-    def _dependency(request: Request):
+    def _dependency(request: Request, me: Identity = Depends(require_identity)):
         now = time.monotonic()
-        key = _client_key(request)
+        key = _client_key(request, me)
         bucket = _hits[key]
 
         # Drop timestamps outside the window.

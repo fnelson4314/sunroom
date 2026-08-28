@@ -1,19 +1,25 @@
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
-import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave } from "@/utils/confirm";
 import { router } from "expo-router";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet } from "react-native";
 
 // "Leave this design" escape hatch, in the header of EVERY flow screen.
 //
-// Deliberately a LABELLED button, not a bare icon: the salesperson is in front
-// of a customer and needs the way out to be obvious, not discovered (user
-// request 2026-08-23). FlowNav (the centre dropdown) is for moving BETWEEN
-// steps and keeps its filled-blue treatment; this is the way OUT, so it is
-// outlined in the danger colour instead of competing as a second solid pill.
+// A red-outlined HOME icon (user request 2026-08-27, replacing the labelled
+// "✕ Exit" they had asked for on 2026-08-23 and then lived with). The colour is
+// the part that matters and does not change: FlowNav (the centre dropdown) is
+// the blue "way forward" through the steps, and blue is the app's only
+// interactive colour — so this, the way OUT, stays outlined in the danger
+// colour rather than competing as a second blue control. Before a render exists
+// nothing on this path is saved, and the button has to look like the one that
+// can cost you the appointment.
+//
+// The icon is `home`, not `x`: it names the destination. Note the house glyph
+// also means "a session" in the home list, so the round red frame is doing real
+// work here — it is what stops this reading as "the customer's house".
 //
 // The warning is not decorative. Nothing on this path autosaves: the draft row
 // is only written when Configure navigates via FlowNav (its onBeforeNavigate
@@ -53,33 +59,35 @@ export default function ExitToHome() {
       onPress={leave}
       hitSlop={10}
       accessibilityRole="button"
+      // The only name this control has now that the label is gone. Not
+      // optional: an icon alone is not a name.
       accessibilityLabel="Leave this design and go back to the home screen"
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <Icon name="x" size="sm" color={Colors.accent} />
-      <Text style={styles.label}>Exit</Text>
+      <Icon name="home" size="lg" color={Colors.accentDark} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  // Square dimensions, not a pill with one glyph rattling around inside it.
+  // 44 is the platform minimum touch target on both iOS and Android, which is
+  // the right size for the one control a rep reaches for while talking to a
+  // customer; hitSlop above widens it further.
+  //
+  // marginRight is the SCREEN GUTTER (Space.lg = 16), the same inset every
+  // screen's content uses, so the button lines up with the column edge instead
+  // of sitting tight against the display.
   button: {
-    flexDirection: "row",
+    width: 44,
+    height: 44,
     alignItems: "center",
-    gap: Space.xs + 1,
+    justifyContent: "center",
     borderRadius: Radius.pill,
     borderWidth: Hairline.thick,
     borderColor: Colors.accent,
     backgroundColor: Colors.accentTint,
-    paddingLeft: Space.sm + 2,
-    paddingRight: Space.md,
-    paddingVertical: 7,
-    marginRight: Space.xs,
+    marginRight: Space.lg,
   },
   pressed: { backgroundColor: "#F8D5D3" },
-  label: {
-    fontSize: FontSize.small,
-    fontWeight: "800",
-    color: Colors.accentDark,
-  },
 });

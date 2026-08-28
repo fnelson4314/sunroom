@@ -15,6 +15,10 @@ const STATUS_ICONS: Record<string, IconName> = {
   queued: "clock",
   draft: "edit-3",
   saved_draft: "bookmark",
+  quoted: "file-text",
+  sent: "send",
+  won: "award",
+  lost: "x-circle",
 };
 
 export default function StatusBadge({ status }: { status: string }) {

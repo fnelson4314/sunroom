@@ -9,7 +9,7 @@ from app.tasks import (
 from app.database import supabase
 from app.config import validate_uuid
 from app.worker import celery_app
-from app.auth import require_api_key
+from app.auth import Identity, load_owned_session, require_identity
 from app.rate_limit import rate_limit
 import logging
 
@@ -55,6 +55,12 @@ class GenerateRequest(BaseModel):
     # back to an earlier design and pressing Generate can reuse its render
     # instead of paying for the same picture twice.
     render_key: Optional[str] = ""
+    # Expo push token of the device that started this generation, when it has
+    # one. Per generation, not a device registry: the only thing anyone wants
+    # notifying about is the render they just asked for, so a token that expires
+    # with the job is the whole lifecycle. Empty is the normal case (see
+    # sunroom-app/services/notify.ts).
+    push_token: Optional[str] = ""
 
     class Config:
         extra = "ignore"
@@ -63,13 +69,18 @@ class GenerateRequest(BaseModel):
 @router.post("/")
 async def start_generation(
     body: GenerateRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
     _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS)),
 ):
     validate_uuid(body.session_id)
 
     for option_id in body.selected_options:
         validate_uuid(option_id)
+
+    # Authorize BEFORE queueing. This endpoint spends Replicate credits against
+    # a session id supplied by the caller, so an unchecked id is both someone
+    # else's data and someone else's money.
+    load_owned_session(body.session_id, me, "id")
 
     try:
         supabase.table("configurations")\
@@ -98,6 +109,7 @@ async def start_generation(
             wall_corners=body.wall_corners or "",
             screen_options=body.screen_options or "",
             render_key=body.render_key or "",
+            push_token=body.push_token or "",
         )
         logger.info(f"Task enqueued: {task.id} (wall_system={body.wall_system}, roof_style={body.roof_style})")
 
@@ -123,7 +135,7 @@ async def start_generation(
 @router.post("/preview")
 def preview_composite(
     body: GenerateRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
     _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 3, GENERATE_WINDOW_SECONDS)),
 ):
     """3D composite only — no AI, no credits, no session row touched.
@@ -170,7 +182,7 @@ class RefineRequest(BaseModel):
 @router.post("/refine")
 def refine(
     body: RefineRequest,
-    key: str = Depends(require_api_key),
+    me: Identity = Depends(require_identity),
     _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS)),
 ):
     """Queue a follow-up edit of an existing render, in the salesperson's words.
@@ -190,6 +202,8 @@ def refine(
         raise HTTPException(
             status_code=400, detail="Keep the change request under 300 characters"
         )
+    load_owned_session(body.session_id, me, "id")
+
     try:
         refine_render_task.delay(body.session_id, text, body.source_render_url)
         return {"status": "queued", "session_id": body.session_id}
@@ -199,7 +213,10 @@ def refine(
 
 
 @router.get("/refine/status/{session_id}")
-def refine_status(session_id: str, key: str = Depends(require_api_key)):
+def refine_status(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
     """Poll a queued change request. Mirrors /generate/status' shape so the
     frontend can reuse the same polling pattern.
 
@@ -209,13 +226,15 @@ def refine_status(session_id: str, key: str = Depends(require_api_key)):
     validate_uuid(session_id)
     try:
         try:
-            result = supabase.table("configurations")                .select("id, refine_status, refine_error, render_url, render_urls")                .eq("id", session_id).execute()
+            row = load_owned_session(
+                session_id, me,
+                "id, refine_status, refine_error, render_url, render_urls",
+            )
+        except HTTPException:
+            raise
         except Exception:
             # refine_status/refine_error not migrated yet — degrade to the renders
-            result = supabase.table("configurations")                .select("id, render_url, render_urls")                .eq("id", session_id).execute()
-        if not result.data:
-            raise HTTPException(status_code=404, detail="Session not found")
-        row = result.data[0]
+            row = load_owned_session(session_id, me, "id, render_url, render_urls")
         urls = row.get("render_urls")
         if not urls:
             single = row.get("render_url")
@@ -235,27 +254,25 @@ def refine_status(session_id: str, key: str = Depends(require_api_key)):
 
 
 @router.get("/status/{session_id}")
-def get_generation_status(session_id: str, key: str = Depends(require_api_key)):
+def get_generation_status(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
     validate_uuid(session_id)
 
     try:
         # Try to include render_urls (parallel variations); fall back gracefully
         # if the column hasn't been migrated yet.
+        # The ownership check rides along on the query this route already ran —
+        # it is polled every 4 seconds, so it must not become two round trips.
         try:
-            result = supabase.table("configurations")\
-                .select("id, status, render_url, render_urls")\
-                .eq("id", session_id)\
-                .execute()
+            session = load_owned_session(
+                session_id, me, "id, status, render_url, render_urls"
+            )
+        except HTTPException:
+            raise
         except Exception:
-            result = supabase.table("configurations")\
-                .select("id, status, render_url")\
-                .eq("id", session_id)\
-                .execute()
-
-        if not result.data:
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        session = result.data[0]
+            session = load_owned_session(session_id, me, "id, status, render_url")
         # Always hand back a list: the migrated array if present, else the single
         # render_url wrapped, else empty. The frontend renders whatever it gets.
         render_urls = session.get("render_urls")
@@ -276,19 +293,14 @@ def get_generation_status(session_id: str, key: str = Depends(require_api_key)):
         raise HTTPException(status_code=500, detail=str(e))
     
 @router.post("/cancel/{session_id}")
-def cancel_generation(session_id: str, key: str = Depends(require_api_key)):
+def cancel_generation(
+    session_id: str,
+    me: Identity = Depends(require_identity),
+):
     validate_uuid(session_id)
     try:
         # Fetch the task_id
-        result = supabase.table("configurations")\
-            .select("task_id, status")\
-            .eq("id", session_id)\
-            .execute()
-
-        if not result.data:
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        session = result.data[0]
+        session = load_owned_session(session_id, me, "task_id, status")
         task_id = session.get("task_id")
         status = session.get("status")
 

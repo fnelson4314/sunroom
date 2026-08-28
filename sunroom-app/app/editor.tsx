@@ -18,6 +18,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
+  PanResponder,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -99,6 +100,26 @@ export default function EditorScreen() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const [containerWidth, setContainerWidth] = useState(0);
+
+  // ─── Before / after ───────────────────────────────────────────────────────
+  // Drag a divider between the customer's own photo and the render. This is the
+  // moment the whole app exists for, and it only works if the two line up: they
+  // do, because a render comes back at the source photo's aspect ratio and both
+  // sit in the same box under resizeMode="contain".
+  const [compare, setCompare] = useState(false);
+  const [dividerX, setDividerX] = useState(0);
+  const widthRef = useRef(0);
+  // Reads the live width off the ref, so the responder below - created once -
+  // never freezes the first (zero) layout.
+  const clampX = (x: number) => Math.max(0, Math.min(x, widthRef.current || 0));
+  const comparePan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (e) => setDividerX(clampX(e.nativeEvent.locationX)),
+      onPanResponderMove: (e) => setDividerX(clampX(e.nativeEvent.locationX)),
+    }),
+  ).current;
   const scrollRef = useRef<ScrollView>(null);
   // A page we owe the pager a jump to, once that page actually exists. When a
   // refine lands we append a URL and select it in the same tick, but the new
@@ -107,6 +128,8 @@ export default function EditorScreen() {
   const pendingScrollRef = useRef<number | null>(null);
 
   const selectedUrl = urls[selectedIndex] ?? renderUrl ?? null;
+  // The customer's own photo, for the before/after slider below.
+  const beforeUri = photoUri || "";
 
   // ─── Follow-up change request ─────────────────────────────────────────────
   // The salesperson describes a small change in their own words and the current
@@ -296,9 +319,45 @@ export default function EditorScreen() {
     <View style={styles.container}>
       <View
         style={styles.imageContainer}
-        onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}
+        onLayout={(e) => {
+          const w = e.nativeEvent.layout.width;
+          setContainerWidth(w);
+          widthRef.current = w;
+          if (dividerX === 0) setDividerX(w / 2);
+        }}
       >
-        {isGallery ? (
+        {compare && beforeUri && selectedUrl ? (
+          <View style={styles.compareWrap} {...comparePan.panHandlers}>
+            <Image
+              source={{ uri: beforeUri }}
+              style={styles.renderImage}
+              resizeMode="contain"
+            />
+            {/* The render, revealed from the left edge to the divider. Its own
+                width is the FULL container width so it stays aligned with the
+                photo underneath instead of squashing into the visible slice. */}
+            <View style={[styles.compareTop, { width: dividerX }]}>
+              <Image
+                source={{ uri: selectedUrl }}
+                style={{ width: containerWidth || undefined, height: "100%" }}
+                resizeMode="contain"
+              />
+            </View>
+            <View style={[styles.compareDivider, { left: dividerX - 1 }]} />
+            <View
+              style={[styles.compareHandle, { left: dividerX - 18 }]}
+              pointerEvents="none"
+            >
+              <Icon name="move" size="sm" color={Colors.text.primary} />
+            </View>
+            <View style={[styles.compareTag, styles.compareTagLeft]}>
+              <Text style={styles.compareTagText}>After</Text>
+            </View>
+            <View style={[styles.compareTag, styles.compareTagRight]}>
+              <Text style={styles.compareTagText}>Before</Text>
+            </View>
+          </View>
+        ) : isGallery ? (
           <ScrollView
             ref={scrollRef}
             horizontal
@@ -328,12 +387,32 @@ export default function EditorScreen() {
           style={styles.backButton}
         />
 
-        <View style={styles.renderBadge}>
-          <Icon name="zap" size="xs" color={Colors.white} />
-          <Text style={styles.renderBadgeText}>AI generated</Text>
-        </View>
+        {/* Hidden while comparing: the tags say which half is which, and the
+            badge sits exactly where the "Before" one goes. */}
+        {!compare && (
+          <View style={styles.renderBadge}>
+            <Icon name="zap" size="xs" color={Colors.white} />
+            <Text style={styles.renderBadgeText}>AI generated</Text>
+          </View>
+        )}
 
-        {isGallery && (
+        {/* LABELLED, not an icon in a corner: this is the move a rep makes in
+            front of a customer, and it was not findable as a bare glyph among
+            the other overlay controls. */}
+        {beforeUri && selectedUrl ? (
+          <View style={styles.compareToggle}>
+            <Button
+              label={compare ? "Hide compare" : "Before / After"}
+              icon={compare ? "x" : "columns"}
+              variant={compare ? "primary" : "secondary"}
+              size="sm"
+              onDark
+              onPress={() => setCompare((v) => !v)}
+            />
+          </View>
+        ) : null}
+
+        {isGallery && !compare && (
           <>
             <View style={styles.counter}>
               <Text style={styles.counterText}>
@@ -522,6 +601,43 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   backButton: { position: "absolute", top: Space.lg, left: Space.lg },
+  compareWrap: { flex: 1, position: "relative", overflow: "hidden" },
+  compareTop: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
+  compareDivider: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    width: 2,
+    backgroundColor: Colors.white,
+  },
+  compareHandle: {
+    position: "absolute",
+    top: "50%",
+    marginTop: -18,
+    width: 36,
+    height: 36,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  compareToggle: { position: "absolute", bottom: Space.lg, left: Space.lg },
+  compareTag: {
+    position: "absolute",
+    top: Space.lg,
+    backgroundColor: "rgba(11,18,32,0.6)",
+    paddingHorizontal: Space.sm,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  // Clear of the back button, which owns the top-left corner.
+  compareTagLeft: { left: Space.lg + 48 },
+  compareTagRight: { right: Space.lg },
+  compareTagText: {
+    fontSize: FontSize.tiny,
+    fontWeight: "700",
+    color: Colors.white,
+  },
   renderBadge: {
     position: "absolute",
     top: Space.lg,
