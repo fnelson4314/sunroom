@@ -10,3 +10,4 @@ sunroom-3d/node_modules
 # Output from the renderer eyeball tests (tests/test_roof_courses.py, test_under_existing.py)
 sunroom-3d/tests/_roof_out/
 sunroom-3d/tests/_ue_out/
+.jwks-cache.json

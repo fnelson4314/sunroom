@@ -44,6 +44,48 @@ export async function accessToken(): Promise<string | null> {
   }
 }
 
+/**
+ * Force a token refresh after the BACKEND rejected one supabase still considers
+ * valid. Returns whether a usable session survived.
+ *
+ * The two can genuinely disagree — clock skew, an audience change, a signing-key
+ * rotation — and when they do, `getSession()` keeps handing back the same token
+ * the server just refused.
+ *
+ * SINGLE-FLIGHT, and that is the whole point of the shape here. The caller is an
+ * axios response interceptor, and the home screen fires several requests at
+ * once, so a failing token produces several 401s within a few milliseconds. One
+ * refresh per 401 means several concurrent refreshes, each taking supabase-js's
+ * auth lock, contending with each other and with any sign-in already in flight.
+ * That turned a recoverable 401 into a hung Sign in button.
+ *
+ * It also does NOT sign anyone out. An interceptor that can end the session is
+ * an interceptor that can bounce a rep straight back to the login screen the
+ * moment any single request 401s, including right after a successful sign-in.
+ * supabase-js already emits SIGNED_OUT for a genuinely dead refresh token, and
+ * the auth gate is listening for exactly that.
+ */
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function refreshSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    try {
+      const { data, error } = await supabase.auth.refreshSession();
+      return !error && !!data.session;
+    } catch {
+      return false;
+    } finally {
+      // Cleared on the next tick so the 401s arriving in this same burst all
+      // join THIS refresh instead of queueing a second one behind it.
+      setTimeout(() => {
+        refreshInFlight = null;
+      }, 0);
+    }
+  })();
+  return refreshInFlight;
+}
+
 export async function signIn(email: string, password: string) {
   const { data, error } = await supabase.auth.signInWithPassword({
     email: email.trim(),
@@ -67,12 +109,23 @@ export async function signOut() {
  * worst case is "asks you to sign in and can't", never "lets you in".
  */
 export async function serverRequiresAuth(baseUrl: string): Promise<boolean> {
+  // HARD DEADLINE. The whole app is held behind this answer, so a bare fetch
+  // here is a single point of permanent failure: a refused connection rejects
+  // immediately, but a STALLED one (flaky wifi, a half-open socket, a VPN
+  // adapter in a bad state) never settles at all, and the gate spins forever
+  // with no error anywhere to explain it.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
-    const res = await fetch(`${baseUrl}/`);
+    const res = await fetch(`${baseUrl}/`, { signal: ctrl.signal });
     if (!res.ok) return true;
     const body = await res.json();
     return body?.auth_required !== false;
   } catch {
+    // Unreachable or too slow: assume auth IS required. Failing closed shows a
+    // login screen, which is recoverable; failing open would hand out the app.
     return true;
+  } finally {
+    clearTimeout(timer);
   }
 }

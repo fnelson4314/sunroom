@@ -1,13 +1,54 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
+import { IS_DEMO } from "@/constants/Brand";
 import { API_KEY, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
-import { accessToken } from "./auth";
+import { accessToken, refreshSession } from "./auth";
 
 // const BASE_URL = "https://sunroom-backend-production.up.railway.app";
 export const BASE_URL = "http://localhost:8000";
 
 // The on-disk catalog. Bumped only if the payload shape changes.
-const CATALOG_KEY = "sunroom.catalog.v1";
+// Brand-scoped on purpose. A demo run must never leave its placeholder prices
+// in the cache that a real appointment falls back to offline, and vice versa.
+const CATALOG_KEY = IS_DEMO ? "sunroom.catalog.demo.v1" : "sunroom.catalog.v1";
+
+/**
+ * Replace every price with a round placeholder.
+ *
+ * The demo build keeps the real catalog's SHAPE - the product lines, the option
+ * names, the categories and unit types - because that is what makes the
+ * configurator worth demonstrating, and none of it is secret. What it does not
+ * keep is a single one of the actual prices, which are the commercially
+ * sensitive part.
+ *
+ * The numbers below are authored, not derived: nothing here is computed from a
+ * real price, so no rounding or scaling can be worked backwards.
+ */
+const DEMO_LINE_PRICE: Record<string, number> = {
+  "2_inch": 15000,
+  "4_inch": 22000,
+  "6_inch": 29000,
+};
+const DEMO_UNIT_PRICE: Record<string, number> = {
+  each: 450,
+  sq_ft: 45,
+  lin_ft: 30,
+};
+
+function demoPrices(catalog: any) {
+  if (!catalog) return catalog;
+  return {
+    ...catalog,
+    products: (catalog.products ?? []).map((p: any) => ({
+      ...p,
+      base_price: DEMO_LINE_PRICE[p.wall_system] ?? 20000,
+    })),
+    options: (catalog.options ?? []).map((o: any) => ({
+      ...o,
+      unit_price: DEMO_UNIT_PRICE[o.unit_type] ?? 250,
+    })),
+  };
+}
 
 const api = axios.create({
   baseURL: BASE_URL,
@@ -33,15 +74,39 @@ api.interceptors.request.use(async (cfg) => {
   return cfg;
 });
 
-// A 401 means the session is gone (expired past refresh, or signed out
-// elsewhere). supabase-js's onAuthStateChange already drops the app back to the
-// login screen when that happens, so this only has to make the failure legible
-// instead of surfacing as a bare "Request failed with status code 401".
+// Turn the two auth-shaped failures into messages a screen can show, and keep
+// them APART, because they need opposite responses from the rep.
+//
+//   401  the token is genuinely no good. Recoverable only by signing in again.
+//   503  the SERVER cannot verify right now (its key-fetch is failing). The
+//        session is fine and the rep must not be sent to the login screen,
+//        where they would sign in successfully and still see nothing.
+//
+// Before this, every failure reached the home screen as the same hardcoded
+// "Is the backend running?" — which was actively misleading during a real
+// outage where the backend was running and answering, just 503ing on auth.
 api.interceptors.response.use(
   (r) => r,
-  (error) => {
-    if (error?.response?.status === 401) {
-      error.message = "Your session has expired — sign in again.";
+  async (error) => {
+    const status = error?.response?.status;
+    if (status === 401) {
+      // One refresh attempt before giving up, and ONLY for a request that
+      // actually carried a token. A 401 does not always mean supabase-js knows
+      // the session is dead: the backend can reject a token supabase still
+      // considers current (clock skew, an audience change, a key rotation).
+      //
+      // Requests made with no token at all are a different thing entirely —
+      // they happen on the login screen — and asking to refresh a session that
+      // does not exist there just adds a failed round trip to every attempt.
+      const hadToken = !!error?.config?.headers?.Authorization;
+      const recovered = hadToken ? await refreshSession() : false;
+      error.message = recovered
+        ? "That request expired mid-flight. Try again."
+        : "Your session has expired — sign in again.";
+    } else if (status === 503) {
+      error.message =
+        error?.response?.data?.detail ??
+        "The server can't verify your sign-in right now. Try again shortly.";
     }
     return Promise.reject(error);
   },
@@ -84,7 +149,7 @@ export const getFullCatalog = async () => {
   if (catalogCache) return catalogCache;
   try {
     const response = await api.get("/catalog/full");
-    catalogCache = response.data;
+    catalogCache = IS_DEMO ? demoPrices(response.data) : response.data;
     AsyncStorage.setItem(CATALOG_KEY, JSON.stringify(catalogCache)).catch(
       () => {},
     );

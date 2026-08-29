@@ -109,8 +109,16 @@ export default function HomeScreen() {
           setPendingRenders(await pendingGenerations());
         })
         .catch(() => {});
-    } catch (e) {
-      setError("Could not load sessions. Is the backend running?");
+    } catch (e: any) {
+      // Show what actually went wrong. The old hardcoded "Is the backend
+      // running?" was wrong in the case that matters most: a backend that IS
+      // running and answering, but failing to verify sign-ins (503), where the
+      // rep needs to wait and retry rather than go hunting for a dead server.
+      setError(
+        e?.message?.startsWith("Request failed") || !e?.message
+          ? "Could not load sessions. Is the backend running?"
+          : e.message,
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);

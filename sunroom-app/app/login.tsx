@@ -1,6 +1,7 @@
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column } from "@/components/ui/Layout";
+import { Brand } from "@/constants/Brand";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
@@ -58,7 +59,7 @@ export default function LoginScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <Column style={styles.card}>
           <View style={styles.brand}>
-            <Text style={styles.company}>CHAMPION</Text>
+            <Text style={styles.company}>{Brand.company}</Text>
             <View style={styles.stripe} />
             <Text style={styles.tagline}>SUNROOM DESIGNER</Text>
           </View>

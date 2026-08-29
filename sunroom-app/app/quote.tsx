@@ -23,6 +23,7 @@ import {
   shareUrlFor,
   updateSession,
 } from "@/services/api";
+import { Brand } from "@/constants/Brand";
 import { confirmLeave, notice } from "@/utils/confirm";
 import { localImageDataUri } from "@/services/localFiles";
 import * as Print from "expo-print";
@@ -266,11 +267,11 @@ export default function QuoteScreen() {
     });
   // PDF page 1 (unchanged) still shows financing on the MSRP.
   const opt2Monthly =
-    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0198)}` : "-";
+    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * Brand.factorShort)}` : "-";
   const opt3Monthly =
-    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * 0.0107)}` : "-";
-  const OPT2_FACTOR = 0.0198;
-  const OPT3_FACTOR = 0.0107;
+    parsedTotal > 0 ? `$${fmtMoney(parsedTotal * Brand.factorLong)}` : "-";
+  const OPT2_FACTOR = Brand.factorShort;
+  const OPT3_FACTOR = Brand.factorLong;
   const FIN_FEATS = [
     "Unsecured",
     "No prepayment penalties",
@@ -393,7 +394,7 @@ export default function QuoteScreen() {
               (item) => `
           <tr>
             <td>${item.name}</td>
-            <td style="color:#8a8880">${item.detail}</td>
+            <td>${item.detail}</td>
             <td>$${item.amount.toLocaleString()}</td>
           </tr>`,
             )
@@ -484,7 +485,10 @@ export default function QuoteScreen() {
     vertical-align: top;
   }
   /* Item bold, detail and amount normal weight in the same near-black — kept
-     in sync with priceRowName / priceRowDetail / priceRowValue on screen. */
+     in sync with priceRowName / priceRowDetail / priceRowValue on screen.
+     Do NOT put a colour back on the detail cell inline: an inline style beats
+     this rule, which is how the PDF ended up printing that column grey while
+     the screen showed it black. */
   tbody td { color: #1b232e; }
   tbody td:first-child { font-weight: 700; }
   tbody td:last-child { text-align: right; font-weight: 400; white-space: nowrap; }
@@ -550,7 +554,7 @@ export default function QuoteScreen() {
 
 <div class="header">
   <div>
-    <div class="company">CHAMPION</div>
+    <div class="company">${Brand.company}</div>
     <div class="tagline">Windows &bull; Sunrooms &bull; Home Exteriors</div>
   </div>
   <div class="meta-right">
@@ -628,7 +632,7 @@ ${
 <div class="page2">
   <div class="header" style="margin-bottom:18px">
     <div>
-      <div class="company">CHAMPION</div>
+      <div class="company">${Brand.company}</div>
       <div class="tagline">Your Investment &amp; Financing</div>
     </div>
     <div class="meta-right">
@@ -643,14 +647,14 @@ ${
   </div>
 
   <div class="divider"></div>
-  <div class="label" style="margin-bottom:8px">Factory Direct Promotion</div>
-  <div class="promo-line"><span>Factory Direct Savings${fdPct ? " (" + fdPct + "%)" : ""}</span><span class="save">&minus;${money(fdSavings)}</span></div>
-  <div class="invest-line"><span>Factory Direct Investment</span><span class="amt">${money(factoryDirectInvestment)}</span></div>
-  <div class="fin-basis">Monthly options based on your Factory Direct Investment</div>
+  <div class="label" style="margin-bottom:8px">${Brand.promoName}</div>
+  <div class="promo-line"><span>${Brand.promoName} Savings${fdPct ? " (" + fdPct + "%)" : ""}</span><span class="save">&minus;${money(fdSavings)}</span></div>
+  <div class="invest-line"><span>${Brand.investName}</span><span class="amt">${money(factoryDirectInvestment)}</span></div>
+  <div class="fin-basis">Monthly options based on your ${Brand.investName}</div>
   ${financeCardsHTML(factoryDirectInvestment)}
 
   <div class="divider"></div>
-  <div class="label yes" style="margin-bottom:8px">YES! Program</div>
+  <div class="label yes" style="margin-bottom:8px">${Brand.financeName}</div>
   <div class="promo-line"><span>Additional Savings${yesPct ? " (" + yesPct + "%)" : ""}</span><span class="save">&minus;${money(yesSavings)}</span></div>
   <div class="invest-line strong"><span>Total Investment</span><span class="amt">${money(totalInvestment)}</span></div>
   ${
@@ -795,7 +799,7 @@ ${
         {/* Header */}
         <View style={styles.header}>
           <View>
-            <Text style={styles.company}>CHAMPION</Text>
+            <Text style={styles.company}>{Brand.company}</Text>
             <Text style={styles.tagline}>
               WINDOWS • SUNROOMS • HOME EXTERIORS
             </Text>
@@ -973,14 +977,14 @@ ${
             unified into one source of truth (tracked, not started here). */}
         <View style={styles.header}>
           <View>
-            <Text style={styles.company}>CHAMPION</Text>
+            <Text style={styles.company}>{Brand.company}</Text>
             <Text style={styles.tagline}>YOUR INVESTMENT & FINANCING</Text>
           </View>
         </View>
 
         {/* ─── Factory Direct Promotion ─── */}
         <Text style={styles.sectionLabel}>
-          FACTORY DIRECT PROMOTION (SAVINGS)
+          {Brand.promoName.toUpperCase()} (SAVINGS)
         </Text>
         <View style={styles.promoRow}>
           <View style={styles.pctFieldWrap}>
@@ -1000,19 +1004,19 @@ ${
           </View>
         </View>
         <View style={styles.investRow}>
-          <Text style={styles.investLabel}>Factory Direct Investment</Text>
+          <Text style={styles.investLabel}>{Brand.investName}</Text>
           <Text style={styles.investValue}>
             {money(factoryDirectInvestment)}
           </Text>
         </View>
         <Text style={styles.finBasis}>
-          Monthly options based on your Factory Direct Investment
+          Monthly options based on your {Brand.investName}
         </Text>
         {renderFinanceCards(factoryDirectInvestment)}
 
         {/* ─── YES! Program ─── */}
         <View style={styles.divider} />
-        <Text style={styles.yesLabel}>YES! PROGRAM</Text>
+        <Text style={styles.yesLabel}>{Brand.financeName.toUpperCase()}</Text>
         <View style={styles.promoRow}>
           <View style={styles.pctFieldWrap}>
             <TextInput

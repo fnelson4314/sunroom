@@ -52,6 +52,17 @@ function adminFromSession(session: Session | null): boolean {
   return String(role ?? "").toLowerCase() === "admin";
 }
 
+/** Reject if `p` has not settled within `ms`. */
+function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer)) as Promise<T>;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [required, setRequired] = useState(false);
@@ -60,15 +71,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const needsAuth = await serverRequiresAuth(BASE_URL);
-      if (!alive) return;
-      setRequired(needsAuth);
-      if (needsAuth) {
-        const { data } = await supabase.auth.getSession();
+      // `loading` gates the ENTIRE app, so every path out of this block has to
+      // end with it false. Before the try/finally, an exception anywhere in here
+      // rejected the async IIFE and nothing ever cleared the flag: the app sat
+      // on a full-screen spinner permanently, with only an unhandled rejection
+      // in the console to show for it.
+      try {
+        const needsAuth = await serverRequiresAuth(BASE_URL);
         if (!alive) return;
-        setSession(data.session);
+        setRequired(needsAuth);
+        if (needsAuth) {
+          // getSession() refreshes an expired token over the NETWORK, so it
+          // inherits every stall the connection has. Capped for the same reason
+          // as the probe above: a login screen is recoverable, an infinite
+          // spinner is not.
+          const { data } = await withTimeout(
+            supabase.auth.getSession(),
+            8000,
+            "session restore",
+          );
+          if (!alive) return;
+          setSession(data.session);
+        }
+      } catch (e) {
+        // Land on the login screen rather than a dead spinner. A genuinely
+        // valid session comes back on the next load, or after signing in again.
+        console.warn("Auth bootstrap failed, showing sign-in:", e);
+      } finally {
+        if (alive) setLoading(false);
       }
-      setLoading(false);
     })();
 
     // Keeps the gate honest for the whole app lifetime: a refresh failure or a

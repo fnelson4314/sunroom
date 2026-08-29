@@ -101,8 +101,8 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
       "Top-right corner on the house wall, where the right side will land",
       "Bottom-right, straight down on the ground at the house",
       "Bottom-left, straight down on the ground at the house",
-      "Flag on the ground at the RIGHT outer corner, where walls B and C meet",
-      "Flag on the ground at the LEFT outer corner, where walls A and B meet",
+      "On the ground at the RIGHT outer corner, where walls B and C meet",
+      "On the ground at the LEFT outer corner, where walls A and B meet",
     ];
   }
   // 2-wall: the angled 5-point L (the front wall + the visible side wall).
@@ -116,7 +116,6 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
     `Wall ${right} bottom right`,
     `Wall ${left} bottom left`,
     `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${left} and Wall ${right} meet at the ground`,
-    `OPTIONAL, corner post TOP (orange): straight up from the green point, where the two wall tops meet at the eave. Only if it's really there (an existing structure); skip it on a new build`,
   ];
 }
 
@@ -414,7 +413,10 @@ export default function CameraScreen() {
           setWallCount(Number(meta.preset_wall_count) as WallCount);
         if (meta.preset_roof_style === "under_existing")
           setBuildType("under_existing");
-        if (meta.preset_existing_roof === "gable" || meta.preset_existing_roof === "studio")
+        if (
+          meta.preset_existing_roof === "gable" ||
+          meta.preset_existing_roof === "studio"
+        )
           setExistingRoof(meta.preset_existing_roof);
       } catch (e) {
         console.warn("Could not load design for re-plot:", e);
@@ -1048,7 +1050,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.3)",
   },
-  subTypeBtnText: { color: "#fff", fontSize: FontSize.callout, fontWeight: "600" },
+  subTypeBtnText: {
+    color: "#fff",
+    fontSize: FontSize.callout,
+    fontWeight: "600",
+  },
   cameraFooter: {
     position: "absolute",
     bottom: 0,

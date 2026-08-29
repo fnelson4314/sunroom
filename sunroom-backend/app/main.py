@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import warm_jwks
 from app.config import AUTH_ENABLED, DEV_SALESPERSON_ID
 from app.routers import catalog, sessions, generate, share
 
@@ -27,6 +28,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.on_event("startup")
+def _warm_signing_keys() -> None:
+    """Pull the JWKS before the first request needs it.
+
+    Never fatal: it logs and moves on if the network is not there yet. The point
+    is that a rep's first request of the day does not pay for the fetch, and
+    that auth.py's stale-key fallback has something cached the first time the
+    connection wobbles mid-appointment.
+    """
+    warm_jwks()
+
 
 app.include_router(catalog.router,  prefix="/catalog",  tags=["Catalog"])
 app.include_router(sessions.router, prefix="/sessions", tags=["Sessions"])

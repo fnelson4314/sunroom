@@ -75,6 +75,9 @@ def reload_auth(enabled: bool, url: str = PROJECT_URL, dev_id: str = DEV_ID):
     auth = importlib.import_module("app.auth")
     # The key lookup is the ONE thing that would touch the network. Swapped for
     # the local public key so every other check below is exercised for real.
+    # The original is kept so the JWKS-outage section at the bottom can put it
+    # back and exercise the real resolution path.
+    auth._real_signing_key = auth._signing_key
     auth._signing_key = lambda _token: PUBLIC
     return config, auth
 
@@ -365,5 +368,85 @@ fake.selects.clear()
 auth.load_owned_session("s-a", a)
 assert fake.selects[0] == "*"
 
+# ── The JWKS endpoint going away must not sign everyone out ──────────────────
+# A flaky connection once 503'd every authenticated request for as long as the
+# network was bad: the key fetch has a 30s default timeout and re-ran on every
+# request, so the whole app looked hung. Public keys are public and rotate on
+# the order of years, so the last known good one keeps working while the
+# endpoint is unreachable. A token signed by an UNKNOWN key still fails closed.
+
+class _Boom:
+    """A PyJWKClient whose endpoint is down."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def get_signing_key_from_jwt(self, _token):
+        self.calls += 1
+        raise jwt.PyJWKClientConnectionError('Fail to fetch data from the url')
+
+
+kid_a = "key-a"
+good = jwt.PyJWK.from_dict({
+    **jwt.algorithms.ECAlgorithm.to_jwk(KEY.public_key(), as_dict=True),
+    "kid": kid_a, "use": "sig", "alg": "ES256",
+})
+
+# Prime the cache the way a successful fetch (or warm_jwks) would.
+auth._key_cache.clear()
+auth._key_cache[kid_a] = good.key
+
+boom = _Boom()
+auth._jwk_client = boom
+# Put the REAL resolver back; _load() above swapped it for a fixed key.
+auth._signing_key = auth._real_signing_key
+
+# A token whose kid we have cached still verifies while the endpoint is down.
+tok = jwt.encode(
+    {"sub": "user-a", "aud": "authenticated",
+     "iat": datetime.now(timezone.utc),
+     "exp": datetime.now(timezone.utc) + timedelta(seconds=3600)},
+    KEY, algorithm="ES256", headers={"kid": kid_a},
+)
+assert auth._claims(tok)["sub"] == "user-a", "cached key should still verify"
+assert boom.calls == 1, "it must try the live endpoint first"
+
+# A token naming a kid we have NEVER seen fails closed, with 503 (our outage)
+# rather than 401 (their credentials) so a valid session is not sent to login.
+unknown = jwt.encode(
+    {"sub": "user-a", "aud": "authenticated",
+     "iat": datetime.now(timezone.utc),
+     "exp": datetime.now(timezone.utc) + timedelta(seconds=3600)},
+    KEY, algorithm="ES256", headers={"kid": "never-seen"},
+)
+assert status_of(auth._claims, unknown) == 503, "unknown kid must fail closed"
+
+# An EXPIRED token is still rejected even when its key is cached: the fallback
+# relaxes where the key comes from, never whether the claims are checked.
+stale = jwt.encode(
+    {"sub": "user-a", "aud": "authenticated",
+     "iat": datetime.now(timezone.utc) - timedelta(seconds=7200),
+     "exp": datetime.now(timezone.utc) - timedelta(seconds=3600)},
+    KEY, algorithm="ES256", headers={"kid": kid_a},
+)
+assert status_of(auth._claims, stale) == 401, "expired token must still be 401"
+
+# A token signed by a DIFFERENT key but naming a cached kid must not verify.
+forged = jwt.encode(
+    {"sub": "user-a", "aud": "authenticated",
+     "iat": datetime.now(timezone.utc),
+     "exp": datetime.now(timezone.utc) + timedelta(seconds=3600)},
+    OTHER_KEY, algorithm="ES256", headers={"kid": kid_a},
+)
+assert status_of(auth._claims, forged) == 401, "wrong signature must be 401"
+
+# warm_jwks never raises, whatever the network is doing.
+auth.warm_jwks()
+
+auth._jwk_client = None
+auth._key_cache.clear()
+auth._signing_key = lambda _token: PUBLIC
+
 print("auth: ES256 against published keys, fails closed, alg-confusion refused, "
-      "roles only from app_metadata, not-yours is indistinguishable from not-there")
+      "roles only from app_metadata, not-yours is indistinguishable from not-there, "
+      "a dead JWKS endpoint does not sign anyone out")
