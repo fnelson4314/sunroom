@@ -469,9 +469,20 @@ export default function HomeScreen() {
             ) : null}
             {isAdmin ? (
               <Button
-                label={showAll ? "My sessions" : "All sessions"}
-                icon={showAll ? "user" : "users"}
+                // Reads as STATE, not as the action. Labelling it with the
+                // destination ("All sessions" while showing only yours) made
+                // people believe they were already looking at everyone's work.
+                // The chip now names whose sessions are on screen, and the tint
+                // marks the elevated all-sessions view; the accessibility label
+                // carries what pressing it does.
+                label={showAll ? "All sessions" : "My sessions"}
+                icon={showAll ? "users" : "user"}
                 variant={showAll ? "tinted" : "ghost"}
+                accessibilityLabel={
+                  showAll
+                    ? "Showing everyone's sessions. Switch to only mine."
+                    : "Showing only my sessions. Switch to everyone's."
+                }
                 size="sm"
                 onPress={() => setShowAll((v) => !v)}
               />

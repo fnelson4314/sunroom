@@ -311,6 +311,63 @@ function makeScreenWall(id: "A" | "B" | "C"): ScreenWallSelection {
 export const DOOR_UNIT_IN = 36;
 export const MAX_UNIT_IN = 48;
 
+/**
+ * How many units a wall needs once its doors are taken out of the arithmetic.
+ *
+ * A door is a fixed 36in leaf, so it neither obeys nor consumes the ≤48in panel
+ * rule — only what is LEFT of the wall has to be divided into panels. Counting
+ * units as ceil(width / 48) up front, before knowing about doors, is what let a
+ * 96in wall with one door end up as [36, 60]: two units, one of them a foot over
+ * the maximum. It has to be [36, 30, 30] (user 2026-08-31).
+ */
+export function unitCountFor(totalIn: number, doors: number): number {
+  const remaining = totalIn - doors * DOOR_UNIT_IN;
+  // Doors alone fill (or overfill) the wall: no panels to add, and
+  // distributeUnitWidths shares the wall between them rather than leaving a gap.
+  if (remaining <= 0) return Math.max(1, doors);
+  return doors + Math.max(1, Math.ceil(remaining / MAX_UNIT_IN));
+}
+
+/**
+ * Re-lay a screen wall so every PANEL is ≤48in with every door at its fixed
+ * 36in, adding or removing panels as the arithmetic requires.
+ *
+ * Doors keep their position relative to the panels around them; panels are
+ * appended or trimmed at the end. THE one implementation, used both when the
+ * wall width changes and when a unit is toggled into or out of a door, because
+ * those two producing different layouts for the same wall is exactly the drift
+ * this replaces.
+ */
+export function relayoutScreenUnits(
+  totalIn: number,
+  types: ScreenUnitType[],
+): { unitTypes: ScreenUnitType[]; unitWidths: string[] } {
+  const doors = types.filter((t) => t === "door").length;
+  const panels = unitCountFor(totalIn, doors) - doors;
+
+  const unitTypes: ScreenUnitType[] = [];
+  let kept = 0;
+  for (const t of types) {
+    if (t === "door") unitTypes.push("door");
+    else if (kept < panels) {
+      unitTypes.push("screen");
+      kept++;
+    }
+  }
+  while (kept < panels) {
+    unitTypes.push("screen");
+    kept++;
+  }
+
+  return {
+    unitTypes,
+    unitWidths: distributeUnitWidths(
+      totalIn,
+      unitTypes.map((t) => t === "door"),
+    ),
+  };
+}
+
 /** Auto-divide wall width: doors are a fixed 36", other units share the rest (≤48" each). */
 export function recalcScreenUnits(
   widthIn: string,
@@ -322,19 +379,11 @@ export function recalcScreenUnits(
 } {
   const w = parseFloat(widthIn) || 0;
   if (w <= 0) return { unitWidths: [], unitTypes: [], unitLocked: [] };
-  const count = Math.max(1, Math.ceil(w / MAX_UNIT_IN));
-  const unitTypes: ScreenUnitType[] = Array.from(
-    { length: count },
-    (_, i) => existingTypes?.[i] ?? "screen",
+  const { unitTypes, unitWidths } = relayoutScreenUnits(w, existingTypes ?? []);
+  const unitLocked: boolean[] = Array.from(
+    { length: unitTypes.length },
+    () => false,
   );
-  // Doors are a FIXED 36in leaf; only the non-door units share what's left of
-  // the wall. Dividing everything evenly gave doors the same 48in as a screen
-  // panel, which is not a product we make (user 2026-08-20).
-  const unitWidths = distributeUnitWidths(
-    w,
-    unitTypes.map((t) => t === "door"),
-  );
-  const unitLocked: boolean[] = Array.from({ length: count }, () => false);
   return { unitWidths, unitTypes, unitLocked };
 }
 
@@ -846,15 +895,31 @@ export function useConfigureState() {
           // are respected — only unlocked units absorb the difference.
           const totalIn = parseFloat(w.widthIn) || 0;
           const anyLocked = (w.unitLocked || []).some(Boolean);
-          const newWidths = anyLocked
-            ? w.unitWidths.map((uw, i) =>
+          if (anyLocked) {
+            // The rep has taken manual control of at least one width, so the
+            // wall keeps its shape: set the door to its fixed leaf and leave
+            // every other number where it was put.
+            return {
+              ...w,
+              unitTypes: newTypes,
+              unitWidths: w.unitWidths.map((uw, i) =>
                 newTypes[i] === "door" ? String(DOOR_UNIT_IN) : uw,
-              )
-            : distributeUnitWidths(
-                totalIn,
-                newTypes.map((t) => t === "door"),
-              );
-          return { ...w, unitTypes: newTypes, unitWidths: newWidths };
+              ),
+            };
+          }
+          // Nothing locked, so this is the auto-divide: the UNIT COUNT itself
+          // has to move. Adding a 36in door to a 96in wall leaves 60in, which
+          // is more than one panel may carry, so the wall becomes three units.
+          const relaid = relayoutScreenUnits(totalIn, newTypes);
+          return {
+            ...w,
+            unitTypes: relaid.unitTypes,
+            unitWidths: relaid.unitWidths,
+            unitLocked: Array.from(
+              { length: relaid.unitTypes.length },
+              (_, i) => w.unitLocked?.[i] ?? false,
+            ),
+          };
         }),
       },
     }));

@@ -47,3 +47,74 @@ assert.strictEqual(handrailLinFt(walls, ["A", "B", "C"]), 32);
 assert.strictEqual(handrailLinFt(walls, ["B"]), 20, "unselected walls must not be charged");
 assert.strictEqual(handrailLinFt(walls, []), 0, "no walls selected -> no charge");
 console.log("handrail lin ft: per-wall selection honoured, 36in removed per door");
+
+// ── The unit COUNT has to account for doors (user 2026-08-31) ───────────────
+// A door is a fixed 36in leaf, so it neither obeys nor consumes the 48in panel
+// rule: only what is LEFT of the wall gets divided. Counting units as
+// ceil(width / 48) before knowing about doors made a 96in wall with one door
+// come out as [36, 60] - two units, one of them a foot over the maximum.
+function unitCountFor(totalIn, doors) {
+  const remaining = totalIn - doors * DOOR_UNIT_IN;
+  if (remaining <= 0) return Math.max(1, doors);
+  return doors + Math.max(1, Math.ceil(remaining / MAX_UNIT_IN));
+}
+
+function relayout(totalIn, types) {
+  const doors = types.filter((t) => t === "door").length;
+  const panels = unitCountFor(totalIn, doors) - doors;
+  const out = [];
+  let kept = 0;
+  for (const t of types) {
+    if (t === "door") out.push("door");
+    else if (kept < panels) { out.push("screen"); kept++; }
+  }
+  while (kept < panels) { out.push("screen"); kept++; }
+  return { types: out, widths: distribute(totalIn, out.map((t) => t === "door")) };
+}
+
+// THE reported case: 8ft wall, two units, one turned into a door.
+{
+  const { types, widths } = relayout(96, ["door", "screen"]);
+  assert.deepStrictEqual(types, ["door", "screen", "screen"], "96in + door => 3 units");
+  assert.deepStrictEqual(widths, [36, 30, 30], `expected [36,30,30], got ${widths}`);
+}
+
+// The door keeps its position when it is not the first unit.
+{
+  const { types, widths } = relayout(96, ["screen", "door"]);
+  assert.deepStrictEqual(types, ["screen", "door", "screen"]);
+  assert.deepStrictEqual(widths, [30, 36, 30]);
+}
+
+// No door: unchanged behaviour, still ceil(width / 48).
+{
+  const { types, widths } = relayout(96, ["screen", "screen"]);
+  assert.deepStrictEqual(types, ["screen", "screen"]);
+  assert.deepStrictEqual(widths, [48, 48]);
+}
+
+// Every layout obeys BOTH rules across a sweep: doors exactly 36, panels <= 48,
+// and the widths always add up to the wall.
+for (let total = 40; total <= 400; total += 7) {
+  for (const doors of [0, 1, 2]) {
+    const seed = [...Array(doors).fill("door"), "screen"];
+    const { types, widths } = relayout(total, seed);
+    const sum = widths.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(sum - total) < 0.5, `must fill ${total}: ${widths}`);
+    types.forEach((t, i) => {
+      if (t === "door" && total > doors * DOOR_UNIT_IN) {
+        assert.strictEqual(widths[i], DOOR_UNIT_IN, `door 36in at ${total}: ${widths}`);
+      }
+      if (t === "screen") {
+        assert.ok(widths[i] <= MAX_UNIT_IN + 0.05,
+          `panel over 48in at total=${total} doors=${doors}: ${widths}`);
+      }
+    });
+  }
+}
+
+// A door wider than the wall still produces something usable, never a negative.
+{
+  const { widths } = relayout(30, ["door"]);
+  assert.ok(widths.every((x) => x > 0), `no negative widths: ${widths}`);
+}
