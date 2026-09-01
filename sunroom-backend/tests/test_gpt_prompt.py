@@ -237,6 +237,44 @@ longest_with_door = build_gpt_instruction(
     wall_data=wall_data(knee="vinyl", wing="hardieboard", panel_type="door_t", door="sliding"),
 )
 assert len(longest_with_door) < 780, len(longest_with_door)
+
+# ── ROOF ONLY: an open patio cover ───────────────────────────────────────────
+# The one style whose subject is NOT an enclosed room. Every other render in
+# this pipeline is a walled box and the noun handed to the model has always been
+# "sunroom", so an open cover is exactly what it wants to fill in with walls.
+roof_only = build_gpt_instruction(
+    wall_system="", wall_color="white", wall_data="[]", roof_style="roof_only",
+)
+# It is a cover, not a sunroom, and it is described as OPEN.
+assert "patio cover" in roof_only, roof_only
+assert "open on every side" in roof_only, roof_only
+assert "sunroom" not in roof_only, roof_only
+
+# No PHANTOM NOUNS. The shared opening says "wall design" and "panel layout";
+# a cover has neither, and naming a thing this model cannot see is how it gets
+# talked into drawing one (hinged doors 2026-07-12, brick-coloured gable glass
+# 2026-08-23).
+for phantom in ("wall design", "panel layout", "glass", "kneewall", "transom"):
+    assert phantom not in roof_only, f"roof-only prompt names {phantom!r}: {roof_only}"
+
+# AFFIRMATIVE ONLY, like every other clause here: it says what IS there, never
+# "no walls" / "not enclosed". The model latches onto the noun, not the negation.
+for negation in ("no walls", "without walls", "not enclosed", "no glass"):
+    assert negation not in roof_only, f"roof-only prompt negates: {roof_only}"
+
+# Still short. It has no kneewall or door clause (wall_data is empty), so it
+# costs no more than a walled job with both.
+assert len(roof_only) < 700, len(roof_only)
+
+# The walled prompt is UNTOUCHED by all of this — that wording is what the
+# measured short-vs-long A/B shipped with.
+walled = build_gpt_instruction(
+    wall_system="4_inch", wall_color="white", wall_data="[]", roof_style="studio",
+)
+assert "wall design" in walled and "panel layout" in walled, walled
+assert "patio cover" not in walled and "open on every side" not in walled, walled
+print(f"roof only: open patio cover, no phantom wall nouns ({len(roof_only)} chars)")
+
 assert len(longest) < 700, len(longest)
 
 print(f"ok — frame colour always stated, no siding wording, kneewall clause "

@@ -750,6 +750,9 @@ def generate_sunroom(
                 wall_system=wall_system,
                 wall_color=wall_color,
                 wall_data=wall_data,
+                # Roof-only is an OPEN patio cover, which is the one shape this
+                # model's prior wants to fill in with walls.
+                roof_style=roof_style,
             )
             logger.info(f"[{session_id}] GPT instruction: {kontext_instruction}")
         elif FLUX_REPAINT_MODE == "kontext":

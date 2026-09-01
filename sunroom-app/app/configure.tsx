@@ -599,8 +599,16 @@ export default function ConfigureScreen() {
     // reuse that render instead of burning another generation — jump straight to
     // the editor. Changing only the customer name/email/notes or pricing line
     // items leaves this key identical, so those edits never re-render.
+    //
+    // GENERATE ONLY (`direct`). The preview is a free 3D composite and costs no
+    // credits, so there is nothing to protect by skipping it — and checking a
+    // change before spending is the whole reason it exists. Sharing this branch
+    // meant pressing Preview bounced the rep to the render they already had, so
+    // a config they had just edited could never be looked at. The Design step in
+    // the flow menu is how you get back to the render.
     const key = renderKey({ ...generateParams, wall_corners: wallCorners });
     if (
+      direct &&
       lastRender &&
       lastRender.key === key &&
       lastRender.renderUrls.length > 0

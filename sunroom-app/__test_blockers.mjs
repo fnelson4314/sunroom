@@ -23,7 +23,11 @@ const FEATURES = {
 };
 
 const oldCanGenerate = (s) => {
-  if (!s.productLine) return false;
+  // Roof-only no longer needs a product line (2026-09-01, user request). The
+  // product line IS the wall system, and a patio cover has no walls: nothing
+  // downstream reads it for this style, so Step 1 hides the picker. This is a
+  // deliberate change to the table below, not a refactor artefact.
+  if (!s.productLine && s.roofStyle !== "roof_only") return false;
   if (!s.roofStyle) return false;
   const dimd = (ws) =>
     ws.length > 0 && ws.every((w) => !!w.widthIn && !!w.heightIn);
@@ -43,9 +47,10 @@ const oldCanGenerate = (s) => {
 
 const blockers = (s) => {
   const out = [];
-  if (!s.productLine) out.push("Step 1: choose a product line");
+  const needsProductLine = s.roofStyle !== "roof_only" && !s.productLine;
+  if (needsProductLine) out.push("Step 1: choose a product line");
   if (!s.roofStyle) out.push("Step 1: choose a roof style");
-  if (!s.productLine || !s.roofStyle) return out;
+  if (needsProductLine || !s.roofStyle) return out;
 
   const dimBlockers = (ws) => {
     if (ws.length === 0) return ["Step 5: add at least one wall"];
@@ -302,6 +307,27 @@ assert.strictEqual(
   "only a 3-wall room is a rectangle",
 );
 console.log("3-wall: the two side walls must be equal (a rectangle has two equal sides)");
+
+// A roof-only design generates with NO product line chosen; every other style
+// still demands one. The screen-room branch keeps winning when a 2_inch line is
+// somehow set alongside roof_only — the branch ORDER is untouched, which is what
+// stops the regression the header describes.
+assert.strictEqual(
+  blockers({ roofStyle: "roof_only", productLine: null, roofType: "r" }).length,
+  0,
+  "roof-only must not require a product line",
+);
+assert.ok(
+  blockers({ roofStyle: "studio", productLine: null }).includes(
+    "Step 1: choose a product line",
+  ),
+  "every other style still requires one",
+);
+assert.strictEqual(
+  blockers({ roofStyle: "roof_only", productLine: null, roofType: null })[0],
+  "Step 6: choose a roof type",
+  "the roof type is still required",
+);
 
 // ── Roof only ────────────────────────────────────────────────────────────────
 // An attached patio cover: ledger on the house, posts at the two outer corners,

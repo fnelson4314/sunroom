@@ -2749,6 +2749,14 @@
         // roof ridge and gable end are mirrored to run front-to-back (along Z).
         const gableOnFront = !!cSpec && cSpec.wall_id === "B";
         // CONFIGURED side-wall height, read before the fitted override below.
+        // ROOF ONLY: an attached patio cover — a ledger on the house, posts at
+        // the two outer corners, no walls. server.js has already synthesized the
+        // A/B/C specs from its own dimensions, so the footprint, the 3-wall solve
+        // and the auto-fit all work unchanged; only the drawing differs.
+        //
+        // Declared HERE, with the other payload-derived flags, because the roof
+        // rise below reads it — and the rise is computed well before roofStyle.
+        const roofOnly = payload.roofOnly === true;
         const configuredWallH = (bSpec?.height_in || 96) / 12;
         // Use the PnP-fitted height so the structure seats on the patio. Falls
         // back to the configured height if auto-fit wasn't provided.
@@ -2823,13 +2831,26 @@
             `wallH(fitted)=${wallH.toFixed(2)}ft configWallH=${configuredWallH.toFixed(2)}ft → ` +
             `ROOF_RISE=${ROOF_RISE.toFixed(2)}ft peak=${(wallH + ROOF_RISE).toFixed(2)}ft`,
         );
+        // ROOF ONLY: the clicked house-side points are the LEDGER (the high end
+        // of the slope), so `wallH` above is the fitted LEDGER height, not the
+        // eave. Put the eave one rise below it. Everything downstream —
+        // buildRoof, the posts, the front beam — then reads `wallH` as the eave
+        // exactly like every other style, and the roof's high edge lands back on
+        // the line the rep actually clicked instead of a rise above it.
+        if (roofOnly) {
+          const postH = parseFloat(payload.roofOnlyPostFt) || 0;
+          const ledgerH = configuredWallH; // as configured: the mount height
+          const fitScale = ledgerH > 0 ? wallH / ledgerH : 1;
+          ROOF_RISE = Math.max(0, ledgerH - postH) * fitScale;
+          wallH = Math.max(0.5, wallH - ROOF_RISE);
+          console.log(
+            `[scene] roof only: ledger(fitted)=${(wallH + ROOF_RISE).toFixed(2)}ft ` +
+              `eave=${wallH.toFixed(2)}ft rise=${ROOF_RISE.toFixed(2)}ft ` +
+              `(configured ledger ${ledgerH.toFixed(2)}ft over ${postH.toFixed(2)}ft posts)`,
+          );
+        }
+
         const fc = fcHex(frameColour);
-        // ROOF ONLY: an attached patio cover — a ledger on the house, posts at
-        // the two outer corners, no walls. server.js has already synthesized the
-        // A/B/C specs from its own dimensions so the footprint, the 3-wall solve
-        // and the auto-fit all work unchanged; the only thing that differs is
-        // what gets drawn here.
-        const roofOnly = payload.roofOnly === true;
         // "roof_only" names a product, not a shape, and buildRoof only knows
         // shapes. Everything downstream that branches on roofStyle (the wing,
         // the ridge direction, the roof itself) must see gable or studio.
@@ -3248,7 +3269,12 @@
         // copies them as phantom transoms/mullions. Unlit dark = no internal edges,
         // so the AI paints clean glass (dark interior + the sky sheen reflected on
         // the glass surface), which is how real sunroom glass photographs.
-        {
+        // ROOF ONLY has no glass, so there is nothing to hide behind: a patio
+        // cover is open on every side and the house, the yard and the fence are
+        // SUPPOSED to be visible straight through it. Drawing the occluder there
+        // filled the space between the posts with a solid dark slab that reads as
+        // a wall — which is exactly what it is, just one that should not exist.
+        if (!roofOnly) {
           const inset = 0.5; // ft inside each wall, so it never pokes through glass
           // Under-existing: extend the occluder up past the gable/wing fill so the
           // glass fill shows a dark interior (not the existing roof bleeding through).

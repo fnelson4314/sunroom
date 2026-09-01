@@ -2002,9 +2002,14 @@ export function useConfigureState() {
    */
   const generateBlockers = (): string[] => {
     const out: string[] = [];
-    if (!state.selectedProductLine) out.push("Step 1: choose a product line");
+    // A patio cover has no walls, so it has no wall SYSTEM to choose — the
+    // product line IS the wall system, and Step 1 hides that picker for this
+    // style. So it is not required here either.
+    const roofOnly = state.roofStyle === "roof_only";
+    const needsProductLine = !roofOnly && !state.selectedProductLine;
+    if (needsProductLine) out.push("Step 1: choose a product line");
     if (!state.roofStyle) out.push("Step 1: choose a roof style");
-    if (!state.selectedProductLine || !state.roofStyle) return out;
+    if (needsProductLine || !state.roofStyle) return out;
 
     // EVERY wall needs dimensions, not just B. Checking only B let a 3-wall room
     // generate with A/C blank (their tabs were never opened), and a blank height
@@ -2077,7 +2082,7 @@ export function useConfigureState() {
     // photo; unequal sides that happen to fit would still draw an open box.
     // Cheaper to refuse the impossible shape than to silently pick a side.
     if (state.numberOfWalls === 3) {
-      const ws = state.selectedProductLine.wall_system === "2_inch"
+      const ws = state.selectedProductLine?.wall_system === "2_inch"
         ? state.screenRoom.walls
         : state.walls;
       const a = ws.find((w) => w.id === "A");
@@ -2091,7 +2096,7 @@ export function useConfigureState() {
     // Branch order mirrors the old canGenerate() exactly. Screen rooms are
     // checked FIRST and need no roof type at any roof style; roof-only needs no
     // walls; under-existing builds beneath the roof that is already there.
-    if (state.selectedProductLine.wall_system === "2_inch") {
+    if (state.selectedProductLine?.wall_system === "2_inch") {
       if (!state.wallType) out.push("Step 5: choose a screen system");
       // Screen rooms carry ONE structure-wide transom/kneewall/chairrail rather
       // than per-unit ones, so turning a rail on without a height is the same

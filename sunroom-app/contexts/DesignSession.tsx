@@ -51,6 +51,14 @@ const RENDER_KEY_FIELDS = [
   "screenOptions",
   "roofStyle",
   "roofOnlySubStyle",
+  // A roof-only job has no walls, so `wallData` is "[]" and carries none of its
+  // geometry — its footprint lives in these three instead. Without them the key
+  // was blind to every dimension change except the mount height: nudging the
+  // depth by an inch produced an identical key, so the app decided nothing had
+  // changed and handed back the render it already had.
+  "roofOnlyWidthIn",
+  "roofOnlyDepthIn",
+  "roofOnlyWallHeightIn",
   "underExistingShape",
   "wallCombo",
   "includeGableWings",

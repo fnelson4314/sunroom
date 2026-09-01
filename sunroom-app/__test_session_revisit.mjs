@@ -185,3 +185,51 @@ for (const c of [{ draftId: null }, { draftId: "row-1" }, { draftId: null, creat
   assert.strictEqual(autoSave(c).kept, true, "in-progress work must always be kept");
 
 console.log("drafts: rows are created only by Save draft or Generate; work is always kept");
+
+// ── The render key, and who is allowed to reuse a render ─────────────────────
+// contexts/DesignSession.tsx RENDER_KEY_FIELDS + app/configure.tsx
+// handleGenerate. Two bugs that compounded into "editing a dimension does
+// nothing": the roof-only footprint was not IN the key, and Preview shared
+// Generate's reuse branch, so a config the rep had just edited bounced them
+// back to the render they already had.
+const RENDER_KEY_FIELDS = [
+  "photoUri", "box_x1", "box_y1", "box_x2", "box_y2", "productLineId",
+  "wallSystem", "selectedOptions", "wallData", "screenOptions", "roofStyle",
+  "roofOnlySubStyle", "roofOnlyWidthIn", "roofOnlyDepthIn",
+  "roofOnlyWallHeightIn", "underExistingShape", "wallCombo",
+  "includeGableWings", "mountHeight", "wallColor", "projectionDistance",
+  "wall_corners",
+];
+const renderKey = (p) => RENDER_KEY_FIELDS.map((f) => String(p[f] ?? "")).join("|~|");
+
+// All four roof-only dimensions change the picture, so all four change the key.
+const roofOnly = {
+  roofStyle: "roof_only", roofOnlySubStyle: "studio",
+  roofOnlyWidthIn: "96", roofOnlyDepthIn: "72",
+  roofOnlyWallHeightIn: "72", mountHeight: "7",
+};
+const base = renderKey(roofOnly);
+for (const f of ["roofOnlyWidthIn", "roofOnlyDepthIn", "roofOnlyWallHeightIn", "mountHeight"]) {
+  const nudged = { ...roofOnly, [f]: String(Number(roofOnly[f]) + 1) };
+  assert.notStrictEqual(renderKey(nudged), base, `${f} must invalidate the render`);
+}
+// Things that do NOT change the picture still must not: the quote's own fields
+// are what make "renamed the customer" not cost a generation.
+for (const f of ["customerName", "customerEmail", "notes", "lineItems"]) {
+  assert.strictEqual(renderKey({ ...roofOnly, [f]: "changed" }), base, `${f} must NOT re-render`);
+}
+
+// Preview NEVER reuses; Generate reuses only when nothing that matters moved.
+const reuses = (direct, key, last) =>
+  !!(direct && last && last.key === key && last.renderUrls.length > 0);
+const last = { key: base, renderUrls: ["u"] };
+assert.strictEqual(reuses(false, base, last), false, "Preview always renders the composite");
+assert.strictEqual(reuses(true, base, last), true, "Generate reuses an identical render");
+assert.strictEqual(
+  reuses(true, renderKey({ ...roofOnly, roofOnlyDepthIn: "73" }), last), false,
+  "a changed depth means Generate must render again",
+);
+assert.strictEqual(reuses(true, base, null), false, "nothing to reuse yet");
+assert.strictEqual(reuses(true, base, { key: base, renderUrls: [] }), false, "no urls to reuse");
+
+console.log("render key: all four roof-only dims count; Preview never reuses a render");

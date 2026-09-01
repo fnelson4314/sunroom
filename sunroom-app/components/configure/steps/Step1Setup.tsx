@@ -26,28 +26,37 @@ export default function Step1Setup({ configure, productLines }: Props) {
     <View style={stepStyles.stepContent}>
       <Text style={stepStyles.stepTitle}>Project Setup</Text>
 
-      <FieldLabel
-        label="Product Line"
-        hint="Determines the wall system for this project"
-      />
-      <OptionGrid>
-        {productLines.map((pl) => (
-          <OptionChip
-            key={pl.id}
-            label={pl.product_name}
-            description={pl.description}
-            selected={configure.state.selectedProductLine?.id === pl.id}
-            onPress={() =>
-              configure.setProductLine({
-                id: pl.id,
-                product_name: pl.product_name,
-                description: pl.description,
-                wall_system: pl.wall_system,
-              })
-            }
+      {/* The product line IS the wall system, and a patio cover has no walls —
+          nothing downstream reads it for this style (the price comes from the
+          roof type per sq ft, and the renderer only uses the wall system for a
+          frame width it can default). So it is hidden rather than asked for,
+          and generateBlockers stops requiring it to match. */}
+      {!isRoofOnly && (
+        <>
+          <FieldLabel
+            label="Product Line"
+            hint="Determines the wall system for this project"
           />
-        ))}
-      </OptionGrid>
+          <OptionGrid>
+            {productLines.map((pl) => (
+              <OptionChip
+                key={pl.id}
+                label={pl.product_name}
+                description={pl.description}
+                selected={configure.state.selectedProductLine?.id === pl.id}
+                onPress={() =>
+                  configure.setProductLine({
+                    id: pl.id,
+                    product_name: pl.product_name,
+                    description: pl.description,
+                    wall_system: pl.wall_system,
+                  })
+                }
+              />
+            ))}
+          </OptionGrid>
+        </>
+      )}
 
       <FieldLabel label="Roof Style" />
       <OptionGrid>

@@ -169,6 +169,7 @@ function parseConfig(body) {
   // empty, every slot resolves to undefined, and the roof was drawn at the
   // hardcoded 18x10ft fallback.)
   const roofOnly = body.roofOnly === true;
+  let roofOnlyPostFt = 0;
   if (roofOnly) {
     const ro = (v, fallback) => {
       const n = parseFloat(v);
@@ -176,16 +177,31 @@ function parseConfig(body) {
     };
     const frontIn = ro(body.roofOnlyWidthIn, 168); // along the house
     const depthIn = ro(body.roofOnlyDepthIn, 144); // how far it projects
-    const postIn = ro(body.roofOnlyWallHeightIn, 96); // ground -> ledger/eave
+    const postIn = ro(body.roofOnlyWallHeightIn, 96); // ground -> front eave
+    // The spec height is the LEDGER, not the posts. What the rep clicks at the
+    // house is where the roof meets it — the HIGH end of the slope, i.e. the
+    // mount height — and the synthesized height is the vertical reference the
+    // PnP solve puts those clicks at. Handing it the post height instead told
+    // the solver a 7ft ledger was 6ft: it fitted the ledger anyway, the scene
+    // then treated that as the eave, and the posts came out as tall as the
+    // ledger with the roof overshooting the clicked line by the rise on top —
+    // every vertical ~17% oversized on a 7ft mount over 6ft posts.
+    //
+    // Falls back to the posts when the mount is missing or below them, so a
+    // half-filled config can never produce a negative rise.
+    const mountIn = (parseFloat(mountHeight) || 0) * 12;
+    const ledgerIn = mountIn > postIn ? mountIn : postIn;
+    roofOnlyPostFt = postIn / 12;
     walls.length = 0;
     walls.push(
-      { wall_id: "A", width_in: depthIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
-      { wall_id: "B", width_in: frontIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
-      { wall_id: "C", width_in: depthIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      { wall_id: "A", width_in: depthIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      { wall_id: "B", width_in: frontIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      { wall_id: "C", width_in: depthIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
     );
     console.log(
       `[server] roof only: ${frontIn}in along the house x ${depthIn}in out, ` +
-        `posts ${postIn}in, roof=${body.roofOnlyRoof || "studio"}`,
+        `posts ${postIn}in, ledger ${ledgerIn}in (the clicked height), ` +
+        `roof=${body.roofOnlyRoof || "studio"}`,
     );
   }
 
@@ -210,7 +226,7 @@ function parseConfig(body) {
     mount_height_in: (parseFloat(mountHeight) || 0) * 12,
   };
 
-  return { walls, roof, frameColour: wallColor, wallSystem };
+  return { walls, roof, frameColour: wallColor, wallSystem, roofOnly, roofOnlyPostFt };
 }
 
 // ─── PnP dimensions extractor ─────────────────────────────────────────────────
@@ -512,8 +528,12 @@ async function render3D(body) {
     // Roof only: draw a ledger + two posts instead of walls. `roofOnlyRoof` is
     // the SHAPE (gable/studio) — "roof_only" is a product style, not a shape,
     // and buildRoof only understands shapes.
-    roofOnly,
+    roofOnly: spec.roofOnly === true,
     roofOnlyRoof: body.roofOnlyRoof === "gable" ? "gable" : "studio",
+    // The POST height in feet. The spec height is the ledger (what was
+    // clicked); the eave sits one rise below it — see the roofOnly block in
+    // renderScene.
+    roofOnlyPostFt: spec.roofOnlyPostFt || 0,
     // Screen rooms (2_inch): structure-wide kneewall / chairrail / handrail.
     // These span whole walls rather than individual units, so they arrive
     // alongside wallData rather than inside it. Null for every other line.

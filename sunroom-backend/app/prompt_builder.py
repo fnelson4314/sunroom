@@ -765,6 +765,7 @@ def build_gpt_instruction(
     wall_system: str = "",
     wall_color: str = "white",
     wall_data: str = "",
+    roof_style: str = "",
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -823,7 +824,18 @@ def build_gpt_instruction(
     can see both the house and the sunroom, and restore_unchanged() keeps the
     edit from disturbing anything else.
     """
-    noun = "screened porch" if wall_system == "2_inch" else "sunroom"
+    # ROOF ONLY is an OPEN patio cover: a shingled roof on two posts and a
+    # ledger, no walls at all. Checked before the wall system, which is blank
+    # for this style (a cover has no walls, so the configurator stops asking
+    # for a product line).
+    is_roof_only = roof_style == "roof_only"
+    noun = (
+        "open patio cover"
+        if is_roof_only
+        else "screened porch"
+        if wall_system == "2_inch"
+        else "sunroom"
+    )
     colour = _frame_color_word(wall_color)
 
     # KNEEWALL CLAUSE (user-requested, 2026-08-25). Only when the config
@@ -873,6 +885,38 @@ def build_gpt_instruction(
     # ends "not a hinged entry door", and including that negation once DOUBLED
     # the "hinged entry door" noun and made the model paint hinged doors,
     # 2026-07-12). Say what the door IS, never what it is not.
+    # ROOF-ONLY CLAUSE. Conditional, like the kneewall and door ones, and it
+    # costs a walled job nothing.
+    #
+    # This is the one style where the model's prior actively fights the
+    # composite: every other render in this pipeline is an enclosed room, and
+    # "sunroom" is the noun it has been given each time, so an open cover is
+    # exactly the thing it wants to fill in with walls. wall_data is "[]" here,
+    # so the kneewall and door clauses are both empty and this costs no net
+    # length.
+    #
+    # AFFIRMATIVE, like every other clause in this function: it says the cover
+    # is open and that the house, patio and yard stay VISIBLE between the posts.
+    # It does not say "no walls" or "not enclosed" — naming the thing you do not
+    # want is how this project got hinged doors painted over sliding ones
+    # (2026-07-12) and a door buried in siding (2026-08-19). The model latches
+    # onto the noun, not the negation.
+    #
+    # NOT YET MEASURED. Score it before trusting it: render one roof-only
+    # composite with `python tools/comp_only.py <sid> out.jpg` (free), then A/B
+    # this clause in and out on the same composite. If the model still walls it
+    # in, the next move is the COMPOSITE (the posts and the see-through gap are
+    # geometry, and geometry has beaten wording every time in this codebase),
+    # not a longer sentence.
+    roof_only_clause = (
+        "It is open on every side: the roof rests on two slim posts at the "
+        "front corners and a ledger on the house wall, and the house siding, "
+        "the patio floor and the yard behind stay fully visible in the gap "
+        "between the posts, exactly as the composite shows them. "
+        if is_roof_only
+        else ""
+    )
+
     doors = _door_styles(wall_data)
     door_clause = (
         "Pay very close attention to the door: it is "
@@ -883,14 +927,27 @@ def build_gpt_instruction(
     )
 
     return (
-        f"Take this 3d composite config wall design and turn it into a "
-        f"photorealistic {noun}: keep the exact structure, framing and panel "
-        f"layout that is drawn. The frames and posts are {colour}. "
+        # The opening names WALL DESIGN and PANEL LAYOUT. On an open cover both
+        # are phantom nouns — there are no walls and no panels — and handing this
+        # model a noun it cannot see is how it gets talked into drawing one
+        # (hinged doors 2026-07-12, brick-coloured gable glass 2026-08-23). Say
+        # what a cover actually has: structure, posts, roof line.
+        f"Take this 3d composite config "
+        f"{'roof design' if is_roof_only else 'wall design'} and turn it into a "
+        f"photorealistic {noun}: keep the exact "
+        f"{'structure, posts and roof line' if is_roof_only else 'structure, framing and panel layout'}"
+        f" that is drawn. The frames and posts are {colour}. "
+        f"{roof_only_clause}"
         f"{kneewall_clause}"
         f"{door_clause}"
         f"Change ONLY the drawn {noun} itself — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo. "
-        f"Make sure that the sunroom roof is done with shingles matching the house."
+        # Left as "sunroom" for every walled style, deliberately: that wording
+        # is what the measured A/B shipped with, and a screened porch reading
+        # "sunroom roof" here has never been a reported problem. Only the open
+        # cover, which has no shipped baseline to disturb, gets its own noun.
+        f"Make sure that the {'patio cover' if is_roof_only else 'sunroom'} roof "
+        f"is done with shingles matching the house."
     )
 
 
