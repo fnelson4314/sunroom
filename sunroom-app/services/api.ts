@@ -192,6 +192,9 @@ export const createSession = async (data: {
   // identity. A client that can name its own owner can claim anyone's rows.
   notes?: string;
   house_photo_url?: string;
+  // The full wizard state, so a session created straight from Generate (no
+  // draft row behind it) reopens with its configuration intact.
+  draft_state?: Record<string, unknown>;
 }) => {
   const response = await api.post("/sessions/", data);
   return response.data;
@@ -245,6 +248,10 @@ export const getMySessions = async () => {
 export const saveDraft = async (data: {
   session_name: string;
   draft_state: Record<string, unknown>;
+  // The uploaded (https) house photo. Omit it when there is nothing uploaded —
+  // the backend only writes the column when it is truthy, so an offline save
+  // cannot blank a url an earlier save managed to store.
+  house_photo_url?: string;
 }): Promise<{ id: string; status: string; session_name: string }> => {
   const response = await api.post("/sessions/draft/save", data);
   return response.data;
@@ -255,6 +262,7 @@ export const updateDraft = async (
   data: {
     session_name?: string;
     draft_state?: Record<string, unknown>;
+    house_photo_url?: string;
   },
 ): Promise<{ id: string }> => {
   const response = await api.patch(`/sessions/draft/save/${draftId}`, data);
@@ -289,6 +297,10 @@ export const startGeneration = async (data: {
   mount_height?: string;
   projection_distance?: string;
   roof_only_sub_style?: string | null;
+  // Roof-only has no walls, so its footprint cannot ride in wall_data.
+  roof_only_width_in?: string;
+  roof_only_depth_in?: string;
+  roof_only_wall_height_in?: string;
   under_existing_shape?: string | null;
   include_gable_wings?: boolean;
   wall_combo?: string | null;

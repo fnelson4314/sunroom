@@ -70,6 +70,11 @@ export default function PreviewScreen() {
         projection_distance: params.projectionDistance || "",
         include_gable_wings: params.includeGableWings !== "false",
         wall_combo: params.wallCombo || null,
+        // Roof-only carries its footprint here, not in wall_data (it has none).
+        roof_only_sub_style: params.roofOnlySubStyle || null,
+        roof_only_width_in: params.roofOnlyWidthIn || "",
+        roof_only_depth_in: params.roofOnlyDepthIn || "",
+        roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
         wall_corners: params.wall_corners || "",
         screen_options: params.screenOptions || "",
       };

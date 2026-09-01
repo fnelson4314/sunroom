@@ -21,6 +21,7 @@ import {
   loadDraft,
   saveDraft,
   updateDraft,
+  uploadHousePhoto,
 } from "@/services/api";
 import { queueDraft } from "@/services/offlineQueue";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -78,6 +79,7 @@ export default function ConfigureScreen() {
     photoUri,
     setPhotoUri,
     localId,
+    draftState: sessionDraftState,
     setDraftState,
     setQuoteDraft,
   } = useDesignSession();
@@ -192,7 +194,10 @@ export default function ConfigureScreen() {
 
   // ─── Load catalog ──────────────────────────────────────────────────────────
   // Pre-set wall count and combo from camera screen selection
-  useEffect(() => {
+  // What the camera screen just told us. ONE definition, because it has to run
+  // in three places — on mount, and again after EITHER hydration path, since a
+  // hydrate restores the row's older answer over the top of it.
+  const applyCapturePresets = () => {
     const count = parseInt(params.preset_wall_count ?? "");
     if (count === 1 || count === 2 || count === 3) {
       configure.setNumberOfWalls(count);
@@ -204,6 +209,12 @@ export default function ConfigureScreen() {
         configure.setWallCombo(params.preset_wall_combo);
       }
     }
+    // Pre-select the roof style from the camera build-type. Roof-only clears
+    // the walls (setRoofStyle does it), which is exactly right: a patio cover
+    // has none, and Step 5 hides itself.
+    if (params.preset_roof_style === "roof_only") {
+      configure.setRoofStyle("roof_only");
+    }
     // Pre-select the roof style from the camera build-type (under-existing).
     if (params.preset_roof_style === "under_existing") {
       configure.setRoofStyle("under_existing");
@@ -214,6 +225,10 @@ export default function ConfigureScreen() {
         configure.setUnderExistingShape(params.preset_existing_roof);
       }
     }
+  };
+
+  useEffect(() => {
+    applyCapturePresets();
   }, []);
 
   useEffect(() => {
@@ -230,6 +245,34 @@ export default function ConfigureScreen() {
     };
     fetchCatalog();
   }, []);
+
+  // ─── Resume from memory (no row) ──────────────────────────────────────────
+  // The flow menu no longer writes a draft row, so on a design that has never
+  // been saved the shared session holds the ONLY copy of the configuration.
+  // Without this, stepping Configure -> Photo -> Configure came back to an
+  // empty configurator. Runs once: after that the live state is the truth.
+  const hydratedFromMemory = useRef(false);
+  useEffect(() => {
+    if (params.draftId || loading || hydratedFromMemory.current) return;
+    if (!sessionDraftState) return;
+    hydratedFromMemory.current = true;
+    const meta = sessionDraftState._meta as Record<string, string> | undefined;
+    if (meta?.photoUri && !photoUri) setPhotoUri(meta.photoUri);
+    if (meta?.box_x1)
+      setBoxCoords({
+        box_x1: meta.box_x1,
+        box_y1: meta.box_y1,
+        box_x2: meta.box_x2,
+        box_y2: meta.box_y2,
+      });
+    if (meta?.wall_corners && !params.wall_corners)
+      setWallCorners(meta.wall_corners);
+    configure.hydrateFromDraft(sessionDraftState);
+    // Re-apply the camera's presets AFTER hydrating: the rep may have just
+    // changed the wall count on the photo screen, and that is newer than the
+    // config this memory copy was serialized from.
+    applyCapturePresets();
+  }, [params.draftId, loading, sessionDraftState]);
 
   // ─── Load draft state when resuming ───────────────────────────────────────
 
@@ -258,6 +301,19 @@ export default function ConfigureScreen() {
           if (meta?.wall_corners && !params.wall_corners)
             setWallCorners(meta.wall_corners);
           configure.hydrateFromDraft(draft.draft_state);
+          // ...then re-apply the CAMERA's presets, for the same reason the
+          // points above are skipped when fresh ones arrive: the rep may have
+          // just changed the wall count on the photo screen, and the row still
+          // holds the old one.
+          //
+          // The mount effect above already applied them, but this fetch is
+          // ASYNC and lands after it, so hydrateFromDraft silently won the race
+          // and put the stored count back. A 3-wall capture then reached the
+          // renderer alongside a 2-wall wallData, where scene.html's index
+          // fallback (`pick(id, idx)`) resolved BOTH the left side wall and the
+          // front wall to the same spec — one wall drawn twice, meeting itself
+          // at a corner, with no front wall between them.
+          applyCapturePresets();
           setSessionName(draft.session_name ?? "");
           setDraftId(draft.id);
         }
@@ -274,6 +330,40 @@ export default function ConfigureScreen() {
   // reopening restores the photo, the box, the plotted points and the capture
   // presets — and so re-plotting points can update the draft without disturbing
   // the wall config (which lives in draft_state, not here).
+  // The house photo, uploaded to Storage so the DRAFT carries it.
+  //
+  // `_meta.photoUri` alone was never enough: it is the capturing device's local
+  // uri (file:// in Paths.cache on a phone, data:/blob: on web), so a draft
+  // opened by a second rep showed no photo at all, and the OS can empty that
+  // cache under the first rep too. Only house_photo_url survives either.
+  //
+  // Uploaded at most ONCE per photo. autoSaveDraft fires on every flow-menu
+  // jump, and re-PUTting several megabytes each time would make the whole
+  // wizard feel broken on a driveway connection.
+  const uploadedPhoto = useRef<{ src: string; url: string } | null>(null);
+  const ensurePhotoUploaded = async (): Promise<string> => {
+    if (!photoUri) return "";
+    if (/^https?:/i.test(photoUri)) return photoUri; // already durable
+    if (uploadedPhoto.current?.src === photoUri) return uploadedPhoto.current.url;
+    // Keyed by localId, not a timestamp: one stable object per design, so
+    // re-plotting points overwrites it instead of littering the bucket.
+    const url = await uploadHousePhoto(photoUri, `draft-${localId}`);
+    uploadedPhoto.current = { src: photoUri, url };
+    return url;
+  };
+
+  // Never let a failed upload block a save. With no signal the draft still has
+  // to be written; it keeps today's behaviour (local uri in _meta) and the next
+  // save with signal fills house_photo_url in.
+  const photoUrlForSave = async (): Promise<string> => {
+    try {
+      return await ensurePhotoUploaded();
+    } catch (e) {
+      console.warn("House photo upload failed; saving draft without it:", e);
+      return "";
+    }
+  };
+
   const buildMeta = () => ({
     photoUri,
     ...boxCoords,
@@ -305,7 +395,13 @@ export default function ConfigureScreen() {
       ? `${configure.state.customerName} draft`
       : sessionName || "Untitled Configuration";
 
-  const autoSaveDraft = async (): Promise<string | null> => {
+  // `create` is what separates "keep my work" from "put a row in my sessions
+  // list". Only Generate passes it (it needs a row to hang the render on) and
+  // Save draft has its own path; the flow menu does not, so stepping back to
+  // the photo no longer mints an "Untitled Configuration" nobody asked for.
+  const autoSaveDraft = async (
+    { create = false }: { create?: boolean } = {},
+  ): Promise<string | null> => {
     let activeDraftId = draftId;
     try {
       const state = configure.serializeForDraft();
@@ -335,17 +431,28 @@ export default function ConfigureScreen() {
       const name = draftNameNow();
       // Publish it: with no signal the generate screen has to park this whole
       // configuration itself, and it is far too big to pass through navigation
-      // params (expo-router serializes those into the URL).
+      // params (expo-router serializes those into the URL). It is ALSO how the
+      // configurator gets its state back after a flow-menu hop when no row
+      // exists — see the memory-hydrate effect above.
       setDraftState(draftState);
+
+      // No row yet and nobody asked for one: the work is safe in the shared
+      // session above, so stop here. Writing a row on every flow-menu jump is
+      // what put unasked-for drafts in the rep's session list.
+      if (!activeDraftId && !create) return null;
+
+      const house_photo_url = await photoUrlForSave();
       if (activeDraftId) {
         await updateDraft(activeDraftId, {
           session_name: name,
           draft_state: draftState,
+          ...(house_photo_url ? { house_photo_url } : {}),
         });
       } else {
         const result = await saveDraft({
           session_name: name,
           draft_state: draftState,
+          ...(house_photo_url ? { house_photo_url } : {}),
         });
         activeDraftId = result.id;
         setDraftId(activeDraftId);
@@ -356,7 +463,7 @@ export default function ConfigureScreen() {
       // configuration they just built, silently.
       try {
         const state = configure.serializeForDraft();
-        if (!looksEmptyConfig(state)) {
+        if (!looksEmptyConfig(state) && (activeDraftId || create)) {
           setDraftState({ ...state, _meta: buildMeta() });
           await queueDraft({
             draftId: activeDraftId,
@@ -380,16 +487,19 @@ export default function ConfigureScreen() {
         ...state,
         _meta: buildMeta(),
       };
+      const house_photo_url = await photoUrlForSave();
 
       if (draftId) {
         await updateDraft(draftId, {
           session_name: name,
           draft_state: draftState,
+          ...(house_photo_url ? { house_photo_url } : {}),
         });
       } else {
         const result = await saveDraft({
           session_name: name,
           draft_state: draftState,
+          ...(house_photo_url ? { house_photo_url } : {}),
         });
         setDraftId(result.id);
       }
@@ -458,7 +568,13 @@ export default function ConfigureScreen() {
   const handleGenerate = async (direct = false) => {
     if (!configure.canGenerate()) return;
 
-    const activeDraftId = await autoSaveDraft();
+    // Only GENERATING may create a row, and only because the render needs one
+    // to hang on. The preview is a free 3D composite that touches no session
+    // row at all, so taking that branch must leave the sessions list untouched
+    // — previewing used to leave an "Untitled Configuration" behind. Either way
+    // the work is published to the shared session, so the preview's own
+    // Generate button still has the whole configuration behind it.
+    const activeDraftId = await autoSaveDraft({ create: direct });
 
     const total = configure.calculateTotal(allOptions);
     const breakdown = configure.buildPriceBreakdown(allOptions);

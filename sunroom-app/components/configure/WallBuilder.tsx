@@ -1,6 +1,7 @@
 import LineItemRow from "@/components/configure/LineItemRow";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import Collapsible from "@/components/ui/Collapsible";
+import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -1506,42 +1507,26 @@ export default function WallBuilder({
           </Text>
           <View style={styles.dimsRow}>
             <View style={styles.dimField}>
-              <Text style={styles.dimLabel}>Width (in)</Text>
-              <TextInput
+              <Text style={styles.dimLabel}>Width</Text>
+              <FtInInput
                 style={styles.dimInput}
                 value={activeWall.widthIn}
                 onChangeText={(v) =>
                   onDimensionChange(activeWall.id, "widthIn", v)
                 }
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={Colors.text.tertiary}
               />
-              {pricingWFt > 0 && (
-                <Text style={styles.dimConvert}>
-                  = {inToFtLabel(activeWall.widthIn)} ft
-                </Text>
-              )}
             </View>
             <View style={styles.dimField}>
-              <Text style={styles.dimLabel}>Height (in)</Text>
-              <TextInput
+              <Text style={styles.dimLabel}>Height</Text>
+              <FtInInput
                 style={styles.dimInput}
                 value={activeWall.heightIn}
                 onChangeText={(v) =>
                   onDimensionChange(activeWall.id, "heightIn", v)
                 }
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={Colors.text.tertiary}
               />
-              {pricingHFt > 0 && (
-                <Text style={styles.dimConvert}>
-                  = {inToFtLabel(activeWall.heightIn)} ft
-                </Text>
-              )}
             </View>
-            <View style={styles.dimField}>
+            <View style={[styles.dimField, styles.dimFieldTight]}>
               <Text style={styles.dimLabel}>Units</Text>
               {/* setWallUnits clamps to 1-12. Grey the stepper at the ends so
                   the limit is visible instead of the button just not working. */}
@@ -2303,8 +2288,9 @@ const styles = StyleSheet.create({
   },
   heightsLabelRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   heightsSwatch: { width: 8, height: 8, borderRadius: Radius.pill },
-  dimsRow: { flexDirection: "row", gap: 10 },
-  dimField: { flex: 1, gap: 4 },
+  dimsRow: { flexDirection: "row", gap: 20, flexWrap: "wrap" },
+  dimField: { flexGrow: 1, flexBasis: 122, minWidth: 122, gap: 4 },
+  dimFieldTight: { flexGrow: 0, flexBasis: "auto", minWidth: 0 },
   dimLabel: {
     fontSize: FontSize.caption,
     fontWeight: "600",

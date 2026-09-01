@@ -102,6 +102,9 @@ export default function GenerateScreen() {
     mountHeight: string;
     projectionDistance: string;
     roofOnlySubStyle: string;
+    roofOnlyWidthIn: string;
+    roofOnlyDepthIn: string;
+    roofOnlyWallHeightIn: string;
     underExistingShape: string;
     includeGableWings: string;
     wallCombo: string;
@@ -254,11 +257,16 @@ export default function GenerateScreen() {
         await updateSession(params.draftId, sharedFields);
         newSessionId = params.draftId;
       } else {
+        // Arriving here with no draft row is now the NORMAL path (previewing
+        // and the flow menu no longer create one), so this insert has to carry
+        // the configuration. Without it the finished session reopens blank —
+        // see the note above.
         const session = await createSession({
           product_line_id: params.productLineId,
           selected_options: JSON.parse(params.selectedOptions || "[]"),
           customer_name: params.customerName || undefined,
           customer_email: params.customerEmail || undefined,
+          draft_state: draftState ?? undefined,
           ...sharedFields,
         });
         newSessionId = session.id;
@@ -285,6 +293,9 @@ export default function GenerateScreen() {
             mount_height: params.mountHeight || "",
             projection_distance: params.projectionDistance || "",
             roof_only_sub_style: params.roofOnlySubStyle || null,
+            roof_only_width_in: params.roofOnlyWidthIn || "",
+            roof_only_depth_in: params.roofOnlyDepthIn || "",
+            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
             under_existing_shape: params.underExistingShape || null,
             include_gable_wings: params.includeGableWings !== "false",
             wall_combo: params.wallCombo || null,
@@ -310,6 +321,9 @@ export default function GenerateScreen() {
         mount_height: params.mountHeight || "",
         projection_distance: params.projectionDistance || "",
         roof_only_sub_style: params.roofOnlySubStyle || null,
+            roof_only_width_in: params.roofOnlyWidthIn || "",
+            roof_only_depth_in: params.roofOnlyDepthIn || "",
+            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
         under_existing_shape: params.underExistingShape || null,
         include_gable_wings: params.includeGableWings !== "false",
         // Was MISSING here while the debug log above printed it — the renderer
@@ -390,6 +404,9 @@ export default function GenerateScreen() {
           mount_height: params.mountHeight || "",
           projection_distance: params.projectionDistance || "",
           roof_only_sub_style: params.roofOnlySubStyle || null,
+            roof_only_width_in: params.roofOnlyWidthIn || "",
+            roof_only_depth_in: params.roofOnlyDepthIn || "",
+            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
           under_existing_shape: params.underExistingShape || null,
           include_gable_wings: params.includeGableWings !== "false",
           wall_combo: params.wallCombo || null,

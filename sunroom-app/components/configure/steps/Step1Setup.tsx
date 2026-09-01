@@ -1,10 +1,11 @@
 import FieldLabel from "@/components/ui/FieldLabel";
+import FtInInput from "@/components/ui/FtInInput";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
-import { inToCeilFt, inToFtLabel } from "@/hooks/useConfigureState";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { inToCeilFt } from "@/hooks/useConfigureState";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
 
@@ -93,41 +94,27 @@ export default function Step1Setup({ configure, productLines }: Props) {
           {/* Roof dimensions — inputs in inches, priced as ceil-ft, no overhang */}
           <FieldLabel
             label="Roof Dimensions"
-            hint="Enter in inches. Converted to ceiling feet for pricing, no overhang added."
+            hint="Converted to ceiling feet for pricing, no overhang added."
           />
           <View style={styles.roofDimsRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.roofDimLabel}>Width (in)</Text>
-              <TextInput
+            <View style={styles.roofDimField}>
+              <Text style={styles.roofDimLabel}>Width</Text>
+              <FtInInput
                 style={stepStyles.textInput}
                 value={configure.state.roofOnlyWidthIn}
                 onChangeText={configure.setRoofOnlyWidthIn}
-                placeholder="e.g. 240"
-                placeholderTextColor={Colors.text.tertiary}
-                keyboardType="decimal-pad"
+                placeholder="20"
               />
-              {!!configure.state.roofOnlyWidthIn && (
-                <Text style={styles.roofDimConvert}>
-                  = {inToFtLabel(configure.state.roofOnlyWidthIn)} ft
-                </Text>
-              )}
             </View>
             <Text style={styles.roofDimSep}>×</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.roofDimLabel}>Depth (in)</Text>
-              <TextInput
+            <View style={styles.roofDimField}>
+              <Text style={styles.roofDimLabel}>Depth</Text>
+              <FtInInput
                 style={stepStyles.textInput}
                 value={configure.state.roofOnlyDepthIn}
                 onChangeText={configure.setRoofOnlyDepthIn}
-                placeholder="e.g. 144"
-                placeholderTextColor={Colors.text.tertiary}
-                keyboardType="decimal-pad"
+                placeholder="12"
               />
-              {!!configure.state.roofOnlyDepthIn && (
-                <Text style={styles.roofDimConvert}>
-                  = {inToFtLabel(configure.state.roofOnlyDepthIn)} ft
-                </Text>
-              )}
             </View>
             {configure.state.roofOnlyWidthIn && configure.state.roofOnlyDepthIn && (
               <View style={styles.roofDimResult}>
@@ -142,37 +129,23 @@ export default function Step1Setup({ configure, productLines }: Props) {
 
           {/* Wall height + mount height side by side */}
           <View style={[styles.roofDimsRow, { marginTop: 4 }]}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.roofDimLabel}>Wall Height (in)</Text>
-              <TextInput
+            <View style={styles.roofDimField}>
+              <Text style={styles.roofDimLabel}>Wall Height</Text>
+              <FtInInput
                 style={stepStyles.textInput}
                 value={configure.state.roofOnlyWallHeightIn}
                 onChangeText={configure.setRoofOnlyWallHeightIn}
-                placeholder="e.g. 96"
-                placeholderTextColor={Colors.text.tertiary}
-                keyboardType="decimal-pad"
+                placeholder="8"
               />
-              {!!configure.state.roofOnlyWallHeightIn && (
-                <Text style={styles.roofDimConvert}>
-                  = {inToFtLabel(configure.state.roofOnlyWallHeightIn)} ft
-                </Text>
-              )}
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.roofDimLabel}>Mount Height (in)</Text>
-              <TextInput
+            <View style={styles.roofDimField}>
+              <Text style={styles.roofDimLabel}>Mount Height</Text>
+              <FtInInput
                 style={stepStyles.textInput}
                 value={configure.state.mountHeight}
                 onChangeText={configure.setMountHeight}
-                placeholder="e.g. 132"
-                placeholderTextColor={Colors.text.tertiary}
-                keyboardType="decimal-pad"
+                placeholder="11"
               />
-              {!!configure.state.mountHeight && (
-                <Text style={styles.roofDimConvert}>
-                  = {inToFtLabel(configure.state.mountHeight)} ft
-                </Text>
-              )}
             </View>
           </View>
         </View>
@@ -182,26 +155,19 @@ export default function Step1Setup({ configure, productLines }: Props) {
       {showMountHeight && configure.state.roofStyle !== "roof_only" && (
         <View style={stepStyles.fieldBlock}>
           <FieldLabel
-            label="Mount Height (in)"
+            label="Mount Height"
             hint={
               roofStyle === "gable" || configure.state.roofOnlySubStyle === "gable"
                 ? "Total height from ground to the peak of the gable"
                 : "Total height from ground to the top edge of the wing glass"
             }
           />
-          <TextInput
+          <FtInInput
             style={stepStyles.textInput}
             value={configure.state.mountHeight}
             onChangeText={configure.setMountHeight}
-            placeholder="e.g. 132"
-            placeholderTextColor={Colors.text.tertiary}
-            keyboardType="decimal-pad"
+            placeholder="11"
           />
-          {!!configure.state.mountHeight && (
-            <Text style={styles.roofDimConvert}>
-              = {inToFtLabel(configure.state.mountHeight)} ft
-            </Text>
-          )}
         </View>
       )}
 
@@ -238,7 +204,7 @@ export default function Step1Setup({ configure, productLines }: Props) {
                 label="Walls to Render"
                 hint={
                   configure.state.numberOfWalls === 3
-                    ? "All 3 walls are priced; choose which 2 the camera sees"
+                    ? "Which corner you photographed from. A 3-wall photo renders all 3 walls; this only applies if you captured with 2"
                     : "Which two walls of the sunroom"
                 }
               />
@@ -286,10 +252,12 @@ const styles = StyleSheet.create({
   wallCountLabel: { fontSize: FontSize.small, color: Colors.text.tertiary },
   roofDimsRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 8,
+    gap: 20,
     marginTop: 8,
   },
+  roofDimField: { flexGrow: 1, flexBasis: 122, minWidth: 122, gap: 4 },
   roofDimLabel: {
     fontSize: FontSize.body,
     fontWeight: "600",
@@ -301,13 +269,6 @@ const styles = StyleSheet.create({
     fontWeight: "300",
     color: Colors.text.tertiary,
     marginTop: 20,
-  },
-  roofDimConvert: {
-    fontSize: FontSize.small,
-    color: Colors.text.tertiary,
-    textAlign: "center",
-    fontStyle: "italic",
-    marginTop: 2,
   },
   roofDimResult: {
     backgroundColor: Colors.primaryTint,

@@ -23,7 +23,10 @@ type Props = {
   // on the current screen aren't silently lost when jumping via this menu —
   // e.g. Configure passes its own draft-autosave here. Best-effort: a save
   // failure is not allowed to trap the user on the current screen.
-  onBeforeNavigate?: () => Promise<unknown> | void;
+  //
+  // Its resolved value, when it is a row id, is the id used to navigate — see
+  // the stale-closure note in `go` below.
+  onBeforeNavigate?: () => Promise<string | null> | void;
 };
 
 export default function FlowNav({ current, onBeforeNavigate }: Props) {
@@ -34,13 +37,22 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   const go = async (idx: number) => {
     setOpen(false);
     if (idx === current) return;
+    // The auto-save RETURNS the row id, and on the first jump of a design it is
+    // the id it just created. `draftId` from the context above cannot be: it was
+    // captured before this await, so setDraftId's re-render never reaches it.
+    // Navigating with the stale null sent `draftId: ""`, which the camera reads
+    // as "brand new capture" and answers with resetSession — wiping the photo
+    // and points the rep had just plotted. Same stale-closure family as the
+    // autoSaveRef note in configure.tsx.
+    let savedId: string | null = null;
     if (onBeforeNavigate) {
       try {
-        await onBeforeNavigate();
+        savedId = (await onBeforeNavigate()) ?? null;
       } catch (e) {
         console.warn("FlowNav onBeforeNavigate failed:", e);
       }
     }
+    const rowId = savedId || draftId || "";
     const step = FLOW_STEPS[idx];
     // The Editor needs a render - it IS the render. The Quote does not: with no
     // signal there is no render, and the price, the line items and the PDF are
@@ -55,7 +67,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
           sessionId: lastRender!.sessionId,
           renderUrl: lastRender!.renderUrls[0] ?? "",
           renderUrls: JSON.stringify(lastRender!.renderUrls),
-          draftId: draftId ?? "",
+          draftId: rowId,
         },
       });
       return;
@@ -67,14 +79,14 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
           ? {
               sessionId: lastRender.sessionId,
               renderUrl: lastRender.renderUrls[0] ?? "",
-              draftId: draftId ?? "",
+              draftId: rowId,
             }
           : {
               // No render yet (offline, or the rep skipped it). The quote
               // prices itself from these and shows the customer's own photo.
               totalPrice: quoteDraft!.totalPrice,
               priceBreakdown: quoteDraft!.priceBreakdown,
-              draftId: draftId ?? "",
+              draftId: rowId,
             },
       });
       return;
@@ -82,7 +94,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
     // Camera / Configure hydrate the whole design from the draft row.
     router.replace({
       pathname: step.route,
-      params: { draftId: draftId ?? "" },
+      params: { draftId: rowId },
     });
   };
 

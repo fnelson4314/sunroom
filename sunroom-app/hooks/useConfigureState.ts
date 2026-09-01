@@ -332,32 +332,56 @@ export function unitCountFor(totalIn: number, doors: number): number {
  * Re-lay a screen wall so every PANEL is ≤48in with every door at its fixed
  * 36in, adding or removing panels as the arithmetic requires.
  *
- * Doors keep their position relative to the panels around them; panels are
- * appended or trimmed at the end. THE one implementation, used both when the
- * wall width changes and when a unit is toggled into or out of a door, because
- * those two producing different layouts for the same wall is exactly the drift
- * this replaces.
+ * THE one implementation, used both when the wall width changes and when a unit
+ * is toggled into or out of a door, because those two producing different
+ * layouts for the same wall is exactly the drift this replaces.
+ *
+ * A door keeps its position along the WALL, not its index. The first version
+ * appended new panels at the end, so a door placed on the right of a two-unit
+ * wall became the middle of three — the rep put a door where the doorway is and
+ * the app moved it. Each door's index is rescaled to the new unit count, so an
+ * edge door stays on that edge and a middle door stays near the middle.
  */
 export function relayoutScreenUnits(
   totalIn: number,
   types: ScreenUnitType[],
 ): { unitTypes: ScreenUnitType[]; unitWidths: string[] } {
   const doors = types.filter((t) => t === "door").length;
-  const panels = unitCountFor(totalIn, doors) - doors;
+  const count = unitCountFor(totalIn, doors);
 
-  const unitTypes: ScreenUnitType[] = [];
-  let kept = 0;
-  for (const t of types) {
-    if (t === "door") unitTypes.push("door");
-    else if (kept < panels) {
-      unitTypes.push("screen");
-      kept++;
+  const slots: (ScreenUnitType | null)[] = Array.from(
+    { length: count },
+    () => null,
+  );
+  const n = types.length;
+
+  types.forEach((t, oldIndex) => {
+    if (t !== "door") return;
+    // Same fraction of the way across the wall, in the new unit count. With a
+    // single old unit there is no span to scale along, so it stays at the left.
+    const target =
+      n > 1
+        ? Math.min(
+            count - 1,
+            Math.max(0, Math.round((oldIndex * (count - 1)) / (n - 1))),
+          )
+        : 0;
+    // Two doors can land on the same slot; take the nearest free one so both
+    // survive rather than one overwriting the other.
+    for (let step = 0; step < count; step++) {
+      const candidates =
+        step === 0 ? [target] : [target + step, target - step];
+      const free = candidates.find(
+        (i) => i >= 0 && i < count && slots[i] === null,
+      );
+      if (free !== undefined) {
+        slots[free] = "door";
+        return;
+      }
     }
-  }
-  while (kept < panels) {
-    unitTypes.push("screen");
-    kept++;
-  }
+  });
+
+  const unitTypes: ScreenUnitType[] = slots.map((t) => t ?? "screen");
 
   return {
     unitTypes,
@@ -2083,6 +2107,24 @@ export function useConfigureState() {
     }
     if (state.roofStyle === "roof_only") {
       if (!state.roofType) out.push("Step 6: choose a roof type");
+      if (!state.roofOnlySubStyle)
+        out.push("Step 1: choose a roof shape (gable or studio)");
+      // A roof-only has no walls, so these ARE its geometry — nothing else in
+      // the payload can stand in for them. Blank ones used to render a
+      // hardcoded 18x10ft roof at a guessed height, which looks like a real
+      // answer and is not one. Same reasoning as the transom/kneewall heights.
+      const missing = (
+        [
+          [state.roofOnlyWidthIn, "a width"],
+          [state.roofOnlyDepthIn, "a depth"],
+          [state.roofOnlyWallHeightIn, "a wall height"],
+          [state.mountHeight, "a mount height"],
+        ] as const
+      )
+        .filter(([v]) => !v)
+        .map(([, label]) => label);
+      if (missing.length)
+        out.push(`Step 1: the roof needs ${missing.join(", ")}`);
       return out;
     }
     if (state.roofStyle === "under_existing") {
@@ -2344,6 +2386,14 @@ export function useConfigureState() {
       roofAddOns: JSON.stringify(state.roofAddOns),
       roofStyle: effectiveRoofStyle,
       roofOnlySubStyle: state.roofOnlySubStyle,
+      // A roof-only job has NO walls (`walls: []`), so its footprint cannot come
+      // from wallData the way every other style's does — it has to travel on its
+      // own. Without these the renderer fell back to a hardcoded 18x10ft box.
+      // Exact inches, like every other geometry input; the ceiled feet in the
+      // breakdown are for pricing only.
+      roofOnlyWidthIn: state.roofOnlyWidthIn,
+      roofOnlyDepthIn: state.roofOnlyDepthIn,
+      roofOnlyWallHeightIn: state.roofOnlyWallHeightIn,
       underExistingShape: state.underExistingShape,
       // Which two walls to render (AB → A+B, BC → B+C); all designed walls priced.
       wallCombo: state.wallCombo ?? "",

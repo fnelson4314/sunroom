@@ -17,6 +17,16 @@ export const FLOW_STEPS = [
   { route: "/quote", label: "Quote" },
 ] as const;
 
+/** One completed capture, exactly as the camera screen produced it. */
+export type Capture = {
+  /** Normalized wall corners, the JSON the renderer takes. */
+  wallCorners: string;
+  wallCount: 1 | 2 | 3;
+  wallCombo: "AB" | "BC" | null;
+  buildType: "new_roof" | "under_existing" | "roof_only";
+  existingRoof: "studio" | "gable";
+};
+
 export type LastRender = {
   key: string;
   sessionId: string;
@@ -63,6 +73,17 @@ type DesignSessionValue = {
   // ("... is not a valid URL") and navigation dies. Screens read it from here.
   photoUri: string;
   setPhotoUri: (uri: string) => void;
+  // The whole capture: the plotted points AND the settings they were placed
+  // under. Here for the same reason as photoUri — it belongs to the design, not
+  // to one screen. The camera used to hold this in local state only, so walking
+  // forward to Configure and back lost every tap.
+  //
+  // The presets travel WITH the points because they are what the points mean.
+  // Restoring six 3-wall points while wallCount sat at its default of 2 drew the
+  // 2-wall guide lines over them (0->5, 1->5, 4->5), which put diagonals across
+  // the photo and read as the capture having been scrambled.
+  capture: Capture | null;
+  setCapture: (c: Capture | null) => void;
   // Furthest step reached (index into FLOW_STEPS). The back-nav menu only lets
   // you jump to steps <= this.
   furthestStep: number;
@@ -109,6 +130,8 @@ const DesignSessionContext = createContext<DesignSessionValue>({
   setDraftId: () => {},
   photoUri: "",
   setPhotoUri: () => {},
+  capture: null,
+  setCapture: () => {},
   furthestStep: 0,
   reachStep: () => {},
   lastRender: null,
@@ -129,6 +152,7 @@ const newLocalId = () =>
 export function DesignSessionProvider({ children }: { children: ReactNode }) {
   const [draftId, setDraftId] = useState<string | null>(null);
   const [photoUri, setPhotoUri] = useState("");
+  const [capture, setCapture] = useState<Capture | null>(null);
   const [furthestStep, setFurthestStep] = useState(0);
   const [lastRender, setLastRender] = useState<LastRender>(null);
   const [localId, setLocalId] = useState(newLocalId);
@@ -158,6 +182,10 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     // otherwise CLEARED so configure falls back to the draft's own stored photo
     // — never left holding the previous design's.
     setPhotoUri(row.house_photo_url ?? "");
+    // Cleared, not merged — same rule as the photo. The camera refills this
+    // from the row's own _meta; holding the PREVIOUS design's points here would
+    // plot them over this design's house.
+    setCapture(null);
     const urls = (
       row.render_urls?.length
         ? row.render_urls
@@ -182,6 +210,7 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
   const resetSession = (id: string | null = null) => {
     setDraftId(id);
     setPhotoUri("");
+    setCapture(null);
     setFurthestStep(0);
     setLastRender(null);
     setLocalId(newLocalId());
@@ -196,6 +225,8 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
         setDraftId,
         photoUri,
         setPhotoUri,
+        capture,
+        setCapture,
         furthestStep,
         reachStep,
         lastRender,

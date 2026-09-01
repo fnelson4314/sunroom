@@ -25,6 +25,8 @@ import {
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const SCREEN_HEIGHT = Dimensions.get("window").height;
+type BuildType = "new_roof" | "under_existing" | "roof_only";
+
 const POINT_RADIUS = 26;
 const DOT_RADIUS = 11;
 
@@ -82,7 +84,30 @@ function getMaxPointCount(
 
 // ─── Labels ───────────────────────────────────────────────────────────────────
 
-function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
+function getPointLabels(
+  wallCount: WallCount,
+  wallCombo: WallCombo,
+  isRoofOnly = false,
+): string[] {
+  // ROOF ONLY (attached patio cover). Identical SIX-POINT geometry to a 3-wall
+  // room — the footprint is the same rectangle projecting from a flat run of
+  // house wall — so it uses the same key, the same solver and the same tap
+  // order. Only the nouns change: a ledger instead of a wall top, posts instead
+  // of wall corners. The ORDER must not be touched; solveCameraThreeWall maps
+  // each index to a fixed world point.
+  if (isRoofOnly) {
+    const atRightCorner = wallCombo === "BC";
+    const near = " — the one nearest you";
+    const far = " — the far one, across the patio";
+    return [
+      "Top-left corner where the roof ledger meets the house",
+      "Top-right corner where the ledger ends",
+      "Bottom-right, straight down on the ground at the house",
+      "Bottom-left, straight down on the ground at the house",
+      "On the ground at the RIGHT front post" + (atRightCorner ? near : far),
+      "On the ground at the LEFT front post" + (atRightCorner ? far : near),
+    ];
+  }
   if (wallCount === 1) {
     // Recessed nook: the four corners of the opening the sunroom fills.
     return [
@@ -96,13 +121,31 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
     // Square on the house first, in the same order as the nook above, then the
     // two ground flags. A = left side wall, B = front (parallel to the house),
     // C = right side wall — the same letters the configurator uses.
+    //
+    // The combo is GUIDANCE ONLY here (user, 2026-08-31). It says which corner
+    // the rep is standing at, and the only thing that changes is which outer
+    // corner gets called the near one — the hardest thing to judge on a wide
+    // flat wall, where both flags sit on bare grass with nothing to line them
+    // up against.
+    //
+    // The tap ORDER is NOT touched by it, and must not be: solveCameraThreeWall
+    // maps each index to a specific world point ([0,0,D] for the left flag,
+    // [Wb,0,D] for the right), so reordering the taps to suit the viewpoint
+    // would silently mirror the whole footprint. All three walls are drawn
+    // either way — from a yard position every one of them is in front of the
+    // camera, so there is no pair to choose between.
+    const atRightCorner = wallCombo === "BC";
+    const near = " — the one nearest you";
+    const far = " — the far one, across the patio";
     return [
       "Top-left corner on the house wall, where the room's left side will land",
       "Top-right corner on the house wall, where the right side will land",
       "Bottom-right, straight down on the ground at the house",
       "Bottom-left, straight down on the ground at the house",
-      "On the ground at the RIGHT outer corner, where walls B and C meet",
-      "On the ground at the LEFT outer corner, where walls A and B meet",
+      "On the ground at the RIGHT outer corner, where walls B and C meet" +
+        (atRightCorner ? near : far),
+      "On the ground at the LEFT outer corner, where walls A and B meet" +
+        (atRightCorner ? far : near),
     ];
   }
   // 2-wall: the angled 5-point L (the front wall + the visible side wall).
@@ -117,6 +160,61 @@ function getPointLabels(wallCount: WallCount, wallCombo: WallCombo): string[] {
     `Wall ${left} bottom left`,
     `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${left} and Wall ${right} meet at the ground`,
   ];
+}
+
+// ─── Photo <-> overlay mapping ────────────────────────────────────────────────
+// The review photo is shown with resizeMode="contain": the WHOLE photo is
+// visible, letterboxed on one axis, so every part of it (including the patio at
+// the bottom) can be tapped. This is the one definition of where the photo sits
+// inside the tap overlay, and it runs in both directions — normalizing taps on
+// confirm, and putting SAVED points back on screen when a design is reopened.
+// A second copy of this arithmetic is exactly how the two would drift, and a
+// drift here moves every plotted point.
+function photoBox(overlayW: number, overlayH: number, photoAspect: number) {
+  if (photoAspect > overlayW / overlayH) {
+    // Photo relatively wider — fits width, letterbox top/bottom.
+    const displayedH = overlayW / photoAspect;
+    return {
+      displayedW: overlayW,
+      displayedH,
+      offsetX: 0,
+      offsetY: (overlayH - displayedH) / 2,
+    };
+  }
+  // Photo relatively taller — fits height, letterbox left/right.
+  const displayedW = overlayH * photoAspect;
+  return {
+    displayedW,
+    displayedH: overlayH,
+    offsetX: (overlayW - displayedW) / 2,
+    offsetY: 0,
+  };
+}
+
+// Inverse of buildWallCorners: the saved capture back into TAP ORDER. Each
+// shape lives under its own key precisely so this can tell them apart — see
+// buildWallCorners for why a 6-long "_5pt" must never be read as a "_6pt".
+function pointsFromWallCorners(
+  wc: Record<string, number[][]> | null | undefined,
+): number[][] {
+  if (!wc) return [];
+  return wc._6pt ?? wc._5pt ?? wc.B ?? [];
+}
+
+// Which capture this is, read off the key it was stored under. The same
+// mapping the backend uses (_parse_capture in app/tasks.py). Derived rather
+// than trusted from a stored preset so the GUIDE LINES can never disagree with
+// the points they are drawn over: restoring six 3-wall points under a wallCount
+// still sitting at its default of 2 drew the 2-wall pattern and put diagonals
+// straight across the photo.
+function wallCountFromWallCorners(
+  wc: Record<string, number[][]> | null | undefined,
+): WallCount | null {
+  if (!wc) return null;
+  if (wc._6pt) return 3;
+  if (wc._5pt) return 2;
+  if (wc.B) return 1;
+  return null;
 }
 
 // ─── Build wall corners ───────────────────────────────────────────────────────
@@ -226,6 +324,10 @@ function GuideLines({
         return (
           <View
             key={i}
+            // Never the touch target: the overlay owns every gesture, and a line
+            // that captured one would make locationX relative to ITSELF, so a
+            // point dragged along a guide line would jump.
+            pointerEvents="none"
             style={{
               position: "absolute",
               left: cx - len / 2,
@@ -260,8 +362,10 @@ function RoofTraceLines({
 }) {
   if (!top0 || !top1) return null;
   const chain = [top0, ...trace, top1];
+  // pointerEvents="none" throughout, same reason as GuideLines: the overlay owns
+  // every gesture, and a child that captured one would break locationX mid-drag.
   return (
-    <>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       {chain.slice(1).map((pb, i) => {
         const pa = chain[i];
         const dx = pb.x - pa.x;
@@ -301,7 +405,7 @@ function RoofTraceLines({
           }}
         />
       ))}
-    </>
+    </View>
   );
 }
 
@@ -312,8 +416,9 @@ function getInstruction(
   wallCombo: WallCombo,
   nextIndex: number,
   isUnderExisting: boolean,
+  isRoofOnly = false,
 ): string {
-  const labels = getPointLabels(wallCount, wallCombo);
+  const labels = getPointLabels(wallCount, wallCombo, isRoofOnly);
   const total = getPointCount(wallCount);
   const max = getMaxPointCount(wallCount, isUnderExisting);
   // Past the required points but the optional corner top is still open: offer it
@@ -321,8 +426,24 @@ function getInstruction(
   if (nextIndex >= total && nextIndex < max) {
     return `Point ${nextIndex + 1} (optional): ${labels[nextIndex]}`;
   }
-  if (nextIndex >= total) return "All points placed. Confirm when ready.";
+  if (nextIndex >= total)
+    return "All points placed. Drag any point to adjust, or confirm.";
   return `Point ${nextIndex + 1} of ${total}: ${labels[nextIndex]}`;
+}
+
+// Full-width/height hairlines through the point being dragged. The fingertip
+// covers the very pixel being aimed at, and marker accuracy feeds straight into
+// the camera solve (test_pnp_synth.js: ±3px of click noise costs ~1.5px of
+// corner error, ±6px costs ~3px). The lines extend well past the finger, so the
+// rep lines the point up against a siding course or a brick line instead of
+// guessing at what their thumb is hiding.
+function Crosshair({ at }: { at: PlacedPoint }) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={[styles.crosshair, { top: at.y, left: 0, right: 0, height: 1 }]} />
+      <View style={[styles.crosshair, { left: at.x, top: 0, bottom: 0, width: 1 }]} />
+    </View>
+  );
 }
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
@@ -350,11 +471,33 @@ export default function CameraScreen() {
   // Build type: "new_roof" = today's flow (renderer builds a roof). "under_existing"
   // = walls go under the EXISTING roof, so after the 5 points we also trace the
   // existing roof's underside (roofTrace) → passed to the renderer as _roofline.
-  const [buildType, setBuildType] = useState<"new_roof" | "under_existing">(
+  const [buildType, setBuildType] = useState<BuildType>(
     "new_roof",
   );
+  // An attached patio cover projects from a flat run of house wall, which is the
+  // same footprint a 3-wall room has — so it is captured with the same six
+  // points and solved by the same solver. Only the labels and what gets DRAWN
+  // differ. Declared here, not with isUnderExisting further down, because the
+  // effect that pins the wall count needs it.
+  const isRoofOnly = buildType === "roof_only";
   const [roofTrace, setRoofTrace] = useState<PlacedPoint[]>([]);
   const [traceComplete, setTraceComplete] = useState(false);
+  // Which placed point the finger is currently moving, if any. A point becomes
+  // draggable the INSTANT it is placed — the same gesture that drops it can
+  // slide it into position — and stays draggable afterwards.
+  //
+  // This replaces tap-to-truncate. Touching an existing marker used to run
+  // `points.slice(0, i)`, throwing that point away along with every one after
+  // it, so nudging point 1 meant re-tapping the whole capture.
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+
+  // A reopened design's saved points, still in 0–1 PHOTO space. They cannot be
+  // placed until the overlay has been measured (onLayout) and the photo's own
+  // aspect is known, so they wait here for the effect below.
+  const [savedCapture, setSavedCapture] = useState<{
+    pts: number[][];
+    roofline: number[][];
+  } | null>(null);
   // Under-existing only: the shape of the EXISTING roof we're building beneath.
   // Drives the trace guidance (gable = trace up to a peak; studio = one slope)
   // and flows to the configurator/prompt.
@@ -367,7 +510,10 @@ export default function CameraScreen() {
     draftId: sessionDraftId,
     reachStep,
     resetSession,
+    photoUri: sessionPhoto,
     setPhotoUri: setSessionPhoto,
+    capture: sessionCapture,
+    setCapture: setSessionCapture,
   } = useDesignSession();
   // A draftId to carry forward: the one we were opened with (returning to edit
   // points) or the shared session's.
@@ -388,18 +534,60 @@ export default function CameraScreen() {
     getFullCatalog().catch(() => {});
   }, []);
 
+  // A patio cover is captured with the 6-point set, always — it has no wall
+  // count to choose. Pinned here rather than just hiding the selector, because
+  // this is what makes buildWallCorners write "_6pt", and that key is what
+  // routes the backend to the three-wall solver.
+  useEffect(() => {
+    if (isRoofOnly) setWallCount(3);
+  }, [isRoofOnly]);
+
   // Returning to re-plot points on an existing design: load its saved photo and
   // capture presets and drop straight into review mode. The wall config stays
   // put (it lives on the draft row and is untouched here) — only the points and
   // photo can change, which is exactly what should force a re-render later.
   useEffect(() => {
-    if (!params.draftId) {
+    // Wiping the active design is the destructive branch, so it needs POSITIVE
+    // evidence of a brand-new capture: no row to return to AND nothing captured
+    // in this session yet. It used to fire on a falsy `params.draftId`, and
+    // FlowNav sends `draftId: ""` on a design's first jump (its row id did not
+    // exist when it read the context) — so walking Configure → Photo called
+    // resetSession and destroyed the photo and points the rep had just plotted.
+    if (!draftId && !sessionPhoto) {
       // Fresh capture from Home → start a brand-new design.
       resetSession(null);
       reachStep(0);
       return;
     }
     reachStep(0);
+    // Still in the design we were just on: everything needed is in memory, and
+    // there may be no row yet at all (offline, or before the first auto-save).
+    if (!params.draftId) {
+      if (sessionPhoto) {
+        setPhotoUri(sessionPhoto);
+        setMode("review");
+      }
+      if (sessionCapture) {
+        // Restore the SETTINGS before the points: they decide how many points
+        // this capture has, which guide lines are drawn between them, and what
+        // the instructions say.
+        setWallCount(sessionCapture.wallCount);
+        setWallCombo(sessionCapture.wallCombo);
+        setBuildType(sessionCapture.buildType);
+        setExistingRoof(sessionCapture.existingRoof);
+        try {
+          const wc = JSON.parse(sessionCapture.wallCorners) as Record<
+            string,
+            number[][]
+          >;
+          const pts = pointsFromWallCorners(wc);
+          if (pts.length) setSavedCapture({ pts, roofline: wc?._roofline ?? [] });
+        } catch (e) {
+          console.warn("Could not read in-session points:", e);
+        }
+      }
+      return;
+    }
     (async () => {
       try {
         const s = await getSession(params.draftId!);
@@ -409,8 +597,33 @@ export default function CameraScreen() {
           setPhotoUri(photo);
           setMode("review");
         }
-        if (meta.preset_wall_count)
+        // The plotted points. They were always SAVED (configure.tsx's
+        // buildMeta writes _meta.wall_corners and the generate path reads it);
+        // nothing ever put them back on the camera screen, so reopening a
+        // design showed a bare photo and the rep had to re-tap every corner.
+        let derivedCount: WallCount | null = null;
+        try {
+          // The session's own copy wins: it is this design's CURRENT capture,
+          // while the row holds whatever was last saved.
+          const raw = sessionCapture?.wallCorners || meta.wall_corners;
+          const wc = raw
+            ? (JSON.parse(raw) as Record<string, number[][]>)
+            : null;
+          const pts = pointsFromWallCorners(wc);
+          if (pts.length) {
+            setSavedCapture({ pts, roofline: wc?._roofline ?? [] });
+            // The capture itself outranks the stored preset — they are two
+            // records of the same fact and only one of them can be wrong.
+            derivedCount = wallCountFromWallCorners(wc);
+          }
+        } catch (e) {
+          console.warn("Could not read saved points:", e);
+        }
+        if (derivedCount) setWallCount(derivedCount);
+        else if (meta.preset_wall_count)
           setWallCount(Number(meta.preset_wall_count) as WallCount);
+        if (meta.preset_wall_combo === "AB" || meta.preset_wall_combo === "BC")
+          setWallCombo(meta.preset_wall_combo);
         if (meta.preset_roof_style === "under_existing")
           setBuildType("under_existing");
         if (
@@ -440,6 +653,47 @@ export default function CameraScreen() {
       .catch(() => {});
   }, [photoUri]);
 
+  // Put a reopened design's points back on the overlay. Waits for BOTH the
+  // measured overlay and the photo's real aspect, because the photo→overlay
+  // mapping needs both; runs once and clears itself so a later re-measure (a
+  // web resize) never fights with points the rep is currently editing.
+  useEffect(() => {
+    if (!savedCapture || !overlaySize || !photoSize) return;
+    const { displayedW, displayedH, offsetX, offsetY } = photoBox(
+      overlaySize.w,
+      overlaySize.h,
+      photoSize.w / photoSize.h,
+    );
+    const place = ([nx, ny]: number[]): PlacedPoint => ({
+      x: nx * displayedW + offsetX,
+      y: ny * displayedH + offsetY,
+    });
+    setPoints(savedCapture.pts.map(place));
+    if (savedCapture.roofline.length >= 2) {
+      // _roofline is [pt0, ...trace, pt1] — the endpoints are the two top
+      // points, already restored above, so only the middle taps are the trace.
+      setRoofTrace(savedCapture.roofline.slice(1, -1).map(place));
+      setTraceComplete(true);
+    }
+    setSavedCapture(null);
+  }, [savedCapture, overlaySize, photoSize]);
+
+  // Keep a dragged point inside the PHOTO, not merely inside the overlay: the
+  // bars either side are not part of the image, and a marker parked in one
+  // normalizes outside 0–1, which is the old "floating structure" bug.
+  const clampToPhoto = (x: number, y: number): PlacedPoint => {
+    if (!overlaySize || !photoSize) return { x, y };
+    const { displayedW, displayedH, offsetX, offsetY } = photoBox(
+      overlaySize.w,
+      overlaySize.h,
+      photoSize.w / photoSize.h,
+    );
+    return {
+      x: Math.min(Math.max(x, offsetX), offsetX + displayedW),
+      y: Math.min(Math.max(y, offsetY), offsetY + displayedH),
+    };
+  };
+
   const isUnderExisting = buildType === "under_existing";
   const totalPoints = getPointCount(wallCount);
   // Taps beyond the required set are accepted up to maxPoints (the optional
@@ -454,7 +708,13 @@ export default function CameraScreen() {
     ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
     : traceComplete
       ? "Roofline traced. Confirm when ready."
-      : getInstruction(wallCount, wallCombo, points.length, isUnderExisting);
+      : getInstruction(
+          wallCount,
+          wallCombo,
+          points.length,
+          isUnderExisting,
+          isRoofOnly,
+        );
 
   if (!permission) return <View style={styles.container} />;
   if (!permission.granted) {
@@ -530,29 +790,14 @@ export default function CameraScreen() {
       : screenW / screenH;
     const screenAspect = screenW / screenH;
 
-    // The review photo is shown with resizeMode="contain" — the WHOLE photo is
-    // visible (letterboxed), so every part (incl. the patio at the bottom) can
-    // be tapped. Map taps from overlay space into 0–1 photo space accordingly:
-    // the photo fits inside the overlay with bars on one axis (offsetX/offsetY
-    // are the bar thickness), and we SUBTRACT the bar before dividing.
-    let displayedW: number,
-      displayedH: number,
-      offsetX = 0,
-      offsetY = 0;
-
-    if (photoAspect > screenAspect) {
-      // Photo relatively wider — fits width, letterbox top/bottom
-      displayedW = screenW;
-      displayedH = screenW / photoAspect;
-      offsetX = 0;
-      offsetY = (screenH - displayedH) / 2;
-    } else {
-      // Photo relatively taller — fits height, letterbox left/right
-      displayedH = screenH;
-      displayedW = screenH * photoAspect;
-      offsetX = (screenW - displayedW) / 2;
-      offsetY = 0;
-    }
+    // Map taps from overlay space into 0–1 photo space: the photo sits inside
+    // the overlay with bars on one axis, so SUBTRACT the bar before dividing.
+    const { displayedW, displayedH, offsetX, offsetY } = photoBox(
+      screenW,
+      screenH,
+      photoAspect,
+    );
+    void screenAspect;
 
     // Normalize all points to 0-1 photo space
     const normalizedCorners: Record<string, number[][]> = {};
@@ -598,9 +843,19 @@ export default function CameraScreen() {
       ),
     );
 
-    // The photo goes through the shared session, NOT a route param — on web it
-    // is a multi-MB data: URI and expo-router puts every param in the URL.
+    // The photo and the points go through the shared session, NOT route params
+    // — on web the photo is a multi-MB data: URI and expo-router puts every
+    // param in the URL. Keeping the points here too is what lets the rep walk
+    // forward to Configure and back without re-tapping every corner, including
+    // before any draft row exists to reload them from.
     setSessionPhoto(photoUri);
+    setSessionCapture({
+      wallCorners: JSON.stringify(normalizedCorners),
+      wallCount,
+      wallCombo,
+      buildType,
+      existingRoof,
+    });
 
     const configureParams = {
       box_x1: String(box_x1),
@@ -609,9 +864,18 @@ export default function CameraScreen() {
       box_y2: String(box_y2),
       wall_corners: JSON.stringify(normalizedCorners),
       preset_wall_count: String(wallCount),
-      // No combo for 1-wall (a nook) or 3-wall (the whole room is captured).
-      preset_wall_combo: wallCount === 2 ? (wallCombo ?? "") : "",
-      preset_roof_style: isUnderExisting ? "under_existing" : "",
+      // No combo for a 1-wall nook — there is no corner to stand at. Forwarded
+      // for 2 AND 3 walls so the configurator's own picker shows the answer the
+      // rep already gave here instead of its own default. On a 3-wall capture
+      // the renderer overrides it with "ABC" anyway (it reports the combo it
+      // actually drew, and tasks.py rebuilds the prompt from that), so a
+      // guidance-only value can never reach the render as a wall selection.
+      preset_wall_combo: wallCount === 1 ? "" : (wallCombo ?? ""),
+      preset_roof_style: isUnderExisting
+        ? "under_existing"
+        : isRoofOnly
+          ? "roof_only"
+          : "",
       preset_existing_roof: isUnderExisting ? existingRoof : "",
       // Carry the design's row forward so configure hydrates the EXISTING wall
       // config (which must NOT reset just because points changed) and merges the
@@ -641,7 +905,8 @@ export default function CameraScreen() {
           </View>
         </CameraView>
 
-        <View style={styles.wallCountBar}>
+        {/* A patio cover has no wall count to choose. */}
+        <View style={[styles.wallCountBar, isRoofOnly && styles.hidden]}>
           <Text style={styles.wallCountLabel}>Walls:</Text>
           {([1, 2, 3] as WallCount[]).map((n) => (
             <TouchableOpacity
@@ -664,10 +929,12 @@ export default function CameraScreen() {
               </Text>
             </TouchableOpacity>
           ))}
-          {/* AB/BC only applies to the 2-wall L, where the combo says which
-              corner of the house you are standing at. A 3-wall capture takes
-              the whole room, so there is nothing to choose. */}
-          {wallCount === 2 && (
+          {/* Which corner of the house you are standing at. On the 2-wall L it
+              also decides WHICH TWO walls exist and get rendered. On a 3-wall
+              capture all three are always drawn, so there it is guidance only:
+              it tells the point labels which ground flag is the near one. A
+              1-wall nook is a flat opening with no corner to stand at. */}
+          {wallCount !== 1 && (
             <>
               <View style={styles.wallCountDivider} />
               {(["AB", "BC"] as WallCombo[]).map((combo) => (
@@ -699,6 +966,7 @@ export default function CameraScreen() {
               [
                 ["new_roof", "New Roof"],
                 ["under_existing", "Under Existing"],
+                ["roof_only", "Roof Only"],
               ] as const
             ).map(([bt, label]) => (
               <TouchableOpacity
@@ -796,6 +1064,18 @@ export default function CameraScreen() {
           onStartShouldSetResponder={() => true}
           onResponderGrant={(evt) => {
             const { locationX, locationY } = evt.nativeEvent;
+            // A touch that lands ON a placed marker adjusts it, whatever phase
+            // we are in. Checked FIRST so it always beats placing/tracing.
+            if (!traceComplete) {
+              const hit = points.findIndex(
+                (p) =>
+                  Math.hypot(p.x - locationX, p.y - locationY) < POINT_RADIUS,
+              );
+              if (hit !== -1) {
+                setDragIndex(hit);
+                return;
+              }
+            }
             // Roofline-trace phase (under-existing): taps build the roof trace.
             if (inTracePhase) {
               const nearT = roofTrace.findIndex(
@@ -810,18 +1090,23 @@ export default function CameraScreen() {
               return;
             }
             if (traceComplete) return; // locked; use "Edit Trace" to reopen
-            const nearIndex = points.findIndex((p) => {
-              const dx = p.x - locationX,
-                dy = p.y - locationY;
-              return Math.sqrt(dx * dx + dy * dy) < POINT_RADIUS;
-            });
-            if (nearIndex !== -1) {
-              setPoints((prev) => prev.slice(0, nearIndex));
-              return;
-            }
             if (points.length >= maxPoints) return;
             setPoints((prev) => [...prev, { x: locationX, y: locationY }]);
+            // Hand the finger the point it just dropped, so placing and
+            // fine-tuning are ONE gesture: tap roughly where it goes, then slide
+            // onto the exact corner without lifting.
+            setDragIndex(points.length);
           }}
+          onResponderMove={(evt) => {
+            if (dragIndex === null) return;
+            const { locationX, locationY } = evt.nativeEvent;
+            const at = clampToPhoto(locationX, locationY);
+            setPoints((prev) =>
+              prev.map((p, i) => (i === dragIndex ? at : p)),
+            );
+          }}
+          onResponderRelease={() => setDragIndex(null)}
+          onResponderTerminate={() => setDragIndex(null)}
         >
           <GuideLines points={points} wallCount={wallCount} />
 
@@ -833,9 +1118,17 @@ export default function CameraScreen() {
             />
           )}
 
+          {dragIndex !== null && points[dragIndex] && (
+            <Crosshair at={points[dragIndex]} />
+          )}
+
           {points.map((pt, i) => (
             <View
               key={i}
+              // The overlay owns every touch. A marker that could become the
+              // event target would make locationX relative to ITSELF mid-drag,
+              // and the point would jump.
+              pointerEvents="none"
               style={[
                 styles.pointDot,
                 {
@@ -849,6 +1142,7 @@ export default function CameraScreen() {
                   backgroundColor:
                     i === 4 ? "#22cc44" : i === 5 ? "#ff9500" : Colors.primary,
                 },
+                i === dragIndex && styles.pointDotDragging,
               ]}
             >
               <Text style={styles.pointDotLabel}>{i + 1}</Text>
@@ -947,6 +1241,13 @@ const styles = StyleSheet.create({
   photoArea: { position: "absolute", top: 92, left: 0, right: 0, bottom: 132 },
   photo: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   overlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  hidden: { display: "none" },
+  crosshair: { position: "absolute", backgroundColor: "rgba(255,255,255,0.85)" },
+  pointDotDragging: {
+    borderWidth: 2,
+    borderColor: Colors.white,
+    transform: [{ scale: 1.25 }],
+  },
   permissionText: {
     fontSize: FontSize.label,
     color: Colors.text.secondary,

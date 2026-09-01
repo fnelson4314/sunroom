@@ -61,14 +61,21 @@ function unitCountFor(totalIn, doors) {
 
 function relayout(totalIn, types) {
   const doors = types.filter((t) => t === "door").length;
-  const panels = unitCountFor(totalIn, doors) - doors;
-  const out = [];
-  let kept = 0;
-  for (const t of types) {
-    if (t === "door") out.push("door");
-    else if (kept < panels) { out.push("screen"); kept++; }
-  }
-  while (kept < panels) { out.push("screen"); kept++; }
+  const count = unitCountFor(totalIn, doors);
+  const slots = Array.from({ length: count }, () => null);
+  const n = types.length;
+  types.forEach((t, oldIndex) => {
+    if (t !== "door") return;
+    const target = n > 1
+      ? Math.min(count - 1, Math.max(0, Math.round((oldIndex * (count - 1)) / (n - 1))))
+      : 0;
+    for (let step = 0; step < count; step++) {
+      const cands = step === 0 ? [target] : [target + step, target - step];
+      const free = cands.find((i) => i >= 0 && i < count && slots[i] === null);
+      if (free !== undefined) { slots[free] = "door"; return; }
+    }
+  });
+  const out = slots.map((t) => t ?? "screen");
   return { types: out, widths: distribute(totalIn, out.map((t) => t === "door")) };
 }
 
@@ -79,11 +86,33 @@ function relayout(totalIn, types) {
   assert.deepStrictEqual(widths, [36, 30, 30], `expected [36,30,30], got ${widths}`);
 }
 
-// The door keeps its position when it is not the first unit.
+// A door on the RIGHT stays on the right when the wall grows a unit. Appending
+// new panels at the end used to push it into the middle - the rep placed the
+// door where the doorway is and the app moved it (user 2026-08-31).
 {
   const { types, widths } = relayout(96, ["screen", "door"]);
-  assert.deepStrictEqual(types, ["screen", "door", "screen"]);
-  assert.deepStrictEqual(widths, [30, 36, 30]);
+  assert.deepStrictEqual(types, ["screen", "screen", "door"], `right door must stay right: ${types}`);
+  assert.deepStrictEqual(widths, [30, 30, 36]);
+}
+
+// ...and a door on the LEFT stays on the left.
+{
+  const { types } = relayout(96, ["door", "screen"]);
+  assert.deepStrictEqual(types, ["door", "screen", "screen"], `left door must stay left: ${types}`);
+}
+
+// A door in the middle of three stays around the middle when a fourth is added.
+{
+  const { types } = relayout(160, ["screen", "door", "screen"]);
+  assert.strictEqual(types.filter((t) => t === "door").length, 1);
+  const at = types.indexOf("door");
+  assert.ok(at > 0 && at < types.length - 1, `middle door should not go to an edge: ${types}`);
+}
+
+// Two doors both survive even when they scale onto the same slot.
+{
+  const { types } = relayout(200, ["door", "door", "screen"]);
+  assert.strictEqual(types.filter((t) => t === "door").length, 2, `both doors kept: ${types}`);
 }
 
 // No door: unchanged behaviour, still ceil(width / 48).

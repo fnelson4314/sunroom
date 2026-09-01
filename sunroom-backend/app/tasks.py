@@ -155,6 +155,8 @@ def _render_payload(
     include_gable_wings: bool,
     wall_combo: str | None,
     parsed_screen_options,
+    roof_only_sub_style: str | None = None,
+    roof_only_dims: tuple[str, str, str] = ("", "", ""),
 ) -> dict:
     """The /render body for the 3D service. SHARED by the generation task and the
     pre-generation preview so the preview can never show different geometry than
@@ -179,6 +181,21 @@ def _render_payload(
         "threeWall":         three_wall,
         "screenOptions":     parsed_screen_options,
         "repaintMode":       FLUX_REPAINT_MODE,
+        # ── Roof only (an attached patio cover: ledger on the house, posts at
+        # the two outer corners, no walls) ──────────────────────────────────
+        # It reuses the 3-wall CAPTURE and solver verbatim — the footprint is
+        # the same rectangle projecting from a flat house wall — so only the
+        # DRAWING differs. `roofOnly` is what tells scene.html to put posts
+        # there instead of walls; `roofOnlyRoof` is the shape buildRoof needs,
+        # since "roof_only" is not a shape.
+        #
+        # The dimensions travel here because `walls` is empty for this style and
+        # server.js reads its footprint off the wall specs for every other one.
+        "roofOnly":          roof_style == "roof_only",
+        "roofOnlyRoof":      roof_only_sub_style or "studio",
+        "roofOnlyWidthIn":   roof_only_dims[0],
+        "roofOnlyDepthIn":   roof_only_dims[1],
+        "roofOnlyWallHeightIn": roof_only_dims[2],
     }
 
 
@@ -198,6 +215,10 @@ def render_composite_preview(
     include_gable_wings: bool = True,
     wall_combo: str = None,
     screen_options: str = "",
+    roof_only_sub_style: str = None,
+    roof_only_width_in: str = "",
+    roof_only_depth_in: str = "",
+    roof_only_wall_height_in: str = "",
 ) -> dict:
     """3D composite ONLY — no AI, no credits, no DB writes. Runs synchronously
     (a few seconds) so the configurator can show the salesperson exactly how the
@@ -227,6 +248,8 @@ def render_composite_preview(
         photo_bytes, pts, single_wall, three_wall, roofline, wall_data, wall_system,
         wall_color, roof_style, mount_height, projection_distance,
         include_gable_wings, wall_combo, parsed_screen_options,
+        roof_only_sub_style,
+        (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
     )
     with httpx.Client(timeout=90) as client:
         resp = client.post(
@@ -393,6 +416,12 @@ def refine_render(
                 str((float(ds.get("mountHeight") or 0)) / 12),
                 ds.get("projectionDistance") or "",
                 ds.get("includeGableWings", True), ds.get("wallCombo"), None,
+                ds.get("roofOnlySubStyle"),
+                (
+                    ds.get("roofOnlyWidthIn") or "",
+                    ds.get("roofOnlyDepthIn") or "",
+                    ds.get("roofOnlyWallHeightIn") or "",
+                ),
             )
             with httpx.Client(timeout=90) as c:
                 rr = c.post(f"{RENDERER_3D_URL}/render", json=payload,
@@ -467,6 +496,11 @@ def generate_sunroom(
     mount_height: str = "",
     projection_distance: str = "",
     roof_only_sub_style: str = None,
+    # Roof-only's footprint. It has no walls, so unlike every other style these
+    # cannot be read back out of wall_data. Exact INCHES.
+    roof_only_width_in: str = "",
+    roof_only_depth_in: str = "",
+    roof_only_wall_height_in: str = "",
     under_existing_shape: str = None,
     include_gable_wings: bool = True,
     wall_combo: str = None,
@@ -570,6 +604,8 @@ def generate_sunroom(
                 photo_bytes, pts, single_wall, three_wall, roofline, wall_data, wall_system,
                 wall_color, roof_style, mount_height, projection_distance,
                 include_gable_wings, wall_combo, parsed_screen_options,
+                roof_only_sub_style,
+                (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
             )
 
             with httpx.Client(timeout=90) as client:
@@ -619,8 +655,13 @@ def generate_sunroom(
             # If the prompt was built assuming a different pair, rebuild it -- a prompt
             # describing one wall layout over a composite showing the other makes FLUX
             # repaint a scrambled panel patchwork.
+            # "ABC" belongs in this list: it is what the renderer returns for a
+            # 3-wall capture, and it is exactly the case the request cannot get
+            # right on its own (the frontend still sends a 2-wall AB/BC combo
+            # for a 3-wall room, and the wall set alone cannot distinguish a
+            # 3-wall capture from a 3-wall room shot as a 2-wall L).
             resolved_combo = render_data.get("combo")
-            if resolved_combo in ("AB", "BC") and resolved_combo != wall_combo:
+            if resolved_combo in ("AB", "BC", "ABC") and resolved_combo != wall_combo:
                 logger.info(
                     f"[{session_id}] renderer resolved wall combo "
                     f"{resolved_combo} (request had {wall_combo!r}) -- rebuilding prompt"

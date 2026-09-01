@@ -111,3 +111,77 @@ assert.deepEqual(
 );
 
 console.log("session revisit: all checks passed");
+
+// ── Brand-new capture vs. returning to one ───────────────────────────────────
+// app/camera.tsx. The destructive branch (resetSession, which wipes the photo
+// and every plotted point) needs POSITIVE evidence of a new capture, and the
+// two directions have each caused a real bug:
+//
+//   Too eager: it fired on a falsy `params.draftId`, and FlowNav sends
+//   draftId "" on a design's first jump (its row id did not exist when FlowNav
+//   read the context) — so Configure -> Photo destroyed the capture.
+//
+//   Too shy: after a draft save the session still holds that design's row id,
+//   photo and points, so "New design" from Home restored the PREVIOUS house
+//   photo and its points under a new session. Home resets explicitly instead.
+const isNewCapture = (ctx, params) => !(params.draftId || ctx.draftId) && !ctx.photoUri;
+
+const inFlight = { draftId: null, photoUri: "data:image/jpeg;base64,AAAA" };
+const saved = { draftId: "row-1", photoUri: "https://x/house.jpg" };
+const blank = { draftId: null, photoUri: "" };
+
+// FlowNav's first jump back: no row id yet, but a capture is in flight.
+assert.strictEqual(
+  isNewCapture(inFlight, { draftId: "" }), false,
+  "must not reset a capture that has no row yet",
+);
+// Returning to a saved design, by param or by context.
+assert.strictEqual(isNewCapture(blank, { draftId: "row-1" }), false);
+assert.strictEqual(isNewCapture(saved, {}), false);
+// Home -> New design: it calls resetSession first, so the context is blank.
+assert.strictEqual(isNewCapture(blank, {}), true, "a cleared session is a new capture");
+// The bug the user hit: without Home clearing, a saved draft still in context
+// makes a new design look like a re-entry and the old photo comes back.
+assert.strictEqual(
+  isNewCapture(saved, {}), false,
+  "Home must clear the session itself — camera cannot tell these apart",
+);
+
+console.log("camera entry: a capture in flight is never reset; New design clears it at the source");
+
+// ── A draft ROW is only ever created on purpose ──────────────────────────────
+// app/configure.tsx autoSaveDraft. It has two jobs and they are not the same:
+// KEEP the work (always, in the shared session) and WRITE A ROW (only when
+// asked). Wiring the flow menu to the second put an "Untitled Configuration" in
+// the rep's session list every time they stepped back to the photo.
+const autoSave = ({ draftId, create = false }) => {
+  const kept = true; // setDraftState always runs
+  if (!draftId && !create) return { kept, wrote: null };
+  return { kept, wrote: draftId ?? "new-row" };
+};
+
+// Previewing is free and stateless — it must leave the sessions list alone.
+// handleGenerate passes `create: direct`, so only the Generate branch creates.
+const handleGenerate = ({ draftId, direct }) => autoSave({ draftId, create: direct });
+assert.strictEqual(handleGenerate({ draftId: null, direct: false }).wrote, null,
+  "previewing must not create a row");
+assert.strictEqual(handleGenerate({ draftId: null, direct: true }).wrote, "new-row",
+  "generating creates the session row");
+// A design that already has a row still gets updated either way.
+assert.strictEqual(handleGenerate({ draftId: "row-1", direct: false }).wrote, "row-1");
+// The work is published to the shared session on BOTH paths, which is what lets
+// the preview's own Generate button create a row carrying the full config.
+assert.strictEqual(handleGenerate({ draftId: null, direct: false }).kept, true);
+
+// Flow menu on an unsaved design: work kept, nothing written.
+assert.deepStrictEqual(autoSave({ draftId: null }), { kept: true, wrote: null });
+// Flow menu on a design that ALREADY has a row: keep updating it, or edits made
+// after a render would be silently dropped on the way to Design/Quote.
+assert.deepStrictEqual(autoSave({ draftId: "row-1" }), { kept: true, wrote: "row-1" });
+// Generate needs a row to hang the render on — the one automatic create.
+assert.deepStrictEqual(autoSave({ draftId: null, create: true }), { kept: true, wrote: "new-row" });
+// The work is never lost, whichever branch runs.
+for (const c of [{ draftId: null }, { draftId: "row-1" }, { draftId: null, create: true }])
+  assert.strictEqual(autoSave(c).kept, true, "in-progress work must always be kept");
+
+console.log("drafts: rows are created only by Save draft or Generate; work is always kept");

@@ -876,9 +876,32 @@ function solveCameraThreeWallAutoFit(pts, dims, photoW, photoH) {
   // front width is measured along the house and is usually right), and the
   // observed miss was 11ft vs 15ft — a factor of 1.4, the very edge of the L's
   // range.
-  const depthFactors = [0.6, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2.0];
-  const frontFactors = [0.8, 0.9, 1.0, 1.1, 1.2];
-  let cand = null;
+  //
+  // CANDIDATES ARE SCORED THE SAME WAY THE BASE IS. They were not, and it made
+  // this whole function fail closed on the case it exists for. The base gets a
+  // full height sweep; every candidate footprint used to be scored at ONE fixed
+  // height (the CONFIGURED one), which is apples-to-oranges — and it is biased
+  // in the worst direction, because a deeper room needs a taller, further
+  // camera, so at the typed height every deep candidate scores badly. The sweep
+  // therefore shortlisted a mediocre footprint, its refined error missed the
+  // `0.6 * base` gate, and auto-fit kept the typed dims.
+  //
+  // Measured on a real 3-wall capture (12x10ft typed, flags implying ~10x17ft):
+  // the old scan chose 12.0x9.6 -> 4.9px, missed the gate, and shipped the typed
+  // footprint at 10.3px — which threw the camera 22ft past the room's left wall
+  // and drew the front wall edge-on, stacked behind the right side wall. Two
+  // heights and a shortlist find 17.0x9.6 at 1.8px.
+  //
+  // The grid is COARSER to pay for the second height, and the whole thing is
+  // cheaper than what it replaces: 60 solves against 65.
+  const depthFactors = [0.8, 1.1, 1.4, 1.7, 2.0];
+  const frontFactors = [0.8, 1.0, 1.2];
+  // The typed height is not trustworthy either (it is the same form the wrong
+  // depth came from), so scan from the height the BASE solve settled on, plus a
+  // taller one so deep candidates are not judged from an unrealistically low
+  // camera.
+  const scanHeights = [base.solvedHeight, base.solvedHeight * 1.35];
+  const scored = [];
   for (const fs of depthFactors) {
     for (const ff of frontFactors) {
       const d = {
@@ -886,12 +909,25 @@ function solveCameraThreeWallAutoFit(pts, dims, photoW, photoH) {
         wallW_C: dims.wallW_C * ff,
         wallH: dims.wallH,
       };
-      const c = solveCameraThreeWall(pts, d, photoW, photoH);
-      const cScore = c.meanReprojErr + (c.plausibility || 0);
-      if (!cand || cScore < cand.err) cand = { err: cScore, d };
+      let best = Infinity;
+      for (const h of scanHeights) {
+        const c = solveCameraThreeWall(pts, { ...d, wallH: h }, photoW, photoH);
+        const cScore = c.meanReprojErr + (c.plausibility || 0);
+        if (cScore < best) best = cScore;
+      }
+      scored.push({ err: best, d });
     }
   }
-  const refined = solveCameraThreeWallAutoHeight(pts, cand.d, photoW, photoH);
+  // Only the shortlist earns a full height sweep — that is the expensive part.
+  scored.sort((a, b) => a.err - b.err);
+  let cand = null;
+  for (const c of scored.slice(0, 3)) {
+    const r = solveCameraThreeWallAutoHeight(pts, c.d, photoW, photoH);
+    const rScore = r.meanReprojErr + (r.plausibility || 0);
+    if (!cand || rScore < cand.score) cand = { score: rScore, sol: r, d: c.d };
+  }
+
+  const refined = cand.sol;
   if (refined.meanReprojErr <= base.meanReprojErr * 0.6 && refined.meanReprojErr <= 10) {
     console.log(
       `[pnp] 3-wall auto-fit: footprint ${dims.wallW_B.toFixed(1)}x${dims.wallW_C.toFixed(1)}ft ` +

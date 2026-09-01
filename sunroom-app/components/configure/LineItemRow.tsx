@@ -1,3 +1,4 @@
+import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -96,22 +97,18 @@ export default function LineItemRow({
         <View style={styles.quantityRow}>
           {isSqFt && (
             <>
-              <TextInput
+              <FtInInput
                 style={styles.quantityInput}
                 value={sqW}
                 onChangeText={(v) => handleSqChange(v, sqL)}
-                keyboardType="decimal-pad"
-                placeholder="Width in"
-                placeholderTextColor={Colors.text.tertiary}
+                placeholder="W"
               />
               <Text style={styles.unitLabel}>×</Text>
-              <TextInput
+              <FtInInput
                 style={styles.quantityInput}
                 value={sqL}
                 onChangeText={(v) => handleSqChange(sqW, v)}
-                keyboardType="decimal-pad"
-                placeholder="Length in"
-                placeholderTextColor={Colors.text.tertiary}
+                placeholder="L"
               />
               <Text style={styles.unitLabel}>
                 {quantity ? `= ${quantity} sq ft` : "= sq ft"}
@@ -121,31 +118,22 @@ export default function LineItemRow({
 
           {isLinFt && (
             <>
-              <TextInput
+              <FtInInput
                 style={styles.quantityInput}
                 value={linA}
                 onChangeText={(v) => handleLinChange(v, linB, linC)}
-                keyboardType="decimal-pad"
-                placeholder="in"
-                placeholderTextColor={Colors.text.tertiary}
               />
               <Text style={styles.unitLabel}>+</Text>
-              <TextInput
+              <FtInInput
                 style={styles.quantityInput}
                 value={linB}
                 onChangeText={(v) => handleLinChange(linA, v, linC)}
-                keyboardType="decimal-pad"
-                placeholder="in"
-                placeholderTextColor={Colors.text.tertiary}
               />
               <Text style={styles.unitLabel}>+</Text>
-              <TextInput
+              <FtInInput
                 style={styles.quantityInput}
                 value={linC}
                 onChangeText={(v) => handleLinChange(linA, linB, v)}
-                keyboardType="decimal-pad"
-                placeholder="in"
-                placeholderTextColor={Colors.text.tertiary}
               />
               <Text style={styles.unitLabel}>
                 {quantity ? `= ${quantity} lin ft` : "= lin ft"}

@@ -40,6 +40,12 @@ class GenerateRequest(BaseModel):
     mount_height: Optional[str] = ""
     projection_distance: Optional[str] = ""
     roof_only_sub_style: Optional[str] = None
+    # A roof-only job has NO walls, so its footprint cannot ride in wall_data
+    # the way every other style's does. Exact INCHES, like every other geometry
+    # input. Without these the renderer fell back to a hardcoded 18x10ft roof.
+    roof_only_width_in: Optional[str] = ""
+    roof_only_depth_in: Optional[str] = ""
+    roof_only_wall_height_in: Optional[str] = ""
     under_existing_shape: Optional[str] = None
     # Under-existing: True = add a new gable/wing infill above the header;
     # False = "walls only" (keep the existing gable). Default True.
@@ -103,6 +109,9 @@ async def start_generation(
             mount_height=body.mount_height or "",
             projection_distance=body.projection_distance or "",
             roof_only_sub_style=body.roof_only_sub_style,
+            roof_only_width_in=body.roof_only_width_in or "",
+            roof_only_depth_in=body.roof_only_depth_in or "",
+            roof_only_wall_height_in=body.roof_only_wall_height_in or "",
             under_existing_shape=body.under_existing_shape,
             include_gable_wings=body.include_gable_wings if body.include_gable_wings is not None else True,
             wall_combo=body.wall_combo,
@@ -164,6 +173,10 @@ def preview_composite(
             ),
             wall_combo=body.wall_combo,
             screen_options=body.screen_options or "",
+            roof_only_sub_style=body.roof_only_sub_style,
+            roof_only_width_in=body.roof_only_width_in or "",
+            roof_only_depth_in=body.roof_only_depth_in or "",
+            roof_only_wall_height_in=body.roof_only_wall_height_in or "",
         )
         return result
     except ValueError as e:

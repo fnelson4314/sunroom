@@ -65,7 +65,7 @@ const FILTERS = [
 ] as const;
 
 export default function HomeScreen() {
-  const { enterSavedSession } = useDesignSession();
+  const { enterSavedSession, resetSession } = useDesignSession();
   const { required: authRequired, isAdmin, email, signOut } = useAuth();
   // Admins can widen the list to everyone. OFF by default and per-session only:
   // an admin whose normal list quietly contained everybody's work would break
@@ -584,7 +584,17 @@ export default function HomeScreen() {
           label="New design"
           icon="plus"
           size="lg"
-          onPress={() => router.push("/camera")}
+          onPress={() => {
+            // "New design" is the ONE place that means "forget the design in
+            // flight", so it is the place that says so. The camera cannot infer
+            // it any more: after a draft save the session still holds that
+            // design's row id, photo and points on purpose — that is what lets
+            // the flow menu walk back to Photo without losing the capture — so
+            // from there a fresh capture and a re-entry look identical, and the
+            // previous house photo and its points came up under a new design.
+            resetSession(null);
+            router.push("/camera");
+          }}
           fill
         />
       </StickyFooter>

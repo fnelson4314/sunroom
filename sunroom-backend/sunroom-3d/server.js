@@ -153,6 +153,42 @@ function parseConfig(body) {
       gable_flat_in: parseFloat(rw.gableFlatIn) || 0,
     };
   });
+  // ROOF ONLY — an attached patio cover: a ledger on the house, posts at the two
+  // outer corners, and no walls at all.
+  //
+  // Its FOOTPRINT is the same rectangle projecting from a flat run of house wall
+  // that a 3-wall room has, and it is captured with the same six points, so it
+  // gets the same solver. Rather than teach the rest of this file a second
+  // geometry path, synthesize the three wall specs it would have had: every
+  // downstream consumer — the 3-wall dims, the footprint auto-fit rescale,
+  // scene.html's bSpec/cSpec/dSpec slots — then works with no special case, and
+  // roof-only inherits the auto-fit for free.
+  //
+  // They carry NO units, so nothing draws them. scene.html reads `roofOnly` and
+  // puts posts and a ledger there instead. (Without this the walls array is
+  // empty, every slot resolves to undefined, and the roof was drawn at the
+  // hardcoded 18x10ft fallback.)
+  const roofOnly = body.roofOnly === true;
+  if (roofOnly) {
+    const ro = (v, fallback) => {
+      const n = parseFloat(v);
+      return isFinite(n) && n > 0 ? n : fallback;
+    };
+    const frontIn = ro(body.roofOnlyWidthIn, 168); // along the house
+    const depthIn = ro(body.roofOnlyDepthIn, 144); // how far it projects
+    const postIn = ro(body.roofOnlyWallHeightIn, 96); // ground -> ledger/eave
+    walls.length = 0;
+    walls.push(
+      { wall_id: "A", width_in: depthIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      { wall_id: "B", width_in: frontIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      { wall_id: "C", width_in: depthIn, height_in: postIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+    );
+    console.log(
+      `[server] roof only: ${frontIn}in along the house x ${depthIn}in out, ` +
+        `posts ${postIn}in, roof=${body.roofOnlyRoof || "studio"}`,
+    );
+  }
+
   // Log the received combo verbatim — "MISSING" means the app didn't send it
   // (stale frontend bundle / old Celery) and the renderer will infer a pair.
   console.log(
@@ -328,6 +364,22 @@ async function render3D(body) {
     // with them has nowhere to go but into the camera, which LEANS the whole
     // structure. First real capture: 11ft typed vs ~15ft flagged, 15.2px ->
     // 5.3px once the drawn footprint follows the flags.
+    // A 3-wall capture needs all three walls in wallData. When one is missing,
+    // scene.html's `pick(id, idx)` index fallback silently resolves two of its
+    // three slots to the SAME spec — the left side wall and the front wall come
+    // out as one wall drawn twice, meeting itself at a corner with no front
+    // wall between them, which reads as "A and C joined together". Silent
+    // aliasing is the worst possible failure here, so say so.
+    const captured3 = new Set(spec.walls.map((w) => w.wall_id));
+    const missing3 = ["A", "B", "C"].filter((id) => !captured3.has(id));
+    if (missing3.length) {
+      console.warn(
+        `[render] WARNING: 3-wall capture but wallData has no wall ` +
+          `${missing3.join("/")} (got ${[...captured3].join(",") || "none"}). ` +
+          `The configurator's wall count does not match the capture — the ` +
+          `composite will draw one wall twice.`,
+      );
+    }
     camParams = solveCameraThreeWallAutoFit(pts, dims, photoW, photoH);
     if (camParams.fittedDims) {
       dims.wallW_B = camParams.fittedDims.wallW_B;
@@ -394,6 +446,29 @@ async function render3D(body) {
       `[render] WARNING: high reprojection error (${reproErr.toFixed(1)}px) — config dimensions may not match photo, or markers were mis-clicked`,
     );
   }
+  // A solve PINNED to the end of the fov sweep is standing in for geometry that
+  // does not fit. plausibilityPenalty cannot catch it on its own: it starts at
+  // fovY < 35 while the candidate list bottoms out at 40, so a pose that wants a
+  // telephoto lens scores zero penalty and looks healthy.
+  //
+  // A hand-held phone is roughly 50-70 degrees vertical. When the optimiser
+  // bottoms out at 40 it is buying agreement with a long lens and a camera far
+  // off to one side, because no plausible camera sees the clicked points as a
+  // rectangle. Seen on a real 3-wall capture whose two ground flags were planted
+  // along the house rather than out from it: 10.3px mean error (well under the
+  // 30px bar), fovY pinned at 40, camera 22ft off to the side, and a composite
+  // with the room sheared sideways.
+  const fovPinned =
+    camParams.fovY <= 40.5 ? "narrowest" : camParams.fovY >= 79.5 ? "widest" : null;
+  if (fovPinned) {
+    console.warn(
+      `[render] WARNING: camera solve pinned to the ${fovPinned} field of view ` +
+        `(fovY=${camParams.fovY.toFixed(1)}deg). The clicked points probably do not ` +
+        `describe a rectangle in this photo - on a 3-wall capture check that the two ` +
+        `ground flags run OUT from the house, not along it.`,
+    );
+  }
+
   // Cheirality failure means the pose put geometry behind the camera — it won't
   // rasterize cleanly. Should not happen now that PnP enforces it, but surface it.
   if (camParams.cheirality === false) {
@@ -434,6 +509,11 @@ async function render3D(body) {
     // z=0 plane facing the camera — no side wall, no roof, no gable.
     singleWall: body.singleWall === true,
     threeWall: body.threeWall === true,
+    // Roof only: draw a ledger + two posts instead of walls. `roofOnlyRoof` is
+    // the SHAPE (gable/studio) — "roof_only" is a product style, not a shape,
+    // and buildRoof only understands shapes.
+    roofOnly,
+    roofOnlyRoof: body.roofOnlyRoof === "gable" ? "gable" : "studio",
     // Screen rooms (2_inch): structure-wide kneewall / chairrail / handrail.
     // These span whole walls rather than individual units, so they arrive
     // alongside wallData rather than inside it. Null for every other line.

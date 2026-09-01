@@ -302,3 +302,57 @@ assert.strictEqual(
   "only a 3-wall room is a rectangle",
 );
 console.log("3-wall: the two side walls must be equal (a rectangle has two equal sides)");
+
+// ── Roof only ────────────────────────────────────────────────────────────────
+// An attached patio cover: ledger on the house, posts at the two outer corners,
+// no walls. It reuses the 3-wall CAPTURE and solver verbatim (same rectangle
+// projecting from a flat house wall), so the only new logic is (a) its footprint
+// has to travel on its own, since there are no walls to read it off, and (b) the
+// blockers have to demand it. Mirrors generateBlockers in useConfigureState.ts.
+const roofOnlyBlockers = (st) => {
+  const out = [];
+  if (!st.roofType) out.push("Step 6: choose a roof type");
+  if (!st.roofOnlySubStyle) out.push("Step 1: choose a roof shape (gable or studio)");
+  const missing = [
+    [st.roofOnlyWidthIn, "a width"],
+    [st.roofOnlyDepthIn, "a depth"],
+    [st.roofOnlyWallHeightIn, "a wall height"],
+    [st.mountHeight, "a mount height"],
+  ].filter(([v]) => !v).map(([, l]) => l);
+  if (missing.length) out.push(`Step 1: the roof needs ${missing.join(", ")}`);
+  return out;
+};
+
+const fullRoofOnly = {
+  roofType: { id: "r1" }, roofOnlySubStyle: "studio",
+  roofOnlyWidthIn: "240", roofOnlyDepthIn: "144",
+  roofOnlyWallHeightIn: "96", mountHeight: "132",
+};
+assert.deepStrictEqual(roofOnlyBlockers(fullRoofOnly), [], "a complete roof-only generates");
+
+// Every dimension IS the geometry here — nothing else in the payload can stand
+// in for it. Blank ones used to render a hardcoded 18x10ft roof at a guessed
+// height, which looks like a real answer and is not one.
+for (const k of ["roofOnlyWidthIn", "roofOnlyDepthIn", "roofOnlyWallHeightIn", "mountHeight"]) {
+  const blockers = roofOnlyBlockers({ ...fullRoofOnly, [k]: "" });
+  assert.strictEqual(blockers.length, 1, `${k} must block`);
+  assert.ok(blockers[0].startsWith("Step 1: the roof needs"), blockers[0]);
+}
+// All four missing names all four, in one line rather than four.
+assert.deepStrictEqual(
+  roofOnlyBlockers({ roofType: { id: "r1" }, roofOnlySubStyle: "gable" }),
+  ["Step 1: the roof needs a width, a depth, a wall height, a mount height"],
+);
+// The shape is required too: "roof_only" is a product, not a shape, and
+// buildRoof only understands gable/studio.
+assert.deepStrictEqual(
+  roofOnlyBlockers({ ...fullRoofOnly, roofOnlySubStyle: null }),
+  ["Step 1: choose a roof shape (gable or studio)"],
+);
+
+// A roof-only capture is ALWAYS the 6-point set — the same key a 3-wall room
+// writes, which is what routes the backend to the three-wall solver.
+const captureKeyFor = (wallCount) => (wallCount === 1 ? "B" : wallCount === 3 ? "_6pt" : "_5pt");
+assert.strictEqual(captureKeyFor(3), "_6pt", "roof-only pins wallCount to 3");
+
+console.log("roof only: footprint is required, and it captures as the 6-point set");

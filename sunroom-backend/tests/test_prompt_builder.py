@@ -121,6 +121,40 @@ def main():
     assert focused.startswith("Sunroom structure:"), focused[:80]
     assert "transom" in focused and "door" in focused, focused
 
+    # 6. THREE-WALL CAPTURE ("ABC"). The renderer draws all three walls for a
+    #    _6pt capture (server.js forces combo="ABC"), so the prompt has to name
+    #    all three, in their real positions, and orient the gable the way
+    #    scene.html actually draws it.
+    #
+    #    Before this case existed, "ABC" fell through to the "BC" table: wall A
+    #    was dropped from the description, B was called the left side wall and C
+    #    the front wall (both wrong), and a gable job was told the ridge ran
+    #    across the view while the composite drew the gable end pointing at the
+    #    camera.
+    three = walls_json(
+        wall("A", ["fixed_glass"]),
+        wall("B", ["fixed_glass"]),
+        wall("C", ["fixed_glass"]),
+    )
+    p = prompt(three, roof_style="gable", wall_system="4_inch", wall_combo="ABC")
+    assert "left side wall" in p, f"wall A missing from a 3-wall prompt: {p}"
+    assert "front wall" in p, f"wall B missing from a 3-wall prompt: {p}"
+    assert "right side wall" in p, f"wall C missing from a 3-wall prompt: {p}"
+    # Gable must match gableOnFront=true in scene.html.
+    assert "gable end faces the camera" in p, f"3-wall gable orientation: {p}"
+    assert "sits over the left side wall" not in p, f"BC gable wording leaked: {p}"
+
+    # The pair combos keep their old behaviour: a hidden wall stays hidden.
+    p = prompt(three, roof_style="gable", wall_system="4_inch", wall_combo="BC")
+    assert "right side wall" not in p, f"BC must not describe three walls: {p}"
+    assert "sits over the left side wall" in p, f"BC gable wording lost: {p}"
+
+    # An absent combo must NOT be guessed as ABC — a 3-wall room shot as a
+    # 2-wall L has the same wall set and renders only one pair. The renderer
+    # reports what it drew and tasks.py rebuilds from that.
+    p = prompt(three, roof_style="gable", wall_system="4_inch", wall_combo=None)
+    assert "right side wall" not in p, f"ABC must be explicit, never inferred: {p}"
+
     print("test_prompt_builder: all checks pass")
 
 

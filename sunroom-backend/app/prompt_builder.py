@@ -151,13 +151,34 @@ WALL_POSITION_BY_COMBO = {
         "B": "left side wall (recedes away from the camera)",
         "C": "front wall (faces the camera)",
     },
+    # A 3-wall capture (_6pt: the square where the room meets a FLAT house wall
+    # plus two ground flags). The renderer draws ALL THREE — server.js forces
+    # combo="ABC" and scene.html puts A at x=0, B across the front, C mirrored
+    # at x=wallW_C — so unlike the pairs above nothing is off-camera and nothing
+    # may be omitted. Falling through to "BC" here (which is what an unlisted
+    # combo used to do) dropped wall A from the description entirely and then
+    # called B a side wall and C the front, i.e. the two walls it did describe
+    # were both in the wrong place.
+    "ABC": {
+        "A": "left side wall (recedes away from the camera)",
+        "B": "front wall (faces the camera)",
+        "C": "right side wall (recedes away from the camera)",
+    },
 }
 
 
 def _resolve_combo(walls: list, wall_combo: str) -> str:
     """Explicit combo wins; otherwise infer from the wall set (mirrors the
-    renderer's fallback): A present without C → AB, else BC."""
-    if wall_combo in ("AB", "BC"):
+    renderer's fallback): A present without C → AB, else BC.
+
+    "ABC" is the 3-wall capture, where all three walls are drawn. It is only
+    ever explicit: the wall SET cannot tell a 3-wall capture from a 3-wall room
+    photographed as a 2-wall L (both have walls A, B and C, but the L renders
+    just one pair), so guessing it here would describe three walls over a
+    composite showing two. The renderer knows which it drew and reports it —
+    see the combo reconciliation in tasks.py.
+    """
+    if wall_combo in ("AB", "BC", "ABC"):
         return wall_combo
     ids = {w.get("id") for w in walls}
     return "AB" if ("A" in ids and "C" not in ids) else "BC"
@@ -375,9 +396,10 @@ def build_wall_description(wall_data: str, wall_combo: str = None) -> str:
     The frontend sends widthFt/heightFt as ceiling-ft strings and resolves
     per-unit heights before serialising to wallData.
 
-    Only the TWO RENDERED walls (per wall_combo) are described — a hidden third
-    wall is priced but not in the image, and describing it makes FLUX paint
-    phantom walls/panels.
+    Only the RENDERED walls (per wall_combo) are described — a hidden wall is
+    priced but not in the image, and describing it makes FLUX paint phantom
+    walls/panels. That is TWO walls for an AB/BC pair and all THREE for "ABC",
+    the 3-wall capture, where the renderer draws every wall.
     """
     if not wall_data:
         return ""
@@ -1015,11 +1037,18 @@ def build_prompt(
         # Canny composite carried "peak toward the camera" before; now the prompt
         # says it too. In AB the gable end is the front wall (B); in BC the gable
         # end sits over the left side wall and the ridge runs across the view.
+        #
+        # ABC (3-wall capture) follows AB, and must: the renderer decides this
+        # with `gableOnFront = cSpec.wall_id === "B"` (scene.html), and for a
+        # 3-wall room cSpec IS wall B, so the composite draws the gable end
+        # facing the camera. While ABC fell through to the BC wording, every
+        # 3-wall gable job was told the ridge ran across the view over a picture
+        # of a gable pointing straight at it.
         if roof_style == "gable":
             roof_fragment += (
                 ", the triangular gable end faces the camera and the roof ridge "
                 "runs from the front peak straight back toward the house"
-                if combo == "AB" else
+                if combo in ("AB", "ABC") else
                 ", the roof ridge runs horizontally parallel to the front wall "
                 "and the triangular gable end sits over the left side wall"
             )

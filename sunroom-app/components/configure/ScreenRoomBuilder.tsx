@@ -1,4 +1,5 @@
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
+import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -936,46 +937,35 @@ export default function ScreenRoomBuilder({
               <View
                 style={{
                   flexDirection: "row",
-                  gap: 10,
+                  flexWrap: "wrap",
+                  gap: 20,
                   alignItems: "flex-start",
                 }}
               >
                 <View style={styles.dimField}>
-                  <Text style={styles.dimLabel}>Width (in)</Text>
-                  <TextInput
+                  <Text style={styles.dimLabel}>Width</Text>
+                  <FtInInput
                     style={styles.dimInput}
                     value={activeWall.widthIn}
                     onChangeText={(v) =>
                       onWallDimensionChange(activeWall.id, "widthIn", v)
                     }
-                    keyboardType="decimal-pad"
-                    placeholder="0"
-                    placeholderTextColor={Colors.text.tertiary}
                   />
                   {pricingWFt > 0 && (
                     <Text style={styles.dimConvert}>
-                      = {inToFtLabel(activeWall.widthIn)} ft ·{" "}
                       {unitWidths.length} units
                     </Text>
                   )}
                 </View>
                 <View style={styles.dimField}>
-                  <Text style={styles.dimLabel}>Height (in)</Text>
-                  <TextInput
+                  <Text style={styles.dimLabel}>Height</Text>
+                  <FtInInput
                     style={styles.dimInput}
                     value={activeWall.heightIn}
                     onChangeText={(v) =>
                       onWallDimensionChange(activeWall.id, "heightIn", v)
                     }
-                    keyboardType="decimal-pad"
-                    placeholder="0"
-                    placeholderTextColor={Colors.text.tertiary}
                   />
-                  {pricingHFt > 0 && (
-                    <Text style={styles.dimConvert}>
-                      = {inToFtLabel(activeWall.heightIn)} ft
-                    </Text>
-                  )}
                 </View>
                 {pricingWFt > 0 && pricingHFt > 0 && (
                   <View style={styles.dimSqFt}>
@@ -1597,7 +1587,7 @@ const styles = StyleSheet.create({
   },
   tabTextActive: { color: "#fff" },
 
-  dimField: { flex: 1, gap: 4 },
+  dimField: { flexGrow: 1, flexBasis: 122, minWidth: 122, gap: 4 },
   dimLabel: {
     fontSize: FontSize.caption,
     fontWeight: "600",
@@ -1709,6 +1699,11 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: "wrap",
   },
+  heightConvert: {
+    fontSize: FontSize.caption,
+    color: Colors.text.tertiary,
+    fontStyle: "italic",
+  },
   heightInput: {
     width: 80,
     backgroundColor: Colors.background,
@@ -1720,11 +1715,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
     textAlign: "center",
-  },
-  heightConvert: {
-    fontSize: FontSize.caption,
-    color: Colors.text.tertiary,
-    fontStyle: "italic",
   },
 
   toggleBtn: {

@@ -34,6 +34,12 @@ class CreateSessionRequest(BaseModel):
     # frontend must stop sending it in the same change.
     notes: Optional[str] = None
     house_photo_url: Optional[str] = None
+    # The full wizard state. Generating is now the FIRST thing that writes a row
+    # for a design (previewing no longer does, and the flow menu no longer does),
+    # so this insert has to carry the configuration or the finished session would
+    # reopen blank — the exact failure the "update the draft row instead of
+    # inserting a bare new one" note on the generate screen describes.
+    draft_state: Optional[Dict[str, Any]] = None
 
     class Config:
         extra = "forbid"
@@ -71,6 +77,13 @@ class SaveDraftRequest(BaseModel):
     session_name: str
     # NO salesperson_id — see CreateSessionRequest.
     draft_state: Dict[str, Any]
+    # The house photo, uploaded to Storage. Its OWN column, not draft_state:
+    # a draft used to carry only `_meta.photoUri`, which is the capturing
+    # DEVICE's local uri (file:// in Paths.cache on a phone, a data:/blob: url
+    # on web). That is meaningless on anyone else's device, so a draft opened by
+    # a second rep showed no photo at all, and it goes stale on the same device
+    # too once the OS empties the cache directory.
+    house_photo_url: Optional[str] = None
 
     class Config:
         extra = "forbid"
@@ -86,6 +99,8 @@ class RenameCheckpointRequest(BaseModel):
 class UpdateDraftRequest(BaseModel):
     session_name: Optional[str] = None
     draft_state: Optional[Dict[str, Any]] = None
+    # See SaveDraftRequest.
+    house_photo_url: Optional[str] = None
 
     class Config:
         extra = "forbid"
@@ -100,14 +115,19 @@ def save_draft(
 ):
     """Create a new saved draft with full wizard state."""
     try:
-        result = supabase.table("configurations").insert({
+        row: Dict[str, Any] = {
             "status": "saved_draft",
             "session_name": body.session_name,
             "salesperson_id": me.salesperson_id,
             "draft_state": body.draft_state,
             "customer_name": body.draft_state.get("customerName"),
             "customer_email": body.draft_state.get("customerEmail"),
-        }).execute()
+        }
+        # Only when we actually have one: an offline save has no uploaded photo
+        # yet, and writing null would wipe a url a later save had managed to set.
+        if body.house_photo_url:
+            row["house_photo_url"] = body.house_photo_url
+        result = supabase.table("configurations").insert(row).execute()
 
         if not result.data:
             raise HTTPException(status_code=500, detail="Failed to save draft")
@@ -139,6 +159,10 @@ def update_draft(
             updates["draft_state"] = body.draft_state
             updates["customer_name"] = body.draft_state.get("customerName")
             updates["customer_email"] = body.draft_state.get("customerEmail")
+        # Truthy check, not `is not None`: an auto-save that could not upload
+        # (no signal) must leave an existing photo alone rather than clear it.
+        if body.house_photo_url:
+            updates["house_photo_url"] = body.house_photo_url
 
         if not updates:
             raise HTTPException(status_code=400, detail="No fields to update")
@@ -381,6 +405,7 @@ def create_session(
         result = supabase.table("configurations").insert({
             "product_line_id": body.product_line_id,
             "selected_options": body.selected_options,
+            "draft_state": body.draft_state,
             "width_ft": body.width_ft,
             "depth_ft": body.depth_ft,
             "height_ft": body.height_ft,

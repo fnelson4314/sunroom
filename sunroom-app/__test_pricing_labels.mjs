@@ -40,6 +40,50 @@ assert.deepStrictEqual(wallLetters("BC"), {
 });
 console.log("camera: B is the parallel/front wall in both combos; A/C run back");
 
+// ── 1b. The 3-wall combo is GUIDANCE ONLY ────────────────────────────────────
+// app/camera.tsx getPointLabels. It names which ground flag is nearest the rep.
+// It must NOT touch the tap order: solveCameraThreeWall maps each index to a
+// fixed world point ([Wb,0,D] for the right flag, [0,0,D] for the left), so
+// reordering the taps to suit the viewpoint would mirror the whole footprint
+// while every reprojection still looked fine.
+const threeWallLabels = (combo) => {
+  const atRightCorner = combo === "BC";
+  const near = " — the one nearest you";
+  const far = " — the far one, across the patio";
+  return [
+    "Top-left corner on the house wall, where the room's left side will land",
+    "Top-right corner on the house wall, where the right side will land",
+    "Bottom-right, straight down on the ground at the house",
+    "Bottom-left, straight down on the ground at the house",
+    "On the ground at the RIGHT outer corner, where walls B and C meet" +
+      (atRightCorner ? near : far),
+    "On the ground at the LEFT outer corner, where walls A and B meet" +
+      (atRightCorner ? far : near),
+  ];
+};
+
+for (const combo of ["AB", "BC"]) {
+  const l = threeWallLabels(combo);
+  assert.strictEqual(l.length, 6, `${combo}: a 3-wall capture is always 6 points`);
+  // Index 4 is ALWAYS the right/B-C flag and index 5 ALWAYS the left/A-B one.
+  assert.ok(l[4].includes("RIGHT") && l[4].includes("B and C"), `${combo}: pt5 slot`);
+  assert.ok(l[5].includes("LEFT") && l[5].includes("A and B"), `${combo}: pt6 slot`);
+  // Exactly one flag is the near one, and it is never both or neither.
+  assert.strictEqual(
+    l.filter((t) => t.includes("nearest you")).length, 1,
+    `${combo}: exactly one flag is the near one`,
+  );
+}
+// Standing at the B/C corner makes the RIGHT flag the near one; at A/B, the LEFT.
+assert.ok(threeWallLabels("BC")[4].includes("nearest you"), "BC: right flag is near");
+assert.ok(threeWallLabels("AB")[5].includes("nearest you"), "AB: left flag is near");
+// The house-square taps are identical either way — only the flags get annotated.
+assert.deepStrictEqual(
+  threeWallLabels("AB").slice(0, 4), threeWallLabels("BC").slice(0, 4),
+  "the combo must not change the house-square instructions",
+);
+console.log("3-wall combo: guidance only — names the near flag, never reorders the taps");
+
 // ── 2. Gable/wing pricing is DERIVED from the wall's own config ──────────────
 const OPTS = {
   g1: { name: "Gable or Wing Glass Comfort G1 (8ft max)", unit_price: 3065 },

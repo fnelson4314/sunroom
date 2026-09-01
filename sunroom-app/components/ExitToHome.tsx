@@ -21,10 +21,13 @@ import { Pressable, StyleSheet } from "react-native";
 // also means "a session" in the home list, so the round red frame is doing real
 // work here — it is what stops this reading as "the customer's house".
 //
-// The warning is not decorative. Nothing on this path autosaves: the draft row
-// is only written when Configure navigates via FlowNav (its onBeforeNavigate
-// hook) or on generate, so a user who leaves from Photo/Configure really does
-// lose the photo, the plotted points and the configuration.
+// The warning is not decorative, and it is now literally true: a draft row is
+// written ONLY by an explicit "Save draft" or by generating (which needs a row
+// to hang the render on). The flow menu used to write one too, which put
+// unasked-for "Untitled Configuration" rows in the session list; it now keeps
+// in-progress work in the shared session instead. So a user who leaves from
+// Photo/Configure really does lose the photo, the plotted points and the
+// configuration.
 //
 // `router.dismissAll()` — pops the whole stack back to the tab root — is the
 // same "go home" the existing New Design buttons in editor/quote use.

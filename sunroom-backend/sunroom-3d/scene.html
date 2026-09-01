@@ -1149,6 +1149,16 @@
         mirrored = false,
         screenOpts = null,
         hasWing = false,
+        // Which end of THIS wall meets the house, in its own local +x. Defaults
+        // to `!mirrored`, which is what the wing used to infer it from — correct
+        // for the AB/BC pairs, where `mirrored` and "is the front wall" happened
+        // to be the same thing. They are NOT the same thing in a 3-wall room:
+        // wall C is a SIDE wall that is also drawn mirrored, and it still runs
+        // house -> front in local +x (rotation.y=PI/2 + scale.x=-1 + position.x
+        // compose to send local x=0 to z=0, exactly like wall A). Inferring from
+        // handedness put its wing tall at the front and low at the house — the
+        // reverse of wall A on the same roof.
+        houseAtLocalZero = !mirrored,
       ) {
         const g = new THREE.Group();
         // structFw = the real frame width (from the wall system) — KEPT for the
@@ -1589,6 +1599,7 @@
               isScreenWall,
               flatH,
               mirrored,
+              houseAtLocalZero,
             ),
           );
 
@@ -1871,6 +1882,7 @@
         isScreen = false,
         flatH = 0,
         mirrored = false,
+        houseAtLocalZero = !mirrored,
       ) {
         // Studio shed-roof WING: right-triangle fill between the SIDE wall's top
         // and the sloping roof — rise = wallW*0.08 (matching buildRoof's slope,
@@ -1879,12 +1891,16 @@
         // buildWall only filled above the wall for gable / under_existing, so
         // studio wing config was silently dropped (user report 2026-07-19).
         // Material logic mirrors buildGable.
-        // WHICH end is the house depends on the slot: the un-mirrored side wall
-        // (AB frame) runs house→front, so it's local x=0; the mirrored slot (the
-        // BC frame's side wall, spanning world X) runs front→house, so it's
-        // local x=wallW. `hiX` is the high (house) end either way.
+        // WHICH end is the house is now told to us, not guessed from handedness.
+        // It used to be `mirrored ? wallW : 0`, which is right for the AB/BC
+        // pairs only because `mirrored` there always meant "the front wall". A
+        // 3-wall room breaks that: wall C is a mirrored SIDE wall that still runs
+        // house -> front, so it inherited the front wall's answer and drew its
+        // wing tall at the outside and low at the house, mirroring wall A instead
+        // of matching it (user report on a real 3-wall composite).
         const g = new THREE.Group();
-        const hiX = mirrored ? wallW : 0;
+        const houseHigh = houseAtLocalZero === undefined ? !mirrored : houseAtLocalZero;
+        const hiX = houseHigh ? 0 : wallW;
         // Must match buildRoof's studio slope exactly, or the wing and the roof
         // it fills under disagree.
         const rise = ROOF_RISE > 0 ? ROOF_RISE : wallW * 0.08;
@@ -1898,7 +1914,7 @@
         const shape = new THREE.Shape();
         shape.moveTo(0, baseY);
         shape.lineTo(wallW, baseY);
-        if (mirrored) {
+        if (!houseHigh) {
           shape.lineTo(wallW, wallH + rise); // high (house) end
           if (flatH > 0) shape.lineTo(0, wallH); // low (front eave) end
         } else {
@@ -1935,7 +1951,10 @@
               x1 = wallW;
             if (y > wallH) {
               const k = (y - wallH) / rise; // 0 at eave → 1 at the high (house) end
-              if (mirrored) x0 = wallW * k;
+              // Clip each course to the triangle. Follows the HOUSE end, not the
+              // handedness — same reason as hiX above. (The z-flip further down
+              // really is about handedness and stays on `mirrored`.)
+              if (!houseHigh) x0 = wallW * k;
               else x1 = wallW * (1 - k);
             }
             const cw = x1 - x0 - fw * 2;
@@ -2805,7 +2824,20 @@
             `ROOF_RISE=${ROOF_RISE.toFixed(2)}ft peak=${(wallH + ROOF_RISE).toFixed(2)}ft`,
         );
         const fc = fcHex(frameColour);
-        const roofStyle = roof.style;
+        // ROOF ONLY: an attached patio cover — a ledger on the house, posts at
+        // the two outer corners, no walls. server.js has already synthesized the
+        // A/B/C specs from its own dimensions so the footprint, the 3-wall solve
+        // and the auto-fit all work unchanged; the only thing that differs is
+        // what gets drawn here.
+        const roofOnly = payload.roofOnly === true;
+        // "roof_only" names a product, not a shape, and buildRoof only knows
+        // shapes. Everything downstream that branches on roofStyle (the wing,
+        // the ridge direction, the roof itself) must see gable or studio.
+        const roofStyle = roofOnly
+          ? payload.roofOnlyRoof === "gable"
+            ? "gable"
+            : "studio"
+          : roof.style;
         // Under-existing: no NEW roof — walls rise to the EXISTING house roof.
         // Overshoot the fitted height so the walls clear the traced roofline
         // everywhere; applyUnderExisting() then clips them exactly to that line.
@@ -3080,6 +3112,45 @@
           );
           flat.position.set(0, 0, 0);
           sunroom.add(flat);
+        } else if (roofOnly) {
+          // Two posts at the outer corners and a ledger board on the house —
+          // that is the whole structure. The house end ledgers into the wall
+          // rather than standing on posts, which is how these are actually
+          // built, so there is nothing at z=0 but the board itself.
+          // The system's own frame width, floored at ~5in so a post reads as a
+          // post rather than a wire. (structFwFt further up is scoped to the
+          // header-alignment block and is not in scope here.)
+          const postW = Math.max((bSpec?.frame_width_in || 0) / 12, 0.42);
+          const fmat = frameMat(fc);
+          for (const x of [0, wallW_C]) {
+            const post = box(postW, wallH, postW, fmat, x, wallH / 2, wallW_B);
+            sunroom.add(post);
+          }
+          // Ledger: spans the house wall at eave height, and is what the roof
+          // visibly lands on at that end.
+          sunroom.add(
+            box(
+              wallW_C + postW,
+              postW,
+              postW * 0.6,
+              fmat,
+              wallW_C / 2,
+              wallH - postW / 2,
+              0,
+            ),
+          );
+          // Beam along the front, tying the two posts together under the eave.
+          sunroom.add(
+            box(
+              wallW_C + postW,
+              postW,
+              postW * 0.6,
+              fmat,
+              wallW_C / 2,
+              wallH - postW / 2,
+              wallW_B,
+            ),
+          );
         } else {
           if (bSpec) {
             // Side wall: plain rotation, local +z stays on the camera side.
@@ -3141,6 +3212,9 @@
               true,
               screenOpts,
               studioWing && gableOnFront,
+              // MIRRORED, but its house end is still local x=0 — same as wall A.
+              // The default (!mirrored) would say otherwise and flip its wing.
+              true,
             );
             wallD.rotation.y = Math.PI / 2;
             wallD.scale.x = -1;
