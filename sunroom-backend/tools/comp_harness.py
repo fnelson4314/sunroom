@@ -97,6 +97,9 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
         "wallCombo": ds.get("wallCombo"),
         "includeGableWings": ds.get("includeGableWings", True),
         "roofline": wc.get("_roofline"),
+        # Points 7-8 of an under-existing 3-wall capture: the renderer
+        # back-projects them to decide how tall to build the walls.
+        "roofPts": wc.get("_roofpts"),
         # LIVE mode, or the render is not the one the app makes.
         "repaintMode": repaint_mode or os.getenv("FLUX_REPAINT_MODE", "gpt"),
     }

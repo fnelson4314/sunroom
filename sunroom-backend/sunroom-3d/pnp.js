@@ -1078,6 +1078,44 @@ function reprojectionError(camera) {
   return mean;
 }
 
+/**
+ * How high (world Y, ft) the ray through pixel (u,v) is where it crosses the
+ * plane z = planeZ. The inverse of projectPoint, for ONE question: the rep
+ * clicks the existing roof's outer edge, and the wall under it has to be built
+ * to that height — the six solve points only fix the header AT THE HOUSE.
+ *
+ * Takes the solved camera in the same shape scene.html receives it.
+ */
+function heightAtPlaneZ(cam, u, v, W, H, planeZ) {
+  const eye = [cam.position.x, cam.position.y, cam.position.z];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const unit = (a) => {
+    const n = Math.hypot(a[0], a[1], a[2]);
+    return [a[0] / n, a[1] / n, a[2] / n];
+  };
+  const f = unit(sub([cam.target.x, cam.target.y, cam.target.z], eye));
+  const s = unit(cross(f, [cam.up.x, cam.up.y, cam.up.z]));
+  const up = cross(s, f);
+  const t = Math.tan((cam.fovY * Math.PI) / 360);
+  const nx = ((2 * u) / W - 1) * t * cam.aspect;
+  const ny = (1 - (2 * v) / H) * t;
+  const dir = [
+    s[0] * nx + up[0] * ny + f[0],
+    s[1] * nx + up[1] * ny + f[1],
+    s[2] * nx + up[2] * ny + f[2],
+  ];
+  // Parallel to the plane: no crossing, and no height to report.
+  if (Math.abs(dir[2]) < 1e-9) return null;
+  const k = (planeZ - eye[2]) / dir[2];
+  if (k <= 0) return null; // behind the camera
+  return eye[1] + k * dir[1];
+}
+
 module.exports = {
   solveCamera,
   solveCameraAutoHeight,
@@ -1088,4 +1126,5 @@ module.exports = {
   solveCameraThreeWallAutoFit,
   reprojectionError,
   projectPoint,
+  heightAtPlaneZ,
 };

@@ -122,6 +122,13 @@
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var ROOF_RISE;
 
+      // Under-existing: do the walls overshoot the header to be cut back by the
+      // roofline clip? Set in renderScene from clipRoofline. False on a capture
+      // that carries no roof edge (a 3-wall one taken before points 7-8 existed),
+      // where there is no clip to trim the overshoot — an unclipped fill is a
+      // wall of glass drawn straight up over the existing roof.
+      var UE_FILL;
+
       // ── Vertical member thickness (TWO knobs) ───────────────────────────────
       //
       // BOTH take the THIN cosmetic frame width (fw, ~2in — see thinFw below),
@@ -1178,6 +1185,15 @@
           Math.min((wall.gable_flat_in || 0) / 12, wallH * 0.5),
         );
         const unitH = wallH - flatH;
+        // Under-existing: how far the wall carries ON UP past the header, to be
+        // cut back to the roof edge in post (see the under_existing block near
+        // the end of this function). Declared HERE, with unitH, because the
+        // CORNER MULLIONS below have to run the whole height — they used to stop
+        // at unitH while the fill above them kept going, so the corner had glass
+        // with no post behind it (the two fills' inset edges met as a dark seam)
+        // and every frame read as sagging below its own glass (user, 2026-09-02).
+        const ueFillH =
+          roofStyle === "under_existing" && UE_FILL ? wallH : 0;
         const fmat = frameMat(fc);
         const isScreenWall = (wall.units || []).some((u) =>
           (u.panel_type || "").startsWith("screen"),
@@ -1355,28 +1371,25 @@
           }
         }
 
-        // Under-existing skips the wall's own top rail: the eave header beam
-        // (drawn thin below) is the single top member there, so they don't stack
-        // into a chunky band at the roofline (user asked to thin the top frame,
-        // 2026-07-21). Every other roof style keeps the normal top rail.
+        // Under-existing gets a THIN top rail (fw, ~2in) instead of the
+        // structural one, so it does not stack with the eave header beam into
+        // the chunky band the user asked to thin (2026-07-21). It must still be
+        // DRAWN: buildPanel always skips its own top rail because "the wall
+        // provides it", so skipping the wall's as well left the band between the
+        // panel glass and the beam undrawn — a ~2in slit of bare photo along the
+        // whole top edge, which reads as a gap between the new room and the
+        // existing roof (user, 2026-09-02; measured in the structure mask as a
+        // 3-5px hole between the beam and the wall in every column).
         // Top rail lands at the units' top (unitH). On a gable/wing wall that IS the
         // transom line dividing the units from the flat base above them.
         // Wall outer frame — split so the "2in sliver" applies to the BOTTOM
         // perimeter rail (thin fw) while the unit↔gable TOP rail and the two corner
         // mullions keep their structural width (structFw), per the user's keeps.
         g.add(box(wallW, fw, 0.12, fmat, wallW / 2, fw / 2, 0)); // bottom perimeter — thin
-        if (roofStyle !== "under_existing")
-          g.add(
-            box(
-              wallW,
-              structFw,
-              0.12,
-              fmat,
-              wallW / 2,
-              unitH - structFw / 2,
-              0,
-            ),
-          ); // top rail
+        const topRailW = roofStyle === "under_existing" ? fw : structFw;
+        g.add(
+          box(wallW, topRailW, 0.12, fmat, wallW / 2, unitH - topRailW / 2, 0),
+        ); // top rail
         // Corner mullions are drawn PROUD of the solid kneewall band (0.20 vs the
         // band's 0.16 depth). At 0.12 the band stood in FRONT of the post, so the
         // band visually ran PAST the corner instead of butting into it — and the
@@ -1384,9 +1397,12 @@
         // burying a full-height glass door in siding (user 2026-08-19). A real
         // corner post is the outermost member; making the geometry say so is what
         // finally gives the band a visible termination.
-        g.add(box(structFw, unitH, 0.2, fmat, structFw / 2, unitH / 2, 0)); // left corner mullion
+        // Full height INCLUDING any under-existing fill (ueFillH): one member
+        // from the sill to the roof edge, the way a real corner post runs.
+        const cornerH = unitH + ueFillH;
+        g.add(box(structFw, cornerH, 0.2, fmat, structFw / 2, cornerH / 2, 0)); // left corner mullion
         g.add(
-          box(structFw, unitH, 0.2, fmat, wallW - structFw / 2, unitH / 2, 0),
+          box(structFw, cornerH, 0.2, fmat, wallW - structFw / 2, cornerH / 2, 0),
         ); // right corner mullion
 
         // Kneewall band END CAPS (glass walls). Adjacent solid kneewalls abut into
@@ -1617,12 +1633,15 @@
         //           conversions where the solid gable stays).
         if (roofStyle === "under_existing") {
           const Df = 0.07;
-          const fillH = wallH; // overshoot above the header; clipped to the roofline
+          // Overshoot above the header, clipped back to the roofline in post —
+          // so it is only ever drawn when that clip is going to run (UE_FILL).
+          // Declared up with unitH so the corner mullions can use it too.
+          const fillH = ueFillH;
           // A screen room's infill is SCREEN, not glass — otherwise the area above
           // the header renders as a glass transom over screen walls and FLUX paints
           // window panes up there.
           const contMat = isScreenWall ? screenMat() : glassMat(0x2b4754, 0.8);
-          if (includeGableWings) {
+          if (fillH > 0 && includeGableWings) {
             const gg = wall.gable_glass;
             const isSolid = !!gg && gg.glassType === "solid";
             const fillMat = isSolid
@@ -1649,7 +1668,7 @@
                   box(wallW - fw * 2, 0.08, Df + 0.04, sm, wallW / 2, y, 0),
                 );
             }
-          } else {
+          } else if (fillH > 0) {
             // Walls-only: seamless continuation, no accent above the header.
             g.add(
               box(
@@ -1674,9 +1693,10 @@
           // they read as faint lines instead of frames continuing up from the
           // units. Centred + deep than the glass, they stand proud on BOTH faces,
           // so this is correct for the side wall and the front wall alike.
-          for (const dx of dividers) {
-            g.add(box(postW, fillH, 0.16, fmat, dx, wallH + fillH / 2, 0));
-          }
+          if (fillH > 0)
+            for (const dx of dividers) {
+              g.add(box(postW, fillH, 0.16, fmat, dx, wallH + fillH / 2, 0));
+            }
         }
         return g;
       }
@@ -2374,6 +2394,7 @@
         photoW,
         photoH,
         frameHex,
+        drawHead,
       ) {
         const pts = roofline.map(([x, y]) => [x * photoW, y * photoH]);
 
@@ -2389,11 +2410,11 @@
           ctx.lineTo(0, pts[0][1]);
           ctx.closePath();
         };
-        const strokeHeader = (ctx, color) => {
+        const strokeHeader = (ctx, color, width) => {
           ctx.beginPath();
           ctx.moveTo(pts[0][0], pts[0][1]);
           for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-          ctx.lineWidth = Math.max(6, Math.round(photoH * 0.014));
+          ctx.lineWidth = width || Math.max(6, Math.round(photoH * 0.014));
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
           ctx.strokeStyle = color;
@@ -2425,13 +2446,40 @@
         cx.clip();
         cx.drawImage(photoImg, 0, 0, photoW, photoH);
         cx.restore();
-        // NO header-beam stroke on the composite. It was drawn in the frame
-        // colour along the traced roofline — with a tan frame that rendered as a
-        // bright tan line tracing the exact roofline the user outlined, which
-        // they wanted gone (2026-07-21). The walls already rise to the roofline,
-        // so they meet the existing roof cleanly without a painted-on beam. The
-        // MASK still marks this strip as structure (below), so the AI repaints
-        // the wall-to-roof junction — just without a crude coloured line baked in.
+        // Head member along the roof edge. A 3D one cannot exist: the walls are
+        // built past the roof and cut back HERE, in 2D, so any rail at the top
+        // of that fill is above the line and clipped away with it — which left
+        // the glass running to the roof with every frame stopping at the header
+        // below it ("the frames are sagging", user 2026-09-02).
+        //
+        // This was removed once (2026-07-21) for looking like a painted stripe
+        // on the roof. That removal stands for the 2-wall L, which is why the
+        // caller only asks for it on a 3-wall capture — the one whose roof edge
+        // is clicked outright (points 7-8) rather than traced freehand, so the
+        // line is known to sit on the fascia with the structure arriving
+        // underneath.
+        //
+        // It is NOT gated on UE_FILL (fixed 2026-09-02). The wallsToRoofEdge
+        // path turns the fill off and instead builds the units to the TALLER of
+        // the two roof-edge clicks, so the cut is DEEPER than it ever was with
+        // the fill: the units' own top rail is above the line along the whole
+        // front wall, and on a side wall the line falls away to the header at
+        // the house, taking that wall's top corner with it. Without the beam
+        // the mask still says "structure" along the line while the composite
+        // shows bare roof — the frames read as clipped at the top and nibbled
+        // at every corner (user, 2026-09-02). Wherever the clip runs on a
+        // 3-wall capture the visible top edge of the room IS the roofline, so
+        // the head member belongs on it.
+        // Half the mask stroke's width, in the frame colour.
+        // frameHex is a NUMBER (fcHex returns an albedo like 0xd4b270); a
+        // canvas strokeStyle needs a CSS string, and a number silently strokes
+        // BLACK — which is what the first attempt drew along the roof.
+        if (drawHead)
+          strokeHeader(
+            cx,
+            "#" + (frameHex >>> 0).toString(16).padStart(6, "0"),
+            Math.max(4, photoH * 0.007),
+          );
         const composite = cc.toDataURL("image/jpeg", 0.95);
 
         // Mask: black out above the roofline; header beam is white (it IS
@@ -2871,6 +2919,47 @@
         // header (true, default) or keep the EXISTING gable and just run the walls
         // up to it ("walls only", false). No effect on other roof styles.
         const includeGableWings = payload.includeGableWings !== false;
+        // Is the traced roofline actually a ROOF EDGE? On the 2-wall L its two
+        // endpoints are the house-side top and the FRONT-corner top, so even a
+        // bare 2-point line crosses the opening diagonally and clipping to it is
+        // right. A 3-wall capture takes two dedicated taps for it (camera.tsx,
+        // points 7-8 on the roof edge above the front corners) and sends their
+        // upper silhouette.
+        //
+        // What must be rejected is the capture that predates those taps, where
+        // the "trace" is just the two clicked HOUSE-TOP points. Both of those
+        // sit on the house plane, and everything nearer the camera projects
+        // HIGHER than it — clipping to that line decapitates the front and side
+        // walls (measured on test5, 2026-09-01: the front-right corner cut 90px
+        // short, leaving a dark strip of untouched photo under the roof).
+        //
+        // Tested by IDENTITY, not by length: a straight-on capture legitimately
+        // yields a 2-point silhouette (both house tops hidden behind the front
+        // wall), so a length threshold would throw away a real roof edge.
+        const threeWall = payload.threeWall === true || combo === "ABC";
+        const roofline = Array.isArray(payload.roofline) ? payload.roofline : [];
+        const clicked = camera.imagePts || [];
+        const isHouseTop = ([x, y], i) =>
+          clicked[i] &&
+          Math.abs(x * photoW - clicked[i][0]) < 2 &&
+          Math.abs(y * photoH - clicked[i][1]) < 2;
+        const headerLineOnly =
+          threeWall && roofline.length === 2 && roofline.every(isHouseTop);
+        const clipRoofline =
+          underExisting && roofline.length >= 2 && !headerLineOnly;
+        // The infill panel above the header exists ONLY for a wall that was
+        // built to the header and has to reach further. When server.js has
+        // already raised the wall to the clicked roof edge (wallsToRoofEdge),
+        // the units themselves reach it — adding the panel on top of that is
+        // the band of glass-with-its-own-posts standing above the units that
+        // reads as a second structure (user, 2026-09-02).
+        UE_FILL = clipRoofline && payload.wallsToRoofEdge !== true;
+        if (underExisting && !clipRoofline)
+          console.warn(
+            "[scene] under-existing with no roof edge: walls stop at the " +
+              "header, which leaves a gap up to the existing roof. Re-plot the " +
+              "capture to place points 7-8 on the roof edge.",
+          );
         // No height overshoot: panels build to the fitted eave height (wallH).
         // buildWall adds a gable/wing fill above that which overshoots and is
         // clipped to the traced roofline in applyUnderExisting().
@@ -3278,7 +3367,12 @@
           const inset = 0.5; // ft inside each wall, so it never pokes through glass
           // Under-existing: extend the occluder up past the gable/wing fill so the
           // glass fill shows a dark interior (not the existing roof bleeding through).
-          const ih = underExisting ? wallH * 2 : Math.max(0.1, wallH - 0.2);
+          // The 2x height exists ONLY to back the gable/wing fill above the
+          // header, and it is a liability everywhere else: it is drawn up into
+          // the roof and the sky and relies on the roofline clip to cut it back.
+          // With no clip to run (see clipRoofline) that is a dark slab over the
+          // existing roof, so it is capped to the walls it actually sits behind.
+          const ih = clipRoofline ? wallH * 2 : Math.max(0.1, wallH - 0.2);
           const interior = new THREE.Mesh(
             new THREE.BoxGeometry(
               Math.max(0.1, wallW_C - inset * 2),
@@ -3498,21 +3592,61 @@
 
         // Under-existing: clip both passes to the traced existing roofline and add
         // the header beam. No-op for every other roof style.
-        if (underExisting && payload.roofline && payload.roofline.length >= 2) {
+        //
+        // The traced line mixes two KINDS of point: the roof's OUTER edge, which
+        // the rep clicks (points 7-8), and the house-side tops (points 1-2),
+        // which sit at the header where the ceiling meets the siding. While the
+        // walls were built to the header those agreed. wallsToRoofEdge builds
+        // them to the roof edge instead — a foot higher on this capture — and
+        // the house-side endpoints stayed down at the header, so each SIDE
+        // wall got a wedge sliced off its top that widened all the way to the
+        // house: "the top right corner of the C wall is cut off, going diagonal
+        // up into the existing roofline" (user, 2026-09-02).
+        //
+        // An eave is level, so the roof edge above a house corner is the drawn
+        // wall's own top corner — project it and use that. Only the house-side
+        // endpoints move; the front segment stays the clicked roof edge, which
+        // is the one the clip exists to trim to.
+        let clipLine = roofline;
+        if (clipRoofline && payload.wallsToRoofEdge === true) {
+          const topY = wallH - (payload.dropFt || 0);
+          // clicked[0] is world (0, header, 0) and clicked[1] is
+          // (wallW_C, header, 0) — solveCameraThreeWall's first two worldPts.
+          const lifted = [0, wallW_C].map((x) =>
+            worldToScreen(cam, x, topY, 0, photoW, photoH),
+          );
+          clipLine = roofline.map(([nx, ny]) => {
+            const px = nx * photoW,
+              py = ny * photoH;
+            for (let i = 0; i < 2; i++) {
+              const c = clicked[i];
+              if (!c || Math.abs(px - c[0]) > 3 || Math.abs(py - c[1]) > 3)
+                continue;
+              const [lx, ly] = lifted[i];
+              // A corner behind the camera projects to nonsense; a NaN in the
+              // clip path silently voids the whole polygon.
+              if (!isFinite(lx) || !isFinite(ly)) break;
+              return [lx / photoW, ly / photoH];
+            }
+            return [nx, ny];
+          });
+        }
+        if (clipRoofline) {
           const ue = await applyUnderExisting(
             compositeURL,
             maskURL,
             photoDataUrl,
-            payload.roofline,
+            clipLine,
             photoW,
             photoH,
             fc,
+            threeWall,
           );
           compositeURL = ue.composite;
           maskURL = ue.mask;
           glassMaskURL = await clipAboveRoofline(
             glassMaskURL,
-            payload.roofline,
+            clipLine,
             photoW,
             photoH,
           );

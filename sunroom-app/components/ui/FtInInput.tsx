@@ -86,6 +86,7 @@ export default function FtInInput({
   placeholderTextColor,
 }: Props) {
   const [pair, setPair] = useState(() => splitFtIn(value));
+  const [inchFocused, setInchFocused] = useState(false);
   // What we last emitted. Anything else arriving in `value` came from outside
   // (draft hydration, auto-relayout) and has to reset both boxes.
   const emitted = useRef(value);
@@ -103,9 +104,15 @@ export default function FtInInput({
   };
 
   const { text, box } = splitStyle(style);
-  // Display-only. Kept out of state so backspacing the 0 cannot store "0" and
-  // make an empty required field read as answered.
-  const shownInch = !inch && ft.trim() ? "0" : inch;
+  // The 0 is a PLACEHOLDER wearing the text colour, not a value. It has to stay
+  // out of state so an emptied box cannot store "0" and make a blank required
+  // field read as answered — but as a real value it was also uneditable: you
+  // could select-and-replace it, yet arrow-key past it and backspace did
+  // nothing, because clearing the box just recomputed the same 0. A placeholder
+  // has no cursor to get stuck behind. It also clears on FOCUS rather than on
+  // the first keystroke: the box is empty the moment you tap it, so you type
+  // into a blank field instead of around a digit that is about to vanish.
+  const zeroInch = !inch && !!ft.trim() && !inchFocused;
 
   return (
     <View style={styles.row}>
@@ -119,39 +126,59 @@ export default function FtInInput({
           placeholder={placeholder}
           placeholderTextColor={placeholderTextColor ?? Colors.text.tertiary}
         />
-        <Text style={[styles.unit, !ft && styles.unitIdle]}>ft</Text>
+        <Text pointerEvents="none" style={[styles.unit, !ft && styles.unitIdle]}>
+          ft
+        </Text>
       </View>
       <View style={[styles.box, box]}>
         <TextInput
           style={[text, styles.num]}
-          value={shownInch}
+          value={inch}
           onChangeText={(v) => emit(ft, v)}
+          onFocus={() => setInchFocused(true)}
+          onBlur={() => setInchFocused(false)}
           keyboardType="decimal-pad"
           selectTextOnFocus
+          placeholder={zeroInch ? "0" : undefined}
+          placeholderTextColor={
+            (text.color as string) ?? Colors.text.primary
+          }
         />
-        <Text style={[styles.unit, !shownInch && styles.unitIdle]}>in</Text>
+        <Text
+          pointerEvents="none"
+          style={[styles.unit, !inch && !zeroInch && styles.unitIdle]}
+        >
+          in
+        </Text>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // Fills whatever column it is given. The number is a fixed width centred
-  // with its unit rather than right-aligned across the box, so widening the
-  // field never strands the value away from its "ft".
+  // Fills whatever column it is given.
   row: { flexDirection: "row", gap: 6, flex: 1 },
   box: {
     flex: 1,
     minWidth: 58,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
     gap: 4,
   },
-  // Fixed width, right-aligned: the number butts up against its unit so the two
-  // read as one token, and a 1-digit value does not drift away from the "ft".
+  // The input FILLS the box: a 36px-wide input inside a full-width grey field is
+  // a hitbox you have to aim at, and everywhere it misses is dead. Right-aligned
+  // so the number still butts up against its unit and the two read as one token.
+  // (Kept in FLOW rather than absolutely positioning the unit over it — an
+  // absolute right:0 lands inside the parent's padding on native and outside it
+  // on web, so the label would sit on the border in a browser.)
+  // minWidth 0 is load-bearing on web: react-native-web renders a real <input>,
+  // whose automatic minimum size is its ~20-character intrinsic width. A flex
+  // child cannot shrink below that, so both boxes overflowed their grey field
+  // and shoved the ft/in labels out of sight. (The old fixed width:36 capped the
+  // automatic minimum, which is why this never showed up before.)
   num: {
-    width: 36,
+    flex: 1,
+    minWidth: 0,
     padding: 0,
     textAlign: "right",
   },

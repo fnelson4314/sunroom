@@ -38,7 +38,7 @@ type PlacedPoint = { x: number; y: number };
 // 2-wall: 5 points (4 house wall corners + 1 front corner ground)
 // 1-wall and 3-wall: 4 points (rectangle)
 
-function getPointCount(wallCount: WallCount): number {
+function getPointCount(wallCount: WallCount, isUnderExisting = false): number {
   //  1 wall — a recessed nook: the flat 4-point rectangle of the opening.
   //  2 walls — the angled 5-point L: two walls meeting at a near corner, tucked
   //            into an existing corner of the house, so the far ends land on
@@ -51,8 +51,20 @@ function getPointCount(wallCount: WallCount): number {
   //            and a 3-wall capture is taken standing square-on to that plane,
   //            which is the ill-conditioned case. Measured in
   //            sunroom-3d/test_pnp_synth.js — dropping them costs ~40x.
+  //  3 walls UNDER EXISTING — two more: the existing roof's OUTER edge (the
+  //            fascia/gutter line, out past the posts) at each front corner. The build cuts the overhang off flush with the new
+  //            wall, so the structure's top IS that edge, and the six solve
+  //            points cannot know where it is: they fix the header at the HOUSE,
+  //            and how far the roof sticks out past the front is measured
+  //            nowhere. Without them the composite stops at the header and
+  //            leaves a strip of shaded ceiling between the room and the roof —
+  //            0px at the house, 13px at the front on a real capture (user,
+  //            2026-09-02). The 2-wall L gets the same information from its
+  //            roofline trace; this is that trace, reduced to the two taps that
+  //            actually carry it.
   if (wallCount === 1) return 4;
-  return wallCount === 3 ? 6 : 5;
+  if (wallCount === 3) return isUnderExisting ? 8 : 6;
+  return 5;
 }
 
 // OPTIONAL 6th point: the TOP of the near corner post. The 5 required markers
@@ -74,7 +86,7 @@ function getMaxPointCount(
   wallCount: WallCount,
   isUnderExisting: boolean,
 ): number {
-  const required = getPointCount(wallCount);
+  const required = getPointCount(wallCount, isUnderExisting);
   // Only the 2-wall L has an optional extra (the shared corner post's top). The
   // nook and the 3-wall square have fixed point sets.
   return CAPTURE_CORNER_TOP_POINT && wallCount === 2 && !isUnderExisting
@@ -88,6 +100,7 @@ function getPointLabels(
   wallCount: WallCount,
   wallCombo: WallCombo,
   isRoofOnly = false,
+  isUnderExisting = false,
 ): string[] {
   // ROOF ONLY (attached patio cover). Identical SIX-POINT geometry to a 3-wall
   // room — the footprint is the same rectangle projecting from a flat run of
@@ -146,7 +159,17 @@ function getPointLabels(
         (atRightCorner ? near : far),
       "On the ground at the LEFT outer corner, where walls A and B meet" +
         (atRightCorner ? far : near),
-    ];
+      // Under-existing only, and the wording matters: "above the flag" is what
+      // the first version said, and a point straight above the flag is the
+      // CEILING at the post line — the header again, which the six points
+      // already have. The roof's outer edge is further OUT than the post and
+      // higher up the photo, and that is the line the walls are cut to.
+      "The existing roof's OUTER edge at the RIGHT front corner — the gutter " +
+        "or fascia line where the roof ends, out past the post. Not the " +
+        "ceiling behind it",
+      "The existing roof's OUTER edge at the LEFT front corner — same line, " +
+        "out past that post",
+    ].slice(0, isUnderExisting ? 8 : 6);
   }
   // 2-wall: the angled 5-point L (the front wall + the visible side wall).
   // Capture order is top-left, top-right, bottom-right, bottom-left, front corner.
@@ -198,7 +221,10 @@ function pointsFromWallCorners(
   wc: Record<string, number[][]> | null | undefined,
 ): number[][] {
   if (!wc) return [];
-  return wc._6pt ?? wc._5pt ?? wc.B ?? [];
+  // The roof-edge taps are points 7-8 of an under-existing 3-wall capture, so
+  // they go back on screen with the rest of them.
+  if (wc._6pt) return [...wc._6pt, ...(wc._roofpts ?? [])];
+  return wc._5pt ?? wc.B ?? [];
 }
 
 // Which capture this is, read off the key it was stored under. The same
@@ -207,6 +233,56 @@ function pointsFromWallCorners(
 // the points they are drawn over: restoring six 3-wall points under a wallCount
 // still sitting at its default of 2 drew the 2-wall pattern and put diagonals
 // straight across the photo.
+// The free-form roofline TRACE, for restoring roofTrace. Empty on a capture
+// that carries _roofpts: there the roofline is DERIVED from points 7-8 (which
+// pointsFromWallCorners already put back), so reading it into roofTrace as well
+// would draw and emit every roof point twice.
+/**
+ * The clip polyline for an under-existing 3-wall capture, from the four points
+ * that describe the existing roof's edge over the room: the two house tops and
+ * the two roof-edge corners above the front.
+ *
+ * They are NOT in left-to-right order, and cannot be put in one by hand: which
+ * of them is leftmost depends on where the rep stood. applyUnderExisting walks
+ * the polyline as a monotone left→right chain (it closes the polygon by
+ * extrapolating flat off each end), so an out-of-order list makes it
+ * self-intersect and clip the wrong side.
+ *
+ * The four points are the corners of the roof's edge plane, which is a
+ * rectangle — so their projection is a CONVEX quad and the room's top
+ * silhouette is exactly that quad's upper boundary. Taking the upper hull sorts
+ * them and drops the ones hidden behind nearer geometry in one step: on the
+ * capture this was built from, the house top-left sits 80px below the line from
+ * the front-left corner to the front-right one, because the front wall is in
+ * front of it.
+ */
+function upperSilhouette(pts: PlacedPoint[]): PlacedPoint[] {
+  const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+  const hull: PlacedPoint[] = [];
+  for (const p of sorted) {
+    // Keep the last point only while it stands ABOVE the line through its
+    // neighbours. Screen y grows DOWNWARD, which flips the usual sign: for
+    // a=(0,10) b=(5,0) p=(10,10) — b clearly the peak — the cross product is
+    // POSITIVE, so positive is the keep case and anything else pops.
+    while (hull.length >= 2) {
+      const a = hull[hull.length - 2];
+      const b = hull[hull.length - 1];
+      const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      if (cross > 0) break;
+      hull.pop();
+    }
+    hull.push(p);
+  }
+  return hull;
+}
+
+function rooflineForTrace(
+  wc: Record<string, number[][]> | null | undefined,
+): number[][] {
+  if (!wc || wc._roofpts) return [];
+  return wc._roofline ?? [];
+}
+
 function wallCountFromWallCorners(
   wc: Record<string, number[][]> | null | undefined,
 ): WallCount | null {
@@ -239,7 +315,17 @@ function buildWallCorners(
   // the L solve — the two point sets mean completely different things and a
   // 6-length _5pt would silently be read as an L plus a corner-top.
   if (wallCount === 3) {
-    return { _6pt: [p(0), p(1), p(2), p(3), p(4), p(5)] };
+    return {
+      _6pt: [p(0), p(1), p(2), p(3), p(4), p(5)],
+      // Under-existing adds the two roof-EDGE corners. They are kept OUT of
+      // _6pt: solveCameraThreeWall maps each index of that array to a fixed
+      // world point, so an 8-long _6pt would be fed to the solver as two
+      // correspondences it has no world points for. Their own key also survives
+      // a reopen, which _roofline (a derived, re-ordered polyline) cannot.
+      ...(pts.length > 6
+        ? { _roofpts: pts.slice(6).map((_, i) => p(6 + i)) }
+        : {}),
+    };
   }
 
   // 2-wall: pass all 5 points — renderer uses them for perspective
@@ -288,6 +374,16 @@ function GuideLines({
       [2, 4], // house bottom-right → right flag  (wall C footprint)
       [3, 5], // house bottom-left  → left flag   (wall A footprint)
       [4, 5], // right flag → left flag           (wall B footprint)
+      // Under-existing only — these draw once points 7-8 (the roof edge above
+      // each flag) are placed; every other capture stops at 6 and the index
+      // guard below skips them. They close the two front corners into visible
+      // posts, so a roof-edge tap that is not actually above its flag leans and
+      // shows it, and add wall A's top edge — the one run the silhouette drops,
+      // because point 1 sits behind the front wall and never appears in the
+      // clip line.
+      [4, 6], // right flag → roof edge above it  (the right corner post)
+      [5, 7], // left flag  → roof edge above it  (the left corner post)
+      [7, 0], // left roof edge → house top-left  (wall A's top edge)
     ];
   } else {
     // 2-wall: house wall rectangle + lines to front corner
@@ -418,8 +514,13 @@ function getInstruction(
   isUnderExisting: boolean,
   isRoofOnly = false,
 ): string {
-  const labels = getPointLabels(wallCount, wallCombo, isRoofOnly);
-  const total = getPointCount(wallCount);
+  const labels = getPointLabels(
+    wallCount,
+    wallCombo,
+    isRoofOnly,
+    isUnderExisting,
+  );
+  const total = getPointCount(wallCount, isUnderExisting);
   const max = getMaxPointCount(wallCount, isUnderExisting);
   // Past the required points but the optional corner top is still open: offer it
   // rather than declaring the capture finished.
@@ -581,7 +682,8 @@ export default function CameraScreen() {
             number[][]
           >;
           const pts = pointsFromWallCorners(wc);
-          if (pts.length) setSavedCapture({ pts, roofline: wc?._roofline ?? [] });
+          if (pts.length)
+            setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
         } catch (e) {
           console.warn("Could not read in-session points:", e);
         }
@@ -611,7 +713,7 @@ export default function CameraScreen() {
             : null;
           const pts = pointsFromWallCorners(wc);
           if (pts.length) {
-            setSavedCapture({ pts, roofline: wc?._roofline ?? [] });
+            setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
             // The capture itself outranks the stored preset — they are two
             // records of the same fact and only one of them can be wrong.
             derivedCount = wallCountFromWallCorners(wc);
@@ -695,15 +797,23 @@ export default function CameraScreen() {
   };
 
   const isUnderExisting = buildType === "under_existing";
-  const totalPoints = getPointCount(wallCount);
+  // A 3-wall capture's two top points are BOTH on the house wall, so a trace
+  // between them describes the header AT THE HOUSE, not the existing roof's
+  // edge — and the renderer clips the structure to that line. The front and
+  // side walls stand nearer the camera, so their tops project HIGHER in the
+  // photo and get sliced off (measured on a real 6-point capture: the front
+  // corner was cut 90px short, which read as a dark gap under the roof). The
+  // six points already pin the header height, so there is nothing to trace.
+  const needsRoofTrace = isUnderExisting && wallCount !== 3;
+  const totalPoints = getPointCount(wallCount, isUnderExisting);
   // Taps beyond the required set are accepted up to maxPoints (the optional
   // corner top) — but the capture is complete, and Confirm live, at totalPoints.
   const maxPoints = getMaxPointCount(wallCount, isUnderExisting);
   const allPlaced = points.length >= totalPoints;
   // After the 5 points are placed, under-existing enters the roofline-trace phase
   // until the user taps "Done Tracing".
-  const inTracePhase = isUnderExisting && allPlaced && !traceComplete;
-  const readyToConfirm = allPlaced && (!isUnderExisting || traceComplete);
+  const inTracePhase = needsRoofTrace && allPlaced && !traceComplete;
+  const readyToConfirm = allPlaced && (!needsRoofTrace || traceComplete);
   const instructionMainLine = inTracePhase
     ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
     : traceComplete
@@ -780,9 +890,19 @@ export default function CameraScreen() {
     // Under-existing: the existing roof's underside, traced left→right. Endpoints
     // are the two top points (pt0, pt1); roofTrace holds the intermediate taps
     // (e.g. the front-corner top). The renderer clips the walls to this line.
-    if (isUnderExisting && points.length >= 2) {
+    if (needsRoofTrace && points.length >= 2) {
       const chain = [points[0], ...roofTrace, points[1]];
       wallCorners._roofline = chain.map((p) => [p.x, p.y]);
+    } else if (isUnderExisting && wallCount === 3 && points.length >= 8) {
+      // Points 7-8 are the roof edge above the two front corners; points 1-2
+      // are where the same roof meets the house. Together they are the edge the
+      // walls are cut to.
+      wallCorners._roofline = upperSilhouette([
+        points[0],
+        points[6],
+        points[7],
+        points[1],
+      ]).map((p) => [p.x, p.y]);
     }
 
     const photoAspect = photoSize
@@ -1018,7 +1138,7 @@ export default function CameraScreen() {
             </View>
           )}
           <Text style={styles.hint}>
-            {isUnderExisting
+            {needsRoofTrace
               ? "Under-Existing: capture the patio, then trace the existing roof edge"
               : wallCount === 1
                 ? "Position the U-shaped nook in frame"
@@ -1110,13 +1230,36 @@ export default function CameraScreen() {
         >
           <GuideLines points={points} wallCount={wallCount} />
 
-          {isUnderExisting && allPlaced && (
+          {needsRoofTrace && allPlaced && (
             <RoofTraceLines
               top0={points[0]}
               top1={points[1]}
               trace={roofTrace}
             />
           )}
+          {/* The roof edge the walls get cut to, drawn from the 7th tap so the
+              rep can see it taking shape against the real eave. It draws the
+              SILHOUETTE, not the tap order: point 7 is above the right flag and
+              8 above the left, so the raw chain 1→7→8→2 zigzags back and forth
+              across the photo. This is the same polyline confirm sends, so what
+              the rep sees is what the walls get cut to. */}
+          {isUnderExisting &&
+            wallCount === 3 &&
+            points.length > 6 &&
+            (() => {
+              const chain = upperSilhouette([
+                points[0],
+                points[1],
+                ...points.slice(6),
+              ]);
+              return chain.length >= 2 ? (
+                <RoofTraceLines
+                  top0={chain[0]}
+                  top1={chain[chain.length - 1]}
+                  trace={chain.slice(1, -1)}
+                />
+              ) : null;
+            })()}
 
           {dragIndex !== null && points[dragIndex] && (
             <Crosshair at={points[dragIndex]} />
@@ -1155,7 +1298,8 @@ export default function CameraScreen() {
         mainLine={instructionMainLine}
         inTracePhase={inTracePhase}
         existingRoof={existingRoof}
-        isUnderExisting={isUnderExisting}
+        needsRoofTrace={needsRoofTrace}
+        underExisting={isUnderExisting}
         allPlaced={allPlaced}
         pointsPlaced={points.length}
         wallCount={wallCount}

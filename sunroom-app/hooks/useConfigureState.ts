@@ -109,6 +109,73 @@ function gableLineFor(
 }
 
 /**
+ * Sq ft of Bead Board / Soffit / Vinyl Siding the CONFIG implies, derived the
+ * same way the gable pane count is (see gableLineFor): read off the solid
+ * sections at pricing time, never stored, so no setter can desync it.
+ *
+ * Only vinyl and hardieboard are clad — a "panel" solid is the system's own
+ * white panel and carries no siding. Per user, 2026-09-01:
+ *   kneewall / transom  unit width x that section's height, per UNIT
+ *   gable / wing        wall width x (mount height - wall height) x 2/3
+ * The 2/3 is the triangle-ish area of a gable or wing inside its bounding box.
+ *
+ * Dimensions ceil to feet each, the way every other sq ft quantity here does.
+ */
+export function sidingSqFt(state: ConfigureState): number {
+  const clad = (m?: SolidMaterial) => m === "vinyl" || m === "hardieboard";
+  const area = (wIn: number, hIn: number) =>
+    inToCeilFt(String(wIn)) * inToCeilFt(String(hIn));
+  const mountIn = parseFloat(state.mountHeight) || 0;
+  let sqft = 0;
+
+  state.walls.forEach((wall) => {
+    const wallWIn = parseFloat(wall.widthIn) || 0;
+    const wallHIn = parseFloat(wall.heightIn) || 0;
+    // Per-unit overrides normalized onto the real wall width, else an even
+    // split — the same widths the wall is DRAWN with (wallDataForBackend).
+    const raw =
+      wall.unitWidths.length === wall.units
+        ? wall.unitWidths.map((w) => parseFloat(w) || 0)
+        : [];
+    const rawSum = raw.reduce((a, b) => a + b, 0);
+    const widths =
+      rawSum > 0
+        ? raw.map((w) => (w * wallWIn) / rawSum)
+        : Array.from({ length: wall.units }, () =>
+            wall.units ? wallWIn / wall.units : 0,
+          );
+
+    wall.unitMaterials.forEach((mat, i) => {
+      const w = widths[i] || 0;
+      if (clad(state.solidStyles?.kneewall) && mat.kneewall === "solid")
+        sqft += area(
+          w,
+          parseFloat(
+            wall.unitKneewallHeights[i] || state.defaultKneewallHeightIn,
+          ) || 0,
+        );
+      if (clad(state.solidStyles?.transom) && mat.transom === "solid")
+        sqft += area(
+          w,
+          parseFloat(
+            wall.unitTransomHeights[i] || state.defaultTransomHeightIn,
+          ) || 0,
+        );
+    });
+
+    if (
+      wall.gableGlass?.glassType === "solid" &&
+      clad(state.solidStyles?.wing) &&
+      mountIn > wallHIn
+    ) {
+      sqft += area(wallWIn, mountIn - wallHIn) * (2 / 3);
+    }
+  });
+
+  return Math.round(sqft * 100) / 100;
+}
+
+/**
  * Strip any stored gable/wing entry from a wall's add-ons. The quantity is
  * DERIVED now (see gableLineFor), so a stored copy is always either redundant or
  * wrong - and every draft saved before this change carries a stale one. Kept as
@@ -774,6 +841,20 @@ export function useConfigureState() {
 
   const setNumberOfWalls = (n: 1 | 2 | 3) => {
     setState((prev) => {
+      // Re-asserting the count a design ALREADY has must not rebuild its walls.
+      // applyCapturePresets (configure.tsx) calls this after every hydration, so
+      // re-plotting the camera points on a design that was already configured
+      // restored the walls and then immediately replaced them with blank ones —
+      // every dimension, panel type, material and add-on on step 5 gone (user
+      // report, 2026-09-01). The length checks keep the rebuild for the one case
+      // where the count agrees but the walls do not: coming back from roof_only,
+      // which empties them.
+      if (
+        prev.numberOfWalls === n &&
+        prev.walls.length === n &&
+        prev.screenRoom.walls.length === n
+      )
+        return prev;
       // Changing the wall count must NOT discard the user's AB/BC pick — the
       // combo only selects which pair renders. 1 wall has no combo. For 2/3 walls
       // keep whatever was already chosen; only when nothing has been chosen yet
@@ -811,6 +892,16 @@ export function useConfigureState() {
       if (prev.numberOfWalls === 3) {
         return { ...prev, wallCombo: combo };
       }
+      // Same combo, walls already built for it: nothing to do. Rebuilding here
+      // is the same wipe setNumberOfWalls guards against — applyCapturePresets
+      // re-asserts the camera's combo on every hydration.
+      const ids = combo === "AB" ? ["A", "B"] : ["B", "C"];
+      if (
+        prev.wallCombo === combo &&
+        prev.walls.length === 2 &&
+        prev.walls.every((w, i) => w.id === ids[i])
+      )
+        return prev;
       const walls: WallSelection[] =
         combo === "AB"
           ? [makeWall("A"), makeWall("B")]
@@ -1677,6 +1768,24 @@ export function useConfigureState() {
     return { option, qty, amount: option.unit_price * qty };
   };
 
+  /**
+   * Bead Board / Soffit / Vinyl Siding — AUTOMATIC from the clad solid sections
+   * (sidingSqFt). It used to be hand-checked with a typed sq ft, which is the
+   * same trap the underbuild charge above was in: routinely missed, and typed
+   * from the same dimensions the config already holds. Hidden from Wall →
+   * additional options (VISUALLY_HANDLED_KEYWORDS) so it can't be double-added,
+   * and any entry an older draft stored there is skipped when pricing.
+   */
+  const getSidingCharge = (
+    allOptions: Option[],
+  ): { option: Option; qty: number; amount: number } | null => {
+    const option = allOptions.find((o) => o.name.includes("Bead Board"));
+    if (!option) return null;
+    const qty = sidingSqFt(state);
+    if (qty <= 0) return null;
+    return { option, qty, amount: option.unit_price * qty };
+  };
+
   const calculateTotal = (allOptions: Option[]): number => {
     let total = 0;
     const getOption = (id: string) => allOptions.find((o) => o.id === id);
@@ -1755,6 +1864,9 @@ export function useConfigureState() {
     // wallAddOns - see gableLineFor. Stored copies (stale, in every pre-fix
     // draft) are skipped so they can't double-count or undercount.
     const gableIds = gableOptionIds(allOptions);
+    const sidingId = allOptions.find((o) =>
+      o.name.includes("Bead Board"),
+    )?.id;
     const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
     const gableWalls = isScreenRoom ? state.screenRoom.walls : state.walls;
 
@@ -1765,7 +1877,9 @@ export function useConfigureState() {
       const wallOptions = state.wallAddOns[wall.id] || {};
 
       Object.entries(wallOptions).forEach(([optionId, qty]) => {
-        if (gableIds.has(optionId)) return;
+        // Both of these are DERIVED at pricing time now — a stored copy is
+        // either redundant or stale (see gableLineFor / getSidingCharge).
+        if (gableIds.has(optionId) || sidingId === optionId) return;
         const option = getOption(optionId);
         if (!option) return;
         const isTransomOrKneewall =
@@ -1794,6 +1908,9 @@ export function useConfigureState() {
 
     const underbuild = getUnderbuildCharge(allOptions);
     if (underbuild) total += underbuild.amount;
+
+    const siding = getSidingCharge(allOptions);
+    if (siding) total += siding.amount;
 
     return total;
   };
@@ -1916,6 +2033,9 @@ export function useConfigureState() {
     // Same derivation as calculateTotal - the two MUST agree, which is exactly
     // what a stored second copy of the pane count stopped doing.
     const gableIds = gableOptionIds(allOptions);
+    const sidingId = allOptions.find((o) =>
+      o.name.includes("Bead Board"),
+    )?.id;
     const breakdownIsScreen =
       state.selectedProductLine?.wall_system === "2_inch";
     const breakdownGableWalls = breakdownIsScreen
@@ -1928,7 +2048,9 @@ export function useConfigureState() {
       const hFt = inToCeilFt(wall.heightIn);
       const wallSqft = wFt * hFt;
       Object.entries(wallOptions).forEach(([optionId, qty]) => {
-        if (gableIds.has(optionId)) return;
+        // Both of these are DERIVED at pricing time now — a stored copy is
+        // either redundant or stale (see gableLineFor / getSidingCharge).
+        if (gableIds.has(optionId) || sidingId === optionId) return;
         const option = getOption(optionId);
         if (!option) return;
         const isArea =
@@ -1981,6 +2103,14 @@ export function useConfigureState() {
         name: underbuild.option.name,
         amount: underbuild.amount,
         detail: `${underbuild.qty} sq ft (width x height of every wall, auto)`,
+      });
+
+    const siding = getSidingCharge(allOptions);
+    if (siding)
+      items.push({
+        name: siding.option.name,
+        amount: siding.amount,
+        detail: `${siding.qty} sq ft (vinyl/hardieboard solid sections, auto)`,
       });
 
     return items;

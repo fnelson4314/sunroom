@@ -233,3 +233,82 @@ assert.strictEqual(reuses(true, base, null), false, "nothing to reuse yet");
 assert.strictEqual(reuses(true, base, { key: base, renderUrls: [] }), false, "no urls to reuse");
 
 console.log("render key: all four roof-only dims count; Preview never reuses a render");
+
+// ── Re-plotting the points must not wipe the wall config ─────────────────────
+// Mirrors setNumberOfWalls / setWallCombo in hooks/useConfigureState.ts.
+// configure.tsx's applyCapturePresets re-asserts the camera's wall count and
+// combo AFTER every hydration, so both setters have to treat "the count you
+// already have" as a no-op. They used to rebuild unconditionally, which
+// restored a saved design and then replaced step 5 with blank walls.
+const makeWall = (id) => ({ id, widthIn: "", heightIn: "", units: 1 });
+function setNumberOfWalls(prev, n) {
+  if (
+    prev.numberOfWalls === n &&
+    prev.walls.length === n &&
+    prev.screenRoom.walls.length === n
+  )
+    return prev;
+  const combo = n === 1 ? null : (prev.wallCombo ?? (n === 2 ? "AB" : "BC"));
+  const ids =
+    n === 1 ? ["B"] : n === 3 ? ["A", "B", "C"] : combo === "BC" ? ["B", "C"] : ["A", "B"];
+  return {
+    ...prev,
+    numberOfWalls: n,
+    wallCombo: combo,
+    walls: ids.map(makeWall),
+    screenRoom: { walls: ids.map(makeWall) },
+  };
+}
+function setWallCombo(prev, combo) {
+  if (prev.numberOfWalls === 3) return { ...prev, wallCombo: combo };
+  const ids = combo === "AB" ? ["A", "B"] : ["B", "C"];
+  if (
+    prev.wallCombo === combo &&
+    prev.walls.length === 2 &&
+    prev.walls.every((w, i) => w.id === ids[i])
+  )
+    return prev;
+  return { ...prev, wallCombo: combo, walls: ids.map(makeWall), screenRoom: { walls: ids.map(makeWall) } };
+}
+
+const configured3 = {
+  numberOfWalls: 3,
+  wallCombo: "BC",
+  walls: [
+    { id: "A", widthIn: "112", heightIn: "96", units: 2 },
+    { id: "B", widthIn: "248", heightIn: "96", units: 4 },
+    { id: "C", widthIn: "112", heightIn: "96", units: 2 },
+  ],
+  screenRoom: { walls: [makeWall("A"), makeWall("B"), makeWall("C")] },
+};
+// The camera hands back the same 3 walls and the same combo: keep the work.
+assert.strictEqual(
+  setNumberOfWalls(configured3, 3), configured3,
+  "the same wall count is a no-op, not a rebuild",
+);
+// The 3-wall combo branch only records the letter pair, so it returns a new
+// object — but the walls it carries must be the SAME ones.
+const after = setWallCombo(setNumberOfWalls(configured3, 3), "BC");
+assert.deepStrictEqual(after.walls, configured3.walls, "re-plotting keeps step 5");
+
+// A real change still rebuilds — that is the point of the setter.
+const to2 = setNumberOfWalls(configured3, 2);
+assert.strictEqual(to2.walls.length, 2);
+assert.strictEqual(to2.walls[0].widthIn, "", "a changed wall count starts fresh");
+// Same count, but the walls were emptied (coming back from roof_only): rebuild.
+const emptied = { ...configured3, walls: [], screenRoom: { walls: [] } };
+assert.strictEqual(setNumberOfWalls(emptied, 3).walls.length, 3);
+// A 2-wall design switching sides rebuilds; re-asserting its own side does not.
+const configured2 = {
+  numberOfWalls: 2,
+  wallCombo: "AB",
+  walls: [
+    { id: "A", widthIn: "120", heightIn: "96", units: 2 },
+    { id: "B", widthIn: "180", heightIn: "96", units: 3 },
+  ],
+  screenRoom: { walls: [makeWall("A"), makeWall("B")] },
+};
+assert.strictEqual(setWallCombo(configured2, "AB"), configured2, "same combo is a no-op");
+assert.strictEqual(setWallCombo(configured2, "BC").walls[0].widthIn, "", "a real switch rebuilds");
+
+console.log("re-plotting points keeps the wall config; a real change still rebuilds");

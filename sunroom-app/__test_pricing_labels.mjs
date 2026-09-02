@@ -144,3 +144,138 @@ assert.ok(
 );
 console.log("line items: raw sq_ft/lin_ft inputs must be stored, not derived");
 
+
+// ── 4. Bead Board / Soffit / Vinyl Siding is DERIVED, not typed ──────────────
+// Mirrors sidingSqFt in hooks/useConfigureState.ts (user rule, 2026-09-01):
+//   kneewall / transom  unit width x that section's height, PER UNIT
+//   gable / wing        wall width x (mount height - wall height) x 2/3
+// Only vinyl/hardieboard are clad; a "panel" solid is the system's own panel.
+const ceilFt = (v) => (parseFloat(v) > 0 ? Math.ceil(parseFloat(v) / 12) : 0);
+function sidingSqFt(state) {
+  const clad = (m) => m === "vinyl" || m === "hardieboard";
+  const area = (w, h) => ceilFt(w) * ceilFt(h);
+  const mountIn = parseFloat(state.mountHeight) || 0;
+  let sqft = 0;
+  for (const wall of state.walls) {
+    const wallWIn = parseFloat(wall.widthIn) || 0;
+    const wallHIn = parseFloat(wall.heightIn) || 0;
+    const raw =
+      wall.unitWidths.length === wall.units
+        ? wall.unitWidths.map((w) => parseFloat(w) || 0)
+        : [];
+    const rawSum = raw.reduce((a, b) => a + b, 0);
+    const widths =
+      rawSum > 0
+        ? raw.map((w) => (w * wallWIn) / rawSum)
+        : Array.from({ length: wall.units }, () => wallWIn / wall.units);
+    wall.unitMaterials.forEach((mat, i) => {
+      if (clad(state.solidStyles.kneewall) && mat.kneewall === "solid")
+        sqft += area(
+          widths[i],
+          wall.unitKneewallHeights[i] || state.defaultKneewallHeightIn,
+        );
+      if (clad(state.solidStyles.transom) && mat.transom === "solid")
+        sqft += area(
+          widths[i],
+          wall.unitTransomHeights[i] || state.defaultTransomHeightIn,
+        );
+    });
+    if (
+      wall.gableGlass?.glassType === "solid" &&
+      clad(state.solidStyles.wing) &&
+      mountIn > wallHIn
+    )
+      sqft += area(wallWIn, mountIn - wallHIn) * (2 / 3);
+  }
+  return Math.round(sqft * 100) / 100;
+}
+
+const kOnly = { transom: "glass", kneewall: "solid" };
+const both = { transom: "solid", kneewall: "solid" };
+const glass = { transom: "glass", kneewall: "glass" };
+const baseState = {
+  mountHeight: "132", // 11 ft
+  defaultKneewallHeightIn: "24",
+  defaultTransomHeightIn: "12",
+  solidStyles: { kneewall: "vinyl", transom: "vinyl", wing: "vinyl" },
+  walls: [
+    {
+      id: "B",
+      widthIn: "144",
+      heightIn: "96",
+      units: 2,
+      unitWidths: [],
+      unitMaterials: [kOnly, glass],
+      unitKneewallHeights: ["", ""],
+      unitTransomHeights: ["", ""],
+      gableGlass: null,
+    },
+  ],
+};
+
+// One solid kneewall on a 2-unit 12ft wall: 6ft x 24in(=2ft) = 12 sq ft.
+assert.strictEqual(sidingSqFt(baseState), 12);
+
+// The unclad "panel" style is the system's own panel — no siding at all.
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    solidStyles: { kneewall: "panel", transom: "panel", wing: "panel" },
+  }),
+  0,
+);
+// Glass sections are never clad either.
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    walls: [{ ...baseState.walls[0], unitMaterials: [glass, glass] }],
+  }),
+  0,
+);
+
+// Per UNIT and per SECTION: both units clad, kneewall (6x2) + transom (6x1).
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    walls: [{ ...baseState.walls[0], unitMaterials: [both, both] }],
+  }),
+  (12 + 6) * 2,
+);
+
+// Width overrides are followed, not the even split: a 96/48 split makes the
+// solid-kneewall unit 8ft wide, so 8 x 2 = 16.
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    walls: [{ ...baseState.walls[0], unitWidths: ["96", "48"] }],
+  }),
+  16,
+);
+
+// A solid wing: 12ft wide x (132-96 = 36in = 3ft) x 2/3 = 24, on top of the 12.
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    walls: [
+      {
+        ...baseState.walls[0],
+        gableGlass: { glassType: "solid", solidStyle: "vinyl", count: 2 },
+      },
+    ],
+  }),
+  12 + 24,
+);
+// Glass gable, or a mount height that isn't above the wall, charges nothing.
+assert.strictEqual(
+  sidingSqFt({
+    ...baseState,
+    walls: [
+      {
+        ...baseState.walls[0],
+        gableGlass: { glassType: "g1", solidStyle: "vinyl", count: 2 },
+      },
+    ],
+  }),
+  12,
+);
+console.log("siding: derived per unit + per wing from vinyl/hardieboard solids");

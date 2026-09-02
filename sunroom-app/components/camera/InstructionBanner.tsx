@@ -43,7 +43,11 @@ type Props = {
   mainLine: string;
   inTracePhase: boolean;
   existingRoof: "studio" | "gable";
-  isUnderExisting: boolean;
+  /** Under-existing AND a capture whose top points sit on the roof edge (not
+   *  the 3-wall square, whose top points are on the house wall). */
+  needsRoofTrace: boolean;
+  /** Under-existing, whatever shape the capture is. */
+  underExisting?: boolean;
   allPlaced: boolean;
   pointsPlaced: number;
   wallCount: 1 | 2 | 3;
@@ -63,7 +67,8 @@ export default function InstructionBanner({
   mainLine,
   inTracePhase,
   existingRoof,
-  isUnderExisting,
+  needsRoofTrace,
+  underExisting,
   allPlaced,
   pointsPlaced,
   wallCount,
@@ -80,22 +85,30 @@ export default function InstructionBanner({
       existingRoof === "gable"
         ? `Now trace the underside of the existing roof: start at point 1 (top of Wall ${left}), tap upward to the roof PEAK, then back down to point 2 (top of Wall ${right}). Then tap “Done Tracing”.`
         : `Now trace the underside of the existing roof: tap along its slope from point 1 (top of Wall ${left}) across to point 2 (top of Wall ${right}), following the eave. Then tap “Done Tracing”.`;
-  } else if (isUnderExisting && !allPlaced && pointsPlaced === 0) {
+  } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
     subLine = `Under-Existing: two walls form an L. Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
-  } else if (!isUnderExisting && wallCount === 3 && pointsPlaced === 0) {
+  } else if (!needsRoofTrace && wallCount === 3 && pointsPlaced === 0) {
     subLine =
       "Three walls on a flat house wall. First trace the SQUARE where the room " +
       "meets the house (points 1-4: top-left, top-right, bottom-right, " +
       "bottom-left) - use a siding course or brick line to keep it straight. " +
       "Then tap the two ground flags marking the outer corners: point 5 on the " +
-      "RIGHT (walls B and C), point 6 on the LEFT (walls A and B).";
-  } else if (!isUnderExisting && wallCount !== 1 && pointsPlaced === 0) {
+      "RIGHT (walls B and C), point 6 on the LEFT (walls A and B)." +
+      (underExisting
+        ? " Last, points 7 and 8 on the OUTER EDGE of the existing roof at" +
+          " each front corner - the gutter or fascia line, OUT PAST the posts" +
+          " and higher up the photo than the ceiling. The overhang gets cut" +
+          " off there, so that edge is where the new walls stop. Tapping the" +
+          " ceiling straight above the flags instead leaves a gap under the" +
+          " roof."
+        : "");
+  } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
     subLine = `The two visible walls form an L: Wall ${side} is the SIDE wall running back to the house, Wall ${front} runs parallel to the house. Place points 1-4 at their top and bottom corners (top-left, top-right, bottom-right, bottom-left), then point 5 (green) on the ground at the nearest corner where the two walls meet.${
       wallCount === 3
         ? " (3-wall: you capture these two visible walls now; the 3rd wall is priced/added later in the configurator.)"
         : ""
     }`;
-  } else if (!isUnderExisting && wallCount === 1 && pointsPlaced === 0) {
+  } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {
     subLine = "Trace the nook corners where the sunroom will attach";
   } else if (cornerTopOpen) {
     // The optional corner top (off unless CAPTURE_CORNER_TOP_POINT). Worth it

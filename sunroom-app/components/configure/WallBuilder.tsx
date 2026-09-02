@@ -119,6 +119,9 @@ const VISUALLY_HANDLED_KEYWORDS = [
   // Auto-calculated for under-existing rooms from the wall dimensions
   // (getUnderbuildCharge in useConfigureState) — never hand-entered.
   "Underbuild Wall Up Charge",
+  // Auto-calculated from the vinyl/hardieboard solid sections (sidingSqFt) —
+  // never hand-entered, or it double-charges what the config already implies.
+  "Bead Board",
 ];
 
 const FRAME_COLOR = "#2a2a2a";
@@ -2457,7 +2460,11 @@ const styles = StyleSheet.create({
     height: 42,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: Colors.background,
+    // No background of its own — the row is white and a grey button beside a
+    // white count reads as two different controls.
+    // RNW focuses a Touchable on click and the browser leaves its focus ring
+    // sitting on the button after the press. The row is already bordered.
+    outlineStyle: "none" as any,
   },
   unitsBtnText: {
     fontSize: FontSize.sectionTitle,

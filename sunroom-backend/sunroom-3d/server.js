@@ -40,6 +40,7 @@ const {
   solveCameraFlatAutoHeight,
   solveCameraThreeWallAutoFit,
   reprojectionError,
+  heightAtPlaneZ,
 } = require("./pnp");
 
 const app = express();
@@ -451,6 +452,65 @@ async function render3D(body) {
     rescale(frontWall, dims.wallW_C * 12);
   }
 
+  // ── Under-existing: build the walls to the ROOF EDGE, not to the header ──
+  //
+  // The six solve points fix the header where the room meets the HOUSE. On an
+  // under-existing job the overhang is cut off flush with the new wall, so the
+  // wall actually runs up to the roof's outer edge — higher, and nothing in
+  // those six points knows by how much. The rep clicks it (camera.tsx points
+  // 7-8) and it back-projects onto the front wall plane for a real height:
+  // measured on test5, 8.42ft and 8.65ft against a 7.50ft header.
+  //
+  // Raising solvedHeight is the WHOLE change downstream: scene.html already
+  // stamps it onto every wall spec and scales the transom/kneewall by the same
+  // factor, so the units simply build taller. That replaces the old infill
+  // panel above the header — a band of glass with its own posts that read as
+  // "framing extending up above the units" (user, 2026-09-02). The 2D roofline
+  // clip still trims the top, which is what tapers the walls back down to the
+  // clicked header at the house end.
+  let wallsToRoofEdge = false;
+  if (
+    body.threeWall &&
+    spec.roof.style === "under_existing" &&
+    Array.isArray(body.roofPts) &&
+    body.roofPts.length >= 1
+  ) {
+    const hs = body.roofPts
+      .map(([nx, ny]) =>
+        heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, dims.wallW_B),
+      )
+      .filter((h) => typeof h === "number" && isFinite(h));
+    // MAX, not the average. The two clicks rarely agree — the roof edge is a
+    // straight line in the photo but the two corners sit at different depths, so
+    // reading them back gives two slightly different heights (7.99 and 7.55 on
+    // test5). Averaging draws the taller corner SHORT, and a wall that stops
+    // below the clip line leaves a wedge of photo at exactly that corner (the
+    // "top B and C corner" notch, user 2026-09-02). Overshoot costs nothing:
+    // the roofline clip trims the top back to the clicked line either way, so
+    // building to the taller click lands the silhouette ON the line at both
+    // ends instead of splitting the difference and missing at both.
+    const h = hs.length ? Math.max(...hs) : null;
+    const solved = camParams.solvedHeight || dims.wallH;
+    // A roof edge BELOW the header, or more than half again above it, is a
+    // mis-click (the ceiling behind the fascia, or a tap up on the roof
+    // itself). Keep the header and say so rather than drawing a tower.
+    if (h && h > solved && h < solved * 1.5) {
+      console.log(
+        `[render] under-existing: walls to the roof edge, ` +
+          `${h.toFixed(2)}ft (header solved at ${solved.toFixed(2)}ft)`,
+      );
+      camParams.solvedHeight = h;
+      wallsToRoofEdge = true;
+    } else if (h) {
+      console.warn(
+        `[render] WARNING: roof-edge points back-project to ${h.toFixed(2)}ft ` +
+          `against a ${solved.toFixed(2)}ft header — ignoring them and building ` +
+          `to the header. Points 7-8 go on the roof's OUTER edge, out past the ` +
+          `posts, not on the ceiling behind it.`,
+      );
+    }
+  }
+
   const reproErr = reprojectionError(camParams);
   console.log(`[render] reprojection error: ${reproErr.toFixed(1)}px`);
   console.log("Camera payload:", JSON.stringify(camParams, null, 2));
@@ -525,6 +585,9 @@ async function render3D(body) {
     // z=0 plane facing the camera — no side wall, no roof, no gable.
     singleWall: body.singleWall === true,
     threeWall: body.threeWall === true,
+    // The walls already reach the roof edge (see above), so scene.html must NOT
+    // add the infill panel above the header on top of them.
+    wallsToRoofEdge,
     // Roof only: draw a ledger + two posts instead of walls. `roofOnlyRoof` is
     // the SHAPE (gable/studio) — "roof_only" is a product style, not a shape,
     // and buildRoof only understands shapes.
