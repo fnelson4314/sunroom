@@ -595,41 +595,22 @@ export default function ConfigureScreen() {
       boxCoords.box_y2,
     );
 
-    // If the render-affecting inputs are unchanged since the last generation,
-    // reuse that render instead of burning another generation — jump straight to
-    // the editor. Changing only the customer name/email/notes or pricing line
-    // items leaves this key identical, so those edits never re-render.
+    // Whether anything render-affecting has moved since the last generation.
+    // Changing only the customer name/email/notes or pricing line items leaves
+    // this key identical.
     //
-    // GENERATE ONLY (`direct`). The preview is a free 3D composite and costs no
-    // credits, so there is nothing to protect by skipping it — and checking a
-    // change before spending is the whole reason it exists. Sharing this branch
-    // meant pressing Preview bounced the rep to the render they already had, so
-    // a config they had just edited could never be looked at. The Design step in
-    // the flow menu is how you get back to the render.
+    // This USED to short-circuit: an unchanged key sent the rep back to the
+    // render they already had, for free. That made Generate double as "take me
+    // back to my design", which cost them the one thing they actually needed
+    // some days — a second draw of the SAME configuration. gpt-image-2 is
+    // stochastic, so a render can come out wrong in a way no refine can talk it
+    // out of, and the only fix was to nudge a dimension and put it back to make
+    // the key move (user, 2026-09-02). Generate now always generates; the key
+    // only picks the wording of the confirmation, so a double-tap still cannot
+    // spend by accident. Getting BACK to a render is navigation, and navigation
+    // is the flow menu's Design step — one way to do it, not two.
     const key = renderKey({ ...generateParams, wall_corners: wallCorners });
-    if (
-      direct &&
-      lastRender &&
-      lastRender.key === key &&
-      lastRender.renderUrls.length > 0
-    ) {
-      router.replace({
-        pathname: "/editor",
-        params: {
-          sessionId: lastRender.sessionId,
-          renderUrl: lastRender.renderUrls[0],
-          renderUrls: JSON.stringify(lastRender.renderUrls),
-          draftId: activeDraftId ?? "",
-          box_x1: boxCoords.box_x1,
-          box_y1: boxCoords.box_y1,
-          box_x2: boxCoords.box_x2,
-          box_y2: boxCoords.box_y2,
-          totalPrice: String(Math.round(total)),
-          priceBreakdown: JSON.stringify(breakdown),
-        },
-      });
-      return;
-    }
+    const unchanged = !!lastRender && lastRender.key === key;
 
     // Two ways out of the configurator, same params either way:
     //   Preview (default) — the free 3D composite, no AI and no credits, so the
@@ -654,12 +635,19 @@ export default function ConfigureScreen() {
       });
 
     // Skipping the preview means this tap is the one that spends credits, so it
-    // carries the confirmation the preview screen would otherwise show.
+    // carries the confirmation the preview screen would otherwise show. Say
+    // which of the two it is: a re-draw of the same design reads as a misfire
+    // unless the modal admits nothing changed.
     if (direct && lastRender && lastRender.renderUrls.length > 0) {
       confirmLeave(
-        "This replaces your current design render. Generate now?",
+        unchanged
+          ? "Nothing has changed since your last render. Draw this same design again?"
+          : "This replaces your current design render. Generate now?",
         go,
-        { title: "Regenerate design?", confirmText: "Generate" },
+        {
+          title: unchanged ? "Try another render?" : "Regenerate design?",
+          confirmText: "Generate",
+        },
       );
       return;
     }
@@ -734,6 +722,7 @@ export default function ConfigureScreen() {
   const currentVisibleIndex = visibleSteps.indexOf(currentStep);
   const isLastStep = currentVisibleIndex === visibleSteps.length - 1;
   const isFirstStep = currentVisibleIndex === 0;
+  const hasRender = !!lastRender && lastRender.renderUrls.length > 0;
   const visibleStepLabels = visibleSteps.map((s) => STEP_LABELS_MAP[s]);
 
   return (
@@ -804,9 +793,12 @@ export default function ConfigureScreen() {
                 disabled={!configure.canGenerate()}
                 style={styles.prevButton}
               />
+              {/* "Regenerate" once a render exists: the button no longer
+                  returns the rep to it, so a label promising a fresh draw is
+                  the honest one. */}
               <Button
-                label="Generate"
-                iconRight="arrow-right"
+                label={hasRender ? "Regenerate" : "Generate"}
+                iconRight={hasRender ? "refresh-cw" : "arrow-right"}
                 size="lg"
                 onPress={() => handleGenerate(true)}
                 disabled={!configure.canGenerate()}

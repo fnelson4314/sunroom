@@ -186,12 +186,18 @@ for (const c of [{ draftId: null }, { draftId: "row-1" }, { draftId: null, creat
 
 console.log("drafts: rows are created only by Save draft or Generate; work is always kept");
 
-// ── The render key, and who is allowed to reuse a render ─────────────────────
+// ── The render key, and what it is still for ─────────────────────────────────
 // contexts/DesignSession.tsx RENDER_KEY_FIELDS + app/configure.tsx
-// handleGenerate. Two bugs that compounded into "editing a dimension does
+// handleGenerate. Two bugs once compounded into "editing a dimension does
 // nothing": the roof-only footprint was not IN the key, and Preview shared
 // Generate's reuse branch, so a config the rep had just edited bounced them
 // back to the render they already had.
+//
+// That reuse branch is GONE (2026-09-02). Generate always generates: the model
+// is stochastic, so a second draw of the same configuration is a real thing to
+// want after a bad one, and it used to be reachable only by nudging a dimension
+// and putting it back. The key stays, because it still decides the wording of
+// the spend confirmation and still rides onto the checkpoint.
 const RENDER_KEY_FIELDS = [
   "photoUri", "box_x1", "box_y1", "box_x2", "box_y2", "productLineId",
   "wallSystem", "selectedOptions", "wallData", "screenOptions", "roofStyle",
@@ -219,20 +225,44 @@ for (const f of ["customerName", "customerEmail", "notes", "lineItems"]) {
   assert.strictEqual(renderKey({ ...roofOnly, [f]: "changed" }), base, `${f} must NOT re-render`);
 }
 
-// Preview NEVER reuses; Generate reuses only when nothing that matters moved.
-const reuses = (direct, key, last) =>
-  !!(direct && last && last.key === key && last.renderUrls.length > 0);
+// Where each button goes. There is no early return any more, so the ONLY thing
+// deciding the destination is which button was pressed — not the key, not
+// whether a render already exists. A render is reached by navigating to it
+// (the flow menu's Design step), never as a side effect of pressing Generate.
+// Takes the key and the previous render on purpose, and ignores both — that is
+// the invariant. Re-add a branch on either and this sweep fails.
+const destination = (direct, _key, _last) => (direct ? "/generate" : "/preview");
 const last = { key: base, renderUrls: ["u"] };
-assert.strictEqual(reuses(false, base, last), false, "Preview always renders the composite");
-assert.strictEqual(reuses(true, base, last), true, "Generate reuses an identical render");
-assert.strictEqual(
-  reuses(true, renderKey({ ...roofOnly, roofOnlyDepthIn: "73" }), last), false,
-  "a changed depth means Generate must render again",
-);
-assert.strictEqual(reuses(true, base, null), false, "nothing to reuse yet");
-assert.strictEqual(reuses(true, base, { key: base, renderUrls: [] }), false, "no urls to reuse");
+const moved = renderKey({ ...roofOnly, roofOnlyDepthIn: "73" });
+for (const key of [base, moved])
+  for (const l of [null, last, { key: base, renderUrls: [] }]) {
+    assert.strictEqual(destination(true, key, l), "/generate", "Generate always generates");
+    assert.strictEqual(destination(false, key, l), "/preview", "Preview always draws the composite");
+  }
 
-console.log("render key: all four roof-only dims count; Preview never reuses a render");
+// The key's surviving job: which confirmation the rep sees before spending.
+// Both branches must ASK — the reuse short-circuit used to be what stopped a
+// double-tap costing money, and removing it puts that entirely on the modal.
+const confirmsBeforeSpending = (direct, l) =>
+  !!(direct && l && l.renderUrls.length > 0);
+const unchanged = (key, l) => !!l && l.key === key;
+assert.strictEqual(confirmsBeforeSpending(true, last), true, "a re-draw must be confirmed");
+assert.strictEqual(confirmsBeforeSpending(false, last), false, "Preview is free, never asks");
+assert.strictEqual(
+  confirmsBeforeSpending(true, null), false,
+  "the first render of a design has nothing to replace, so it must not nag",
+);
+assert.strictEqual(
+  confirmsBeforeSpending(true, { key: base, renderUrls: [] }), false,
+  "a render that produced no urls is not a render",
+);
+assert.strictEqual(unchanged(base, last), true, "same config → 'nothing has changed' wording");
+assert.strictEqual(unchanged(moved, last), false, "changed config → 'replaces your render' wording");
+assert.strictEqual(unchanged(base, null), false, "no previous render to compare against");
+
+console.log(
+  "render key: all four roof-only dims count; nothing reuses a render, the key only picks the confirm",
+);
 
 // ── Re-plotting the points must not wipe the wall config ─────────────────────
 // Mirrors setNumberOfWalls / setWallCombo in hooks/useConfigureState.ts.

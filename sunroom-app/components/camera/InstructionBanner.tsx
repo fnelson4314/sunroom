@@ -77,48 +77,45 @@ export default function InstructionBanner({
 }: Props) {
   const { left, right, side, front } = wallLetters(wallCombo);
 
+  // Sub-lines are ORIENTATION, shown before the first tap. Reps know the terms,
+  // so these say which corners in what order and nothing else — the per-point
+  // labels in camera.tsx carry the rest, one at a time (user, 2026-09-02).
+  // The two qualifiers that survived the trim each have a documented mis-click
+  // behind them: the roof's OUTER edge vs the ceiling, and the corner-post top
+  // being worth a guess only when the post is really there.
   let subLine: string | null = null;
   if (inTracePhase) {
     // Points 1 and 2 are POSITIONAL (far-left top, far-right top), so these name
     // the walls by letter — "the side wall" would point at the wrong one on BC.
     subLine =
       existingRoof === "gable"
-        ? `Now trace the underside of the existing roof: start at point 1 (top of Wall ${left}), tap upward to the roof PEAK, then back down to point 2 (top of Wall ${right}). Then tap “Done Tracing”.`
-        : `Now trace the underside of the existing roof: tap along its slope from point 1 (top of Wall ${left}) across to point 2 (top of Wall ${right}), following the eave. Then tap “Done Tracing”.`;
+        ? `Trace the roof underside: Top ${left} → up to the PEAK → Top ${right}, then Done Tracing.`
+        : `Trace the roof underside: Top ${left} → along the eave → Top ${right}, then Done Tracing.`;
   } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
-    subLine = `Under-Existing: two walls form an L. Wall ${side} runs back to the house, Wall ${front} runs parallel to the house. First place the 5 corner points, then you'll trace the existing roofline above them.`;
+    subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount === 3 && pointsPlaced === 0) {
     subLine =
-      "Three walls on a flat house wall. First trace the SQUARE where the room " +
-      "meets the house (points 1-4: top-left, top-right, bottom-right, " +
-      "bottom-left) - use a siding course or brick line to keep it straight. " +
-      "Then tap the two ground flags marking the outer corners: point 5 on the " +
-      "RIGHT (walls B and C), point 6 on the LEFT (walls A and B)." +
+      "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +
+      "up on a siding course. Then the two ground flags, right then left." +
       (underExisting
-        ? " Last, points 7 and 8 on the OUTER EDGE of the existing roof at" +
-          " each front corner - the gutter or fascia line, OUT PAST the posts" +
-          " and higher up the photo than the ceiling. The overhang gets cut" +
-          " off there, so that edge is where the new walls stop. Tapping the" +
-          " ceiling straight above the flags instead leaves a gap under the" +
-          " roof."
+        ? " Last, points 7-8 on the roof's OUTER fascia at each front corner," +
+          " out past the posts — not the ceiling above the flags."
         : "");
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
-    subLine = `The two visible walls form an L: Wall ${side} is the SIDE wall running back to the house, Wall ${front} runs parallel to the house. Place points 1-4 at their top and bottom corners (top-left, top-right, bottom-right, bottom-left), then point 5 (green) on the ground at the nearest corner where the two walls meet.${
-      wallCount === 3
-        ? " (3-wall: you capture these two visible walls now; the 3rd wall is priced/added later in the configurator.)"
-        : ""
-    }`;
+    subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the green one on the ground at the near corner.`;
   } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {
-    subLine = "Trace the nook corners where the sunroom will attach";
+    subLine = "The four corners of the nook opening";
   } else if (cornerTopOpen) {
     // The optional corner top (off unless CAPTURE_CORNER_TOP_POINT). Worth it
     // only when the post is really in the photo — on a new build there's nothing
     // to click and a guess drags the whole solve toward it, so confirming with
     // the required points is the right move there.
     subLine =
-      "Re-creating a structure that's already built (LORA capture)? Add point 6 on the TOP of that corner post. It stops the drawn corner sitting low. Building new with nothing there yet? Just confirm.";
+      "Post already built? Add point 6 on its top. Nothing there yet? Just confirm — a guess drags the solve.";
   } else if (pointsPlaced > 0 && !allPlaced) {
-    subLine = "Tap an existing point to remove it and re-place from there";
+    // NOT "tap to remove" any more: touching a marker drags it. That hint
+    // outlived the tap-to-truncate behaviour it described.
+    subLine = "Drag any point to adjust it";
   }
 
   return (

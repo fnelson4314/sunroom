@@ -9,7 +9,9 @@ import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getFullCatalog, getSession } from "@/services/api";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPane";
+import Icon from "@/components/ui/Icon";
+import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -109,26 +111,19 @@ function getPointLabels(
   // of wall corners. The ORDER must not be touched; solveCameraThreeWall maps
   // each index to a fixed world point.
   if (isRoofOnly) {
-    const atRightCorner = wallCombo === "BC";
-    const near = " — the one nearest you";
-    const far = " — the far one, across the patio";
     return [
-      "Top-left corner where the roof ledger meets the house",
-      "Top-right corner where the ledger ends",
-      "Bottom-right, straight down on the ground at the house",
-      "Bottom-left, straight down on the ground at the house",
-      "On the ground at the RIGHT front post" + (atRightCorner ? near : far),
-      "On the ground at the LEFT front post" + (atRightCorner ? far : near),
+      "Ledger left",
+      "Ledger right",
+      "Bottom right",
+      "Bottom left",
+      "Right post base",
+      "Left post base",
     ];
   }
   if (wallCount === 1) {
-    // Recessed nook: the four corners of the opening the sunroom fills.
-    return [
-      "Top-left corner of the nook opening (up at the roofline)",
-      "Top-right corner of the nook opening (up at the roofline)",
-      "Bottom-right corner of the nook, down on the ground",
-      "Bottom-left corner of the nook, down on the ground",
-    ];
+    // Recessed nook: the four corners of the opening the sunroom fills. No
+    // letters — a nook is one opening, not a set of walls.
+    return ["Top left", "Top right", "Bottom right", "Bottom left"];
   }
   if (wallCount === 3) {
     // Square on the house first, in the same order as the nook above, then the
@@ -147,28 +142,21 @@ function getPointLabels(
     // would silently mirror the whole footprint. All three walls are drawn
     // either way — from a yard position every one of them is in front of the
     // camera, so there is no pair to choose between.
-    const atRightCorner = wallCombo === "BC";
-    const near = " — the one nearest you";
-    const far = " — the far one, across the patio";
     return [
-      "Top-left corner on the house wall, where the room's left side will land",
-      "Top-right corner on the house wall, where the right side will land",
-      "Bottom-right, straight down on the ground at the house",
-      "Bottom-left, straight down on the ground at the house",
-      "On the ground at the RIGHT outer corner, where walls B and C meet" +
-        (atRightCorner ? near : far),
-      "On the ground at the LEFT outer corner, where walls A and B meet" +
-        (atRightCorner ? far : near),
-      // Under-existing only, and the wording matters: "above the flag" is what
-      // the first version said, and a point straight above the flag is the
-      // CEILING at the post line — the header again, which the six points
-      // already have. The roof's outer edge is further OUT than the post and
-      // higher up the photo, and that is the line the walls are cut to.
-      "The existing roof's OUTER edge at the RIGHT front corner — the gutter " +
-        "or fascia line where the roof ends, out past the post. Not the " +
-        "ceiling behind it",
-      "The existing roof's OUTER edge at the LEFT front corner — same line, " +
-        "out past that post",
+      "Top A",
+      "Top C",
+      "Bottom C",
+      "Bottom A",
+      "Bottom BC",
+      "Bottom AB",
+      // The only two that keep a qualifier. "Above the flag" is what the first
+      // version said, and a point straight above the flag is the CEILING at the
+      // post line — the header again, which the six points already have. The
+      // roof's outer edge is further OUT than the post and higher up the photo,
+      // and that is the line the walls are cut to. Naming the fascia is what
+      // stops that mis-click, so it stays.
+      "Roof edge BC — outer fascia, not the ceiling",
+      "Roof edge AB — outer fascia, not the ceiling",
     ].slice(0, isUnderExisting ? 8 : 6);
   }
   // 2-wall: the angled 5-point L (the front wall + the visible side wall).
@@ -177,11 +165,15 @@ function getPointLabels(
   // the photo, and on BC the left wall is the FRONT one. See wallLetters.
   const { left, right } = wallLetters(wallCombo);
   return [
-    `Wall ${left} top left`,
-    `Wall ${right} top right`,
-    `Wall ${right} bottom right`,
-    `Wall ${left} bottom left`,
-    `Front corner (green): the NEAREST ground corner poking out toward you, where Wall ${left} and Wall ${right} meet at the ground`,
+    `Top ${left}`,
+    `Top ${right}`,
+    `Bottom ${right}`,
+    `Bottom ${left}`,
+    `Bottom ${left}${right} (green) — nearest ground corner`,
+    // The OPTIONAL corner-post top (CAPTURE_CORNER_TOP_POINT). getInstruction
+    // reads labels[5] for it and there was no entry, so the one time this flag
+    // is on the banner read "Point 6 (optional): undefined".
+    `Top ${left}${right} — top of that corner post`,
   ];
 }
 
@@ -567,7 +559,10 @@ export default function CameraScreen() {
     w: number;
     h: number;
   } | null>(null);
-  const cameraRef = useRef<CameraView>(null);
+  const cameraRef = useRef<CameraPaneHandle>(null);
+  // Drawn only when there is somewhere to flip TO. A laptop with one lid webcam
+  // gets no control rather than a dead one; see CameraPane.
+  const [cameraCount, setCameraCount] = useState(0);
 
   // Build type: "new_roof" = today's flow (renderer builds a roof). "under_existing"
   // = walls go under the EXISTING roof, so after the 5 points we also trace the
@@ -841,10 +836,7 @@ export default function CameraScreen() {
   const takePhoto = async () => {
     if (!cameraRef.current) return;
     try {
-      const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.9,
-        base64: false,
-      });
+      const photo = await cameraRef.current.takePictureAsync();
       if (photo) {
         setPhotoUri(photo.uri);
         setMode("review");
@@ -1016,14 +1008,18 @@ export default function CameraScreen() {
   if (mode === "camera") {
     return (
       <View style={styles.container}>
-        <CameraView ref={cameraRef} style={styles.camera} facing="back">
+        <CameraPane
+          ref={cameraRef}
+          style={styles.camera}
+          onCameraCount={setCameraCount}
+        >
           <View style={styles.angleGuide}>
             <View style={styles.angleGuideCorner} />
             <View
               style={[styles.angleGuideCorner, { alignSelf: "flex-end" }]}
             />
           </View>
-        </CameraView>
+        </CameraPane>
 
         {/* A patio cover has no wall count to choose. */}
         <View style={[styles.wallCountBar, isRoofOnly && styles.hidden]}>
@@ -1049,12 +1045,13 @@ export default function CameraScreen() {
               </Text>
             </TouchableOpacity>
           ))}
-          {/* Which corner of the house you are standing at. On the 2-wall L it
-              also decides WHICH TWO walls exist and get rendered. On a 3-wall
-              capture all three are always drawn, so there it is guidance only:
-              it tells the point labels which ground flag is the near one. A
-              1-wall nook is a flat opening with no corner to stand at. */}
-          {wallCount !== 1 && (
+          {/* 2-WALL ONLY. There it decides which two walls exist and get
+              rendered, so it is a real choice. A 3-wall capture draws all three
+              whatever it says — server.js forces combo="ABC" on `threeWall` and
+              never reads `wallCombo` — so it was asking the rep a question with
+              no consequence (user, 2026-09-02). A 1-wall nook is a flat opening
+              with no corner to stand at. */}
+          {wallCount === 2 && (
             <>
               <View style={styles.wallCountDivider} />
               {(["AB", "BC"] as WallCombo[]).map((combo) => (
@@ -1151,7 +1148,24 @@ export default function CameraScreen() {
             <Pressable style={styles.captureButton} onPress={takePhoto}>
               <View style={styles.captureInner} />
             </Pressable>
-            <View style={styles.uploadButton} />
+            {/* Keeps the shutter centred whether or not there is a camera to
+                flip to — the slot is the same width either way. */}
+            <View style={styles.uploadButton}>
+              {cameraCount > 1 && (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.flipButton,
+                    pressed && styles.flipButtonPressed,
+                  ]}
+                  onPress={() => cameraRef.current?.flip()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Switch camera"
+                  hitSlop={8}
+                >
+                  <Icon name="refresh-cw" size={26} color="#fff" />
+                </Pressable>
+              )}
+            </View>
           </View>
         </View>
       </View>
@@ -1545,6 +1559,19 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: "center",
     justifyContent: "center",
+  },
+  // The iOS camera's flip control: a translucent white disc over the preview,
+  // no border, sized to be hit with a thumb while holding a tablet.
+  flipButton: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "rgba(255,255,255,0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  flipButtonPressed: {
+    backgroundColor: "rgba(255,255,255,0.45)",
   },
   uploadButtonText: {
     color: "#fff",

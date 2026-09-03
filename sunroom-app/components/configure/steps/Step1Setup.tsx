@@ -207,15 +207,15 @@ export default function Step1Setup({ configure, productLines }: Props) {
             ))}
           </View>
 
-          {(configure.state.numberOfWalls === 2 || configure.state.numberOfWalls === 3) && (
+          {/* 2-WALL ONLY. On three walls all three are drawn no matter what
+              this says (server.js forces combo="ABC" on a threeWall payload),
+              so the question had no consequence and the hint had to spend two
+              lines apologising for it (user, 2026-09-02). */}
+          {configure.state.numberOfWalls === 2 && (
             <View style={[stepStyles.fieldBlock, { marginTop: 12 }]}>
               <FieldLabel
                 label="Walls to Render"
-                hint={
-                  configure.state.numberOfWalls === 3
-                    ? "Which corner you photographed from. A 3-wall photo renders all 3 walls; this only applies if you captured with 2"
-                    : "Which two walls of the sunroom"
-                }
+                hint="Which two walls of the sunroom"
               />
               <OptionGrid>
                 {(["AB", "BC"] as const).map((combo) => (
