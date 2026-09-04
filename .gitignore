@@ -1,0 +1,38 @@
+# C:\Users\fnels\sunroom\.gitignore
+#
+# THIS FILE MUST BE COMMITTED. It used to list `.gitignore` itself, so it was
+# never tracked and existed only on one machine — which means every rule below
+# was unenforced on everyone else's clone, and "why does that file show up for
+# him and not for me" had no visible cause. Ignore rules that live on one laptop
+# are a preference, not a rule.
+
+sunroom-backend/venv/
+sunroom-backend/sunroom-3d/node_modules/
+sunroom-app/node_modules/
+*.pyc
+__pycache__/
+.env
+.claude/
+DEPLOYMENT.md
+HANDOFF.md
+TODO.md
+CLAUDE.md
+DESIGN.md
+PRODUCT.md
+.impeccable/
+
+# npm run from the wrong directory.
+#
+# The only two node projects here are sunroom-app/ and sunroom-backend/sunroom-3d/,
+# and each owns a package.json + package-lock.json that ARE committed on purpose.
+# Neither the repo root nor sunroom-backend/ has a package.json, so `npm install`
+# from either walks up, finds no project, and drops a fresh package-lock.json
+# (and node_modules/) right there. Nothing ignored it, so it looked like a real
+# new file, got swept up by `git add .`, and then conflicted on the next pull.
+#
+# A lock file in a directory with no package.json is junk by definition — there
+# is no case where you would want one tracked here.
+/package-lock.json
+/node_modules/
+/sunroom-backend/package-lock.json
+/sunroom-backend/node_modules/
