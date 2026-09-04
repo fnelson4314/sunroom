@@ -242,7 +242,7 @@ DOOR_STYLE_EMPHASIS = {
 # painted hinged doors (2026-07-12).
 GPT_DOOR_PHRASES = {
     "sliding": (
-        "a wide sliding glass patio door, two full-height glass panels split by "
+        "a sliding glass patio door, two full-height glass panels split by "
         "a central stile with a small dark C-shaped pull on the left panel"
     ),
     # A door WITH a transom is a different phrase, not the same phrase plus a
@@ -258,7 +258,7 @@ GPT_DOOR_PHRASES = {
     # already key on their panel type — which is why screen_door_t was the one
     # entry in this table that mentioned a transom at all.
     "sliding_t": (
-        "a wide sliding glass patio door, two glass panels split by a central "
+        "a sliding glass patio door, two glass panels split by a central "
         "stile with a small dark C-shaped pull on the left panel, under a "
         "separate glass transom panel spanning the full width above the door's "
         "head rail"
@@ -670,6 +670,56 @@ KNEEWALL_PANEL_TYPES = {
 }
 
 
+def _door_position_phrase(door_spots: list | None) -> str:
+    """Where the door sits across the picture, as one short phrase.
+
+    `door_spots` comes from the RENDERER: [{"wall": "B", "t": 0.09}, ...] where t
+    is 0 at the structure's leftmost drawn edge and 1 at its rightmost. Only
+    doors on walls the camera can see are in the list.
+
+    WHY THIS EXISTS. The instruction stated that a door exists and what style it
+    is, never WHERE. That is free while the door is the obvious unit and it is
+    not free otherwise. Session 2e71aae7: a 23ft front wall in four equal 69in
+    bays with the door in bay 1, camera off the far right end. Projected into
+    the composite the bays measure 59, 78, 108 and 159px, so the door is the
+    smallest thing in the frame at 4.6% of the image width -- and the phrase
+    called it "a WIDE sliding glass patio door". Every bay is the same 69in, so
+    "wide" says nothing about the config, and read against the picture it points
+    at bay 4. The render put the door mid-wall, repeatedly.
+
+    Buckets, not a percentage. "at 9% from the left" is a number to be reasoned
+    about; "at the far left end" is a place to look. Five is enough to name a
+    bay on a four-bay wall and coarse enough to survive a few px of solve error.
+
+    Empty string when the renderer did not report positions (an older renderer,
+    a harness), so the clause degrades to exactly what it said before.
+    """
+    if not door_spots:
+        return ""
+    spots = [s for s in door_spots if isinstance(s, dict) and s.get("t") is not None]
+    if not spots:
+        return ""
+    # More than one door: say how many and leave placing them to the composite.
+    # Naming two positions in one sentence is where this would start competing
+    # with the image instead of pointing at it.
+    if len(spots) > 1:
+        return f"There are {len(spots)} of them. "
+
+    t = float(spots[0]["t"])
+    where = (
+        "at the far left end of the sunroom"
+        if t < 0.2
+        else "left of centre"
+        if t < 0.4
+        else "in the middle of the sunroom"
+        if t <= 0.6
+        else "right of centre"
+        if t <= 0.8
+        else "at the far right end of the sunroom"
+    )
+    return f"It is {where}. "
+
+
 def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
     """Distinct door styles the camera can actually SEE, in a stable order.
 
@@ -798,6 +848,9 @@ def build_gpt_instruction(
     # wall, which is what this did before and is right for a caller that cannot
     # know (a harness, an older renderer).
     visible_walls: list | None = None,
+    # [{"wall": "B", "t": 0.09}] from the renderer -- where each visible door
+    # sits across the picture. See _door_position_phrase.
+    door_spots: list | None = None,
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -1022,6 +1075,7 @@ def build_gpt_instruction(
         "Pay very close attention to the door: it is "
         + " and ".join(GPT_DOOR_PHRASES[d] for d in doors)
         + ", exactly as drawn in the composite. "
+        + _door_position_phrase(door_spots)
         if doors
         else ""
     )

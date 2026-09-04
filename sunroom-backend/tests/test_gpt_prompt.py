@@ -392,3 +392,69 @@ for banned in ("DO NOT", "If you don't see", "ONLY UNITS"):
     assert banned not in shown, f"door clause is affirmative-only, found {banned!r}: {shown}"
 print(f"doors: only described when the camera can see the wall they are on "
       f"({len(hidden)} hidden vs {len(shown)} shown)")
+
+# ── Where the door is, not just that it exists (2026-09-03) ──────────────────
+# The clause stated the door's STYLE and never its PLACE. Free while the door is
+# the obvious unit; not free otherwise. Session 2e71aae7: a 23ft front wall in
+# four equal 69in bays, door in bay 1, camera off the far right end. Projected
+# into the composite those bays measure 59, 78, 108 and 159px — the door is the
+# smallest thing in the frame at 4.6% of the image width. The render kept
+# putting it mid-wall, where the units are big.
+#
+# The renderer reports each visible door's position across the picture (0 = the
+# structure's leftmost drawn edge, 1 = its rightmost) and this turns it into one
+# short phrase. Buckets rather than a percentage: "at 4% from the left" is a
+# number to reason about, "at the far left end" is a place to look.
+one_door = json.dumps([
+    {"id": "B", "panelTypes": ["door_t", "oper_tk", "oper_tk", "oper_tk"],
+     "unitDoorStyles": ["sliding"] * 4},
+])
+pos = lambda spots: build_gpt_instruction(
+    wall_system="4_inch", wall_color="white", wall_data=one_door,
+    roof_style="studio", visible_walls=["B"], door_spots=spots,
+)
+for t, phrase in (
+    (0.04, "at the far left end of the sunroom"),   # the real 2e71aae7 value
+    (0.19, "at the far left end of the sunroom"),
+    (0.30, "left of centre"),
+    (0.50, "in the middle of the sunroom"),
+    (0.70, "right of centre"),
+    (0.95, "at the far right end of the sunroom"),
+):
+    p = pos([{"wall": "B", "t": t}])
+    assert f"It is {phrase}." in p, f"t={t} should read {phrase!r}: {p}"
+# Every bucket boundary lands somewhere — no t in [0,1] leaves the door unplaced.
+for i in range(0, 101):
+    p = pos([{"wall": "B", "t": i / 100}])
+    assert "It is " in p, f"t={i/100} produced no position: {p}"
+
+# Two doors: say how many and stop. Naming two positions in one sentence starts
+# competing with the image instead of pointing at it.
+two = pos([{"wall": "B", "t": 0.1}, {"wall": "B", "t": 0.8}])
+assert "There are 2 of them." in two, two
+assert "far left" not in two and "far right" not in two, two
+
+# No positions reported (an older renderer, a harness) -> the clause degrades to
+# exactly what it said before. It must never invent a position.
+for empty in (None, []):
+    p = pos(empty)
+    assert "Pay very close attention to the door" in p, p
+    assert "It is at the" not in p and "There are" not in p, p
+
+# And the position rides WITH the door clause, so a config with no visible door
+# cannot carry a stray position sentence.
+no_door = build_gpt_instruction(
+    wall_system="4_inch", wall_color="white",
+    wall_data=json.dumps([{"id": "B", "panelTypes": ["oper_tk"], "unitDoorStyles": [""]}]),
+    roof_style="studio", visible_walls=["B"], door_spots=[{"wall": "B", "t": 0.1}],
+)
+assert "door" not in no_door.lower(), no_door
+assert "It is at the" not in no_door, no_door
+
+# "wide" must stay OUT of the sliding phrases. Every bay on that wall is the
+# same 69in, so the word says nothing about the config — and read against the
+# picture it points at the biggest bay, which is the near one, which is exactly
+# where the wrong renders put the door.
+for style in ("sliding", "sliding_t"):
+    assert "wide" not in GPT_DOOR_PHRASES[style], f"{style}: {GPT_DOOR_PHRASES[style]}"
+print("doors: the clause says WHERE, and 'wide' stays out of the phrase")

@@ -41,6 +41,7 @@ const {
   solveCameraThreeWallAutoFit,
   reprojectionError,
   heightAtPlaneZ,
+  projectPoint,
 } = require("./pnp");
 
 const app = express();
@@ -272,6 +273,116 @@ function visibleWalls(combo, dims, camParams) {
   } else {
     if (seesSide) out.push("B");
     if (seesFront) out.push("C");
+  }
+  return out;
+}
+
+// Where each visible door sits ACROSS THE PICTURE, 0 = the structure's leftmost
+// drawn edge, 1 = its rightmost.
+//
+// The gpt instruction states known values and never asks the model to perceive
+// one. Which unit is the door is a known value, and until now it was the one
+// the instruction left out: it said a door exists and what style it is, never
+// where. That is free while the door is the obvious unit, and it is not free
+// otherwise.
+//
+// Session 2e71aae7 is the case that forced it. Front wall 23ft in four 69in
+// bays, the door in bay 1, camera at x=36.3 off the RIGHT end. Projected into a
+// 1280px composite the four bays come out 59, 78, 108 and 159px — the door is
+// the farthest and narrowest thing in the frame, 4.6% of the image width, while
+// GPT_DOOR_PHRASES called it "a WIDE sliding glass patio door". Every bay on
+// that wall is the same 69in, so "wide" carries nothing from the config and,
+// measured against the picture, points straight at bay 4. The render duly put
+// the door mid-wall.
+//
+// Projected rather than reasoned from world coordinates. The front wall's world
+// +x happens to be image-right for any camera out in the yard, but the side
+// walls have no such invariant and inventing a second one is how the mirrored
+// -wall bugs kept happening. The camera is right here; use it.
+function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
+  const p = camParams && camParams.position;
+  if (!p || !camParams.target || !camParams.up || !Array.isArray(visible)) return [];
+  const eye = [p.x, p.y, p.z];
+  const c = [camParams.target.x, camParams.target.y, camParams.target.z];
+  const up = [camParams.up.x, camParams.up.y, camParams.up.z];
+  // Same look-at rebuild reprojectionError() uses, so this projects with the
+  // exact camera the scene was drawn with.
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const nrm = (v) => {
+    const n = Math.hypot(v[0], v[1], v[2]);
+    return n < 1e-9 ? [1, 0, 0] : [v[0] / n, v[1] / n, v[2] / n];
+  };
+  const crs = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const zc = nrm(sub(eye, c));
+  const xc = nrm(crs(up, zc));
+  const yc = crs(zc, xc);
+  const Rc = [
+    [xc[0], yc[0], zc[0]],
+    [xc[1], yc[1], zc[1]],
+    [xc[2], yc[2], zc[2]],
+  ];
+  const px = (x, y, z) =>
+    projectPoint(eye, Rc, camParams.fovY, photoW / photoH, photoW, photoH, [x, y, z])[0];
+
+  // Which wall id sits in which slot — the same mapping visibleWalls() and
+  // scene.html's bSpec/cSpec/dSpec pick use. side = x 0, front = z wallW_B,
+  // far = x wallW_C.
+  const slots =
+    combo === "ABC"
+      ? { A: "side", B: "front", C: "far" }
+      : combo === "AB"
+        ? { A: "side", B: "front" }
+        : combo === "B"
+          ? { B: "front" }
+          : { B: "side", C: "front" };
+  const h = camParams.solvedHeight || dims.wallH || 8;
+  // A point at distance `t` along a wall, in world coords.
+  const along = (slot, t) =>
+    slot === "front"
+      ? [dims.wallW_C * t, h / 2, dims.wallW_B]
+      : slot === "side"
+        ? [0, h / 2, dims.wallW_B * t]
+        : [dims.wallW_C, h / 2, dims.wallW_B * t];
+
+  // The structure's horizontal extent in the picture, over the VISIBLE walls
+  // only — a hidden wall must not stretch the frame the door is measured in.
+  let lo = Infinity,
+    hi = -Infinity;
+  for (const id of visible) {
+    const slot = slots[id];
+    if (!slot) continue;
+    for (const t of [0, 1]) {
+      const u = px(...along(slot, t));
+      if (!isFinite(u)) continue;
+      lo = Math.min(lo, u);
+      hi = Math.max(hi, u);
+    }
+  }
+  if (!isFinite(lo) || hi - lo < 1) return [];
+
+  const out = [];
+  for (const w of walls) {
+    const slot = slots[w.wall_id];
+    if (!slot || !visible.includes(w.wall_id)) continue;
+    const units = w.units || [];
+    const total = units.reduce((s, u) => s + (u.width_in || 0), 0) || 1;
+    let acc = 0;
+    for (const u of units) {
+      const mid = (acc + (u.width_in || 0) / 2) / total;
+      acc += u.width_in || 0;
+      if (!String(u.panel_type || "").includes("door")) continue;
+      const uPx = px(...along(slot, mid));
+      if (!isFinite(uPx)) continue;
+      out.push({
+        wall: w.wall_id,
+        // 0 = leftmost drawn edge of the structure, 1 = rightmost.
+        t: Math.max(0, Math.min(1, (uPx - lo) / (hi - lo))),
+      });
+    }
   }
   return out;
 }
@@ -719,6 +830,18 @@ async function render3D(body) {
 
     // Strip data-URL prefixes → raw base64 strings.
     const strip = (d) => (d ? d.replace(/^data:image\/\w+;base64,/, "") : null);
+    const vis = visibleWalls(combo, dims, camParams);
+    const spots = doorSpots(spec.walls, combo, dims, camParams, vis, photoW, photoH);
+    // The prompt is built from these two, and both degrade silently when they
+    // are missing — so say them out loud. A renderer that has not been
+    // restarted prints nothing here at all, which is the answer to "why did the
+    // position sentence not show up".
+    console.log(
+      `[render] visible walls: ${(vis || []).join("+") || "none"} | door spots: ` +
+        (spots.length
+          ? spots.map((s) => `${s.wall}@${s.t.toFixed(3)}`).join(", ")
+          : "none"),
+    );
     return {
       composite: strip(result.composite),
       mask: strip(result.mask),
@@ -728,7 +851,12 @@ async function render3D(body) {
       // Which walls the camera can see. Same contract as : the renderer
       // is the one thing that knows what it actually drew, and the backend must
       // build the prompt from this rather than from the request.
-      visibleWalls: visibleWalls(combo, dims, camParams),
+      visibleWalls: vis,
+      // Where each visible door sits across the picture (0 = the structure's
+      // leftmost drawn edge, 1 = its rightmost). The prompt turns this into one
+      // short positional phrase, because "a door exists" is not enough to place
+      // it when the door is the farthest, smallest unit in the frame.
+      doorSpots: spots,
       // How well the configured structure actually fits the captured markers.
       // reprojErr is in photo pixels: the assumed-K Euclidean PnP floors around
       // ~16px on hand-clicked markers, so >30 means the box cannot be aligned
@@ -784,15 +912,20 @@ app.post("/render", async (req, res) => {
     // If a render fails because the Puppeteer browser died mid-request, relaunch
     // a fresh one and try ONCE more before giving up. Otherwise a single browser
     // crash would fail the whole request and force the Python fallback.
-    // visWalls, NOT visibleWalls: a `let visibleWalls` here would SHADOW the
-    // module-level function of that name for this whole handler. It happens to
-    // work because render3D resolves it in its own scope, but this file has
-    // already produced two ReferenceErrors from consts landing in the wrong
-    // scope (CLAUDE.md, 2026-09-01) and a shadowed function is the next one.
-    let composite, mask, glassMask, shadowMask, combo, fit, visWalls;
+    //
+    // The whole result object is passed through, NOT a hand-listed set of
+    // fields. It used to be destructured into `composite, mask, glassMask,
+    // shadowMask, combo, fit` in three places — the two attempts and res.json —
+    // so a field added to render3D's return reached the backend only if you
+    // remembered all three. doorSpots was added to the return and to neither of
+    // the others (2026-09-03): the renderer computed the door's position
+    // correctly on every render and then dropped it on the floor, and because a
+    // missing doorSpots degrades to the old wording, the only symptom was a
+    // prompt that looked exactly like the one before the feature existed. A
+    // restart could never have fixed it.
+    let out;
     try {
-      ({ composite, mask, glassMask, shadowMask, combo, fit,
-         visibleWalls: visWalls } = await render3D(req.body));
+      out = await render3D(req.body);
     } catch (firstErr) {
       console.warn(
         `[render] first attempt failed (${firstErr.message}) — relaunching browser and retrying`,
@@ -801,20 +934,20 @@ app.post("/render", async (req, res) => {
         if (browser) await browser.close().catch(() => {});
       } catch {}
       browser = null;
-      ({ composite, mask, glassMask, shadowMask, combo, fit,
-         visibleWalls: visWalls } = await render3D(req.body));
+      out = await render3D(req.body);
     }
 
     console.log(
       `[render] completed in ${Date.now() - start}ms ` +
-        `(composite ${composite.length}b, mask ${mask ? mask.length + "b" : "none"})`,
+        `(composite ${out.composite.length}b, mask ${out.mask ? out.mask.length + "b" : "none"})`,
     );
-    // JSON: the composite, the exact structure mask, and the RESOLVED wall
-    // combo (explicit / inferred / geometrically auto-detected). The backend
-    // MUST build the AI prompt with this combo � if the prompt describes one
-    // wall pair while the composite shows the other, FLUX repaints a scrambled
+    // The composite, the exact structure mask, the RESOLVED wall combo
+    // (explicit / inferred / geometrically auto-detected), which walls the
+    // camera can see and where any visible doors sit across the picture. The
+    // backend MUST build the AI prompt from the combo — a prompt describing one
+    // wall pair over a composite showing the other repaints a scrambled
     // patchwork of panels trying to satisfy both.
-    res.json({ composite, mask, glassMask, shadowMask, combo, fit, visibleWalls: visWalls });
+    res.json(out);
   } catch (err) {
     console.error("[render] error:", err.message);
     res.status(500).json({ error: err.message });

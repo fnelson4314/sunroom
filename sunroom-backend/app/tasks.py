@@ -842,6 +842,17 @@ def generate_sunroom(
         kontext_instruction = None
         if FLUX_REPAINT_MODE == "gpt":
             # Short on purpose — see build_gpt_instruction.
+            # Say what the RENDERER reported, before the instruction is built
+            # from it. Both of these arrive only from a renderer running the
+            # current server.js, and both silently degrade to the old wording
+            # when they are missing — which is indistinguishable, in the
+            # instruction alone, from a config that genuinely has no door on a
+            # visible wall. Print them so a stale process is one line to spot.
+            logger.info(
+                f"[{session_id}] renderer reported: visibleWalls="
+                f"{render_data.get('visibleWalls')} doorSpots="
+                f"{render_data.get('doorSpots')}"
+            )
             kontext_instruction = build_gpt_instruction(
                 wall_system=wall_system,
                 wall_color=wall_color,
@@ -859,6 +870,11 @@ def generate_sunroom(
                 # "pay very close attention to the door" over no door is an
                 # instruction to invent one (session eaf356c5, 8 for 8).
                 visible_walls=render_data.get("visibleWalls"),
+                # Where those doors are across the picture. "A door exists" is
+                # not enough to place one when it is the farthest, smallest
+                # unit in the frame (session 2e71aae7: bay 1 of 4, 59px wide
+                # against a 159px bay at the near end).
+                door_spots=render_data.get("doorSpots"),
             )
             logger.info(f"[{session_id}] GPT instruction: {kontext_instruction}")
         elif FLUX_REPAINT_MODE == "kontext":
