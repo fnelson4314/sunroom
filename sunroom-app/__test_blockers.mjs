@@ -340,8 +340,8 @@ const roofOnlyBlockers = (st) => {
   if (!st.roofType) out.push("Step 6: choose a roof type");
   if (!st.roofOnlySubStyle) out.push("Step 1: choose a roof shape (gable or studio)");
   const missing = [
-    [st.roofOnlyWidthIn, "a width"],
-    [st.roofOnlyDepthIn, "a depth"],
+    [st.roofOnlyWidthIn, "a post width"],
+    [st.roofOnlyDepthIn, "a post projection"],
     [st.roofOnlyWallHeightIn, "a wall height"],
     [st.mountHeight, "a mount height"],
   ].filter(([v]) => !v).map(([, l]) => l);
@@ -367,7 +367,7 @@ for (const k of ["roofOnlyWidthIn", "roofOnlyDepthIn", "roofOnlyWallHeightIn", "
 // All four missing names all four, in one line rather than four.
 assert.deepStrictEqual(
   roofOnlyBlockers({ roofType: { id: "r1" }, roofOnlySubStyle: "gable" }),
-  ["Step 1: the roof needs a width, a depth, a wall height, a mount height"],
+  ["Step 1: the roof needs a post width, a post projection, a wall height, a mount height"],
 );
 // The shape is required too: "roof_only" is a product, not a shape, and
 // buildRoof only understands gable/studio.

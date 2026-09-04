@@ -19,17 +19,22 @@ import {
   pendingCount,
   pendingGenerations,
 } from "@/services/offlineQueue";
+import RepFilterSheet, {
+  repLabel,
+  type RepScope,
+} from "@/components/RepFilterSheet";
 import {
   deleteSession,
   getAllSessions,
   getFullCatalog,
   getMySessions,
+  getRepEmails,
   updateSession,
 } from "@/services/api";
 import { useAuth } from "@/contexts/Auth";
 import { notice } from "@/utils/confirm";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -55,6 +60,9 @@ type Session = {
   render_url: string | null;
   archived?: boolean | null;
   deal_status?: string | null;
+  // Only present on /sessions/all (admin). The rep picker filters on it; a
+  // /sessions/mine row has no need to name an owner it already implies.
+  salesperson_id?: string | null;
 };
 
 const FILTERS = [
@@ -70,7 +78,11 @@ export default function HomeScreen() {
   // Admins can widen the list to everyone. OFF by default and per-session only:
   // an admin whose normal list quietly contained everybody's work would break
   // the separation between the two accounts for exactly one of them.
-  const [showAll, setShowAll] = useState(false);
+  // Whose sessions are on screen: "mine" (the default and the only option for
+  // a non-admin), "all", or one salesperson's id filtered out of /sessions/all.
+  const [repScope, setRepScope] = useState<RepScope>("mine");
+  const [repPickerOpen, setRepPickerOpen] = useState(false);
+  const [reps, setReps] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -99,7 +111,13 @@ export default function HomeScreen() {
       // configurator's first act is to ask for it, and with no cached copy a
       // rep who opens the app for the first time in a dead zone cannot start.
       getFullCatalog().catch(() => {});
-      const data = showAll && isAdmin ? await getAllSessions() : await getMySessions();
+      // "mine" keeps using /sessions/mine, which takes no id and derives the
+      // owner from the verified identity. Anything else needs everyone's rows;
+      // a single rep is filtered out of them at render time.
+      const data =
+        isAdmin && repScope !== "mine"
+          ? await getAllSessions()
+          : await getMySessions();
       setSessions(data);
       // A successful list means the network is back, so this is the cheapest
       // honest moment to retry whatever is parked.
@@ -123,7 +141,7 @@ export default function HomeScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [showAll, isAdmin]);
+  }, [repScope, isAdmin]);
 
   // Refetch every time this screen comes into FOCUS, not just on mount.
   //
@@ -152,6 +170,15 @@ export default function HomeScreen() {
   // status or price would surface rows they can't see the reason for.
   const q = query.trim().toLowerCase();
   const visible = sessions
+    // Whose sessions. "mine" and "all" are already decided by WHICH endpoint
+    // was called, so only a specific rep filters here — out of the /sessions/all
+    // response that admin.tsx groups by this same field.
+    .filter(
+      (s) =>
+        repScope === "mine" ||
+        repScope === "all" ||
+        (s.salesperson_id ?? "") === repScope,
+    )
     .filter(
       (s) =>
         !q ||
@@ -180,6 +207,15 @@ export default function HomeScreen() {
         : 0,
     );
   const filtered = q !== "" || filter !== "all";
+
+  // The salespeople to offer in the picker. Admin-only and fetched once — it is
+  // the roster, not the sessions, so it does not change when the scope does.
+  useEffect(() => {
+    if (!isAdmin) return;
+    getRepEmails()
+      .then(setReps)
+      .catch(() => {});
+  }, [isAdmin]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -472,19 +508,21 @@ export default function HomeScreen() {
                 // Reads as STATE, not as the action. Labelling it with the
                 // destination ("All sessions" while showing only yours) made
                 // people believe they were already looking at everyone's work.
-                // The chip now names whose sessions are on screen, and the tint
-                // marks the elevated all-sessions view; the accessibility label
-                // carries what pressing it does.
-                label={showAll ? "All sessions" : "My sessions"}
-                icon={showAll ? "users" : "user"}
-                variant={showAll ? "tinted" : "ghost"}
-                accessibilityLabel={
-                  showAll
-                    ? "Showing everyone's sessions. Switch to only mine."
-                    : "Showing only my sessions. Switch to everyone's."
-                }
+                // The chip names whose sessions are on screen; the tint marks
+                // any view wider than your own.
+                //
+                // It OPENS A PICKER rather than toggling. A two-state switch
+                // could only ever say "mine" or "everyone", so getting to one
+                // person's work meant reading every row — and it changed the
+                // list the instant it was pressed, which is the wrong thing for
+                // a control an admin uses to go looking.
+                label={repLabel(repScope, reps)}
+                icon={repScope === "mine" ? "user" : "users"}
+                iconRight="chevron-down"
+                variant={repScope === "mine" ? "ghost" : "tinted"}
+                accessibilityLabel={`Showing ${repLabel(repScope, reps)}. Choose whose sessions to view.`}
                 size="sm"
-                onPress={() => setShowAll((v) => !v)}
+                onPress={() => setRepPickerOpen(true)}
               />
             ) : null}
             <Button
@@ -598,6 +636,14 @@ export default function HomeScreen() {
           fill
         />
       </StickyFooter>
+
+      <RepFilterSheet
+        visible={repPickerOpen}
+        value={repScope}
+        reps={reps}
+        onSelect={setRepScope}
+        onClose={() => setRepPickerOpen(false)}
+      />
 
       <ConfirmModal
         visible={!!pendingDeleteItem}

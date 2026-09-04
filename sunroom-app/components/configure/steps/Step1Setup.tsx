@@ -4,7 +4,11 @@ import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
-import { inToCeilFt, roofOnlyPostCountFor } from "@/hooks/useConfigureState";
+import {
+  inToCeilFt,
+  roofOnlyBilled,
+  roofOnlyPostCountFor,
+} from "@/hooks/useConfigureState";
 import { SolidStylePicker } from "../solids";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { stepStyles } from "./stepStyles";
@@ -22,6 +26,16 @@ export default function Step1Setup({ configure, productLines }: Props) {
     roofStyle === "studio" ||
     (roofStyle === "roof_only" && configure.state.roofOnlySubStyle !== null);
   const isRoofOnly = roofStyle === "roof_only";
+  // The billed roof, from the ONE definition the quote and the PDF also use.
+  // Step 1 shows it because that is where the dimensions are entered, and a rep
+  // who has to explain "22 x 13" over a cover the customer measured at 20 x 12
+  // should not be doing the arithmetic in front of them.
+  const {
+    w: roofOnlyBilledW,
+    d: roofOnlyBilledD,
+    sqft: roofOnlyArea,
+  } = roofOnlyBilled(configure.state);
+  const roofOnlyCost = isRoofOnly ? configure.getRoofCost() : 0;
 
   return (
     <View style={stepStyles.stepContent}>
@@ -101,24 +115,17 @@ export default function Step1Setup({ configure, productLines }: Props) {
             ))}
           </OptionGrid>
 
-          {/* Roof dimensions — inputs in inches, priced as ceil-ft, no overhang */}
+          {/* Roof dimensions. POST PROJECTION first, then POST WIDTH — the order
+              the rep measures a cover in, and the names they use for it: the
+              projection is how far it comes off the house, the width is the run
+              along it. Inputs are exact inches; pricing ceils to feet. */}
           <FieldLabel
             label="Roof Dimensions"
-            hint="Converted to ceiling feet for pricing, no overhang added."
+            hint="Converted to ceiling feet for pricing."
           />
           <View style={styles.roofDimsRow}>
             <View style={styles.roofDimField}>
-              <Text style={styles.roofDimLabel}>Width</Text>
-              <FtInInput
-                style={stepStyles.textInput}
-                value={configure.state.roofOnlyWidthIn}
-                onChangeText={configure.setRoofOnlyWidthIn}
-                placeholder="20"
-              />
-            </View>
-            <Text style={styles.roofDimSep}>×</Text>
-            <View style={styles.roofDimField}>
-              <Text style={styles.roofDimLabel}>Depth</Text>
+              <Text style={styles.roofDimLabel}>Post Projection</Text>
               <FtInInput
                 style={stepStyles.textInput}
                 value={configure.state.roofOnlyDepthIn}
@@ -126,16 +133,54 @@ export default function Step1Setup({ configure, productLines }: Props) {
                 placeholder="12"
               />
             </View>
-            {configure.state.roofOnlyWidthIn && configure.state.roofOnlyDepthIn && (
-              <View style={styles.roofDimResult}>
-                <Text style={styles.roofDimResultText}>
-                  {inToCeilFt(configure.state.roofOnlyWidthIn) *
-                    inToCeilFt(configure.state.roofOnlyDepthIn)}{" "}
-                  sq ft
-                </Text>
-              </View>
-            )}
+            <Text style={styles.roofDimSep}>×</Text>
+            <View style={styles.roofDimField}>
+              <Text style={styles.roofDimLabel}>Post Width</Text>
+              <FtInInput
+                style={stepStyles.textInput}
+                value={configure.state.roofOnlyWidthIn}
+                onChangeText={configure.setRoofOnlyWidthIn}
+                placeholder="20"
+              />
+            </View>
           </View>
+
+          {/* The priced roof, spelled out. A cover's roof is billed on
+              (width + 2) x (projection + 1), not on the footprint between the
+              posts — the overhang is real material. Showing the entered feet,
+              the billed feet and the resulting area side by side means the rep
+              can answer "why is it more than 12 x 20" without doing arithmetic
+              in front of the customer. */}
+          {roofOnlyArea > 0 && (
+            <View style={styles.roofPriceBox}>
+              <View style={styles.roofPriceRow}>
+                <Text style={styles.roofPriceLabel}>Roof area billed</Text>
+                <Text style={styles.roofPriceValue}>{roofOnlyArea} sq ft</Text>
+              </View>
+              <Text style={styles.roofPriceNote}>
+                {roofOnlyBilledW} × {roofOnlyBilledD} ft
+                {"  ("}
+                {inToCeilFt(configure.state.roofOnlyWidthIn)} ×{" "}
+                {inToCeilFt(configure.state.roofOnlyDepthIn)} ft plus 2 ft of
+                width and 1 ft of projection for the overhang{")"}
+              </Text>
+              {roofOnlyCost > 0 && (
+                <View style={[styles.roofPriceRow, styles.roofPriceTotalRow]}>
+                  <Text style={styles.roofPriceTotalLabel}>
+                    {configure.state.roofType?.name ?? "Roof"}
+                  </Text>
+                  <Text style={styles.roofPriceTotalValue}>
+                    ${roofOnlyCost.toLocaleString()}
+                  </Text>
+                </View>
+              )}
+              {roofOnlyCost <= 0 && (
+                <Text style={styles.roofPriceNote}>
+                  Pick a roof type in step 5 to price it.
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Wall height + mount height side by side */}
           <View style={[styles.roofDimsRow, { marginTop: 4 }]}>
@@ -250,7 +295,8 @@ export default function Step1Setup({ configure, productLines }: Props) {
           <FieldLabel
             label="Mount Height"
             hint={
-              roofStyle === "gable" || configure.state.roofOnlySubStyle === "gable"
+              roofStyle === "gable" ||
+              configure.state.roofOnlySubStyle === "gable"
                 ? "Total height from ground to the peak of the gable"
                 : "Total height from ground to the top edge of the wing glass"
             }
@@ -274,19 +320,23 @@ export default function Step1Setup({ configure, productLines }: Props) {
                 key={n}
                 style={[
                   styles.wallCountCard,
-                  configure.state.numberOfWalls === n && styles.wallCountCardSelected,
+                  configure.state.numberOfWalls === n &&
+                    styles.wallCountCardSelected,
                 ]}
                 onPress={() => configure.setNumberOfWalls(n)}
               >
                 <Text
                   style={[
                     styles.wallCountNumber,
-                    configure.state.numberOfWalls === n && styles.wallCountNumberSelected,
+                    configure.state.numberOfWalls === n &&
+                      styles.wallCountNumberSelected,
                   ]}
                 >
                   {n}
                 </Text>
-                <Text style={styles.wallCountLabel}>{n === 1 ? "wall" : "walls"}</Text>
+                <Text style={styles.wallCountLabel}>
+                  {n === 1 ? "wall" : "walls"}
+                </Text>
               </Pressable>
             ))}
           </View>
@@ -306,7 +356,11 @@ export default function Step1Setup({ configure, productLines }: Props) {
                   <OptionChip
                     key={combo}
                     label={combo === "AB" ? "A + B" : "B + C"}
-                    description={combo === "AB" ? "Left side + Front" : "Front + Right side"}
+                    description={
+                      combo === "AB"
+                        ? "Left side + Front"
+                        : "Front + Right side"
+                    }
                     selected={configure.state.wallCombo === combo}
                     onPress={() => configure.setWallCombo(combo)}
                   />
@@ -365,6 +419,57 @@ const styles = StyleSheet.create({
     fontWeight: "300",
     color: Colors.text.tertiary,
     marginTop: 20,
+  },
+  // The billed-roof breakdown. Reuses the primary tint the sq-ft chip already
+  // used, so it reads as the same "this is what it costs" surface rather than a
+  // new kind of callout.
+  roofPriceBox: {
+    marginTop: 10,
+    backgroundColor: Colors.primaryTint,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  roofPriceRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+  },
+  roofPriceLabel: {
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.primary,
+  },
+  roofPriceValue: {
+    fontSize: FontSize.body,
+    fontWeight: "700",
+    color: Colors.primary,
+  },
+  roofPriceNote: {
+    fontSize: FontSize.caption,
+    color: Colors.text.secondary,
+    lineHeight: 16,
+  },
+  roofPriceTotalRow: {
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: Colors.primary,
+  },
+  roofPriceTotalLabel: {
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.primary,
+    flexShrink: 1,
+    paddingRight: 8,
+  },
+  roofPriceTotalValue: {
+    fontSize: FontSize.subhead,
+    fontWeight: "800",
+    color: Colors.primary,
   },
   roofDimResult: {
     backgroundColor: Colors.primaryTint,

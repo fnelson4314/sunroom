@@ -109,37 +109,66 @@ function gableLineFor(
 }
 
 /**
+ * What a patio cover's roof is BILLED on.
+ *
+ * Post width + 2ft and post projection + 1ft (user, 2026-09-04) — the same
+ * overhang allowance a walled room's roof already carries, because it is the
+ * same roof: the panels run past the posts and that material is real. The
+ * footprint between the posts is what the customer measures; this is what gets
+ * built.
+ *
+ * ONE definition, because there are four callers — getRoofCost (step 6's live
+ * subtotal), calculateTotal, buildPriceBreakdown (the quote and the PDF) and
+ * step 1's own breakdown box. Three of those already drifted once on the walled
+ * path, which is why getRoofCost exists at all.
+ *
+ * Entered inches ceil to feet FIRST, then the overhang is added, so a 143in
+ * projection bills as 12 + 1 and not 12.9 + 1.
+ */
+export function roofOnlyBilled(state: ConfigureState): {
+  w: number;
+  d: number;
+  sqft: number;
+} {
+  const w = inToCeilFt(state.roofOnlyWidthIn);
+  const d = inToCeilFt(state.roofOnlyDepthIn);
+  if (w <= 0 || d <= 0) return { w: 0, d: 0, sqft: 0 };
+  return { w: w + 2, d: d + 1, sqft: (w + 2) * (d + 1) };
+}
+
+/**
  * How many posts a patio cover gets across its front.
  *
- *   studio   max(2, ceil(widthFt / 4))
- *   gable    3, whatever the width
+ * ceil(widthFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts
+ * (user, 2026-09-04), and N posts make N-1 bays. So 8ft is 2 posts and one 8ft
+ * bay, 8.1ft is 3, 16ft is 3 (two 8ft bays), 24ft is 4. The spacing itself is
+ * derived from the count, evenly, corners included — scene.html lays them out.
  *
- * The studio formula is the user's (2026-09-02) and is self-consistent with the
- * rule they stated it as: two posts up to 8ft, a third the moment it is wider.
- * ceil(8/4) = 2 and ceil(8.1/4) = 3, and the bays it implies close on 4ft as the
- * cover gets wider (12ft -> two 6ft bays, 20ft -> four 5ft).
- *
- * A gable is fixed at three because the middle one carries the peak, so it is
- * structural rather than a span rule and a narrow gable still needs it.
+ * GABLES need a post at the PEAK, which is the centre, so their count is forced
+ * ODD and floored at 3. That is what reconciles the span rule with the earlier
+ * "a gable always has three posts": three is its minimum, not its maximum, and
+ * an even count would put a gap where the king post belongs. A 20ft gable comes
+ * out at 5 (ceil(2.5)+1 = 4, rounded up to odd), giving 5ft bays with a post
+ * dead centre.
  *
  * `override` is the rep's own number and wins outright — the derived count is a
- * rule of thumb and the cover in front of them is not. Floored at 2 (a cover
- * needs its corners) and at 3 on a gable (it needs its king post).
- *
- * Posts are evenly spaced: one at each corner, the rest filling between.
+ * span rule and the cover in front of them is not. Floored at the same minimums,
+ * and still forced odd on a gable, because a gable with an even number of posts
+ * has nothing under its peak whoever asked for it.
  */
 export function roofOnlyPostCountFor(
   widthIn: string | number,
   subStyle: "gable" | "studio" | null,
   override?: string | number,
 ): number {
-  const floor = subStyle === "gable" ? 3 : 2;
+  const gable = subStyle === "gable";
+  const floor = gable ? 3 : 2;
+  const oddUp = (n: number) => (gable && n % 2 === 0 ? n + 1 : n);
   const ov = Math.floor(Number(override));
-  if (isFinite(ov) && ov > 0) return Math.max(floor, ov);
-  if (subStyle === "gable") return 3;
+  if (isFinite(ov) && ov > 0) return oddUp(Math.max(floor, ov));
   const ft = Number(widthIn) / 12;
   if (!isFinite(ft) || ft <= 0) return floor;
-  return Math.max(floor, Math.ceil(ft / 4));
+  return oddUp(Math.max(floor, Math.ceil(ft / 8) + 1));
 }
 
 /**
@@ -1829,9 +1858,8 @@ export function useConfigureState() {
   const getRoofCost = (): number => {
     if (!state.roofType) return 0;
     if (state.roofStyle === "roof_only") {
-      const w = inToCeilFt(state.roofOnlyWidthIn);
-      const d = inToCeilFt(state.roofOnlyDepthIn);
-      return state.roofType.unit_price * w * d;
+      const { sqft } = roofOnlyBilled(state);
+      return state.roofType.unit_price * sqft;
     }
     const bWall = state.walls.find((w) => w.id === "B");
     const width = inToCeilFt(bWall?.widthIn || "");
@@ -1952,10 +1980,8 @@ export function useConfigureState() {
 
     if (state.roofType) {
       if (state.roofStyle === "roof_only") {
-        // Inputs in inches, ceiling-rounded to feet. No overhang added.
-        const w = inToCeilFt(state.roofOnlyWidthIn);
-        const d = inToCeilFt(state.roofOnlyDepthIn);
-        if (w > 0 && d > 0) total += state.roofType.unit_price * w * d;
+        const { sqft } = roofOnlyBilled(state);
+        if (sqft > 0) total += state.roofType.unit_price * sqft;
       } else {
         const bWall = state.walls.find((w) => w.id === "B");
         const width = inToCeilFt(bWall?.widthIn || "");
@@ -2123,14 +2149,18 @@ export function useConfigureState() {
 
     if (state.roofType) {
       if (state.roofStyle === "roof_only") {
-        const w = inToCeilFt(state.roofOnlyWidthIn);
-        const d = inToCeilFt(state.roofOnlyDepthIn);
-        const cost = state.roofType.unit_price * w * d;
+        const { w, d, sqft } = roofOnlyBilled(state);
+        const cost = state.roofType.unit_price * sqft;
         if (cost > 0)
           items.push({
             name: `Roof — ${state.roofType.name}`,
             amount: cost,
-            detail: `${state.roofOnlyWidthIn}″ × ${state.roofOnlyDepthIn}″ → ${w} × ${d} ft (${w * d} sq ft)`,
+            // Both numbers, because the customer measured the first one and is
+            // being charged for the second. Saying only "22 × 13 ft" over a
+            // cover they know is 20 × 12 reads as a mistake.
+            detail:
+              `${inToCeilFt(state.roofOnlyWidthIn)} × ${inToCeilFt(state.roofOnlyDepthIn)} ft ` +
+              `posts → billed ${w} × ${d} ft (${sqft} sq ft) at $${state.roofType.unit_price}/sq ft`,
           });
       } else {
         const bWall = state.walls.find((w) => w.id === "B");
@@ -2389,8 +2419,8 @@ export function useConfigureState() {
       // answer and is not one. Same reasoning as the transom/kneewall heights.
       const missing = (
         [
-          [state.roofOnlyWidthIn, "a width"],
-          [state.roofOnlyDepthIn, "a depth"],
+          [state.roofOnlyWidthIn, "a post width"],
+          [state.roofOnlyDepthIn, "a post projection"],
           [state.roofOnlyWallHeightIn, "a wall height"],
           [state.mountHeight, "a mount height"],
         ] as const

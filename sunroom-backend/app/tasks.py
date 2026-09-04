@@ -150,28 +150,28 @@ def _parse_capture(
 def _draft_post_count(ds: dict) -> int:
     """Mirror of roofOnlyPostCountFor in useConfigureState.ts.
 
-    Studio: max(2, ceil(widthFt / 4)) — two posts up to 8ft, three the moment it
-    is wider. Gable: always 3, because the middle one carries the peak. The
-    rep's own number overrides either, floored at the style's minimum.
+    ceil(widthFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts
+    and N posts make N-1 bays. A GABLE is forced ODD and floored at 3, because
+    its middle post carries the peak and an even count leaves nothing under it.
+    The rep's own number overrides either, under the same floors.
 
     Only the DRAFT preview needs this; every other path gets the count the
     frontend already resolved. Keep the two in step.
     """
     gable = ds.get("roofOnlySubStyle") == "gable"
     floor = 3 if gable else 2
+    odd_up = lambda n: n + 1 if gable and n % 2 == 0 else n
     try:
         override = int(float(ds.get("roofOnlyPostCount") or 0))
     except (TypeError, ValueError):
         override = 0
     if override > 0:
-        return max(floor, override)
-    if gable:
-        return 3
+        return odd_up(max(floor, override))
     try:
         ft = float(ds.get("roofOnlyWidthIn") or 0) / 12
     except (TypeError, ValueError):
         return floor
-    return max(floor, math.ceil(ft / 4)) if ft > 0 else floor
+    return odd_up(max(floor, math.ceil(ft / 8) + 1)) if ft > 0 else floor
 
 
 def _parse_roof_only_opts(raw: str) -> dict:
