@@ -301,6 +301,9 @@ export const startGeneration = async (data: {
   roof_only_width_in?: string;
   roof_only_depth_in?: string;
   roof_only_wall_height_in?: string;
+  // JSON: postCount, solidStyle, wingLeft/wingRight, gableSolid,
+  // ceiling, gutter. See buildGenerateParams for why these travel as one.
+  roof_only_opts?: string;
   under_existing_shape?: string | null;
   include_gable_wings?: boolean;
   wall_combo?: string | null;

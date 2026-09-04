@@ -206,7 +206,8 @@ function parseConfig(body) {
     );
   }
 
-  // Log the received combo verbatim — "MISSING" means the app didn't send it
+  
+// Log the received combo verbatim — "MISSING" means the app didn't send it
   // (stale frontend bundle / old Celery) and the renderer will infer a pair.
   console.log(
     "[server] walls:",
@@ -231,6 +232,49 @@ function parseConfig(body) {
 }
 
 // ─── PnP dimensions extractor ─────────────────────────────────────────────────
+
+// Which of the drawn walls the camera can actually SEE.
+//
+// A prompt may only describe what is in the composite. The door clause is the
+// acute case: it is the highest-emphasis sentence in the gpt instruction
+// ("Pay very close attention to the door... exactly as drawn in the
+// composite"), so asserting a door that has ZERO pixels is not a risk of a
+// hallucination, it is an instruction to produce one. Measured on session
+// eaf356c5 (2026-09-03): a 3-wall room with its only door on wall C, camera
+// solved at x=-6.37 with wall C at x=12.00 — facing away and occluded by A and
+// B. Eight generations in a row painted a door onto a wall that has none. The
+// determinism is the tell: the model was not guessing, it was obeying.
+//
+// The room is a rectangle, so a back-facing side wall is always fully hidden
+// behind the other two and a plain normal test is exact — no occlusion pass
+// needed. Slot geometry mirrors scene.html's:
+//   side  wall  x = 0          outward -x    seen from camera.x < 0
+//   front wall  z = wallW_B    outward +z    seen from camera.z > wallW_B
+//   far   wall  x = wallW_C    outward +x    seen from camera.x > wallW_C
+// and which WALL ID sits in each slot is the same mapping scene.html's
+// bSpec/cSpec/dSpec pick uses. Getting that mapping wrong would describe the
+// wrong wall rather than none, which is worse, so the two must stay in step.
+function visibleWalls(combo, dims, camParams) {
+  const p = camParams && camParams.position;
+  if (!p) return null; // no camera solved — say nothing rather than guess
+  const seesSide = p.x < 0;
+  const seesFront = p.z > dims.wallW_B;
+  const seesFar = p.x > dims.wallW_C;
+  const out = [];
+  if (combo === "B") return ["B"]; // one flat wall, drawn facing the camera
+  if (combo === "ABC") {
+    if (seesSide) out.push("A");
+    if (seesFront) out.push("B");
+    if (seesFar) out.push("C");
+  } else if (combo === "AB") {
+    if (seesSide) out.push("A");
+    if (seesFront) out.push("B");
+  } else {
+    if (seesSide) out.push("B");
+    if (seesFront) out.push("C");
+  }
+  return out;
+}
 
 function getPnPDims(spec, combo) {
   // Wall dims for a GIVEN combo. AB → side wall A + front wall B; BC → side B +
@@ -597,6 +641,14 @@ async function render3D(body) {
     // clicked); the eave sits one rise below it — see the roofOnly block in
     // renderScene.
     roofOnlyPostFt: spec.roofOnlyPostFt || 0,
+    // The rest of the cover: how many posts, whether a wing or the gable is
+    // filled solid and with what, the ceiling colour and whether a gutter was
+    // sold. Already validated by tasks.py's _parse_roof_only_opts, so this only
+    // has to survive a caller that skipped it (a harness, an old Celery).
+    roofOnlyOpts:
+      body.roofOnlyOpts && typeof body.roofOnlyOpts === "object"
+        ? body.roofOnlyOpts
+        : null,
     // Screen rooms (2_inch): structure-wide kneewall / chairrail / handrail.
     // These span whole walls rather than individual units, so they arrive
     // alongside wallData rather than inside it. Null for every other line.
@@ -673,6 +725,10 @@ async function render3D(body) {
       glassMask: strip(result.glassMask),
       shadowMask: strip(result.shadowMask),
       combo,
+      // Which walls the camera can see. Same contract as : the renderer
+      // is the one thing that knows what it actually drew, and the backend must
+      // build the prompt from this rather than from the request.
+      visibleWalls: visibleWalls(combo, dims, camParams),
       // How well the configured structure actually fits the captured markers.
       // reprojErr is in photo pixels: the assumed-K Euclidean PnP floors around
       // ~16px on hand-clicked markers, so >30 means the box cannot be aligned
@@ -728,9 +784,15 @@ app.post("/render", async (req, res) => {
     // If a render fails because the Puppeteer browser died mid-request, relaunch
     // a fresh one and try ONCE more before giving up. Otherwise a single browser
     // crash would fail the whole request and force the Python fallback.
-    let composite, mask, glassMask, shadowMask, combo, fit;
+    // visWalls, NOT visibleWalls: a `let visibleWalls` here would SHADOW the
+    // module-level function of that name for this whole handler. It happens to
+    // work because render3D resolves it in its own scope, but this file has
+    // already produced two ReferenceErrors from consts landing in the wrong
+    // scope (CLAUDE.md, 2026-09-01) and a shadowed function is the next one.
+    let composite, mask, glassMask, shadowMask, combo, fit, visWalls;
     try {
-      ({ composite, mask, glassMask, shadowMask, combo, fit } = await render3D(req.body));
+      ({ composite, mask, glassMask, shadowMask, combo, fit,
+         visibleWalls: visWalls } = await render3D(req.body));
     } catch (firstErr) {
       console.warn(
         `[render] first attempt failed (${firstErr.message}) — relaunching browser and retrying`,
@@ -739,7 +801,8 @@ app.post("/render", async (req, res) => {
         if (browser) await browser.close().catch(() => {});
       } catch {}
       browser = null;
-      ({ composite, mask, glassMask, shadowMask, combo, fit } = await render3D(req.body));
+      ({ composite, mask, glassMask, shadowMask, combo, fit,
+         visibleWalls: visWalls } = await render3D(req.body));
     }
 
     console.log(
@@ -751,7 +814,7 @@ app.post("/render", async (req, res) => {
     // MUST build the AI prompt with this combo � if the prompt describes one
     // wall pair while the composite shows the other, FLUX repaints a scrambled
     // patchwork of panels trying to satisfy both.
-    res.json({ composite, mask, glassMask, shadowMask, combo, fit });
+    res.json({ composite, mask, glassMask, shadowMask, combo, fit, visibleWalls: visWalls });
   } catch (err) {
     console.error("[render] error:", err.message);
     res.status(500).json({ error: err.message });

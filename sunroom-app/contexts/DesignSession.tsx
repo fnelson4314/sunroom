@@ -59,6 +59,10 @@ const RENDER_KEY_FIELDS = [
   "roofOnlyWidthIn",
   "roofOnlyDepthIn",
   "roofOnlyWallHeightIn",
+  // The rest of a patio cover: post count, solid wing/gable and their material,
+  // ceiling colour, gutter. One JSON field, so one entry — but it MUST be here,
+  // or toggling a solid gable is a change the picture never gets.
+  "roofOnlyOpts",
   "underExistingShape",
   "wallCombo",
   "includeGableWings",

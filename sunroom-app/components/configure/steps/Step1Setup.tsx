@@ -4,8 +4,9 @@ import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
-import { inToCeilFt } from "@/hooks/useConfigureState";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { inToCeilFt, roofOnlyPostCountFor } from "@/hooks/useConfigureState";
+import { SolidStylePicker } from "../solids";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
 
@@ -157,6 +158,89 @@ export default function Step1Setup({ configure, productLines }: Props) {
               />
             </View>
           </View>
+
+          {/* Posts. The count is DERIVED — max(2, ceil(widthFt / 4)) for a
+              studio, always 3 for a gable because the middle one carries the
+              peak — and the input OVERRIDES it. The derived number is a rule of
+              thumb; the cover in front of the rep is not. */}
+          <FieldLabel
+            label="Posts"
+            hint={`Auto: ${roofOnlyPostCountFor(
+              configure.state.roofOnlyWidthIn,
+              configure.state.roofOnlySubStyle,
+            )} for this width. Type a number to override.`}
+          />
+          <TextInput
+            style={[stepStyles.textInput, styles.postCountInput]}
+            value={configure.state.roofOnlyPostCount}
+            onChangeText={configure.setRoofOnlyPostCount}
+            placeholder={String(
+              roofOnlyPostCountFor(
+                configure.state.roofOnlyWidthIn,
+                configure.state.roofOnlySubStyle,
+              ),
+            )}
+            keyboardType="number-pad"
+          />
+
+          {/* Solid infill. A wing is the triangle on a SIDE of a studio cover
+              (each side independently — a cover can butt into an existing room
+              at one end and stand open at the other); a solid gable fills the
+              gable end. Priced as Solid Wing Panel either way, 1 per wing and 2
+              for a gable, the same counts a walled room uses. */}
+          {configure.state.roofOnlySubStyle === "studio" && (
+            <>
+              <FieldLabel
+                label="Solid Wings"
+                hint="Fills the triangle between the beam and the sloping roof"
+              />
+              <OptionGrid>
+                {(
+                  [
+                    ["left", "Left Wing", configure.state.roofOnlyWingLeft],
+                    ["right", "Right Wing", configure.state.roofOnlyWingRight],
+                  ] as const
+                ).map(([side, label, on]) => (
+                  <OptionChip
+                    key={side}
+                    label={label}
+                    selected={on}
+                    onPress={() => configure.setRoofOnlyWing(side, !on)}
+                  />
+                ))}
+              </OptionGrid>
+            </>
+          )}
+          {configure.state.roofOnlySubStyle === "gable" && (
+            <>
+              <FieldLabel
+                label="Solid Gable"
+                hint="Fills the gable end. The centre post and beam still show in front of it"
+              />
+              <OptionGrid>
+                <OptionChip
+                  label="Solid Gable Fill"
+                  selected={configure.state.roofOnlyGableSolid}
+                  onPress={() =>
+                    configure.setRoofOnlyGableSolid(
+                      !configure.state.roofOnlyGableSolid,
+                    )
+                  }
+                />
+              </OptionGrid>
+            </>
+          )}
+          {(configure.state.roofOnlyGableSolid ||
+            configure.state.roofOnlyWingLeft ||
+            configure.state.roofOnlyWingRight) && (
+            <View style={{ marginTop: 8 }}>
+              <FieldLabel label="Solid Material" />
+              <SolidStylePicker
+                value={configure.state.roofOnlySolidStyle}
+                onChange={configure.setRoofOnlySolidStyle}
+              />
+            </View>
+          )}
         </View>
       )}
 
@@ -237,6 +321,9 @@ export default function Step1Setup({ configure, productLines }: Props) {
 }
 
 const styles = StyleSheet.create({
+  // Narrow: a post count is one or two digits, and a full-width box for it
+  // reads as a field expecting something longer.
+  postCountInput: { maxWidth: 96 },
   wallCountRow: { flexDirection: "row", gap: 10 },
   wallCountCard: {
     flex: 1,

@@ -27,7 +27,7 @@ import sys
 
 # app/ lives one level up now that this file is in tests/ (or tools/).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.prompt_builder import build_gpt_instruction  # noqa: E402
+from app.prompt_builder import _door_styles, build_gpt_instruction  # noqa: E402
 
 
 def wall_data(
@@ -275,8 +275,120 @@ assert "wall design" in walled and "panel layout" in walled, walled
 assert "patio cover" not in walled and "open on every side" not in walled, walled
 print(f"roof only: open patio cover, no phantom wall nouns ({len(roof_only)} chars)")
 
+# ── Solid wing / solid gable on a cover (2026-09-02) ─────────────────────────
+# A cover can be sold with the gable end or either side filled in. "It is open
+# on every side" is then affirmatively WRONG, and it sits high in a short
+# instruction — the same position that got a transom deleted when
+# GPT_DOOR_PHRASES["sliding"] promised "two FULL-HEIGHT glass panels" over one.
+#
+# So the filled cover gets a DIFFERENT sentence, never the open one plus a
+# correction. "Open on every side, except the left" is perception + condition +
+# negation, the shape this model's adherence degrades on.
+ro = lambda **o: build_gpt_instruction(
+    wall_system="", wall_color="white", wall_data="", roof_style="roof_only",
+    roof_only_opts=o,
+)
+open_cover = ro()
+assert "open on every side" in open_cover, open_cover
+
+solid_cases = {
+    "gable":      (ro(gableSolid=True),                    "the gable end"),
+    "left wing":  (ro(wingLeft=True),                      "the left side"),
+    "right wing": (ro(wingRight=True),                     "the right side"),
+    "both wings": (ro(wingLeft=True, wingRight=True),      "the left side and the right side"),
+    "everything": (ro(gableSolid=True, wingLeft=True, wingRight=True),
+                   "the gable end, the left side and the right side"),
+}
+for label, (p, names) in solid_cases.items():
+    # The claim that would delete the panel must be GONE, not qualified.
+    assert "open on every side" not in p, f"{label} still claims open on every side: {p}"
+    assert names in p, f"{label} must name what is filled: {p}"
+    # Affirmative only, same rule as every other clause here.
+    for negation in ("except", "not open", "no longer open", "instead of"):
+        assert negation not in p, f"{label} negates: {p}"
+    # The parts that are still open must still be stated — the model's prior
+    # wants to wall a cover in, and a solid panel on one side is exactly the
+    # excuse it needs to do the rest.
+    assert "Everywhere else is open" in p, f"{label} drops the open sides: {p}"
+    # Singular panel for one, plural for more. Reads as a mistake otherwise, and
+    # this sentence is the one the model is being asked to follow closely.
+    n = names.count("the ")
+    assert (
+        "is filled with a solid panel" if n == 1 else "are filled with solid panels"
+    ) in p, f"{label} number disagrees: {p}"
+    # Sentences start with a capital. The first version joined clauses with a
+    # full stop and left "the gable end..." lowercase mid-instruction.
+    for sentence in p.split(". "):
+        assert not sentence[:1].islower(), f"{label} lowercase sentence start: {sentence[:40]}"
+
+# LENGTH. The worst case is all three filled, and it must clear the same 700 the
+# open cover does. CLAUDE.md is explicit that a fourth bump of this cap should
+# trigger re-running the short-vs-long A/B rather than another bump — which is
+# why the clause is one LIST and not one sentence per panel. The per-panel
+# version measured 730 here.
+worst = solid_cases["everything"][0]
+assert len(worst) < 700, len(worst)
+print(f"roof only: solid gable/wings get their own sentence, never a correction "
+      f"({len(open_cover)}-{len(worst)} chars)")
+
+
 assert len(longest) < 700, len(longest)
 
 print(f"ok — frame colour always stated, no siding wording, kneewall clause "
       f"and door clause only when the config has one "
       f"({len(no_knee)}-{len(longest_with_door)} chars)")
+
+# ── A door on a wall the camera cannot see (2026-09-03) ──────────────────────
+# The door clause is the highest-emphasis sentence in this instruction. Naming a
+# door that has ZERO pixels in the composite is not a risk of a hallucination,
+# it is an instruction to produce one: the model is told to look very closely at
+# something that is not there, and the only way to comply is to invent it.
+#
+# Session eaf356c5 is the case. Six units across three walls, five operable
+# sliders and one door, and the door is on wall C — which the solved camera
+# (x = -6.37, wall C at x = 12.00) sees from behind. Eight generations in a row
+# painted a door onto a visible wall. Eight for eight out of a stochastic model
+# is the tell: it was obeying, not guessing.
+side_door = json.dumps([
+    {"id": "A", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+     "unitDoorStyles": ["sliding", "sliding"]},
+    {"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+     "unitDoorStyles": ["sliding", "sliding"]},
+    {"id": "C", "panelTypes": ["oper_kneewall", "door"],
+     "unitDoorStyles": ["sliding", "sliding"]},
+])
+seen = lambda vis: build_gpt_instruction(
+    wall_system="4_inch", wall_color="white", wall_data=side_door,
+    roof_style="studio", visible_walls=vis,
+)
+hidden = seen(["A", "B"])
+shown = seen(["A", "B", "C"])
+
+# The door is on C. With C out of frame the word must not appear ANYWHERE —
+# not as a hedge, not as a "if you see one", not at all.
+assert "door" not in hidden.lower(), f"a hidden door must not be described: {hidden}"
+assert "Pay very close attention to the door" not in hidden, hidden
+# And with C in frame it is described exactly as before, so this only ever
+# subtracts a wall nobody can see.
+assert "Pay very close attention to the door" in shown, shown
+assert "sliding glass patio door" in shown, shown
+assert len(hidden) < len(shown), (len(hidden), len(shown))
+
+# None = an older renderer or a harness that cannot report visibility. It must
+# FAIL OPEN and describe every wall, the way this did before: describing a door
+# that IS on screen still beats describing none.
+assert _door_styles(side_door, None) == ["sliding"], "no visibility info -> describe every wall"
+assert _door_styles(side_door, ["A", "B"]) == [], "wall C is out of frame"
+assert _door_styles(side_door, []) == [], "nothing visible -> no doors"
+
+# The clause is AFFIRMATIVE-ONLY again. A guard was added here on 2026-09-02 —
+# "(which is ONLY UNITS where the glass pane goes all the way to the ground, no
+# kneewall. If you don't see something like this, DO NOT RENDER A DOOR)" — and
+# it could not work: it only ever appeared when the config HAD a door, so it
+# could never suppress the case it was written for, and it put "render a door"
+# inside a negation in the most-attended sentence of the instruction. The real
+# fault was upstream. Keep it out.
+for banned in ("DO NOT", "If you don't see", "ONLY UNITS"):
+    assert banned not in shown, f"door clause is affirmative-only, found {banned!r}: {shown}"
+print(f"doors: only described when the camera can see the wall they are on "
+      f"({len(hidden)} hidden vs {len(shown)} shown)")

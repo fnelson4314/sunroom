@@ -37,6 +37,7 @@ import uuid
 import base64
 import logging
 import json
+import math
 import os
 import random
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -146,6 +147,60 @@ def _parse_capture(
     return pts, single_wall, three_wall, roofline, roof_pts
 
 
+def _draft_post_count(ds: dict) -> int:
+    """Mirror of roofOnlyPostCountFor in useConfigureState.ts.
+
+    Studio: max(2, ceil(widthFt / 4)) — two posts up to 8ft, three the moment it
+    is wider. Gable: always 3, because the middle one carries the peak. The
+    rep's own number overrides either, floored at the style's minimum.
+
+    Only the DRAFT preview needs this; every other path gets the count the
+    frontend already resolved. Keep the two in step.
+    """
+    gable = ds.get("roofOnlySubStyle") == "gable"
+    floor = 3 if gable else 2
+    try:
+        override = int(float(ds.get("roofOnlyPostCount") or 0))
+    except (TypeError, ValueError):
+        override = 0
+    if override > 0:
+        return max(floor, override)
+    if gable:
+        return 3
+    try:
+        ft = float(ds.get("roofOnlyWidthIn") or 0) / 12
+    except (TypeError, ValueError):
+        return floor
+    return max(floor, math.ceil(ft / 4)) if ft > 0 else floor
+
+
+def _parse_roof_only_opts(raw: str) -> dict:
+    """buildGenerateParams' roofOnlyOpts json → a dict scene.html can trust.
+
+    Never raises. A cover whose options blob is missing or malformed still has
+    to render — the rep is standing in a driveway waiting for it — so every key
+    falls back to what the style did before these options existed: the two
+    corner posts, no solid infill, a white ceiling and no gutter.
+    """
+    try:
+        d = json.loads(raw) if raw else {}
+    except (ValueError, TypeError):
+        logger.warning("roofOnlyOpts was not valid json — drawing the defaults")
+        d = {}
+    if not isinstance(d, dict):
+        d = {}
+    style = d.get("solidStyle")
+    return {
+        "postCount": max(2, int(d.get("postCount") or 0) or 2),
+        "solidStyle": style if style in ("panel", "vinyl", "hardieboard") else "panel",
+        "wingLeft": bool(d.get("wingLeft")),
+        "wingRight": bool(d.get("wingRight")),
+        "gableSolid": bool(d.get("gableSolid")),
+        "ceiling": "tan" if d.get("ceiling") == "tan" else "white",
+        "gutter": bool(d.get("gutter")),
+    }
+
+
 def _render_payload(
     photo_bytes: bytes,
     pts: list,
@@ -164,6 +219,7 @@ def _render_payload(
     parsed_screen_options,
     roof_only_sub_style: str | None = None,
     roof_only_dims: tuple[str, str, str] = ("", "", ""),
+    roof_only_opts: str = "",
 ) -> dict:
     """The /render body for the 3D service. SHARED by the generation task and the
     pre-generation preview so the preview can never show different geometry than
@@ -204,6 +260,12 @@ def _render_payload(
         "roofOnlyWidthIn":   roof_only_dims[0],
         "roofOnlyDepthIn":   roof_only_dims[1],
         "roofOnlyWallHeightIn": roof_only_dims[2],
+        # Everything else the cover needs drawn — post count, solid
+        # wing/gable + material, ceiling colour, gutter — as ONE json blob
+        # rather than seven fields threaded through four files. Parsed here
+        # so a malformed blob degrades to defaults instead of 500ing a
+        # render the rep is waiting on.
+        "roofOnlyOpts":      _parse_roof_only_opts(roof_only_opts),
     }
 
 
@@ -227,6 +289,7 @@ def render_composite_preview(
     roof_only_width_in: str = "",
     roof_only_depth_in: str = "",
     roof_only_wall_height_in: str = "",
+    roof_only_opts: str = "",
 ) -> dict:
     """3D composite ONLY — no AI, no credits, no DB writes. Runs synchronously
     (a few seconds) so the configurator can show the salesperson exactly how the
@@ -258,6 +321,7 @@ def render_composite_preview(
         include_gable_wings, wall_combo, parsed_screen_options,
         roof_only_sub_style,
         (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
+        roof_only_opts,
     )
     with httpx.Client(timeout=90) as client:
         resp = client.post(
@@ -430,6 +494,28 @@ def refine_render(
                     ds.get("roofOnlyDepthIn") or "",
                     ds.get("roofOnlyWallHeightIn") or "",
                 ),
+                # The draft stores the raw state, not buildGenerateParams'
+                # output, so rebuild the blob from the same fields it reads.
+                json.dumps(
+                    {
+                        "postCount": _draft_post_count(ds),
+                        "solidStyle": ds.get("roofOnlySolidStyle") or "panel",
+                        "wingLeft": ds.get("roofOnlySubStyle") == "studio"
+                        and bool(ds.get("roofOnlyWingLeft")),
+                        "wingRight": ds.get("roofOnlySubStyle") == "studio"
+                        and bool(ds.get("roofOnlyWingRight")),
+                        "gableSolid": ds.get("roofOnlySubStyle") == "gable"
+                        and bool(ds.get("roofOnlyGableSolid")),
+                        "ceiling": "tan"
+                        if "tan" in ((ds.get("roofType") or {}).get("name") or "").lower()
+                        else "white",
+                        # The draft has no resolved catalog, so a gutter cannot
+                        # be told from any other line item here. This path is
+                        # the DRAFT preview only; a real generate sends the
+                        # frontend's own answer.
+                        "gutter": False,
+                    }
+                ),
             )
             with httpx.Client(timeout=90) as c:
                 rr = c.post(f"{RENDERER_3D_URL}/render", json=payload,
@@ -509,6 +595,7 @@ def generate_sunroom(
     roof_only_width_in: str = "",
     roof_only_depth_in: str = "",
     roof_only_wall_height_in: str = "",
+    roof_only_opts: str = "",
     under_existing_shape: str = None,
     include_gable_wings: bool = True,
     wall_combo: str = None,
@@ -614,6 +701,7 @@ def generate_sunroom(
                 include_gable_wings, wall_combo, parsed_screen_options,
                 roof_only_sub_style,
                 (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
+                roof_only_opts,
             )
 
             with httpx.Client(timeout=90) as client:
@@ -759,8 +847,18 @@ def generate_sunroom(
                 wall_color=wall_color,
                 wall_data=wall_data,
                 # Roof-only is an OPEN patio cover, which is the one shape this
-                # model's prior wants to fill in with walls.
+                # model's prior wants to fill in with walls — unless a wing or
+                # the gable was sold solid, in which case saying "open on every
+                # side" is the thing that would delete it.
                 roof_style=roof_style,
+                roof_only_opts=_parse_roof_only_opts(roof_only_opts),
+                # Only describe walls the composite actually shows. The renderer
+                # is the one thing that knows which it drew facing the camera —
+                # same contract as the resolved combo above. Without this the
+                # door clause can name a door on a wall with zero pixels, and
+                # "pay very close attention to the door" over no door is an
+                # instruction to invent one (session eaf356c5, 8 for 8).
+                visible_walls=render_data.get("visibleWalls"),
             )
             logger.info(f"[{session_id}] GPT instruction: {kontext_instruction}")
         elif FLUX_REPAINT_MODE == "kontext":

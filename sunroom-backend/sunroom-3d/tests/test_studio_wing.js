@@ -198,7 +198,9 @@ async function run() {
       const label = wingType === "solid" ? `${combo}-solid` : combo;
       const { proj, camParams } = makeCapture(FRAME[combo]);
       const b64 = Buffer.from(JSON.stringify(buildPayload(combo, camParams, wingType))).toString("base64");
-      const url = `file://${path.resolve(__dirname, "scene.html")}?config=${encodeURIComponent(b64)}`;
+      const url = `file://${// scene.html is the renderer root, one level up: these tests moved
+      // into tests/ in the 2026-08-27 tidy and this path did not follow them.
+      path.resolve(__dirname, "..", "scene.html")}?config=${encodeURIComponent(b64)}`;
       const page = await browser.newPage();
       await page.setCacheEnabled(false);
       await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });

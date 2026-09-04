@@ -593,6 +593,7 @@ export default function ConfigureScreen() {
       boxCoords.box_y1,
       boxCoords.box_x2,
       boxCoords.box_y2,
+      allOptions,
     );
 
     // Whether anything render-affecting has moved since the last generation.

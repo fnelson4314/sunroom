@@ -46,6 +46,9 @@ class GenerateRequest(BaseModel):
     roof_only_width_in: Optional[str] = ""
     roof_only_depth_in: Optional[str] = ""
     roof_only_wall_height_in: Optional[str] = ""
+    # json: postCount, solidStyle, wingLeft/wingRight, gableSolid, ceiling,
+    # gutter. One field because seven would be seven edits in four files.
+    roof_only_opts: Optional[str] = ""
     under_existing_shape: Optional[str] = None
     # Under-existing: True = add a new gable/wing infill above the header;
     # False = "walls only" (keep the existing gable). Default True.
@@ -112,6 +115,7 @@ async def start_generation(
             roof_only_width_in=body.roof_only_width_in or "",
             roof_only_depth_in=body.roof_only_depth_in or "",
             roof_only_wall_height_in=body.roof_only_wall_height_in or "",
+            roof_only_opts=body.roof_only_opts or "",
             under_existing_shape=body.under_existing_shape,
             include_gable_wings=body.include_gable_wings if body.include_gable_wings is not None else True,
             wall_combo=body.wall_combo,
@@ -177,6 +181,7 @@ def preview_composite(
             roof_only_width_in=body.roof_only_width_in or "",
             roof_only_depth_in=body.roof_only_depth_in or "",
             roof_only_wall_height_in=body.roof_only_wall_height_in or "",
+            roof_only_opts=body.roof_only_opts or "",
         )
         return result
     except ValueError as e:

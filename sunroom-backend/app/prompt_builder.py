@@ -670,11 +670,32 @@ KNEEWALL_PANEL_TYPES = {
 }
 
 
-def _door_styles(wall_data: str) -> list:
-    """Distinct door styles this config actually uses, in a stable order.
+def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
+    """Distinct door styles the camera can actually SEE, in a stable order.
 
     Screen-door panel types carry their style in the PANEL TYPE rather than in
     unitDoorStyles, so they are read from there instead.
+
+    VISIBILITY IS PART OF THE ANSWER (2026-09-03). This used to scan every wall
+    in the config, including ones drawn facing away from the camera. The door
+    clause it produces is the highest-emphasis sentence in the instruction --
+    "Pay very close attention to the door ... exactly as drawn in the
+    composite" -- so a door on a hidden wall is not a risk of a hallucination,
+    it is an instruction to produce one: the model is told to look closely at
+    something with zero pixels, and the only way to comply is to invent it.
+
+    Measured on session eaf356c5: a 3-wall room, six units, the single door on
+    wall C. The solved camera sits at x=-6.37 with wall C at x=12.00, so C faces
+    away and is occluded by A and B. EIGHT generations in a row painted a door
+    onto a wall that has none, while every earlier job -- door on a visible wall
+    -- was fine. Eight for eight out of a stochastic model is the tell: it was
+    not guessing, it was obeying.
+
+     comes from the RENDERER, which is the only thing that knows
+    what it drew (same contract as the resolved wall combo). None means an older
+    renderer or a harness that does not report it, and then this behaves exactly
+    as it did before -- every wall counts -- because describing a door that IS
+    on screen still beats describing none.
     """
     out = []
     if not wall_data:
@@ -685,6 +706,9 @@ def _door_styles(wall_data: str) -> list:
         logger.warning("gpt: could not parse wall_data - skipping door clause")
         return out
     for wall in walls:
+        wid = wall.get("id") or wall.get("wall_id")
+        if visible_walls is not None and wid is not None and wid not in visible_walls:
+            continue
         panel_types = wall.get("panelTypes", []) or []
         styles = wall.get("unitDoorStyles", []) or []
         for i, pt in enumerate(panel_types):
@@ -766,6 +790,14 @@ def build_gpt_instruction(
     wall_color: str = "white",
     wall_data: str = "",
     roof_style: str = "",
+    # The cover's own options, already validated by tasks.py. Only the solid
+    # wing / solid gable flags are read here — everything else in the blob is
+    # geometry the composite already carries.
+    roof_only_opts: dict | None = None,
+    # Wall ids the camera can SEE, from the renderer. None = describe every
+    # wall, which is what this did before and is right for a caller that cannot
+    # know (a harness, an older renderer).
+    visible_walls: list | None = None,
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -837,6 +869,7 @@ def build_gpt_instruction(
         else "sunroom"
     )
     colour = _frame_color_word(wall_color)
+    roof_only_opts = roof_only_opts or {}
 
     # KNEEWALL CLAUSE (user-requested, 2026-08-25). Only when the config
     # actually has one, so a kneewall-free job pays nothing for it.
@@ -863,7 +896,7 @@ def build_gpt_instruction(
     # prompt is short on purpose - test_gpt_prompt.py caps it, because the
     # 1900-char Kontext instruction measurably LOST an A/B against the short one.
     kneewall_clause = (
-        "Pay very close attention to the kneewall: keep the solid kneewall "
+        "Pay very close attention to where there is kneewall: keep the solid kneewall "
         "sections exactly the height and position they are drawn in the "
         "composite. "
         if _has_kneewall(wall_data)
@@ -908,16 +941,83 @@ def build_gpt_instruction(
     # in, the next move is the COMPOSITE (the posts and the see-through gap are
     # geometry, and geometry has beaten wording every time in this codebase),
     # not a longer sentence.
-    roof_only_clause = (
-        "It is open on every side: the roof rests on two slim posts at the "
-        "front corners and a ledger on the house wall, and the house siding, "
-        "the patio floor and the yard behind stay fully visible in the gap "
-        "between the posts, exactly as the composite shows them. "
-        if is_roof_only
-        else ""
-    )
+    roof_only_clause = ""
+    if is_roof_only:
+        # A solid wing or a solid gable makes "open on every side" affirmatively
+        # WRONG, and that sentence sits high in a short instruction. The fix is a
+        # DIFFERENT sentence, never the open one plus a correction: "it is open
+        # on every side, except the left" is perception + condition + negation,
+        # the exact shape this model's adherence degrades on. Same lesson as
+        # GPT_DOOR_PHRASES["sliding"] promising "full-height glass panels" over a
+        # transom and getting the transom deleted (2026-08-26).
+        #
+        # Written as ONE list rather than a clause per panel. Three repeated
+        # "... is filled with a solid panel" clauses put the both-wings prompt at
+        # 730 chars, over the 700 the roof-only cap allows — and CLAUDE.md is
+        # explicit that a fourth length bump should trigger re-running the
+        # short-vs-long A/B, not another bump. The list says the same thing in
+        # ~70 fewer characters.
+        filled = [
+            name
+            for key, name in (
+                ("gableSolid", "the gable end"),
+                ("wingLeft", "the left side"),
+                ("wingRight", "the right side"),
+            )
+            if roof_only_opts.get(key)
+        ]
+        if filled:
+            parts = (
+                filled[0]
+                if len(filled) == 1
+                else ", ".join(filled[:-1]) + " and " + filled[-1]
+            )
+            verb = "is filled with a solid panel" if len(filled) == 1 else "are filled with solid panels"
+            roof_only_clause = (
+                "The roof rests on slim posts and a ledger on the house wall. "
+                f"Above the beam, {parts} {verb}, exactly as drawn. Everywhere "
+                "else is open: the house siding, the patio floor and the yard "
+                "stay visible between the posts. "
+            )
+        else:
+            roof_only_clause = (
+                "It is open on every side: the roof rests on slim posts at the "
+                "front and a ledger on the house wall, and the house siding, "
+                "the patio floor and the yard behind stay fully visible in the "
+                "gap between the posts, exactly as the composite shows them. "
+            )
 
-    doors = _door_styles(wall_data)
+    doors = _door_styles(wall_data, visible_walls)
+    # AFFIRMATIVE ONLY, and no conditional. A guard was added here on 2026-09-02
+    # after eight straight renders put a door on a wall that has none:
+    #
+    #   "(which is ONLY UNITS where the glass pane goes all the way to the
+    #    ground, no kneewall. If you don't see something like this, DO NOT
+    #    RENDER A DOOR)"
+    #
+    # It could never work, for three separate reasons, and it is worth keeping
+    # the list because each one is a rule this file already follows:
+    #
+    #   1. It only exists when `doors` is non-empty — i.e. only when the config
+    #      HAS a door. On a doorless config the whole clause is "", so the guard
+    #      can never suppress the case it was written for.
+    #   2. Negation. "DO NOT RENDER A DOOR" puts the words "render a door" in
+    #      the highest-emphasis sentence of a short instruction. Including "not
+    #      a hinged entry door" once DOUBLED that noun and the model painted
+    #      hinged doors (2026-07-12) — which is why GPT_DOOR_PHRASES is
+    #      affirmative-only.
+    #   3. Perception + condition. "If you don't see something like this" asks
+    #      the model to look, judge, then act — the exact shape the siding
+    #      clause failed on ("match the house's siding, unless the house is
+    #      brick") and was deleted for.
+    #
+    # And it cost 146 chars, 16% of the whole instruction, in a pipeline where
+    # the long variant measurably LOST a head-to-head.
+    #
+    # The real fault was upstream and is fixed there: _door_styles was reporting
+    # a door on a wall the camera cannot see. Visibility is a known value the
+    # renderer can state, so it is stated, and this sentence goes back to
+    # describing a door that is actually on screen.
     door_clause = (
         "Pay very close attention to the door: it is "
         + " and ".join(GPT_DOOR_PHRASES[d] for d in doors)

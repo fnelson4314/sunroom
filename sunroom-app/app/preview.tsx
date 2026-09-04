@@ -75,6 +75,7 @@ export default function PreviewScreen() {
         roof_only_width_in: params.roofOnlyWidthIn || "",
         roof_only_depth_in: params.roofOnlyDepthIn || "",
         roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+        roof_only_opts: (params.roofOnlyOpts as string) || "",
         wall_corners: params.wall_corners || "",
         screen_options: params.screenOptions || "",
       };

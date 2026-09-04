@@ -109,6 +109,40 @@ function gableLineFor(
 }
 
 /**
+ * How many posts a patio cover gets across its front.
+ *
+ *   studio   max(2, ceil(widthFt / 4))
+ *   gable    3, whatever the width
+ *
+ * The studio formula is the user's (2026-09-02) and is self-consistent with the
+ * rule they stated it as: two posts up to 8ft, a third the moment it is wider.
+ * ceil(8/4) = 2 and ceil(8.1/4) = 3, and the bays it implies close on 4ft as the
+ * cover gets wider (12ft -> two 6ft bays, 20ft -> four 5ft).
+ *
+ * A gable is fixed at three because the middle one carries the peak, so it is
+ * structural rather than a span rule and a narrow gable still needs it.
+ *
+ * `override` is the rep's own number and wins outright — the derived count is a
+ * rule of thumb and the cover in front of them is not. Floored at 2 (a cover
+ * needs its corners) and at 3 on a gable (it needs its king post).
+ *
+ * Posts are evenly spaced: one at each corner, the rest filling between.
+ */
+export function roofOnlyPostCountFor(
+  widthIn: string | number,
+  subStyle: "gable" | "studio" | null,
+  override?: string | number,
+): number {
+  const floor = subStyle === "gable" ? 3 : 2;
+  const ov = Math.floor(Number(override));
+  if (isFinite(ov) && ov > 0) return Math.max(floor, ov);
+  if (subStyle === "gable") return 3;
+  const ft = Number(widthIn) / 12;
+  if (!isFinite(ft) || ft <= 0) return floor;
+  return Math.max(floor, Math.ceil(ft / 4));
+}
+
+/**
  * Sq ft of Bead Board / Soffit / Vinyl Siding the CONFIG implies, derived the
  * same way the gable pane count is (see gableLineFor): read off the solid
  * sections at pricing time, never stored, so no setter can desync it.
@@ -172,7 +206,45 @@ export function sidingSqFt(state: ConfigureState): number {
     }
   });
 
+  // Patio cover. Same 2/3-of-the-bounding-box rule as a walled room's gable or
+  // wing, against the cover's own rise (mount - post height). It reads from
+  // roofOnly* rather than state.walls because a cover has none, which is the
+  // only reason it was priced at nothing before.
+  if (state.roofStyle === "roof_only" && clad(state.roofOnlySolidStyle)) {
+    const postIn = parseFloat(state.roofOnlyWallHeightIn) || 0;
+    const riseIn = mountIn - postIn;
+    if (riseIn > 0) {
+      const gable = state.roofOnlySubStyle === "gable";
+      if (gable && state.roofOnlyGableSolid)
+        sqft += area(parseFloat(state.roofOnlyWidthIn) || 0, riseIn) * (2 / 3);
+      if (!gable) {
+        // A wing spans the DEPTH — it is the triangle on a side of the cover,
+        // not across its front.
+        const wings =
+          (state.roofOnlyWingLeft ? 1 : 0) + (state.roofOnlyWingRight ? 1 : 0);
+        sqft +=
+          wings * area(parseFloat(state.roofOnlyDepthIn) || 0, riseIn) * (2 / 3);
+      }
+    }
+  }
+
   return Math.round(sqft * 100) / 100;
+}
+
+/**
+ * Solid Wing Panel units a patio cover implies. Same counts as a walled room
+ * (see gableLineFor): a gable is 2 pieces, each wing is 1. DERIVED, never
+ * stored, so no setter can desync it — the lesson from the 14 drafts that were
+ * undercharged $42,920 by a stored gable count.
+ *
+ * A wing is STUDIO-only and a solid gable is GABLE-only, so a leftover toggle
+ * from the other sub-style cannot bill for a panel that is not drawn.
+ */
+export function roofOnlySolidPanels(state: ConfigureState): number {
+  if (state.roofStyle !== "roof_only") return 0;
+  if (state.roofOnlySubStyle === "gable")
+    return state.roofOnlyGableSolid ? 2 : 0;
+  return (state.roofOnlyWingLeft ? 1 : 0) + (state.roofOnlyWingRight ? 1 : 0);
 }
 
 /**
@@ -290,6 +362,24 @@ export type ConfigureState = {
   roofOnlyWidthIn: string; // width in inches — ceil to ft for pricing, no overhang
   roofOnlyDepthIn: string; // depth in inches — ceil to ft for pricing, no overhang
   roofOnlyWallHeightIn: string; // wall height in inches for roof_only
+  // Posts. Blank = derived by roofOnlyPostCountFor(); a number OVERRIDES it.
+  // The rep gets the override because the derived count is a rule of thumb and
+  // the cover in front of them is not (user, 2026-09-02).
+  roofOnlyPostCount: string;
+  // Solid infill on a patio cover, and what it is made of. Structure-wide
+  // style, the same shape as kneewallSolidStyle — one material for whichever
+  // panels are on, because a cover with a vinyl gable and a hardieboard wing is
+  // not a thing anyone sells.
+  //   wing  = the triangle between the level side beam and the sloping roof.
+  //           STUDIO only, and each side is its own toggle: photo-1 covers butt
+  //           into an existing room on one end and are open on the other.
+  //   gable = the triangle at the gable end. GABLE only. The king post and the
+  //           cross beam stay drawn in front of it — a gable has three posts
+  //           whatever is behind them.
+  roofOnlySolidStyle: SolidMaterial;
+  roofOnlyWingLeft: boolean;
+  roofOnlyWingRight: boolean;
+  roofOnlyGableSolid: boolean;
   numberOfWalls: 1 | 2 | 3 | null;
   wallCombo: "AB" | "BC" | null;
   projectionDistance: string;
@@ -591,6 +681,11 @@ const initialState: ConfigureState = {
   roofOnlyWidthIn: "",
   roofOnlyDepthIn: "",
   roofOnlyWallHeightIn: "",
+  roofOnlyPostCount: "",
+  roofOnlySolidStyle: "panel",
+  roofOnlyWingLeft: false,
+  roofOnlyWingRight: false,
+  roofOnlyGableSolid: false,
   numberOfWalls: null,
   wallCombo: null,
   projectionDistance: "",
@@ -838,6 +933,21 @@ export function useConfigureState() {
 
   const setRoofOnlyWallHeightIn = (val: string) =>
     setState((prev) => ({ ...prev, roofOnlyWallHeightIn: val }));
+
+  const setRoofOnlyPostCount = (val: string) =>
+    setState((prev) => ({ ...prev, roofOnlyPostCount: val }));
+
+  const setRoofOnlySolidStyle = (style: SolidMaterial) =>
+    setState((prev) => ({ ...prev, roofOnlySolidStyle: style }));
+
+  const setRoofOnlyWing = (side: "left" | "right", on: boolean) =>
+    setState((prev) => ({
+      ...prev,
+      [side === "left" ? "roofOnlyWingLeft" : "roofOnlyWingRight"]: on,
+    }));
+
+  const setRoofOnlyGableSolid = (on: boolean) =>
+    setState((prev) => ({ ...prev, roofOnlyGableSolid: on }));
 
   const setNumberOfWalls = (n: 1 | 2 | 3) => {
     setState((prev) => {
@@ -1830,6 +1940,16 @@ export function useConfigureState() {
       }
     }
 
+    // Solid wings / solid gable on a patio cover. Priced off the SAME option and
+    // the same counts as a walled room's (gableLineFor), because it is the same
+    // panel. Outside the roofType branch on purpose: the panels exist whether or
+    // not a roof type has been picked yet.
+    const roPanels = roofOnlySolidPanels(state);
+    if (roPanels > 0) {
+      const solidOpt = allOptions.find((o) => o.name.includes("Solid Wing Panel"));
+      if (solidOpt) total += solidOpt.unit_price * roPanels;
+    }
+
     if (state.roofType) {
       if (state.roofStyle === "roof_only") {
         // Inputs in inches, ceiling-rounded to feet. No overhang added.
@@ -1980,6 +2100,25 @@ export function useConfigureState() {
             });
         });
       }
+    }
+
+    const roPanels = roofOnlySolidPanels(state);
+    if (roPanels > 0) {
+      const solidOpt = allOptions.find((o) => o.name.includes("Solid Wing Panel"));
+      if (solidOpt)
+        items.push({
+          name: solidOpt.name,
+          amount: solidOpt.unit_price * roPanels,
+          detail:
+            state.roofOnlySubStyle === "gable"
+              ? `Solid gable (${state.roofOnlySolidStyle}) — 2 pieces`
+              : `Solid wing${roPanels > 1 ? "s" : ""} (${state.roofOnlySolidStyle}) — ${[
+                  state.roofOnlyWingLeft && "left",
+                  state.roofOnlyWingRight && "right",
+                ]
+                  .filter(Boolean)
+                  .join(" + ")}`,
+        });
     }
 
     if (state.roofType) {
@@ -2289,6 +2428,11 @@ export function useConfigureState() {
     box_y1: string,
     box_x2: string,
     box_y2: string,
+    // The catalog, for the same reason calculateTotal takes it: state.lineItems
+    // is keyed by option ID, so "is the gutter on this quote" cannot be answered
+    // without it. Defaults to empty so an old call site still type-checks — it
+    // just draws no gutter.
+    allOptions: Option[] = [],
   ) => {
     const selectedOptions: string[] = [];
     if (state.wallType) selectedOptions.push(state.wallType.id);
@@ -2529,6 +2673,43 @@ export function useConfigureState() {
       roofOnlyWidthIn: state.roofOnlyWidthIn,
       roofOnlyDepthIn: state.roofOnlyDepthIn,
       roofOnlyWallHeightIn: state.roofOnlyWallHeightIn,
+      // Everything ELSE a patio cover needs drawn, as one JSON field rather
+      // than seven flat ones. Seven would have to be added to
+      // buildGenerateParams, generate.tsx, preview.tsx, GenerateRequest,
+      // _render_payload, server.js and RENDER_KEY_FIELDS apiece; this is the
+      // same trick wallData already uses, and it keeps the render key to one
+      // entry that changes whenever any of them does.
+      //
+      // postCount is the DERIVED count, resolved here rather than in the
+      // renderer, so the number in the picture is the number this file's rule
+      // produced and there is no second implementation to drift.
+      roofOnlyOpts: JSON.stringify({
+        postCount: roofOnlyPostCountFor(
+          state.roofOnlyWidthIn,
+          state.roofOnlySubStyle,
+          state.roofOnlyPostCount,
+        ),
+        solidStyle: state.roofOnlySolidStyle,
+        wingLeft: state.roofOnlySubStyle === "studio" && state.roofOnlyWingLeft,
+        wingRight:
+          state.roofOnlySubStyle === "studio" && state.roofOnlyWingRight,
+        gableSolid:
+          state.roofOnlySubStyle === "gable" && state.roofOnlyGableSolid,
+        // The finished ceiling follows the ROOF, not the frame (user,
+        // 2026-09-02). The colour only exists in the roof option's NAME
+        // ("Roof 6\" Tan Gable"), so read it here — the renderer never sees
+        // the catalog. White when nothing is picked yet.
+        ceiling: /tan/i.test(state.roofType?.name ?? "") ? "tan" : "white",
+        // Drawn only when it is on the quote. A gutter the customer has not
+        // bought should not be in the picture they are shown.
+        gutter: Object.entries(state.lineItems).some(
+          ([id, qty]) =>
+            (parseFloat(qty) || 0) > 0 &&
+            (allOptions.find((o) => o.id === id)?.name ?? "").includes(
+              "Gutter and Downspout",
+            ),
+        ),
+      }),
       underExistingShape: state.underExistingShape,
       // Which two walls to render (AB → A+B, BC → B+C); all designed walls priced.
       wallCombo: state.wallCombo ?? "",
@@ -2585,6 +2766,10 @@ export function useConfigureState() {
     setRoofOnlyWidthIn,
     setRoofOnlyDepthIn,
     setRoofOnlyWallHeightIn,
+    setRoofOnlyPostCount,
+    setRoofOnlySolidStyle,
+    setRoofOnlyWing,
+    setRoofOnlyGableSolid,
     setNumberOfWalls,
     setWallCombo,
     setProjectionDistance,

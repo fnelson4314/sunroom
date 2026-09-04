@@ -62,7 +62,7 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
   uploading: "This only takes a moment",
   creating_session: "Almost there",
   queued: "Usually starts within 10 seconds",
-  generating: "This typically takes 2-3 minutes",
+  generating: "This typically takes 3-4 minutes",
   complete: "Tap below to view your design",
   failed: "Something went wrong. You can try again.",
   offline:
@@ -105,6 +105,7 @@ export default function GenerateScreen() {
     roofOnlyWidthIn: string;
     roofOnlyDepthIn: string;
     roofOnlyWallHeightIn: string;
+    roofOnlyOpts: string;
     underExistingShape: string;
     includeGableWings: string;
     wallCombo: string;
@@ -296,6 +297,7 @@ export default function GenerateScreen() {
             roof_only_width_in: params.roofOnlyWidthIn || "",
             roof_only_depth_in: params.roofOnlyDepthIn || "",
             roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+            roof_only_opts: (params.roofOnlyOpts as string) || "",
             under_existing_shape: params.underExistingShape || null,
             include_gable_wings: params.includeGableWings !== "false",
             wall_combo: params.wallCombo || null,
@@ -321,9 +323,10 @@ export default function GenerateScreen() {
         mount_height: params.mountHeight || "",
         projection_distance: params.projectionDistance || "",
         roof_only_sub_style: params.roofOnlySubStyle || null,
-            roof_only_width_in: params.roofOnlyWidthIn || "",
-            roof_only_depth_in: params.roofOnlyDepthIn || "",
-            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+        roof_only_width_in: params.roofOnlyWidthIn || "",
+        roof_only_depth_in: params.roofOnlyDepthIn || "",
+        roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+        roof_only_opts: (params.roofOnlyOpts as string) || "",
         under_existing_shape: params.underExistingShape || null,
         include_gable_wings: params.includeGableWings !== "false",
         // Was MISSING here while the debug log above printed it — the renderer
@@ -404,9 +407,10 @@ export default function GenerateScreen() {
           mount_height: params.mountHeight || "",
           projection_distance: params.projectionDistance || "",
           roof_only_sub_style: params.roofOnlySubStyle || null,
-            roof_only_width_in: params.roofOnlyWidthIn || "",
-            roof_only_depth_in: params.roofOnlyDepthIn || "",
-            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+          roof_only_width_in: params.roofOnlyWidthIn || "",
+          roof_only_depth_in: params.roofOnlyDepthIn || "",
+          roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
+          roof_only_opts: (params.roofOnlyOpts as string) || "",
           under_existing_shape: params.underExistingShape || null,
           include_gable_wings: params.includeGableWings !== "false",
           wall_combo: params.wallCombo || null,
@@ -564,7 +568,7 @@ export default function GenerateScreen() {
                 ? "saved"
                 : status === "failed"
                   ? "failed"
-                    : "busy"
+                  : "busy"
           }
         />
 

@@ -2238,6 +2238,297 @@
         return g;
       }
 
+      // ── Patio cover: everything a roof-only job has instead of walls ───────
+      //
+      // A cover is a roof, some posts and a finished ceiling. buildRoof draws the
+      // roof surface; this owns everything you see UNDER it — which is most of
+      // what the customer looks at, because there are no walls in the way.
+      //
+      // World frame is the one every other style uses: the house wall is z=0,
+      // the front is z=wallW_B, x runs 0..wallW_C, and wallH is the EAVE at the
+      // front (renderScene's roofOnly block has already taken the rise off the
+      // clicked ledger height). So:
+      //   studio  high at the house (wallH + rise at z=0) falling to wallH at
+      //           the front — buildRoof's `alongX = false` branch, which is the
+      //           one roof-only always gets since gableOnFront is true for ABC.
+      //   gable   ridge along Z at x = wallW_C/2, peak wallH + rise, both slopes
+      //           falling to wallH at x=0 and x=wallW_C.
+      // Get either backwards and the ceiling floats through the roof.
+      function buildCover(wallW_B, wallW_C, wallH, isGable, fc, frameWFt, opts) {
+        const g = new THREE.Group();
+        const fmat = frameMat(fc);
+        const rise = ROOF_RISE > 0 ? ROOF_RISE : wallH * (isGable ? 0.42 : 0.08);
+        // A post has to read as a post rather than a wire at 25ft.
+        const postW = Math.max(frameWFt || 0, 0.42);
+        // The beam the posts carry, and what the eave lands on. Deeper than the
+        // old postW * 0.6: in every reference photo this is a real header 8-10in
+        // tall, and it is the horizontal line the eye follows across the front.
+        const beamH = Math.max(postW, 0.7);
+        const ridgeX = wallW_C / 2;
+        const peakY = wallH + rise;
+        const OH = 0.45; // matches buildRoof's overhang
+
+        // ── Ceiling ──
+        // The largest bright surface in a real cover, and until now a hole:
+        // roof-only skips the interior occluder (correctly — a cover has no
+        // glass to back, and the house and yard are meant to show between the
+        // posts), so nothing at all was drawn under the roof and the composite
+        // showed grass through it.
+        //
+        // Colour follows the ROOF, not the frame (user, 2026-09-02): the catalog
+        // sells White and Tan roofs and the ceiling is part of that system.
+        // fcHex's albedos are pre-compensated for this light rig — do not
+        // substitute a raw hex.
+        const ceilMat = new THREE.MeshStandardMaterial({
+          color: fcHex(opts.ceiling === "tan" ? "tan" : "white"),
+          roughness: 0.85,
+          metalness: 0.0,
+          side: THREE.DoubleSide,
+        });
+        const quad = (mat, a, b, c, d) => {
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute(
+            "position",
+            new THREE.BufferAttribute(
+              new Float32Array([...a, ...b, ...c, ...a, ...c, ...d]),
+              3,
+            ),
+          );
+          geo.setAttribute(
+            "uv",
+            new THREE.BufferAttribute(
+              new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]),
+              2,
+            ),
+          );
+          geo.computeVertexNormals();
+          const m = new THREE.Mesh(geo, mat);
+          m.receiveShadow = true;
+          return m;
+        };
+        // Hung just under the roof plane — enough to clear z-fighting at these
+        // camera distances without reading as a gap.
+        const DROP = 0.06;
+        if (isGable) {
+          const peak = peakY - DROP,
+            eave = wallH - DROP;
+          for (const xEnd of [0, wallW_C])
+            g.add(
+              quad(
+                ceilMat,
+                [ridgeX, peak, 0],
+                [ridgeX, peak, wallW_B],
+                [xEnd, eave, wallW_B],
+                [xEnd, eave, 0],
+              ),
+            );
+        } else {
+          g.add(
+            quad(
+              ceilMat,
+              [0, wallH + rise - DROP, 0],
+              [wallW_C, wallH + rise - DROP, 0],
+              [wallW_C, wallH - DROP, wallW_B],
+              [0, wallH - DROP, wallW_B],
+            ),
+          );
+        }
+
+        // ── Posts ──
+        // Evenly spaced across the front: one at each corner, the rest filling
+        // between. The COUNT is resolved in useConfigureState
+        // (roofOnlyPostCountFor) and arrives already decided, so there is no
+        // second implementation of the rule to drift from the one the quote was
+        // built against.
+        const n = Math.max(2, opts.postCount | 0);
+        const postXs = [];
+        for (let i = 0; i < n; i++) postXs.push((wallW_C * i) / (n - 1));
+        for (const x of postXs)
+          g.add(box(postW, wallH, postW, fmat, x, wallH / 2, wallW_B));
+
+        // Ledger on the house — what the roof visibly lands on at that end. The
+        // house end never stands on posts; it bolts to the wall, which is how
+        // these are actually built.
+        g.add(
+          box(
+            wallW_C + postW,
+            beamH,
+            postW * 0.6,
+            fmat,
+            ridgeX,
+            wallH + rise - beamH / 2,
+            0,
+          ),
+        );
+        // Front beam, tying the posts together under the eave. On a gable this
+        // IS the horizontal member across the gable end — everything on a cover
+        // is a post, there is no separate header to model (user, 2026-09-02).
+        g.add(
+          box(
+            wallW_C + postW,
+            beamH,
+            postW * 0.6,
+            fmat,
+            ridgeX,
+            wallH - beamH / 2,
+            wallW_B,
+          ),
+        );
+        // Gable king post: front beam up to the peak. A gable always has one —
+        // it carries the peak, so it is structural rather than a span rule and a
+        // narrow gable still gets it. It stays drawn in FRONT of a solid gable
+        // panel (user, 2026-09-02).
+        if (isGable) {
+          const kh = rise + beamH;
+          g.add(
+            box(postW, kh, postW, fmat, ridgeX, wallH - beamH + kh / 2, wallW_B),
+          );
+        }
+
+        // ── Fascia ──
+        // The white band along the eave. Every reference photo has one, and it
+        // is what gives the roof edge its thickness.
+        //
+        // buildRoof's studio branch deliberately draws NO front fascia — that
+        // board was the "tan line outlining the roof" (three rounds, user
+        // 2026-07-21). That finding was on a WALLED room, where the board sits
+        // directly above the wall tops and the warm rig washed it to a strip a
+        // different colour from the frames right beneath it. On a cover its
+        // neighbours are sky above and a white ceiling below, so the comparison
+        // that made it read wrong is not there. Score it with tools/comp_only.py
+        // before trusting it; if it comes back as a stripe, the fix is this band
+        // and not buildRoof's.
+        const FASCIA_H = 0.55;
+        if (isGable) {
+          // Side eaves the two slopes fall to.
+          for (const xEnd of [-OH / 2, wallW_C + OH / 2])
+            g.add(
+              box(
+                OH,
+                FASCIA_H,
+                wallW_B + OH,
+                fmat,
+                xEnd,
+                wallH - FASCIA_H / 2,
+                wallW_B / 2,
+              ),
+            );
+          // Rake boards down both slopes of the gable end.
+          for (const xEnd of [0, wallW_C]) {
+            const dx = ridgeX - xEnd,
+              len = Math.hypot(dx, rise),
+              bar = box(
+                len,
+                FASCIA_H,
+                0.14,
+                fmat,
+                (xEnd + ridgeX) / 2,
+                (wallH + peakY) / 2,
+                wallW_B + OH,
+              );
+            bar.rotation.z = Math.atan2(rise, dx);
+            g.add(bar);
+          }
+        } else {
+          g.add(
+            box(
+              wallW_C + OH * 2,
+              FASCIA_H,
+              0.14,
+              fmat,
+              ridgeX,
+              wallH - FASCIA_H / 2,
+              wallW_B + OH,
+            ),
+          );
+        }
+
+        // ── Solid wing / solid gable ──
+        // The triangle between the level beam and the sloping roof, filled in.
+        // Wings are STUDIO and each side is its own toggle — a cover can butt
+        // into an existing room at one end and stand open at the other. A solid
+        // gable is GABLE. Same panel either way, so one material.
+        const solidM =
+          opts.solidStyle === "panel"
+            ? new THREE.MeshStandardMaterial({
+                color: kneewallHex("panel"),
+                roughness: 0.8,
+                metalness: 0.0,
+                side: THREE.DoubleSide,
+              })
+            : (() => {
+                const m = kneewallMat(opts.solidStyle, false, false);
+                m.side = THREE.DoubleSide;
+                return m;
+              })();
+        if (isGable && opts.gableSolid) {
+          // Set just BEHIND the beam and king post so both still read as posts
+          // standing in front of it.
+          const zf = wallW_B - postW * 0.7;
+          g.add(
+            quad(
+              solidM,
+              [0, wallH, zf],
+              [ridgeX, peakY, zf],
+              [wallW_C, wallH, zf],
+              [0, wallH, zf],
+            ),
+          );
+        } else if (!isGable) {
+          // Studio side triangle: high at the house, low at the front. x=0 is
+          // the LEFT side seen from the yard.
+          for (const [on, x] of [
+            [opts.wingLeft, 0],
+            [opts.wingRight, wallW_C],
+          ]) {
+            if (!on) continue;
+            const xf = x === 0 ? postW * 0.7 : wallW_C - postW * 0.7;
+            g.add(
+              quad(
+                solidM,
+                [xf, wallH + rise, 0],
+                [xf, wallH, wallW_B],
+                [xf, wallH - 0.02, 0],
+                [xf, wallH + rise, 0],
+              ),
+            );
+          }
+        }
+
+        // ── Gutter + downspouts ──
+        // Only when the quote carries "Gutter and Downspout" (user, 2026-09-02).
+        // A gutter the customer has not bought does not belong in the picture
+        // they are shown.
+        if (opts.gutter) {
+          const GUT = 0.38,
+            gy = wallH - FASCIA_H - GUT / 2;
+          if (isGable) {
+            // "gables have two" — one down each side eave, never across a rake.
+            for (const xEnd of [-OH / 2, wallW_C + OH / 2])
+              g.add(box(OH, GUT, wallW_B + OH, fmat, xEnd, gy, wallW_B / 2));
+          } else {
+            g.add(
+              box(wallW_C + OH * 2, GUT, 0.3, fmat, ridgeX, gy, wallW_B + OH),
+            );
+          }
+          // Downspouts on the outer posts, where they actually run.
+          for (const x of [postXs[0], postXs[postXs.length - 1]])
+            g.add(
+              box(
+                postW * 0.32,
+                wallH,
+                postW * 0.32,
+                fmat,
+                x,
+                wallH / 2,
+                wallW_B + postW * 0.6,
+              ),
+            );
+        }
+
+        return g;
+      }
+
       function buildShadow(wallW_B, wallW_C) {
         // photoreal + kontext (HYBRID): a SOFT radial-gradient ambient-occlusion
         // contact shadow that spills past the footprint onto the visible ground,
@@ -2805,6 +3096,25 @@
         // Declared HERE, with the other payload-derived flags, because the roof
         // rise below reads it — and the rise is computed well before roofStyle.
         const roofOnly = payload.roofOnly === true;
+        // The cover's own options — post count, solid wing/gable + material,
+        // ceiling colour, gutter. tasks.py validates and defaults every key, so
+        // this fallback only covers a caller that skipped the field entirely (a
+        // harness, an old Celery). Declared HERE, with the other payload flags,
+        // because buildCover is called ~700 lines below and a const added next
+        // to its use would sit outside this function - the scope trap that cost
+        // two ReferenceErrors in one session (CLAUDE.md, 2026-09-01).
+        const roofOnlyOpts = {
+          postCount: 2,
+          solidStyle: 'panel',
+          wingLeft: false,
+          wingRight: false,
+          gableSolid: false,
+          ceiling: 'white',
+          gutter: false,
+          ...(payload.roofOnlyOpts && typeof payload.roofOnlyOpts === 'object'
+            ? payload.roofOnlyOpts
+            : null),
+        };
         const configuredWallH = (bSpec?.height_in || 96) / 12;
         // Use the PnP-fitted height so the structure seats on the patio. Falls
         // back to the configured height if auto-fit wasn't provided.
@@ -3223,42 +3533,18 @@
           flat.position.set(0, 0, 0);
           sunroom.add(flat);
         } else if (roofOnly) {
-          // Two posts at the outer corners and a ledger board on the house —
-          // that is the whole structure. The house end ledgers into the wall
-          // rather than standing on posts, which is how these are actually
-          // built, so there is nothing at z=0 but the board itself.
-          // The system's own frame width, floored at ~5in so a post reads as a
-          // post rather than a wire. (structFwFt further up is scoped to the
-          // header-alignment block and is not in scope here.)
-          const postW = Math.max((bSpec?.frame_width_in || 0) / 12, 0.42);
-          const fmat = frameMat(fc);
-          for (const x of [0, wallW_C]) {
-            const post = box(postW, wallH, postW, fmat, x, wallH / 2, wallW_B);
-            sunroom.add(post);
-          }
-          // Ledger: spans the house wall at eave height, and is what the roof
-          // visibly lands on at that end.
+          // Everything under the roof: ceiling, posts, ledger, front beam,
+          // fascia, any solid wing or gable, and the gutter if it was sold.
+          // buildRoof has already drawn the roof surface itself.
           sunroom.add(
-            box(
-              wallW_C + postW,
-              postW,
-              postW * 0.6,
-              fmat,
-              wallW_C / 2,
-              wallH - postW / 2,
-              0,
-            ),
-          );
-          // Beam along the front, tying the two posts together under the eave.
-          sunroom.add(
-            box(
-              wallW_C + postW,
-              postW,
-              postW * 0.6,
-              fmat,
-              wallW_C / 2,
-              wallH - postW / 2,
+            buildCover(
               wallW_B,
+              wallW_C,
+              wallH,
+              roofStyle === 'gable',
+              fc,
+              (bSpec?.frame_width_in || 0) / 12,
+              roofOnlyOpts,
             ),
           );
         } else {
