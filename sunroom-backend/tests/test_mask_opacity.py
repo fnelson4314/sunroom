@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.replicate_service import prepare_render_mask
 
-H = W = 400
+H = W = 900
 
 
 def png(a):
@@ -44,9 +44,9 @@ def png(a):
 
 
 m = np.zeros((H, W), np.uint8)
-m[80:340, 40:76] = 255          # a POST: 36px wide, the narrowest drawn member
-m[80:340, 150:360] = 255        # a WALL: 210px wide
-shapes = {"post": (slice(80, 340), slice(40, 76)), "wall": (slice(80, 340), slice(150, 360))}
+m[200:700, 120:156] = 255       # a POST: 36px wide, the narrowest drawn member
+m[200:700, 400:610] = 255       # a WALL: 210px wide
+shapes = {"post": (slice(200, 700), slice(120, 156)), "wall": (slice(200, 700), slice(400, 610))}
 
 out, coverage = prepare_render_mask(png(m))
 a = np.asarray(Image.open(io.BytesIO(out)).convert("L"), np.float32) / 255.0
@@ -63,13 +63,30 @@ for name, box in shapes.items():
 
 # The soft join to the background has to survive — that is what the feather is
 # for. Without it this test would pass on a plain binary mask.
-row = a[200]
-ramp = row[76:120]
-assert 0.02 < ramp.max() < 0.999 or (ramp[0] > 0.5 and ramp[-1] < 0.02), (
+row = a[450]
+ramp = row[156:340]
+assert ((ramp > 0.02) & (ramp < 0.98)).any(), (
     "no outward ramp beside the post — the mask went fully binary and the "
-    f"structure now cuts hard into the photo: {np.round(ramp[::4], 2)}"
+    f"structure now cuts hard into the photo: {np.round(ramp[::8], 2)}"
 )
-assert (ramp < 0.02).any(), f"the ramp never reaches the background: {np.round(ramp[::4], 2)}"
+assert ramp.min() < 0.02, f"the ramp never reaches the background: {np.round(ramp[::8], 2)}"
+
+# ── and it must reach FAR ENOUGH OUT ─────────────────────────────────────────
+# Opacity was only half of it. gpt-image-2 also places members tens of pixels
+# off the composite, worst at the far end of the structure: 36px on session
+# 322b6521, 35px on 3a9b7a1b's two far posts while the near three landed within
+# 3px. Anything it paints outside this mask is replaced by the photograph, which
+# is what turned a solid model post into a part-width sliver that reads as
+# see-through. The mask has to hold a displaced member, not just an exact one.
+DISPLACEMENT_PX = 35
+tail = row[156:]
+reach = int(np.argmax(tail <= 0.999)) if (tail <= 0.999).any() else len(tail)
+print(f"opaque reach past the post's edge: {reach}px (measured model drift {DISPLACEMENT_PX}px)")
+assert reach >= DISPLACEMENT_PX, (
+    f"the mask only holds {reach}px past the drawn edge, and the model has been "
+    f"measured {DISPLACEMENT_PX}px off — a post it paints out there gets replaced "
+    f"by the photo and ships as a part-width sliver."
+)
 
 # tasks.py falls back to a bounding-box mask outside 1%-85%. A real cover
 # measures 0.136 and a 3-wall sunroom 0.469, so there is room, but the outward

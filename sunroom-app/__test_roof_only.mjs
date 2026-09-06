@@ -11,26 +11,30 @@ const ceilFt = (n) => (!n || n <= 0 ? 0 : Math.ceil(n / 12));
 
 // ── Post count ───────────────────────────────────────────────────────────────
 // A beam spans up to 8ft between posts (user, 2026-09-04), and N posts make
-// N-1 bays, so the count is ceil(widthFt / 8) + 1.
+// N-1 bays, so the count is ceil(runFt / 8) + 1.
 //
-// A GABLE is forced ODD and floored at 3: its middle post carries the peak,
-// which is the centre, and an even count puts a gap there. That is what
-// reconciles the span rule with "a gable always has three posts" — three is its
-// minimum, not its maximum.
-function postCountFor(widthIn, subStyle, override) {
+// WHICH RUN depends on the shape (user, 2026-09-06, with an install photo):
+//   STUDIO  one run across the FRONT      → the WIDTH
+//   GABLE   the two SIDE eaves, house to front → the PROJECTION, per side
+//
+// The gable used to be forced ODD and floored at 3 so a middle post sat under
+// the peak. That belonged to posts across the gable END. On a side run there is
+// no peak to carry — the king post carries it at the front — so both shapes now
+// floor at 2 and neither is forced odd.
+function postCountFor(widthIn, depthIn, subStyle, override) {
   const gable = subStyle === "gable";
-  const floor = gable ? 3 : 2;
-  const oddUp = (n) => (gable && n % 2 === 0 ? n + 1 : n);
+  const floor = 2;
   const ov = Math.floor(Number(override));
-  if (isFinite(ov) && ov > 0) return oddUp(Math.max(floor, ov));
-  const ft = Number(widthIn) / 12;
+  if (isFinite(ov) && ov > 0) return Math.max(floor, ov);
+  const ft = Number(gable ? depthIn : widthIn) / 12;
   if (!isFinite(ft) || ft <= 0) return floor;
-  return oddUp(Math.max(floor, Math.ceil(ft / 8) + 1));
+  return Math.max(floor, Math.ceil(ft / 8) + 1);
 }
 
 // The rule stated as bays, which is what it is actually about: no gap over 8ft.
+// A studio reads the width; the depth beside it must be ignored.
 for (const ft of [4, 8, 8.5, 12, 16, 16.5, 20, 24, 31, 40]) {
-  const n = postCountFor(ft * 12, "studio");
+  const n = postCountFor(ft * 12, 99 * 12, "studio");
   const bay = ft / (n - 1);
   assert.ok(bay <= 8 + 1e-9, `${ft}ft on ${n} posts gives ${bay.toFixed(2)}ft bays`);
   // ...and never MORE posts than the rule needs, or a 9ft cover grows a forest.
@@ -40,34 +44,40 @@ for (const ft of [4, 8, 8.5, 12, 16, 16.5, 20, 24, 31, 40]) {
   );
 }
 // The boundary that defines it: 8ft is still two posts, a hair over is three.
-assert.strictEqual(postCountFor(8 * 12, "studio"), 2, "8ft is one 8ft bay");
-assert.strictEqual(postCountFor(8 * 12 + 1, "studio"), 3, "over 8ft splits");
+assert.strictEqual(postCountFor(8 * 12, 0, "studio"), 2, "8ft is one 8ft bay");
+assert.strictEqual(postCountFor(8 * 12 + 1, 0, "studio"), 3, "over 8ft splits");
 // Spot values.
 for (const [ft, posts] of [[8, 2], [12, 3], [16, 3], [17, 4], [24, 4], [25, 5]])
-  assert.strictEqual(postCountFor(ft * 12, "studio"), posts, `${ft}ft studio`);
-// Never fewer than the corners, whatever the width says.
+  assert.strictEqual(postCountFor(ft * 12, 0, "studio"), posts, `${ft}ft studio`);
+// Never fewer than the corners, whatever the run says.
 for (const w of ["", "0", "-100", "abc", null, undefined])
-  assert.strictEqual(postCountFor(w, "studio"), 2, `width ${w} must still be 2`);
+  assert.strictEqual(postCountFor(w, w, "studio"), 2, `run ${w} must still be 2`);
 
-// A gable is odd, minimum 3, and still honours the 8ft span.
-for (const [ft, posts] of [[4, 3], [12, 3], [16, 3], [17, 5], [24, 5], [40, 7]])
-  assert.strictEqual(postCountFor(ft * 12, "gable"), posts, `${ft}ft gable`);
-for (const ft of [4, 12, 20, 33, 48]) {
-  const n = postCountFor(ft * 12, "gable");
-  assert.strictEqual(n % 2, 1, `${ft}ft gable must be odd, got ${n}`);
-  assert.ok(ft / (n - 1) <= 8 + 1e-9, `${ft}ft gable bay too wide`);
-}
+// A GABLE reads the PROJECTION and ignores the width — the same span rule, on a
+// side run. Same numbers as a studio of that length, per side.
+for (const [ft, posts] of [[8, 2], [12, 3], [16, 3], [17, 4], [24, 4], [25, 5]])
+  assert.strictEqual(postCountFor(99 * 12, ft * 12, "gable"), posts, `${ft}ft gable side`);
+for (const ft of [4, 12, 20, 33, 48])
+  assert.ok(
+    ft / (postCountFor(0, ft * 12, "gable") - 1) <= 8 + 1e-9,
+    `${ft}ft gable bay too wide`,
+  );
+// The odd rule is GONE. A 24ft projection is 4 posts a side, not 5.
+assert.strictEqual(postCountFor(0, 24 * 12, "gable"), 4, "a gable side run is not forced odd");
+// And the two dimensions must not be swapped: a wide, shallow gable takes its
+// count from the shallow side.
+assert.strictEqual(postCountFor(40 * 12, 10 * 12, "gable"), 3, "gable follows the projection");
+assert.strictEqual(postCountFor(10 * 12, 40 * 12, "studio"), 3, "studio follows the width");
 
 // The override wins — the derived count is a span rule and the cover in front
-// of the rep is not — but not below the floors, and not into an even gable.
-assert.strictEqual(postCountFor(30 * 12, "studio", "4"), 4, "override beats the formula");
-assert.strictEqual(postCountFor(8 * 12, "studio", "9"), 9, "override can add posts");
-assert.strictEqual(postCountFor(30 * 12, "studio", "1"), 2, "never below two");
-assert.strictEqual(postCountFor(30 * 12, "gable", "2"), 3, "a gable keeps its king post");
-assert.strictEqual(postCountFor(30 * 12, "gable", "4"), 5, "an even override rounds up on a gable");
+// of the rep is not — but never below the two corners.
+assert.strictEqual(postCountFor(30 * 12, 0, "studio", "4"), 4, "override beats the formula");
+assert.strictEqual(postCountFor(8 * 12, 0, "studio", "9"), 9, "override can add posts");
+assert.strictEqual(postCountFor(30 * 12, 0, "studio", "1"), 2, "never below two");
+assert.strictEqual(postCountFor(0, 30 * 12, "gable", "2"), 2, "an even gable override stands");
 for (const bad of ["", "0", "abc", null])
-  assert.strictEqual(postCountFor(24 * 12, "studio", bad), 4, `override ${bad} is not an override`);
-console.log("roof only: ceil(w/8)+1 posts, no bay over 8ft; a gable is odd and >=3; the rep can override");
+  assert.strictEqual(postCountFor(24 * 12, 0, "studio", bad), 4, `override ${bad} is not an override`);
+console.log("roof only: ceil(run/8)+1 posts, no bay over 8ft; a studio reads the width and a gable the projection; the rep can override");
 
 // Evenly spaced, corners included — the layout scene.html draws from the count.
 function postXs(n, widthFt) {
@@ -80,17 +90,50 @@ for (const [n, w] of [[2, 12], [3, 12], [5, 20]]) {
   const gaps = xs.slice(1).map((x, i) => x - xs[i]);
   for (const g of gaps) assert.ok(Math.abs(g - gaps[0]) < 1e-9, `bays must be equal: ${gaps}`);
 }
-// An odd count puts one dead centre, which is where a gable's peak is.
 assert.deepStrictEqual(postXs(3, 12), [0, 6, 12]);
 assert.deepStrictEqual(postXs(5, 20), [0, 5, 10, 15, 20]);
-for (const ft of [12, 20, 33]) {
-  const xs = postXs(postCountFor(ft * 12, "gable"), ft);
-  assert.ok(
-    xs.some((x) => Math.abs(x - ft / 2) < 1e-9),
-    `a gable needs a post at the peak (${ft / 2}ft), got ${xs}`,
-  );
+
+// A GABLE lays the same spacing along each SIDE run instead — corners included
+// at BOTH ends, so the house corners get a post as well as the front ones
+// (user, 2026-09-06). n positions a side, 2n in all. Mirrors the postSpots
+// block in scene.html's buildCover.
+function gableSpots(n, widthFt, depthFt) {
+  const out = [];
+  for (const x of [0, widthFt])
+    for (let i = 0; i < n; i++) out.push([x, depthFt - (depthFt * i) / (n - 1)]);
+  out.push([widthFt / 2, depthFt]); // the centre post under the peak
+  return out;
 }
-console.log("roof only: posts sit on both corners with equal bays, and a gable has one at the peak");
+{
+  const n = postCountFor(20 * 12, 12 * 12, "gable"); // projection 12ft → 3
+  assert.strictEqual(n, 3, "12ft projection is 3 positions a side");
+  const spots = gableSpots(n, 20, 12);
+  assert.strictEqual(spots.length, 2 * n + 1, "n a side, plus the centre post");
+  assert.deepStrictEqual(spots, [
+    [0, 12], [0, 6], [0, 0], [20, 12], [20, 6], [20, 0], [10, 12],
+  ]);
+  // A gable ALWAYS has three across the front: both corners and one under the
+  // peak, whatever the projection makes the side runs (user, 2026-09-06).
+  const front = spots.filter(([, z]) => Math.abs(z - 12) < 1e-9).map(([x]) => x).sort((a, b) => a - b);
+  assert.deepStrictEqual(front, [0, 10, 20], `the gable end needs three posts, got ${front}`);
+  for (const d of [4, 40]) {
+    const f = gableSpots(postCountFor(0, d * 12, "gable"), 20, d)
+      .filter(([, z]) => Math.abs(z - d) < 1e-9).map(([x]) => x).sort((a, b) => a - b);
+    assert.deepStrictEqual(f, [0, 10, 20], `${d}ft projection still fronts on three posts`);
+  }
+  // All four corners carry one: both at the front, both at the house.
+  for (const x of [0, 20])
+    for (const z of [0, 12])
+      assert.ok(
+        spots.some(([sx, sz]) => sx === x && Math.abs(sz - z) < 1e-9),
+        `no corner post at (${x}, ${z})`,
+      );
+  // Equal bays down each side, no gap over 8ft.
+  const zs = spots.filter(([x]) => x === 0).map(([, z]) => z).sort((a, b) => a - b);
+  const gaps = zs.slice(1).map((z, i) => z - zs[i]);
+  for (const g of gaps) assert.ok(Math.abs(g - gaps[0]) < 1e-9 && g <= 8 + 1e-9, `bays ${gaps}`);
+}
+console.log("roof only: studio posts span the front, gable posts run each side and clear the house");
 
 // ── The billed roof ──────────────────────────────────────────────────────────
 // (post width + 2) x (post projection + 1), in ceiled feet (user, 2026-09-04).

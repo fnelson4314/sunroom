@@ -230,6 +230,115 @@ async function run() {
         `surface near the front) — rotation.x must drop the +z end, the way a studio falls.`,
     );
     console.log("ok — the studio roof's side edges are finished");
+
+    // ── Which way the rise goes (user, 2026-09-06) ───────────────────────────
+    // `wallH` arriving at the roofOnly block is the fitted height of the line
+    // the rep CLICKED on the house, and which member that line is depends on
+    // the shape:
+    //   STUDIO  it is the LEDGER, so the eave drops one rise BELOW the clicks.
+    //   GABLE   the eave is level all round at the post height, so the clicked
+    //           line IS the eave and the peak grows UP from it.
+    // Swap them and a gable's whole frame sits a rise below the clicks with
+    // only the ridge back on them, which is the bug this pins. Read off the
+    // structure mask at the clicked line, on the front beam, clear of a post.
+    const N2 = payload.roofOnlyOpts.postCount;
+    const PROBE_X = WIDTH_FT / (2 * (N2 - 1));
+    const atClicked = async (roof, extraOpts) => {
+      const pay = {
+        ...payload,
+        roofOnlyRoof: roof,
+        roofOnlyOpts: { ...payload.roofOnlyOpts, ...(extraOpts || {}) },
+      };
+      const b = Buffer.from(JSON.stringify(pay)).toString("base64");
+      const pg = await browser.newPage();
+      await pg.setCacheEnabled(false);
+      await pg.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
+      await pg.goto(
+        `file://${path.resolve(__dirname, "..", "scene.html")}?config=${encodeURIComponent(b)}`,
+        { waitUntil: "networkidle0", timeout: 30000 },
+      );
+      await pg.waitForFunction(
+        () => window.__result !== undefined || window.__error !== undefined,
+        { timeout: 30000 },
+      );
+      const e = await pg.evaluate(() => window.__error);
+      assert(!e, `scene error (${roof}): ${e}`);
+      const url = await pg.evaluate(() => window.__result.mask);
+      const curl = await pg.evaluate(() => window.__result.composite);
+      const px2 = await pg.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = src; });
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        c.getContext("2d").drawImage(img, 0, 0);
+        return Array.from(c.getContext("2d").getImageData(0, 0, img.width, img.height).data);
+      }, url);
+      const cpx2 = await pg.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = src; });
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        c.getContext("2d").drawImage(img, 0, 0);
+        return Array.from(c.getContext("2d").getImageData(0, 0, img.width, img.height).data);
+      }, curl);
+      await pg.close();
+      // A shade below the clicked line, so the beam is there if the frame is.
+      const [sx, sy] = proj([PROBE_X, LEDGER_FT - 0.3, DEPTH_FT]);
+      return { clicked: lumaAt(px2, sx, sy), px: px2, cpx: cpx2 };
+    };
+    // The gable render carries a SOLID gable too, so one render answers both
+    // the rise direction and the panel below.
+    const gRes = await atClicked("gable", { gableSolid: true });
+    const sRes = await atClicked("studio");
+    const gAt = gRes.clicked;
+    const sAt = sRes.clicked;
+    console.log(`at the clicked line: gable ${gAt.toFixed(0)}, studio ${sAt.toFixed(0)}`);
+    assert(
+      gAt > 200,
+      `a gable cover has no frame at the clicked line (luma ${gAt.toFixed(0)}) — its ` +
+        `eave has been dropped a rise below the rep's points, the studio rule.`,
+    );
+    assert(
+      sAt < 60,
+      `a studio cover has structure AT the clicked line (luma ${sAt.toFixed(0)}) — its ` +
+        `eave must sit one rise BELOW it; the clicked line is the ledger.`,
+    );
+    console.log("ok — the rise goes down for a studio and up for a gable");
+
+    // ── A solid gable is ONE unbroken sheet ──────────────────────────────────
+    // The panel used to sit BEHIND the beam and king post, so the post ran
+    // floor-to-peak straight down the middle and split the solid material in
+    // two. Moving the panel to the structure's outer face put its front face on
+    // exactly the post's front plane, and coplanar surfaces z-fight — which
+    // showed as faint vertical streaks of the post through the panel (user,
+    // 2026-09-06, both reports). The post is now skipped entirely when the
+    // gable is filled: don't draw what the panel covers.
+    //
+    // Read across the panel on the COMPOSITE, not the mask: a post in front of
+    // the panel is structure either way, so the mask reads 255 across the whole
+    // triangle whether it is there or not. In the picture the post's shaded face
+    // and the z-fight both show as a dip at the centre.
+    const RISE_T = (LEDGER_FT - POST_FT) * (LEDGER_FT / POST_FT);
+    const yPanel = LEDGER_FT + RISE_T * 0.4;
+    const halfT = ((RISE_T - (yPanel - LEDGER_FT)) / RISE_T) * (WIDTH_FT / 2);
+    const panel = [];
+    for (let f = -0.75; f <= 0.751; f += 0.125) {
+      const [sx, sy] = proj([WIDTH_FT / 2 + f * halfT, yPanel, DEPTH_FT + POST_W / 2]);
+      panel.push(lumaAt(gRes.cpx, sx, sy));
+    }
+    console.log("solid gable across the panel: " + panel.map((v) => v.toFixed(0)).join(", "));
+    const sorted = [...panel].sort((a, b) => a - b);
+    const med = sorted[Math.floor(sorted.length / 2)];
+    const worst = Math.max(...panel.map((v) => Math.abs(v - med)));
+    console.log(`  median ${med.toFixed(0)}, worst deviation ${worst.toFixed(1)}`);
+    assert(
+      worst < 6,
+      `the solid gable is broken up across its width (median ${med.toFixed(0)}, one sample ` +
+        `${worst.toFixed(0)} off: ${panel.map((v) => v.toFixed(0)).join(", ")}) — it must be one ` +
+        `sheet, with nothing drawn in front of it and nothing coplanar with it.`,
+    );
+    console.log("ok — a solid gable is one unbroken sheet");
+
   } finally {
     await browser.close();
   }

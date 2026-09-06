@@ -320,7 +320,7 @@ def build_silhouette_mask(
 def prepare_render_mask(
     mask_bytes: bytes,
     threshold: int = 40,
-    grow_px: int = 3,
+    grow_px: int = 40,
     feather_px: int = 8,
 ) -> tuple[bytes, float]:
     """
@@ -363,6 +363,29 @@ def prepare_render_mask(
     averaging two independent generations of one scene IS the see-through
     structure the blend was meant to prevent); this keeps the soft outer join
     and gets the same guarantee inside.
+
+    GROW IS 40px, NOT 3, AND THAT IS THE OTHER HALF OF THE FIX. Opacity was only
+    ever half the problem: gpt-image-2 also PLACES members a few tens of pixels
+    off the composite, worst at the far end of the structure where its
+    perspective drifts. Measured twice on real renders — session 322b6521 put a
+    post 36px right of the drawn one, session 3a9b7a1b put the two far posts 35px
+    right (98-135 and 316-329 against a mask at 52-110 and 270-318) while the
+    three near ones landed within 3px. With a 3px grow the model's post fell
+    almost entirely OUTSIDE the mask and the re-lock replaced it with the
+    photograph, leaving a part-width sliver that reads exactly like a
+    see-through post. 40px contains both measured displacements with headroom.
+
+    The obvious alternative does not work and was measured: keeping AI pixels
+    "wherever the AI differs from the photo" cannot separate a displaced post
+    from ordinary regeneration. On that render |AI - photo| averaged 30 with 21%
+    of pixels over 40 even MORE than 60px away from any structure — the model
+    re-renders the whole frame, so there is no threshold that finds the post.
+
+    What 40px costs: a halo that wide around every drawn member ships the AI's
+    version of the grass/patio instead of the photograph's. It is the model's own
+    edit of those pixels, not an invention, and the outward feather ramps it into
+    the photo rather than cutting. The house, sky, neighbours and far yard are
+    still pixel-exact, which is what the re-lock exists to protect.
     """
     import numpy as np
 
@@ -370,9 +393,13 @@ def prepare_render_mask(
     hard = img.point(lambda p: 255 if p > threshold else 0)
 
     grown = hard
-    # Push the edge out by grow + feather BEFORE blurring, so the ramp's upper
-    # half lands on the dilation rather than eating into the drawn shape.
-    out_px = max(grow_px, 0) + max(feather_px, 0)
+    # Push the edge out before blurring, so the ramp lands on the dilation
+    # rather than eating into the drawn shape. THREE feather radii, not one: a
+    # Gaussian sits at 0.5 on the step it is blurring and does not reach 1.0
+    # again until ~2.5 sigma inside it, so a bare grow+feather dilation held only
+    # 28 opaque pixels past the edge when grow said 40. The opaque reach is what
+    # has to contain the model's placement drift, so it is what gets budgeted.
+    out_px = max(grow_px, 0) + 3 * max(feather_px, 0)
     if out_px > 0:
         grown = grown.filter(ImageFilter.MaxFilter(out_px * 2 + 1))
     soft = grown.filter(ImageFilter.GaussianBlur(feather_px)) if feather_px > 0 else grown

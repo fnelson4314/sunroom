@@ -1058,6 +1058,47 @@ def build_gpt_instruction(
                 "on the house wall. Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. "
             )
 
+        # OPEN GABLE END (user, 2026-09-06). Conditional like every other
+        # clause: a studio has no gable end and a SOLID one is already named by
+        # the filled list above, so only an open gable pays for this.
+        #
+        # It exists because the composite cannot express the difference. The
+        # gable triangle is filled by the white ceiling behind it, framed by the
+        # cross beam, the two rake boards and the centre post — which is
+        # pixel-for-pixel what a solid gable panel with trim looks like. The
+        # model painted a solid panel on a config with gableSolid false, and it
+        # was right to: nothing in the picture said otherwise.
+        #
+        # GEOMETRY WAS TRIED FIRST and did not work. Shading the ceiling from
+        # luma 228 to 168, well clear of the frames at 210, produced the same
+        # solid panel a shade darker. The value relationship is not the cue, so
+        # this is one of the few places in this pipeline where wording is the
+        # only lever — and a real cover's ceiling is white, so the composite is
+        # now correct again and the sentence carries the meaning.
+        #
+        # AFFIRMATIVE, and it names the SURFACE rather than the absence. "The
+        # gable end is not filled in" would put "filled in" in the highest-
+        # attention sentence of a short instruction, which is how this project
+        # got hinged doors painted over sliding ones (2026-07-12) and a transom
+        # deleted (2026-08-26). What is actually in that triangle is the roof's
+        # own underside, so that is what it says, with "running back to the
+        # house" doing the work of telling the model the surface RECEDES —
+        # a flat panel does not.
+        #
+        # It also does NOT say what stays visible through the cover. That
+        # phrasing ("the yard behind stays fully visible") is what produced two
+        # see-through renders on 2026-09-05, and the guard in
+        # tests/test_gpt_prompt.py still forbids it.
+        #
+        # UNMEASURED. A/B it in and out on the same composite before trusting
+        # it: `python tools/comp_only.py <sid> out.jpg` is free, and the gable
+        # end is a big enough region to score by eye.
+        if is_roof_only and roof_only_opts.get("gable") and not roof_only_opts.get("gableSolid"):
+            roof_only_clause += (
+                "The gable end is an open triangle: inside it is the white "
+                "underside of the roof, running back to the house. "
+            )
+
     doors = _door_styles(wall_data, visible_walls)
     # AFFIRMATIVE ONLY, and no conditional. A guard was added here on 2026-09-02
     # after eight straight renders put a door on a wall that has none:

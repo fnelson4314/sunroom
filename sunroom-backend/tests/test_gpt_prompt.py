@@ -337,6 +337,46 @@ for label, (p, names) in solid_cases.items():
     for sentence in p.split(". "):
         assert not sentence[:1].islower(), f"{label} lowercase sentence start: {sentence[:40]}"
 
+# ── An OPEN gable end (user, 2026-09-06) ─────────────────────────────────────
+# The composite cannot express this one. The gable triangle is filled by the
+# white ceiling behind it, framed by the cross beam, the rake boards and the
+# centre post — pixel-for-pixel what a solid gable panel with trim looks like —
+# so gpt-image-2 painted a solid panel on a config with gableSolid false.
+#
+# Geometry was tried first: shading the ceiling from luma 228 to 168, well clear
+# of the frames at 210, produced the same solid panel a shade darker. It was
+# reverted (a real cover's ceiling is white), which makes this one of the few
+# places here where wording is the only lever.
+open_gable = ro(gable=True)
+assert "gable end is an open triangle" in open_gable, open_gable
+# It names the SURFACE, and says it RECEDES — a flat panel does not.
+assert "white underside of the roof" in open_gable, open_gable
+assert "running back to the house" in open_gable, open_gable
+
+# Only when there IS an open gable end. A studio has none, and a solid one is
+# already named by the filled list, so neither pays for the clause.
+assert "open triangle" not in ro(), ro()
+assert "open triangle" not in ro(gable=True, gableSolid=True), ro(gable=True, gableSolid=True)
+assert "the gable end is filled with a solid panel" in ro(gable=True, gableSolid=True).lower()
+
+# AFFIRMATIVE. Naming the absence would put the unwanted noun in the highest-
+# attention sentence of a short instruction — the shape that painted hinged
+# doors over sliding ones (2026-07-12) and deleted a transom (2026-08-26).
+for negation in ("not filled", "no panel", "not solid", "not a wall", "unfilled"):
+    assert negation not in open_gable, f"open-gable clause negates: {open_gable}"
+
+# And it must not describe what shows THROUGH the cover — that phrasing gave two
+# see-through renders on 2026-09-05 and the guard above still forbids it.
+for through in ("fully visible", "stay visible", "behind stay", "yard behind"):
+    assert through not in open_gable, open_gable
+
+# Still inside the cap. Wings are STUDIO-only in useConfigureState and in
+# tasks.py, so "open gable + wings" is unreachable and the real worst case for a
+# gable is this clause alone.
+assert len(open_gable) < 700, len(open_gable)
+print(f"roof only: an open gable end names the roof underside, not the absence "
+      f"({len(open_gable)} chars)")
+
 # LENGTH. The worst case is all three filled, and it must clear the same 700 the
 # open cover does. CLAUDE.md is explicit that a fourth bump of this cap should
 # trigger re-running the short-vs-long A/B rather than another bump — which is

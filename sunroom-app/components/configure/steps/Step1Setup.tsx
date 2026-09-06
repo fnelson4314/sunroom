@@ -204,16 +204,23 @@ export default function Step1Setup({ configure, productLines }: Props) {
             </View>
           </View>
 
-          {/* Posts. The count is DERIVED — max(2, ceil(widthFt / 4)) for a
-              studio, always 3 for a gable because the middle one carries the
-              peak — and the input OVERRIDES it. The derived number is a rule of
-              thumb; the cover in front of the rep is not. */}
+          {/* Posts. The count is DERIVED — ceil(runFt / 8) + 1, floored at 2 —
+              and the input OVERRIDES it. Which run: the FRONT for a studio, so
+              it follows the width; each SIDE for a gable, whose eaves are the
+              side runs, so it follows the projection and is PER SIDE. The
+              derived number is a rule of thumb; the cover in front of the rep
+              is not. */}
           <FieldLabel
             label="Posts"
             hint={`Auto: ${roofOnlyPostCountFor(
               configure.state.roofOnlyWidthIn,
+              configure.state.roofOnlyDepthIn,
               configure.state.roofOnlySubStyle,
-            )} for this width. Type a number to override.`}
+            )}${
+              configure.state.roofOnlySubStyle === "gable"
+                ? " per side for this projection"
+                : " for this width"
+            }. Type a number to override.`}
           />
           <TextInput
             style={[stepStyles.textInput, styles.postCountInput]}
@@ -222,6 +229,7 @@ export default function Step1Setup({ configure, productLines }: Props) {
             placeholder={String(
               roofOnlyPostCountFor(
                 configure.state.roofOnlyWidthIn,
+                configure.state.roofOnlyDepthIn,
                 configure.state.roofOnlySubStyle,
               ),
             )}

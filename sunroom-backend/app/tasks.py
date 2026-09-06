@@ -150,28 +150,33 @@ def _parse_capture(
 def _draft_post_count(ds: dict) -> int:
     """Mirror of roofOnlyPostCountFor in useConfigureState.ts.
 
-    ceil(widthFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts
-    and N posts make N-1 bays. A GABLE is forced ODD and floored at 3, because
-    its middle post carries the peak and an even count leaves nothing under it.
-    The rep's own number overrides either, under the same floors.
+    ceil(runFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts and
+    N posts make N-1 bays. Which RUN depends on the shape: a studio's posts go
+    across the FRONT so it follows the width; a gable's eaves are the two SIDE
+    runs so it follows the PROJECTION, and the count is per side (scene.html
+    repeats it on both). The rep's own number overrides either.
+
+    The gable used to be forced ODD and floored at 3 for a middle post under the
+    peak. That belonged to posts across the gable END; a side run has no peak to
+    carry, and the king post carries it at the front anyway.
 
     Only the DRAFT preview needs this; every other path gets the count the
     frontend already resolved. Keep the two in step.
     """
     gable = ds.get("roofOnlySubStyle") == "gable"
-    floor = 3 if gable else 2
-    odd_up = lambda n: n + 1 if gable and n % 2 == 0 else n
+    floor = 2
     try:
         override = int(float(ds.get("roofOnlyPostCount") or 0))
     except (TypeError, ValueError):
         override = 0
     if override > 0:
-        return odd_up(max(floor, override))
+        return max(floor, override)
     try:
-        ft = float(ds.get("roofOnlyWidthIn") or 0) / 12
+        run_in = ds.get("roofOnlyDepthIn" if gable else "roofOnlyWidthIn")
+        ft = float(run_in or 0) / 12
     except (TypeError, ValueError):
         return floor
-    return odd_up(max(floor, math.ceil(ft / 8) + 1)) if ft > 0 else floor
+    return max(floor, math.ceil(ft / 8) + 1) if ft > 0 else floor
 
 
 def _parse_roof_only_opts(raw: str) -> dict:
@@ -862,7 +867,14 @@ def generate_sunroom(
                 # the gable was sold solid, in which case saying "open on every
                 # side" is the thing that would delete it.
                 roof_style=roof_style,
-                roof_only_opts=_parse_roof_only_opts(roof_only_opts),
+                # The sub-style is not in the options blob — it travels as
+                # its own field — and the open-gable clause needs it. Merged
+                # here rather than plumbed through _parse_roof_only_opts, so
+                # nothing else has to learn about it.
+                roof_only_opts={
+                    **_parse_roof_only_opts(roof_only_opts),
+                    "gable": roof_only_sub_style == "gable",
+                },
                 # Only describe walls the composite actually shows. The renderer
                 # is the one thing that knows which it drew facing the camera —
                 # same contract as the resolved combo above. Without this the

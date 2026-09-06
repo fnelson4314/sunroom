@@ -144,12 +144,12 @@ export function roofOnlyBilled(state: ConfigureState): {
  * bay, 8.1ft is 3, 16ft is 3 (two 8ft bays), 24ft is 4. The spacing itself is
  * derived from the count, evenly, corners included — scene.html lays them out.
  *
- * GABLES need a post at the PEAK, which is the centre, so their count is forced
- * ODD and floored at 3. That is what reconciles the span rule with the earlier
- * "a gable always has three posts": three is its minimum, not its maximum, and
- * an even count would put a gap where the king post belongs. A 20ft gable comes
- * out at 5 (ceil(2.5)+1 = 4, rounded up to odd), giving 5ft bays with a post
- * dead centre.
+ * GABLES are counted off the PROJECTION instead, because their eaves are the
+ * two side runs rather than the gable end, and the number is PER SIDE —
+ * scene.html repeats it on both and adds the centre post at the gable end, so a
+ * gable always fronts on three whatever the projection says. Neither shape is
+ * forced odd any more: that rule existed to put a post under the peak when the
+ * count laid posts across the gable END, and a side run has no peak to carry.
  *
  * `override` is the rep's own number and wins outright — the derived count is a
  * span rule and the cover in front of them is not. Floored at the same minimums,
@@ -158,17 +158,29 @@ export function roofOnlyBilled(state: ConfigureState): {
  */
 export function roofOnlyPostCountFor(
   widthIn: string | number,
+  depthIn: string | number,
   subStyle: "gable" | "studio" | null,
   override?: string | number,
 ): number {
+  // Which RUN the posts stand under depends on the shape, and so does which
+  // dimension sets the count (user, 2026-09-06, with an install photo).
+  //
+  //   STUDIO  one run across the FRONT — the count follows the WIDTH.
+  //   GABLE   the eaves are the two SIDE runs, house to front, so the posts
+  //           stand under those and the count follows the PROJECTION. It is
+  //           per side, and scene.html repeats it on both.
+  //
+  // The gable used to be forced ODD and floored at 3 so a middle post landed
+  // under the peak. That rule belonged to posts across the gable END; on a side
+  // run there is no peak to carry, and the king post carries it at the front
+  // regardless. So both shapes now floor at 2 and neither is forced odd.
   const gable = subStyle === "gable";
-  const floor = gable ? 3 : 2;
-  const oddUp = (n: number) => (gable && n % 2 === 0 ? n + 1 : n);
+  const floor = 2;
   const ov = Math.floor(Number(override));
-  if (isFinite(ov) && ov > 0) return oddUp(Math.max(floor, ov));
-  const ft = Number(widthIn) / 12;
+  if (isFinite(ov) && ov > 0) return Math.max(floor, ov);
+  const ft = Number(gable ? depthIn : widthIn) / 12;
   if (!isFinite(ft) || ft <= 0) return floor;
-  return oddUp(Math.max(floor, Math.ceil(ft / 8) + 1));
+  return Math.max(floor, Math.ceil(ft / 8) + 1);
 }
 
 /**
@@ -402,9 +414,11 @@ export type ConfigureState = {
   //   wing  = the triangle between the level side beam and the sloping roof.
   //           STUDIO only, and each side is its own toggle: photo-1 covers butt
   //           into an existing room on one end and are open on the other.
-  //   gable = the triangle at the gable end. GABLE only. The king post and the
-  //           cross beam stay drawn in front of it — a gable has three posts
-  //           whatever is behind them.
+  //   gable = the triangle at the gable end. GABLE only, and it is ONE sheet
+  //           across the whole end: the panel sits on the structure's outer
+  //           face and the king post behind it (user, 2026-09-06 — reversing
+  //           09-02, where the post in front split the solid material in two).
+  //           The rake boards are further out still, so they frame it.
   roofOnlySolidStyle: SolidMaterial;
   roofOnlyWingLeft: boolean;
   roofOnlyWingRight: boolean;
@@ -2716,6 +2730,7 @@ export function useConfigureState() {
       roofOnlyOpts: JSON.stringify({
         postCount: roofOnlyPostCountFor(
           state.roofOnlyWidthIn,
+          state.roofOnlyDepthIn,
           state.roofOnlySubStyle,
           state.roofOnlyPostCount,
         ),

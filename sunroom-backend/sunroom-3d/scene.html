@@ -2279,6 +2279,16 @@
         // sells White and Tan roofs and the ceiling is part of that system.
         // fcHex's albedos are pre-compensated for this light rig — do not
         // substitute a raw hex.
+        //
+        // IT IS WHITE, AND IT STAYS WHITE (user, 2026-09-06). Shading it was
+        // tried and reverted the same day. The ceiling rendered at luma 228
+        // against sunlit frames at 210, so an OPEN gable end was a flat
+        // brighter-than-white triangle and gpt-image-2 painted it as a solid
+        // gable panel. Dropping it to 168 did not change the model's reading —
+        // it painted the same solid panel, only darker — and the ceiling on a
+        // real cover is white, so the render was now wrong as well as unhelpful.
+        // The value gap is not the cue. build_gpt_instruction names what fills
+        // the gable triangle instead. DO NOT RE-DARKEN THIS.
         const ceilMat = new THREE.MeshStandardMaterial({
           color: fcHex(opts.ceiling === "tan" ? "tan" : "white"),
           roughness: 0.85,
@@ -2345,15 +2355,41 @@
         // (roofOnlyPostCountFor) and arrives already decided, so there is no
         // second implementation of the rule to drift from the one the quote was
         // built against.
+        // STUDIO: ONE run across the front, a post at each corner and the rest
+        // filling between.
+        //
+        // GABLE: the eaves are the two SIDE runs, house to front — that is where
+        // a gable's posts stand, not across the gable end (user, 2026-09-06,
+        // with an install photo). Same spacing rule, applied to the PROJECTION
+        // and repeated on both sides, corners included at BOTH ends — the house
+        // corners carry a post of their own (user, 2026-09-06), so a run of n
+        // positions draws n posts and a gable has 2n in all.
         const n = Math.max(2, opts.postCount | 0);
-        const postXs = [];
-        for (let i = 0; i < n; i++) postXs.push((wallW_C * i) / (n - 1));
-        for (const x of postXs)
-          g.add(box(postW, wallH, postW, fmat, x, wallH / 2, wallW_B));
+        const postSpots = [];
+        if (isGable) {
+          for (const x of [0, wallW_C])
+            for (let i = 0; i < n; i++)
+              postSpots.push([x, wallW_B - (wallW_B * i) / (n - 1)]);
+          // ...and the CENTRE post at the gable end. A gable always has three
+          // across the front — the two corners the side runs already put there,
+          // plus this one under the peak (user, 2026-09-06). It stands ground to
+          // beam; the king post above carries on from the beam to the ridge.
+          postSpots.push([ridgeX, wallW_B]);
+        } else {
+          for (let i = 0; i < n; i++)
+            postSpots.push([(wallW_C * i) / (n - 1), wallW_B]);
+        }
+        for (const [x, z] of postSpots)
+          g.add(box(postW, wallH, postW, fmat, x, wallH / 2, z));
 
         // Ledger on the house — what the roof visibly lands on at that end. The
         // house end never stands on posts; it bolts to the wall, which is how
         // these are actually built.
+        // A studio's ledger is at the high end of the slope. A GABLE has no
+        // high end at the house — its eave is level all the way round — so the
+        // ledger sits at the EAVE. Left at peak height it floated as a bare
+        // white bar above the roofline, clear of the structure (user,
+        // 2026-09-06: "drop this random frame down or get rid of it").
         g.add(
           box(
             wallW_C + postW,
@@ -2361,10 +2397,27 @@
             postW * 0.6,
             fmat,
             ridgeX,
-            wallH + rise - beamH / 2,
+            (isGable ? wallH : wallH + rise) - beamH / 2,
             0,
           ),
         );
+        // Side eave beams, gable only: the member the side posts carry, and
+        // what ties them to the ledger and the front beam. A studio's side runs
+        // are open (or filled by a wing), so it has none.
+        if (isGable) {
+          for (const x of [0, wallW_C])
+            g.add(
+              box(
+                postW * 0.6,
+                beamH,
+                wallW_B + postW,
+                fmat,
+                x,
+                wallH - beamH / 2,
+                wallW_B / 2,
+              ),
+            );
+        }
         // Front beam, tying the posts together under the eave. On a gable this
         // IS the horizontal member across the gable end — everything on a cover
         // is a post, there is no separate header to model (user, 2026-09-02).
@@ -2383,7 +2436,13 @@
         // it carries the peak, so it is structural rather than a span rule and a
         // narrow gable still gets it. It stays drawn in FRONT of a solid gable
         // panel (user, 2026-09-02).
-        if (isGable) {
+        // NOT when the gable is filled: the panel covers this member end to end,
+        // and its own front face sits at wallW_B + postW/2 — exactly the plane
+        // the panel is on. Coplanar surfaces z-fight, and at this camera
+        // distance that showed as faint vertical streaks of the post through the
+        // solid gable (user, 2026-09-06). Same rule as the solid kneewall's
+        // buried stiles: don't draw what the panel covers.
+        if (isGable && !opts.gableSolid) {
           const kh = rise + beamH;
           g.add(
             box(postW, kh, postW, fmat, ridgeX, wallH - beamH + kh / 2, wallW_B),
@@ -2518,9 +2577,20 @@
                   return m;
                 })();
         if (isGable && opts.gableSolid) {
-          // Set just BEHIND the beam and king post so both still read as posts
-          // standing in front of it.
-          const zf = wallW_B - postW * 0.7;
+          // FULLY AT THE FRONT (user, 2026-09-06). This reverses the placement
+          // asked for on 2026-09-02 — "the king post and the cross beam stay
+          // drawn in front of it" — and the reason is what that produced: the
+          // king post ran floor-to-peak straight down the middle of the panel
+          // and split the solid material in two. A solid gable is one sheet
+          // across the whole end, so the panel goes on the structure's outer
+          // face and the king post sits behind it, out of sight.
+          //
+          // wallW_B + postW/2 is the same plane a studio's side wing uses: the
+          // post face and the end of the front beam. The rake boards at
+          // wallW_B + OH are still 0.24ft further out, so they frame the panel
+          // rather than being buried by it, and the cross beam is below the
+          // panel's bottom edge, not across it.
+          const zf = wallW_B + postW / 2;
           g.add(
             quad(
               solidM,
@@ -2595,7 +2665,7 @@
             );
           }
           // Downspouts on the outer posts, where they actually run.
-          for (const x of [postXs[0], postXs[postXs.length - 1]])
+          for (const x of [0, wallW_C])
             g.add(
               box(
                 postW * 0.32,
@@ -3272,22 +3342,43 @@
             `wallH(fitted)=${wallH.toFixed(2)}ft configWallH=${configuredWallH.toFixed(2)}ft → ` +
             `ROOF_RISE=${ROOF_RISE.toFixed(2)}ft peak=${(wallH + ROOF_RISE).toFixed(2)}ft`,
         );
-        // ROOF ONLY: the clicked house-side points are the LEDGER (the high end
-        // of the slope), so `wallH` above is the fitted LEDGER height, not the
-        // eave. Put the eave one rise below it. Everything downstream —
-        // buildRoof, the posts, the front beam — then reads `wallH` as the eave
-        // exactly like every other style, and the roof's high edge lands back on
-        // the line the rep actually clicked instead of a rise above it.
+        // ROOF ONLY. `wallH` above is the fitted height of the line the rep
+        // CLICKED on the house, and which member that line is depends on the
+        // shape — so the two sub-styles take the rise in opposite directions.
+        //
+        //   STUDIO  the clicked line is the LEDGER, the high end of the slope.
+        //           Put the eave one rise BELOW it. Everything downstream —
+        //           buildRoof, the posts, the front beam — then reads `wallH` as
+        //           the eave like every other style, and the roof's high edge
+        //           lands back on the line the rep actually clicked.
+        //
+        //   GABLE   there is no ledger. The eave is LEVEL all the way round at
+        //           the post height and the peak rises in the middle, so what
+        //           meets the house at the clicked points is the eave itself
+        //           (user, 2026-09-06: "the wall height frame should connect to
+        //           where I put my points and the gable peak can grow upwards
+        //           from that to the mount height"). Leave `wallH` alone and let
+        //           the peak grow UP from it. Subtracting the rise here dropped
+        //           the whole frame a rise below the clicks and put only the
+        //           ridge back on them.
+        //
+        // The rise is the same configured quantity either way, mount minus
+        // posts, scaled by how far the PnP fit moved the height it is measured
+        // against — the eave for a gable, the ledger for a studio.
         if (roofOnly) {
           const postH = parseFloat(payload.roofOnlyPostFt) || 0;
-          const ledgerH = configuredWallH; // as configured: the mount height
-          const fitScale = ledgerH > 0 ? wallH / ledgerH : 1;
-          ROOF_RISE = Math.max(0, ledgerH - postH) * fitScale;
-          wallH = Math.max(0.5, wallH - ROOF_RISE);
+          const mountH_ro = configuredWallH; // as configured: the mount height
+          const gableCover = payload.roofOnlyRoof === "gable";
+          const against = gableCover ? postH : mountH_ro;
+          const fitScale = against > 0 ? wallH / against : 1;
+          ROOF_RISE = Math.max(0, mountH_ro - postH) * fitScale;
+          if (!gableCover) wallH = Math.max(0.5, wallH - ROOF_RISE);
           console.log(
-            `[scene] roof only: ledger(fitted)=${(wallH + ROOF_RISE).toFixed(2)}ft ` +
-              `eave=${wallH.toFixed(2)}ft rise=${ROOF_RISE.toFixed(2)}ft ` +
-              `(configured ledger ${ledgerH.toFixed(2)}ft over ${postH.toFixed(2)}ft posts)`,
+            `[scene] roof only (${gableCover ? "gable" : "studio"}): ` +
+              `clicked(fitted)=${(gableCover ? wallH : wallH + ROOF_RISE).toFixed(2)}ft ` +
+              `eave=${wallH.toFixed(2)}ft peak=${(wallH + ROOF_RISE).toFixed(2)}ft ` +
+              `rise=${ROOF_RISE.toFixed(2)}ft ` +
+              `(configured mount ${mountH_ro.toFixed(2)}ft over ${postH.toFixed(2)}ft posts)`,
           );
         }
 
