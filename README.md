@@ -57,7 +57,8 @@ All three solvers are pinned by tests that require them to recover a noiseless c
 **Selling**
 
 - 9-step configurator: wall systems, dimensions, materials, roof styles, doors, per-wall options
-- Glass sunrooms and screen rooms through the same pipeline
+- Glass sunrooms, screen rooms and open patio covers through the same pipeline
+- Patio covers price and draw in full: post count derived from the span, solid wings or a solid gable, and the billed roof area shown to the rep and the customer before the quote
 - Live itemized pricing with per-wall line items
 - Quote screen and branded PDF with tiered financing
 - Before/after slider on the render
@@ -71,6 +72,7 @@ All three solvers are pinned by tests that require them to recover a noiseless c
 - AI repaint through `openai/gpt-image-2`
 - Parallel render variations from one configuration
 - Checkpoints: restore any earlier design along with its configuration and price
+- The prompt only ever describes what the camera can actually see, and says where a door sits in the frame
 - Refine: describe a change in plain words ("make the kneewall match the house") and only the requested region changes. The mask is strictly binary, so untouched pixels return bit-identical
 - Over-generate and filter with a VLM judge
 
@@ -84,7 +86,7 @@ All three solvers are pinned by tests that require them to recover a noiseless c
 **Team**
 
 - Per-salesperson isolation with ES256 Supabase JWTs and an admin role
-- Search, filter and sort across sessions
+- Search, filter and sort across sessions, and filter the list to any one salesperson
 - Admin dashboard: designs, quoted value, won value and win rate per rep
 - Session detail, saved drafts, resumable flow
 
@@ -234,13 +236,23 @@ python tests/test_restore_unchanged.py  # refine edits stay where they were aske
 # 3D renderer, from sunroom-backend/sunroom-3d/
 node tests/test_pnp_synth.js            # every solver against synthetic truth
 node tests/test_header_align.js
+node tests/test_visible_walls.js        # the prompt may only describe what the
+                                        # camera can actually see
+node tests/test_roof_edge_height.js     # under-existing wall height and clip line
 
 # Frontend, from sunroom-app/
 node __test_blockers.mjs                # generate and preview gating rules
-node __test_pricing_labels.mjs          # gable pricing, camera wall letters
+node __test_pricing_labels.mjs          # gable pricing, camera point labels
 node __test_offline_queue.mjs           # offline sync rules
 node __test_rep_stats.mjs               # dashboard aggregation
 node __test_session_revisit.mjs         # reopening a saved design
+node __test_roof_only.mjs               # patio cover: posts, area, solid panels
+```
+
+Or all of one group at once, which is what to do before calling something done:
+
+```bash
+for t in tests/*.js; do node "$t" || break; done       # from sunroom-3d/
 ```
 
 For geometry and colour work there is a tool that renders a single composite with no AI involved:

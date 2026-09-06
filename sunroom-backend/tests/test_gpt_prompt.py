@@ -247,8 +247,19 @@ roof_only = build_gpt_instruction(
 )
 # It is a cover, not a sunroom, and it is described as OPEN.
 assert "patio cover" in roof_only, roof_only
-assert "open on every side" in roof_only, roof_only
+assert "slim solid posts" in roof_only, roof_only
 assert "sunroom" not in roof_only, roof_only
+
+# It must NOT say what stays visible THROUGH the structure. The first version
+# did — "the house siding, the patio floor and the yard behind stay fully
+# visible in the gap between the posts" — and the model obliged by drawing the
+# cover SEE-THROUGH: two sessions came back as the bare photo with a ghost over
+# it, the drawn cover at 0.25 and 0.37 of its own contrast against 0.59-0.64 for
+# walled jobs through the identical opening and tail (2026-09-05). A model that
+# follows literally has one way to keep the posts AND leave the patio floor
+# fully visible. Say what the cover HAS; never what must show through it.
+for through in ("fully visible", "stay visible", "behind stay", "yard behind"):
+    assert through not in roof_only, f"roof-only prompt asks to see through it: {roof_only}"
 
 # No PHANTOM NOUNS. The shared opening says "wall design" and "panel layout";
 # a cover has neither, and naming a thing this model cannot see is how it gets
@@ -266,14 +277,16 @@ for negation in ("no walls", "without walls", "not enclosed", "no glass"):
 # costs no more than a walled job with both.
 assert len(roof_only) < 700, len(roof_only)
 
+
 # The walled prompt is UNTOUCHED by all of this — that wording is what the
 # measured short-vs-long A/B shipped with.
 walled = build_gpt_instruction(
     wall_system="4_inch", wall_color="white", wall_data="[]", roof_style="studio",
 )
 assert "wall design" in walled and "panel layout" in walled, walled
-assert "patio cover" not in walled and "open on every side" not in walled, walled
+assert "patio cover" not in walled and "slim solid posts" not in walled, walled
 print(f"roof only: open patio cover, no phantom wall nouns ({len(roof_only)} chars)")
+
 
 # ── Solid wing / solid gable on a cover (2026-09-02) ─────────────────────────
 # A cover can be sold with the gable end or either side filled in. "It is open
@@ -289,7 +302,7 @@ ro = lambda **o: build_gpt_instruction(
     roof_only_opts=o,
 )
 open_cover = ro()
-assert "open on every side" in open_cover, open_cover
+assert "slim solid posts at the front" in open_cover, open_cover
 
 solid_cases = {
     "gable":      (ro(gableSolid=True),                    "the gable end"),
@@ -300,16 +313,19 @@ solid_cases = {
                    "the gable end, the left side and the right side"),
 }
 for label, (p, names) in solid_cases.items():
-    # The claim that would delete the panel must be GONE, not qualified.
-    assert "open on every side" not in p, f"{label} still claims open on every side: {p}"
+    # The claim that would delete the panel must be GONE, not qualified: the
+    # UNQUALIFIED "with open air between the posts" belongs to the open cover.
+    assert "with open air between the posts" not in p, f"{label} still claims the whole cover is open: {p}"
     assert names in p, f"{label} must name what is filled: {p}"
     # Affirmative only, same rule as every other clause here.
     for negation in ("except", "not open", "no longer open", "instead of"):
         assert negation not in p, f"{label} negates: {p}"
-    # The parts that are still open must still be stated — the model's prior
-    # wants to wall a cover in, and a solid panel on one side is exactly the
-    # excuse it needs to do the rest.
-    assert "Everywhere else is open" in p, f"{label} drops the open sides: {p}"
+    # The filled cover still has to say the posts are SOLID members, the same
+    # as the open one. That sentence was rewritten by hand on 2026-09-05 after
+    # three straight see-through renders, so it is pinned by shape rather than
+    # by its exact words — but it must be in both branches or the filled cover
+    # silently loses it.
+    assert "slim solid posts" in p, f"{label} drops the solid-post sentence: {p}"
     # Singular panel for one, plural for more. Reads as a mistake otherwise, and
     # this sentence is the one the model is being asked to follow closely.
     n = names.count("the ")

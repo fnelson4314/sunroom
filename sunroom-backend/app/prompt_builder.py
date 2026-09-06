@@ -981,19 +981,41 @@ def build_gpt_instruction(
     # so the kneewall and door clauses are both empty and this costs no net
     # length.
     #
-    # AFFIRMATIVE, like every other clause in this function: it says the cover
-    # is open and that the house, patio and yard stay VISIBLE between the posts.
-    # It does not say "no walls" or "not enclosed" — naming the thing you do not
-    # want is how this project got hinged doors painted over sliding ones
-    # (2026-07-12) and a door buried in siding (2026-08-19). The model latches
-    # onto the noun, not the negation.
+    # AFFIRMATIVE, like every other clause in this function: it says what the
+    # cover HAS. It does not say "no walls" or "not enclosed" — naming the thing
+    # you do not want is how this project got hinged doors painted over sliding
+    # ones (2026-07-12) and a door buried in siding (2026-08-19). The model
+    # latches onto the noun, not the negation.
     #
-    # NOT YET MEASURED. Score it before trusting it: render one roof-only
-    # composite with `python tools/comp_only.py <sid> out.jpg` (free), then A/B
-    # this clause in and out on the same composite. If the model still walls it
-    # in, the next move is the COMPOSITE (the posts and the see-through gap are
-    # geometry, and geometry has beaten wording every time in this codebase),
-    # not a longer sentence.
+    # MEASURED 2026-09-05, and the first version was WRONG in a way worth
+    # keeping on the record. It read:
+    #
+    #   "It is open on every side: the roof rests on slim posts at the front and
+    #    a ledger on the house wall, and the house siding, the patio floor and
+    #    the yard behind stay fully visible in the gap between the posts,
+    #    exactly as the composite shows them."
+    #
+    # It was written to stop the model WALLING the cover in. It overshot: the
+    # model drew the cover SEE-THROUGH. Two real sessions came back as the bare
+    # photo with a ghost of the structure over it — projecting each render onto
+    # (composite − photo) put the drawn cover at 0.25 and 0.37 of its own
+    # contrast, against 0.59-0.64 for three walled jobs through the identical
+    # opening and tail. The only difference between those prompts is this
+    # sentence.
+    #
+    # The cause is the balance, not the topic. At 634 chars the roof-only
+    # instruction was 70% longer than the walled one (373) and carried FOUR
+    # separate "leave it as it is" instructions to the walled prompt's two —
+    # and one of them, "the patio floor and the yard behind stay fully visible",
+    # asks in plain words for the things BEHIND the posts not to be covered up.
+    # A model that follows literally has exactly one way to satisfy that and
+    # "keep the posts" at once, and it took it.
+    #
+    # So the clause now states what is THERE (posts, ledger, open air between
+    # them) and nothing about what must remain visible through it. If the model
+    # goes back to walling the cover in, the next move is the COMPOSITE — the
+    # posts and the gap are geometry, and geometry has beaten wording every time
+    # in this codebase — not a longer sentence.
     roof_only_clause = ""
     if is_roof_only:
         # A solid wing or a solid gable makes "open on every side" affirmatively
@@ -1027,17 +1049,13 @@ def build_gpt_instruction(
             )
             verb = "is filled with a solid panel" if len(filled) == 1 else "are filled with solid panels"
             roof_only_clause = (
-                "The roof rests on slim posts and a ledger on the house wall. "
-                f"Above the beam, {parts} {verb}, exactly as drawn. Everywhere "
-                "else is open: the house siding, the patio floor and the yard "
-                "stay visible between the posts. "
+                "The roof rests on slim solid posts and a ledger on the house "
+                f"wall. Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. Above the beam, {parts} {verb}, exactly as drawn. "
             )
         else:
             roof_only_clause = (
-                "It is open on every side: the roof rests on slim posts at the "
-                "front and a ledger on the house wall, and the house siding, "
-                "the patio floor and the yard behind stay fully visible in the "
-                "gap between the posts, exactly as the composite shows them. "
+                "The roof rests on slim solid posts at the front and a ledger "
+                "on the house wall. Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. "
             )
 
     doors = _door_styles(wall_data, visible_walls)

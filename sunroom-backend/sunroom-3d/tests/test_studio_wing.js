@@ -231,6 +231,16 @@ async function run() {
         }, u);
       const pixels = await decode(maskURL);
 
+      // The mask must be SATURATED white, not merely bright. Image.composite
+      // (tasks.py) reads it as an alpha, so a mask peaking at 230 — which is
+      // where the ACES tone curve puts white — blends 10% of the ORIGINAL HOUSE
+      // PHOTO back over the structure on every composite, once per generate and
+      // again per refine. That is the ghost.
+      let peak = 0;
+      for (let i = 0; i < pixels.length; i += 4)
+        if (pixels[i] > peak) peak = pixels[i];
+      assert.strictEqual(peak, 255, `${label}: mask white is ${peak}, not 255 — tone mapping is on for the mask pass`);
+
       if (SAVE) {
         for (const [name, url] of [["mask", maskURL], ["composite", compURL]]) {
           fs.writeFileSync(

@@ -2285,19 +2285,24 @@
           metalness: 0.0,
           side: THREE.DoubleSide,
         });
-        const quad = (mat, a, b, c, d) => {
+        // `uvOf` maps a WORLD point to [u, v]. The default corner mapping is
+        // fine for the ceiling, which carries no texture, but a lap-siding panel
+        // needs v to run world-vertical or the courses come out diagonal.
+        const quad = (mat, a, b, c, d, uvOf) => {
+          const verts = [a, b, c, a, c, d];
           const geo = new THREE.BufferGeometry();
           geo.setAttribute(
             "position",
-            new THREE.BufferAttribute(
-              new Float32Array([...a, ...b, ...c, ...a, ...c, ...d]),
-              3,
-            ),
+            new THREE.BufferAttribute(new Float32Array(verts.flat()), 3),
           );
           geo.setAttribute(
             "uv",
             new THREE.BufferAttribute(
-              new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]),
+              new Float32Array(
+                uvOf
+                  ? verts.flatMap(uvOf)
+                  : [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1],
+              ),
               2,
             ),
           );
@@ -2441,6 +2446,47 @@
               wallW_B + OH,
             ),
           );
+          // RAKE BOARDS down both side edges. A gable gets these a few lines up
+          // and a studio had none, so its two house→front edges terminated as a
+          // bare cut through the roof slab. The right-hand one lands edge-on
+          // against the house siding and reads as the roof being sliced off
+          // (user, 2026-09-05) — measured on session 322b6521, where the roof,
+          // the structure mask and the raw model output all stopped at x≈795
+          // together, so nothing was clipping it and nothing was missing except
+          // this board.
+          //
+          // A studio slopes along Z (high at the house, low at the front), so
+          // unlike the gable's rake this one runs along Z and tilts about X.
+          // Positive rotation.x drops the +z (front) end, which is the way the
+          // roof falls; get the sign backwards and the board crosses the roof.
+          //
+          // NOT on a side that has a WING. The wing is the triangle between the
+          // beam and the sloping roof, so it already terminates that edge —
+          // there is no bare cut to finish. And the board sits ~0.45ft outboard
+          // of the wing's face while hanging below the roof plane, so from any
+          // viewpoint off to that side it projects straight across the top of
+          // the wing and slices it (user, 2026-09-05: "the wing is being cut
+          // off"). tests/test_cover_siding.js catches this — its lap-course
+          // probe reads the board instead of the panel and the within-a-height
+          // variance more than doubles.
+          const rakeLen = Math.hypot(wallW_B + OH, rise);
+          for (const [xEnd, hasWing] of [
+            [-OH, opts.wingLeft],
+            [wallW_C + OH, opts.wingRight],
+          ]) {
+            if (hasWing) continue;
+            const bar = box(
+              0.14,
+              FASCIA_H,
+              rakeLen,
+              fmat,
+              xEnd,
+              wallH + rise / 2 - FASCIA_H / 2,
+              (wallW_B + OH) / 2,
+            );
+            bar.rotation.x = Math.atan2(rise, wallW_B + OH);
+            g.add(bar);
+          }
         }
 
         // ── Solid wing / solid gable ──
@@ -2456,11 +2502,21 @@
                 metalness: 0.0,
                 side: THREE.DoubleSide,
               })
-            : (() => {
-                const m = kneewallMat(opts.solidStyle, false, false);
-                m.side = THREE.DoubleSide;
-                return m;
-              })();
+            : readsPixels()
+              ? // The lap COURSES, the same texture a wall's solid kneewall
+                // gets (buildWall ~L1337). kneewallMat is the SMOOTH-panel
+                // grain — flat colour plus a faint brushed streak — so a vinyl
+                // wing came out as one blank sheet ("I picked vinyl and it's
+                // just flat solid", user 2026-09-05). The courses live in
+                // lapSkirtMat, tiled over the panel's own height, and it
+                // already returns kneewallMat for "panel".
+                lapSkirtMat(opts.solidStyle, rise, false)
+              : (() => {
+                  // Canny reads EDGES, not pixels — keep the flat face.
+                  const m = kneewallMat(opts.solidStyle, false, false);
+                  m.side = THREE.DoubleSide;
+                  return m;
+                })();
         if (isGable && opts.gableSolid) {
           // Set just BEHIND the beam and king post so both still read as posts
           // standing in front of it.
@@ -2472,6 +2528,7 @@
               [ridgeX, peakY, zf],
               [wallW_C, wallH, zf],
               [0, wallH, zf],
+              (p) => [p[0] / wallW_C, (p[1] - wallH) / rise],
             ),
           );
         } else if (!isGable) {
@@ -2482,14 +2539,40 @@
             [opts.wingRight, wallW_C],
           ]) {
             if (!on) continue;
-            const xf = x === 0 ? postW * 0.7 : wallW_C - postW * 0.7;
+            // FLUSH WITH THE OUTSIDE, not inset (user, 2026-09-06: "it just
+            // looks inset compared to the roof frame"). The postW*0.7 INSET is
+            // the solid GABLE's rule, where the panel has to sit behind the
+            // beam and king post so both still read as posts in front of it.
+            // A studio side wing has nothing to sit behind: it occupies y from
+            // the beam up to the roof, and the posts stop AT the beam, so the
+            // two never overlap vertically. All the inset did was open 0.74ft
+            // of soffit between the panel and the roof edge.
+            //
+            // The plane is the structure's own outer face — the post face and
+            // the front beam's end, both at wallW_C + postW/2. NOT the roof
+            // edge (wallW_C + OH): that is 0.24ft further out, so the panel
+            // would hang past the end of the beam it sits on.
+            const xf = x === 0 ? -postW / 2 : wallW_C + postW / 2;
+            const yBot = wallH - 0.02;
+            // The house-side edge runs PAST the house plane (user, 2026-09-06:
+            // "the wing is stopping short"). The panel is set in from the roof
+            // edge by postW*0.7 so the corner post reads in front of it, and
+            // that inset opens a sightline: near the house the camera looks at
+            // a shallow enough angle to see straight past the panel's z=0 edge
+            // and land on the siding, which reads as the wing not reaching the
+            // house. Ending it behind the ledger closes that line. The top edge
+            // still lands on the roof plane to within ~0.07ft at z=0, so it
+            // cannot poke out above the roofline where the roof stops (z0=0 in
+            // buildRoof — there is no rear tuck).
+            const zB = -postW * 0.8;
             g.add(
               quad(
                 solidM,
-                [xf, wallH + rise, 0],
+                [xf, wallH + rise, zB],
                 [xf, wallH, wallW_B],
-                [xf, wallH - 0.02, 0],
-                [xf, wallH + rise, 0],
+                [xf, yBot, zB],
+                [xf, wallH + rise, zB],
+                (p) => [p[2] / wallW_B, (p[1] - yBot) / rise],
               ),
             );
           }
@@ -3768,6 +3851,15 @@
         // This is pixel-perfect and immune to the tone-mapping that makes a
         // diff-against-the-photo mask flag the whole frame. The ground shadow
         // (userData.noMask) is hidden so only the real structure is masked.
+        // A mask is DATA, not a photograph. The ACES curve + 1.12 exposure map
+        // white 1.0 to 230, and every masked composite (tasks.py) then reads 230
+        // as "90% structure, 10% base" — so 10% of the ORIGINAL HOUSE PHOTO is
+        // blended back over the structure on EVERY composite. One dose passes as
+        // haze on a generate; a refine adds another (measured 0.098 per pass on
+        // session 83d661af), which is the "faint traces of the house photo"
+        // ghost. Off for all three mask passes, restored after pass 4.
+        const savedTone = renderer.toneMapping;
+        renderer.toneMapping = THREE.NoToneMapping;
         const savedBg = scene.background;
         const hidden = [];
         sunroom.traverse((o) => {
@@ -3853,6 +3945,7 @@
         shSwap.forEach(([o, m]) => (o.material = m));
         shHiddenL.forEach((o) => (o.visible = true));
         scene.background = savedBg;
+        renderer.toneMapping = savedTone;
 
         // Tone-match the structure to the photo's light — for every mode whose
         // composite pixels the AI actually reproduces (see readsPixels; legacy

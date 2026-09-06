@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.database import supabase
+from app.tasks import _draft_post_count
 
 RENDERER = os.getenv("RENDERER_3D_URL", "http://localhost:3001")
 
@@ -102,6 +103,32 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
         "roofPts": wc.get("_roofpts"),
         # LIVE mode, or the render is not the one the app makes.
         "repaintMode": repaint_mode or os.getenv("FLUX_REPAINT_MODE", "gpt"),
+        # Roof only travels on its own: `walls` is empty for this style, so the
+        # footprint cannot be read back off the wall specs the way every other
+        # style's is. Without these the renderer draws the 18x10ft fallback box
+        # and a harness "proves" a geometry the app never sends.
+        "roofOnly": ds.get("roofStyle") == "roof_only",
+        "roofOnlyRoof": ds.get("roofOnlySubStyle") or "studio",
+        "roofOnlyWidthIn": ds.get("roofOnlyWidthIn") or "",
+        "roofOnlyDepthIn": ds.get("roofOnlyDepthIn") or "",
+        "roofOnlyWallHeightIn": ds.get("roofOnlyWallHeightIn") or "",
+        "roofOnlyOpts": {
+            # Same blob refine_render rebuilds from a draft — the raw state, not
+            # buildGenerateParams' output. A gutter cannot be told from any other
+            # line item without the catalog, so it is off here.
+            "postCount": _draft_post_count(ds),
+            "solidStyle": ds.get("roofOnlySolidStyle") or "panel",
+            "wingLeft": ds.get("roofOnlySubStyle") == "studio"
+            and bool(ds.get("roofOnlyWingLeft")),
+            "wingRight": ds.get("roofOnlySubStyle") == "studio"
+            and bool(ds.get("roofOnlyWingRight")),
+            "gableSolid": ds.get("roofOnlySubStyle") == "gable"
+            and bool(ds.get("roofOnlyGableSolid")),
+            "ceiling": "tan"
+            if "tan" in ((ds.get("roofType") or {}).get("name") or "").lower()
+            else "white",
+            "gutter": False,
+        },
     }
     return payload, row
 

@@ -20,7 +20,14 @@ logger = logging.getLogger(__name__)
 # ─── Request models ───────────────────────────────────────────────────────────
 
 class CreateSessionRequest(BaseModel):
-    product_line_id: str
+    # Optional because ROOF ONLY has no product line — the product line IS the
+    # wall system, and a patio cover has no walls (Step 1 hides the picker and
+    # generateBlockers stops requiring it). Required, it 422'd every roof-only
+    # generate that reached this insert, which since previewing stopped creating
+    # a row is the normal path: Configure -> Preview -> Generate has no draft to
+    # PATCH, so this is what runs. The column is already nullable and 60 rows
+    # store NULL in it.
+    product_line_id: Optional[str] = None
     selected_options: List[str]
     width_ft: Optional[float] = None
     depth_ft: Optional[float] = None

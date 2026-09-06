@@ -1,5 +1,5 @@
 import httpx
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 import io
 import time
 import logging
@@ -323,25 +323,63 @@ def prepare_render_mask(
     grow_px: int = 3,
     feather_px: int = 8,
 ) -> tuple[bytes, float]:
-    # grow/feather were 4/14 in the canny era (its output needed generous slop).
-    # At THIN structure edges — the roof rake/eave is only a few px wide — a 14px
-    # feather blends the AI roof ~50/50 with the photo behind it, which showed up
-    # as a faded, semi-transparent overhang (user 2026-07-13). Kontext output is
-    # clean enough for a tighter blend.
     """
-    Turn the renderer's exact structure mask (white sunroom on black) into a
-    clean feathered inpaint mask. Unlike the diff-based silhouette mask, this is
+    Turn the renderer's exact structure mask (white structure on black) into a
+    clean inpaint/re-lock mask. Unlike the diff-based silhouette mask, this is
     pixel-perfect to the geometry and immune to background tone-mapping, so it
     can never balloon to cover the whole frame. Returns (png_bytes, coverage).
+
+    THE FEATHER RAMPS OUTWARD ONLY. Every pixel the renderer drew comes back at
+    alpha 255, always, and the soft join to the background lives entirely
+    OUTSIDE the structure. This is a guarantee, not a tuning: `composite_masked`
+    blends per pixel, so alpha 0.66 literally means 66% model output and 34%
+    original photograph, and any drawn pixel below 255 is shipped see-through.
+
+    The old version blurred the shape in place, which put that ramp on BOTH
+    sides of every edge. On a wall that is a rounding error. On a patio cover it
+    is the whole structure, and it is why roof-only renders came back
+    transparent while sunrooms never did (measured 2026-09-06, session
+    322b6521):
+
+        a post is 36px wide and only 9-12px of it were fully opaque —
+        alpha ran 0.66 / 0.79 / 0.88 / 0.94 / 0.98 / 1.00 / 0.98 / 0.87 / 0.66
+        across it, so two thirds of every post was alpha-blended with the grass
+        and patio behind it before the salesperson ever saw it;
+
+        48.4% of a cover's drawn structure was fully opaque, against 92.9% for
+        an under-existing sunroom and 92.8% for a studio one. A sunroom's widest
+        row is 742px of structure with 717 of them opaque.
+
+    That capped what the pipeline could ship: the best raw gpt-image-2 output of
+    the day measured 0.675 of the composite's own contrast and went out at
+    0.617. An opaque cover was not reachable at any prompt or seed.
+
+    Same bug, smaller, has been here before. grow/feather were 4/14 in the canny
+    era and were cut to 3/8 on 2026-07-13 because "at THIN structure edges — the
+    roof rake/eave is only a few px wide — a 14px feather blends the AI roof
+    ~50/50 with the photo behind it", reported then as a faded, semi-transparent
+    overhang. Halving it moved the threshold instead of removing it. The refine
+    path fixed the same class properly by going strictly binary (CLAUDE.md:
+    averaging two independent generations of one scene IS the see-through
+    structure the blend was meant to prevent); this keeps the soft outer join
+    and gets the same guarantee inside.
     """
     import numpy as np
 
     img = Image.open(io.BytesIO(mask_bytes)).convert("L")
-    binary = img.point(lambda p: 255 if p > threshold else 0)
-    if grow_px > 0:
-        binary = binary.filter(ImageFilter.MaxFilter(grow_px * 2 + 1))
-    if feather_px > 0:
-        binary = binary.filter(ImageFilter.GaussianBlur(feather_px))
+    hard = img.point(lambda p: 255 if p > threshold else 0)
+
+    grown = hard
+    # Push the edge out by grow + feather BEFORE blurring, so the ramp's upper
+    # half lands on the dilation rather than eating into the drawn shape.
+    out_px = max(grow_px, 0) + max(feather_px, 0)
+    if out_px > 0:
+        grown = grown.filter(ImageFilter.MaxFilter(out_px * 2 + 1))
+    soft = grown.filter(ImageFilter.GaussianBlur(feather_px)) if feather_px > 0 else grown
+
+    # The guarantee. A Gaussian is not compactly supported, so the dilation
+    # alone is not proof — this is. Nothing the renderer drew can ship blended.
+    binary = ImageChops.lighter(soft, hard)
 
     coverage = float((np.asarray(binary) > 32).mean())
 
