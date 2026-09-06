@@ -273,6 +273,11 @@ export default function GenerateScreen() {
         newSessionId = session.id;
       }
       setSessionId(newSessionId);
+      // Point the shared session at the row we just created/updated. On the
+      // no-draft path this id exists NOWHERE else, so without it the editor's
+      // Tweak and the flow menu carry draftId "" and a later Save draft mints a
+      // second row beside this completed session.
+      setDraftId(newSessionId);
 
       // Step 3 — Fire the AI generation
       setStatus("queued");
@@ -437,7 +442,7 @@ export default function GenerateScreen() {
         totalPrice: quoteDraft?.totalPrice ?? params.totalPrice ?? "",
         priceBreakdown:
           quoteDraft?.priceBreakdown ?? params.priceBreakdown ?? "",
-        draftId: params.draftId ?? "",
+        draftId: sessionId ?? params.draftId ?? "",
       },
     });
   };
@@ -505,7 +510,7 @@ export default function GenerateScreen() {
         sessionId,
         renderUrl,
         renderUrls: JSON.stringify(renderUrls),
-        draftId: params.draftId as string,
+        draftId: sessionId ?? (params.draftId as string) ?? "",
         box_x1: params.box_x1 as string,
         box_y1: params.box_y1 as string,
         box_x2: params.box_x2 as string,

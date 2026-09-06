@@ -13,6 +13,7 @@ import type {
 } from "@/hooks/useConfigureState";
 import {
   handrailLinFt,
+  railOnWall,
   inToCeilFt,
   inToFtLabel,
   screenGableFlatIn,
@@ -579,7 +580,7 @@ interface ScreenRoomBuilderProps {
   onHandrailChange: (enabled: boolean) => void;
   /** Toggle a rail on ONE wall — rails are chosen per wall, never per unit. */
   onRailWallChange: (
-    rail: "handrail" | "chairrail",
+    rail: "handrail" | "chairrail" | "kneewall",
     wallId: string,
     on: boolean,
   ) => void;
@@ -1190,14 +1191,22 @@ export default function ScreenRoomBuilder({
                               unitWidthPx={unitPixelWidths[i] ?? 80}
                               canvasHeight={wallCanvasInner}
                               wallHeightIn={unitWallHeightIn}
-                              kneewallEnabled={screenRoom.kneewall.enabled}
+                              kneewallEnabled={railOnWall(screenRoom.kneewall, activeWall.id)}
                               kneewallHeightIn={screenRoom.kneewall.heightIn}
                               kneewallSolidStyle={
                                 screenRoom.kneewall.solidStyle ?? "panel"
                               }
-                              chairrailEnabled={screenRoom.chairrail.enabled}
+                              // Rails are chosen PER WALL — the drawing has to
+                              // agree with what the wall is charged for.
+                              chairrailEnabled={railOnWall(
+                                screenRoom.chairrail,
+                                activeWall.id,
+                              )}
                               chairrailHeightIn={screenRoom.chairrail.heightIn}
-                              handrailEnabled={screenRoom.handrail.enabled}
+                              handrailEnabled={railOnWall(
+                                screenRoom.handrail,
+                                activeWall.id,
+                              )}
                               transomEnabled={
                                 // On the gable/wing wall the transom lives in the
                                 // gable shape's flat base — not as an in-cell band.
@@ -1313,15 +1322,15 @@ export default function ScreenRoomBuilder({
           {/* Wall options */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionBlock}>
-              <Text style={styles.sectionLabel}>Wall options, all walls</Text>
+              <Text style={styles.sectionLabel}>Wall options</Text>
               <Text style={styles.sectionHint}>
-                Applied across every wall. Handrail overrides chairrail.
+                Choose which walls receive each option. Handrail overrides chairrail.
               </Text>
             </View>
             <View style={{ paddingVertical: 4 }}>
               {/* Kneewall */}
               <CheckboxRow
-                label="Kneewall (solid, all walls)"
+                label="Kneewall (solid)"
                 checked={screenRoom.kneewall.enabled}
                 onToggle={() =>
                   onKneewallChange({ enabled: !screenRoom.kneewall.enabled })
@@ -1350,6 +1359,11 @@ export default function ScreenRoomBuilder({
                     onChange={onKneewallSolidStyle}
                   />
                 </View>
+                <RailWallPicker
+                  walls={walls}
+                  selected={screenRoom.kneewall.walls ?? walls.map((w) => w.id)}
+                  onToggle={(id, on) => onRailWallChange("kneewall", id, on)}
+                />
               </CheckboxRow>
 
               {/* Chairrail — disabled when handrail is on */}

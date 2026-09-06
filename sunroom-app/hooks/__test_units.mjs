@@ -31,9 +31,24 @@ assert.deepStrictEqual(plain, [48, 48, 48]);
 assert.deepStrictEqual(distribute(96, [true]), [96]);
 console.log("unit widths: doors fixed at 36in, others absorb, wall always filled");
 
+// railOnWall: THE per-wall rail rule. The price, the 2D wall drawing and
+// scene.html all go through it, so unselecting a wall cannot drop the cost while
+// the rail stays drawn. A MISSING walls key is an old draft (= every wall); an
+// EMPTY list is the rep unselecting them all (= none).
+const railOnWall = (rail, wallId) =>
+  !!rail?.enabled &&
+  (!Array.isArray(rail.walls) || rail.walls.includes(wallId));
+
+assert.ok(railOnWall({ enabled: true, walls: ["A", "C"] }, "A"));
+assert.ok(!railOnWall({ enabled: true, walls: ["A", "C"] }, "B"), "unselected wall must not draw");
+assert.ok(!railOnWall({ enabled: true, walls: [] }, "A"), "all unselected -> none drawn");
+assert.ok(railOnWall({ enabled: true }, "A"), "old draft with no list -> every wall");
+assert.ok(!railOnWall({ enabled: false, walls: ["A"] }, "A"));
+console.log("rail per wall: drawing follows the same list the price does");
+
 // Handrail: only selected walls, minus a 36in door leaf per door, ceiled per wall.
 function handrailLinFt(walls, on) {
-  return walls.filter((w) => on.includes(w.id)).reduce((s, w) => {
+  return walls.filter((w) => railOnWall({ enabled: true, walls: on }, w.id)).reduce((s, w) => {
     const doors = w.unitTypes.filter((t) => t === "door").length;
     return s + ceilFt(Math.max(0, w.widthIn - doors * DOOR_UNIT_IN));
   }, 0);

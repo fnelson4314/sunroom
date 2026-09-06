@@ -110,6 +110,30 @@ assert.deepEqual(
   midFlow,
 );
 
+// ── Arriving on the editor FORWARD, straight off a generation ────────────────
+// app/editor.tsx. Two bugs, one trip: it marked step 2 (Generate) reached
+// instead of 3 (Design), so Tweak was a one-way trip off the render; and it
+// carried draftId "" whenever generate.tsx had INSERTED the row (the normal
+// path now), so Save draft in the configurator minted a SECOND row beside the
+// completed session.
+const onEditor = (params, ctx) => ({
+  ...ctx,
+  draftId: params.draftId || params.sessionId || ctx.draftId,
+  lastRender:
+    ctx.lastRender ??
+    { key: "", sessionId: params.sessionId, renderUrls: params.urls },
+  furthestStep: Math.max(ctx.furthestStep, FLOW_STEPS.indexOf(FLOW_STEPS.find((s) => s.route === "/editor"))),
+});
+
+const inserted = onEditor(
+  { sessionId: "sess-N", draftId: "", urls: ["https://x/n.png"] },
+  EMPTY,
+);
+assert.equal(inserted.draftId, "sess-N", "Tweak must open the row the render is on");
+// Standing on Configure after Tweak, the render is still reachable. Quote is
+// not: this design has only reached Design, and reachStep never runs backward.
+assert.deepEqual(navigable(inserted, 1), ["/camera", "/editor"]);
+
 console.log("session revisit: all checks passed");
 
 // ── Brand-new capture vs. returning to one ───────────────────────────────────

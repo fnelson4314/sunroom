@@ -326,7 +326,7 @@ export type ScreenWallSelection = {
 
 export type ScreenRoomConfig = {
   walls: ScreenWallSelection[];
-  kneewall: { enabled: boolean; heightIn: string; solidStyle: SolidMaterial };
+  kneewall: { enabled: boolean; heightIn: string; solidStyle: SolidMaterial; walls?: string[] };
   // `walls` lists the wall ids the rail is actually on. Enabling the feature no
   // longer implies every wall — a rail is chosen per WALL (never per unit).
   // Defaults to all designed walls on enable so existing drafts price the same.
@@ -751,7 +751,7 @@ const initialState: ConfigureState = {
   notes: "",
   screenRoom: {
     walls: [],
-    kneewall: { enabled: false, heightIn: "", solidStyle: "panel" },
+    kneewall: { enabled: false, heightIn: "", solidStyle: "panel", walls: [] },
     chairrail: { enabled: false, heightIn: "", walls: [] },
     handrail: { enabled: false, walls: [] },
     transom: { enabled: false, heightIn: "" },
@@ -789,15 +789,32 @@ export function isFixedWidthDoor(panelType: string, doorStyle?: string): boolean
 }
 
 /**
+ * Is a per-wall rail (chairrail / handrail) on this wall? THE one rule, so the
+ * price, the 2D wall drawing and the 3D composite cannot disagree — unselecting
+ * a wall used to drop its cost while the rail stayed drawn on it. A MISSING
+ * `walls` key is an older draft and still means "every wall"; an EMPTY list is
+ * the rep unselecting them all and means none. Same rule as scene.html's
+ * railOnThisWall.
+ */
+export function railOnWall(
+  rail: { enabled: boolean; walls?: string[] },
+  wallId: string,
+): boolean {
+  return (
+    !!rail?.enabled &&
+    (!Array.isArray(rail.walls) || rail.walls.includes(wallId))
+  );
+}
+
+/**
  * Handrail quantity (lin ft) for a screen room: only the walls the rail is
  * actually ON, and each DOOR on those walls removes a 36in door leaf's worth —
  * you cannot run a handrail across a doorway (user rule, 2026-08-20). Ceiled
  * per wall, matching how every other lin-ft quantity here is priced.
  */
 export function handrailLinFt(screenRoom: ScreenRoomConfig): number {
-  const on = new Set(screenRoom.handrail.walls);
   return screenRoom.walls
-    .filter((w) => on.has(w.id))
+    .filter((w) => railOnWall(screenRoom.handrail, w.id))
     .reduce((sum, w) => {
       const doors = w.unitTypes.filter((t) => t === "door").length;
       const netIn = Math.max(0, (parseFloat(w.widthIn) || 0) - doors * DOOR_UNIT_IN);
@@ -1200,7 +1217,17 @@ export function useConfigureState() {
       ...prev,
       screenRoom: {
         ...prev.screenRoom,
-        kneewall: { ...prev.screenRoom.kneewall, ...update },
+        kneewall: {
+          ...prev.screenRoom.kneewall,
+          ...update,
+          walls: update.enabled === undefined
+            ? prev.screenRoom.kneewall.walls
+            : update.enabled
+              ? prev.screenRoom.kneewall.walls?.length
+                ? prev.screenRoom.kneewall.walls
+                : prev.screenRoom.walls.map((w) => w.id)
+              : [],
+        },
       },
     }));
 
@@ -1229,12 +1256,12 @@ export function useConfigureState() {
 
   /** Toggle a rail on ONE wall. Rails are per-wall, never per-unit. */
   const setScreenRailWall = (
-    rail: "handrail" | "chairrail",
+    rail: "handrail" | "chairrail" | "kneewall",
     wallId: string,
     on: boolean,
   ) =>
     setState((prev) => {
-      const cur = prev.screenRoom[rail].walls;
+      const cur = prev.screenRoom[rail].walls ?? prev.screenRoom.walls.map((w) => w.id);
       const walls = on
         ? cur.includes(wallId)
           ? cur

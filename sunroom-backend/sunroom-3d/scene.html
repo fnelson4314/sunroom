@@ -1495,8 +1495,18 @@
           // the same proportion in the fitted wall that the 2D shows (see
           // screenOpts.hScale where it's set). 1 when there's no auto-fit.
           const hs = screenOpts.hScale || 1;
+          // Rails are chosen PER WALL (user 2026-08-20). `walls` lists the ids
+          // carrying the rail; an older payload has NO list, which still means
+          // "every wall" so existing drafts render unchanged. An EMPTY list is
+          // not that: it is the rep unselecting every wall, and treating it as
+          // "all" drew rails the quote had already stopped charging for.
+          const railOnThisWall = (rail) =>
+            !!rail &&
+            rail.enabled &&
+            (!Array.isArray(rail.walls) || rail.walls.includes(wall.wall_id));
+
           const kn = screenOpts.kneewall;
-          if (kn && kn.enabled) {
+          if (railOnThisWall(kn)) {
             // Scale the absolute typed height by the fit; the proportional fallback
             // (wallH*0.22) is already relative to the fitted wall, so leave it.
             const knIn = parseFloat(kn.heightIn) || 0;
@@ -1532,16 +1542,6 @@
               g.add(box(s.w, fw * 1.3, 0.17, fmat, s.cx, kH + fw * 0.65, 0)); // cap rail
             }
           }
-
-          // Rails are chosen PER WALL (user 2026-08-20). `walls` lists the ids
-          // carrying the rail; an older payload has no list, which still means
-          // "every wall" so existing drafts render unchanged.
-          const railOnThisWall = (rail) =>
-            !!rail &&
-            rail.enabled &&
-            (!Array.isArray(rail.walls) ||
-              rail.walls.length === 0 ||
-              rail.walls.includes(wall.wall_id));
 
           const cr = screenOpts.chairrail;
           if (railOnThisWall(cr)) {

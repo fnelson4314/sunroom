@@ -87,9 +87,19 @@ export default function EditorScreen() {
   // Mark Design reached and keep the shared session pointed at this render so the
   // back-nav menu can return here / go to Quote. Don't clobber a real render key
   // set by the generator (only fill in when the context has nothing yet).
+  // The session row IS the draft row: generate.tsx updates the draft in place,
+  // or — the normal path now that previewing no longer creates one — INSERTS a
+  // row whose id arrives here only as sessionId. Without the fallback, Tweak
+  // opened the configurator with draftId "" and a later Save draft minted a
+  // SECOND row beside the completed session.
+  const rowId = draftId || sessionId || "";
+
   useEffect(() => {
-    reachStep(2);
-    if (draftId) setDraftId(draftId);
+    // Design is FLOW_STEPS index 3, not 2. Reaching only 2 (Generate) left the
+    // jump menu's Design step locked, so Tweak was a one-way trip off the
+    // render.
+    reachStep(3);
+    if (rowId) setDraftId(rowId);
     if (!lastRender && sessionId && urls.length > 0) {
       setLastRender({ key: "", sessionId, renderUrls: urls });
     }
@@ -269,7 +279,7 @@ export default function EditorScreen() {
         box_y1: box_y1 ?? "0",
         box_x2: box_x2 ?? "1",
         box_y2: box_y2 ?? "1",
-        draftId: draftId ?? "",
+        draftId: rowId,
       },
     });
   };
