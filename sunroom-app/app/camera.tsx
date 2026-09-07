@@ -560,6 +560,7 @@ export default function CameraScreen() {
     h: number;
   } | null>(null);
   const cameraRef = useRef<CameraPaneHandle>(null);
+  const overlayRef = useRef<View>(null);
   // Drawn only when there is somewhere to flip TO. A laptop with one lid webcam
   // gets no control rather than a dead one; see CameraPane.
   const [cameraCount, setCameraCount] = useState(0);
@@ -750,6 +751,34 @@ export default function CameraScreen() {
       .catch(() => {});
   }, [photoUri]);
 
+  // onLayout is the primary measurement, but on web it does not reliably fire
+  // on a COLD load — it DOES fire after a fast-refresh remount, which is why
+  // this looked fine in development and failed the moment a rep opened the
+  // screen for real. Without a measurement the saved capture can never be
+  // placed, so a reopened design showed the photo with none of its points and
+  // the rep re-tapped every corner: exactly the bug DesignSession.capture was
+  // added to kill. Measure the node directly until it answers, then stop.
+  useEffect(() => {
+    if (mode !== "review" || overlaySize) return;
+    let cancelled = false;
+    const measure = () => {
+      if (cancelled) return;
+      overlayRef.current?.measure((_x, _y, w, h) => {
+        if (!cancelled && w > 0 && h > 0) setOverlaySize({ w, h });
+      });
+    };
+    measure();
+    const poll = setInterval(measure, 150);
+    // Bounded: a node that has not sized itself in two seconds is not going to,
+    // and a timer left running would fight a rep who is dragging points.
+    const stop = setTimeout(() => clearInterval(poll), 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      clearTimeout(stop);
+    };
+  }, [mode, overlaySize]);
+
   // Put a reopened design's points back on the overlay. Waits for BOTH the
   // measured overlay and the photo's real aspect, because the photo→overlay
   // mapping needs both; runs once and clears itself so a later re-measure (a
@@ -821,16 +850,24 @@ export default function CameraScreen() {
           isRoofOnly,
         );
 
-  if (!permission) return <View style={styles.container} />;
-  if (!permission.granted) {
-    return (
-      <View style={styles.centered}>
-        <Text style={styles.permissionText}>Camera access is required</Text>
-        <Pressable style={styles.button} onPress={requestPermission}>
-          <Text style={styles.buttonText}>Grant Camera Access</Text>
-        </Pressable>
-      </View>
-    );
+  // The live camera is only needed to TAKE a photo. Reopening a saved design
+  // lands in review mode with its stored photo and plotted points already
+  // restored, and gating that behind a permission the screen never uses locked
+  // the rep out of their own capture: a rep who had denied camera access could
+  // not get back to the points at all. Retake switches back to "camera", which
+  // is where the permission genuinely is required.
+  if (mode === "camera") {
+    if (!permission) return <View style={styles.container} />;
+    if (!permission.granted) {
+      return (
+        <View style={styles.centered}>
+          <Text style={styles.permissionText}>Camera access is required</Text>
+          <Pressable style={styles.button} onPress={requestPermission}>
+            <Text style={styles.buttonText}>Grant Camera Access</Text>
+          </Pressable>
+        </View>
+      );
+    }
   }
 
   const takePhoto = async () => {
@@ -1188,6 +1225,7 @@ export default function CameraScreen() {
         />
 
         <View
+          ref={overlayRef}
           style={styles.overlay}
           onLayout={(e) =>
             setOverlaySize({

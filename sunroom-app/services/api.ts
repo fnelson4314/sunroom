@@ -4,8 +4,20 @@ import { IS_DEMO } from "@/constants/Brand";
 import { API_KEY, SUPABASE_ANON_KEY, SUPABASE_URL } from "./config";
 import { accessToken, refreshSession } from "./auth";
 
-// const BASE_URL = "https://sunroom-backend-production.up.railway.app";
-export const BASE_URL = "http://localhost:8000";
+// Where the backend lives. Per-environment via `EXPO_PUBLIC_API_URL`, the same
+// mechanism EXPO_PUBLIC_BRAND already uses, and it defaults to the four-terminal
+// dev setup so nothing changes for local work:
+//
+//   EXPO_PUBLIC_API_URL=https://api.example.com npx expo export -p web
+//
+// It was a hardcoded localhost with a Railway URL commented out above it, which
+// DEPLOYMENT.md calls a prerequisite for any deploy: a web bundle built from it
+// points every device at the BUILDING machine's own localhost. EXPO_PUBLIC_* is
+// inlined at BUILD time, not read at runtime, so this is baked per bundle.
+// Trailing slashes are stripped because the axios paths all start with "/" and
+// "https://host//sessions" is not the same route to every proxy.
+export const BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8000";
 
 // The on-disk catalog. Bumped only if the payload shape changes.
 // Brand-scoped on purpose. A demo run must never leave its placeholder prices
@@ -436,9 +448,8 @@ export type Checkpoint = {
   render_url: string | null;
   total_price: number | null;
   render_key?: string;
-  // draft_state rides along on the wire but the app never reads it — restoring
-  // it is the BACKEND's job (activateCheckpoint), so there is exactly one copy
-  // of "what a switch restores" and the two can't drift.
+  // Used only for read-only comparison highlights. Restoration stays server-owned.
+  draft_state?: Record<string, unknown> | null;
 };
 
 /**
@@ -509,10 +520,34 @@ export const cancelGeneration = async (sessionId: string): Promise<void> => {
 
 // ─── Storage ─────────────────────────────────────────────
 
+// The photo already lives in our bucket — a reopened design's photoUri IS its
+// stored URL. Re-uploading it under a fresh name (generate used
+// `temp-${Date.now()}`) repointed house_photo_url on every generation, and
+// photoUri is the FIRST field of the render key, so every existing checkpoint's
+// key was silently invalidated: a reopened design then compared as CHANGED for
+// ever, and Regenerate showed "this replaces your current design render" after
+// the rep had changed nothing. It also left one duplicate copy of the same
+// photo in the bucket per generation. A re-taken or re-plotted photo is a local
+// file:// or data: uri, so it still uploads normally.
+// An object name a stranger cannot guess. The renders bucket is PUBLIC — the
+// share page, the renderer and Celery all fetch by plain URL — and it is not
+// anonymously listable, so a name is the only thing protecting an object.
+// Renders are `<uuid>.jpg` and were always fine; house photos were named
+// `temp-<epoch ms>`, a 13-digit clock reading, and a photo of a customer's
+// house is the one thing in that bucket worth guessing at. A DRAFT keeps its
+// deterministic `draft-<localId>` name on purpose so re-plotting overwrites
+// instead of littering the bucket — localId already carries its own random
+// suffix. Forward-only: objects already stored keep the names they have.
+export const photoUploadName = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const STORED_PHOTO_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/renders/`;
+
 export const uploadHousePhoto = async (
   localUri: string,
   sessionId: string,
 ): Promise<string> => {
+  if (localUri.startsWith(STORED_PHOTO_PREFIX)) return localUri;
   const response = await fetch(localUri);
   const blob = await response.blob();
 

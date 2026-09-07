@@ -8,7 +8,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "demo": "node scripts/demo.js start --web",
-    "demo:export": "node scripts/demo.js export -p web"
+    "demo:export": "node scripts/demo.js export -p web",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",

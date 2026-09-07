@@ -13,6 +13,7 @@ import {
   getGenerationStatus,
   startGeneration,
   updateSession,
+  photoUploadName,
   uploadHousePhoto,
 } from "@/services/api";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -220,19 +221,46 @@ export default function GenerateScreen() {
 
   // ─── Main pipeline ────────────────────────────────────────
 
+  // The size columns Home, session detail, the quote and the CUSTOMER'S share
+  // page all read. A patio cover has NO walls, so wall_data cannot answer this:
+  // its footprint travels separately, in inches, and is the only record of it.
+  // Deriving these from wallB/sideWall alone left every roof-only session with
+  // null width_ft/depth_ft while draft_state held the real numbers.
+  const sizeFields = (wallData: any[]) => {
+    const wallB = wallData.find((w: any) => w.id === "B");
+    const sideWall = wallData.find((w: any) => w.id === "A" || w.id === "C");
+    // CEILED feet — the same inToCeilFt rule the wall payload uses, so a cover's
+    // stored size follows the same convention as a walled room's and matches
+    // what checkpoints.dimensions_of() writes back on a version switch.
+    const ft = (inches: string) =>
+      Math.ceil((parseFloat(inches || "0") || 0) / 12);
+    return {
+      width_ft:
+        parseFloat(wallB?.widthFt || "0") ||
+        ft(params.roofOnlyWidthIn) ||
+        undefined,
+      depth_ft:
+        parseFloat(sideWall?.widthFt || params.projectionDistance || "0") ||
+        ft(params.roofOnlyDepthIn) ||
+        undefined,
+      height_ft:
+        parseFloat(wallB?.heightFt || "0") ||
+        ft(params.roofOnlyWallHeightIn) ||
+        undefined,
+    };
+  };
+
   const startPipeline = async () => {
     try {
       // Parse the wall data to get dimensions
       const wallData = JSON.parse(params.wallData || "[]");
-      const wallB = wallData.find((w: any) => w.id === "B");
-      const sideWall = wallData.find((w: any) => w.id === "A" || w.id === "C");
 
       // Step 1 — Upload the house photo. The preview screen already uploaded it
       // (same local file) and passes the URL through, so skip the duplicate.
       setStatus("uploading");
       const photoUrl =
         params.uploadedPhotoUrl ||
-        (await uploadHousePhoto(photoUri, `temp-${Date.now()}`));
+        (await uploadHousePhoto(photoUri, photoUploadName("temp")));
 
       // Step 2 — Persist onto the DB row.
       // configure.tsx already saved a draft row (params.draftId) holding the
@@ -245,11 +273,7 @@ export default function GenerateScreen() {
       setStatus("creating_session");
       const sharedFields = {
         house_photo_url: photoUrl,
-        width_ft: parseFloat(wallB?.widthFt || "0") || undefined,
-        depth_ft:
-          parseFloat(sideWall?.widthFt || params.projectionDistance || "0") ||
-          undefined,
-        height_ft: parseFloat(wallB?.heightFt || "0") || undefined,
+        ...sizeFields(wallData),
         total_price: parseFloat(params.totalPrice || "0") || undefined,
         notes: params.notes || undefined,
       };
@@ -372,8 +396,6 @@ export default function GenerateScreen() {
   const parkForLater = async (): Promise<boolean> => {
     try {
       const wallData = JSON.parse(params.wallData || "[]");
-      const wallB = wallData.find((w: any) => w.id === "B");
-      const sideWall = wallData.find((w: any) => w.id === "A" || w.id === "C");
       if (!draftState) {
         // Nothing to rebuild the row from. Refusing here is deliberate: a
         // render with no configuration behind it is a picture nobody can price.
@@ -389,11 +411,7 @@ export default function GenerateScreen() {
         draftState,
         photoUri,
         sessionFields: {
-          width_ft: parseFloat(wallB?.widthFt || "0") || undefined,
-          depth_ft:
-            parseFloat(sideWall?.widthFt || params.projectionDistance || "0") ||
-            undefined,
-          height_ft: parseFloat(wallB?.heightFt || "0") || undefined,
+          ...sizeFields(wallData),
           total_price: parseFloat(params.totalPrice || "0") || undefined,
           notes: params.notes || undefined,
         },

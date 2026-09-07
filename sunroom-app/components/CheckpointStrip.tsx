@@ -1,4 +1,5 @@
 import Icon from "@/components/ui/Icon";
+import { comparisonPrice, savedPrice, designHighlights } from "@/utils/designComparison";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric } from "@/constants/Typography";
@@ -38,10 +39,8 @@ import {
  * asks the backend to activate one and takes back whatever URLs it says are
  * live, so "what a switch restores" has exactly one implementation.
  *
- * Hidden below two checkpoints. With one there is nothing to switch to, and the
- * render gallery underneath already covers "versions of this design" — the strip
- * appears at the second generation, which is the moment it starts being useful
- * and the moment the old design would previously have been destroyed.
+ * Even the first checkpoint is visible so the rep can name it before making
+ * alternatives. Comparing requires two saved designs.
  */
 export default function CheckpointStrip({
   sessionId,
@@ -59,16 +58,26 @@ export default function CheckpointStrip({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [comparing, setComparing] = useState(false);
   const [draftLabel, setDraftLabel] = useState("");
+  const [loading, setLoading] = useState(!!sessionId);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   // A rename commits on blur AND on submit; without this the two fire back to
   // back on web and the second one PATCHes a label that is already saved.
   const committedRef = useRef(false);
 
   useEffect(() => {
+    setItems([]);
+    setActiveId(null);
+    setComparing(false);
+    setEditingId(null);
+    setLoadError(false);
+    setLoading(!!sessionId);
     if (!sessionId) return;
     let alive = true;
     (async () => {
       try {
         const row = await getSession(sessionId);
+        if (!alive) return;
         let list: Checkpoint[] = Array.isArray(row?.checkpoints)
           ? row.checkpoints
           : [];
@@ -91,15 +100,17 @@ export default function CheckpointStrip({
         setItems(list);
         setActiveId(active ?? list[list.length - 1]?.id ?? null);
       } catch (e) {
-        // Never block the render behind its own history. An un-migrated column
-        // or a dropped request just means no strip.
+        // History failure must not hide the render or look like an empty history.
         console.warn("Could not load checkpoints:", e);
+        if (alive) setLoadError(true);
+      } finally {
+        if (alive) setLoading(false);
       }
     })();
     return () => {
       alive = false;
     };
-  }, [sessionId]);
+  }, [sessionId, loadAttempt]);
 
   const switchTo = (cp: Checkpoint) => {
     if (cp.id === activeId || busyId) return;
@@ -152,10 +163,22 @@ export default function CheckpointStrip({
       setItems((prev) =>
         prev.map((c) => (c.id === cp.id ? { ...c, label: cp.label } : c)),
       );
+      notice("The name could not be saved. The previous name has been restored. Please try again.", "Could not rename design");
     }
   };
 
-  if (items.length < 2) return null;
+  if (loading || loadError) return (
+    <View style={styles.wrap}>
+      <View style={styles.head}>
+        {loading && <ActivityIndicator size="small" color={Colors.primary} />}
+        <Text accessibilityLiveRegion="polite" style={[styles.chipMeta, { flex: 1 }]}>
+          {loading ? "Loading saved designs…" : "Saved designs could not be loaded. Your render is still available."}
+        </Text>
+        {loadError && <Button label="Retry" variant="secondary" size="sm" onPress={() => setLoadAttempt((attempt) => attempt + 1)} />}
+      </View>
+    </View>
+  );
+  if (items.length === 0) return null;
 
   const timeOf = (iso: string) => {
     // Formatted in the VIEWER's timezone — the stored timestamp is UTC and the
@@ -163,7 +186,7 @@ export default function CheckpointStrip({
     const d = new Date(iso);
     return isNaN(d.getTime())
       ? ""
-      : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   };
 
   return (
@@ -172,13 +195,13 @@ export default function CheckpointStrip({
         <Icon name="layers" size="xs" color={Colors.text.tertiary} />
         <Text style={styles.headText}>SAVED DESIGNS</Text>
         <View style={styles.headSpacer} />
-        <Button
+        {items.length > 1 && <Button
           label="Compare"
           icon="git-commit"
           variant="ghost"
           size="sm"
           onPress={() => setComparing(true)}
-        />
+        />}
       </View>
       <ScrollView
         horizontal
@@ -198,6 +221,7 @@ export default function CheckpointStrip({
                 disabled={isActive || !!busyId || isEditing}
                 accessibilityRole="button"
                 accessibilityLabel={`Switch to ${cp.label}`}
+                accessibilityState={{ selected: isActive, disabled: isActive || !!busyId || isEditing }}
                 style={styles.chipMain}
               >
                 {isEditing ? (
@@ -220,13 +244,11 @@ export default function CheckpointStrip({
                     ]}
                     numberOfLines={1}
                   >
-                    {cp.label}
+                    {isActive ? `Current · ${cp.label}` : cp.label}
                   </Text>
                 )}
                 <Text style={styles.chipMeta} numberOfLines={1}>
-                  {cp.total_price
-                    ? `$${Number(cp.total_price).toLocaleString()}`
-                    : "No price"}
+                  {savedPrice(cp.total_price)}
                   {cp.created_at ? ` · ${timeOf(cp.created_at)}` : ""}
                 </Text>
               </Pressable>
@@ -297,16 +319,7 @@ function CompareModal({
   const { width } = useWindowDimensions();
   const narrow = width < 700;
 
-  const delta =
-    (Number(right?.total_price) || 0) - (Number(left?.total_price) || 0);
-  const deltaText =
-    delta === 0
-      ? "Same price"
-      : (delta > 0 ? "+" : "-") +
-        "$" +
-        Math.abs(delta).toLocaleString() +
-        " for " +
-        (right?.label ?? "the right design");
+  const deltaText = comparisonPrice(left, right);
 
   const side = (cp: Checkpoint | undefined, onPick: (id: string) => void) => (
     <View style={styles.cmpCol}>
@@ -322,12 +335,10 @@ function CompareModal({
         </View>
       )}
       <Text style={styles.cmpLabel} numberOfLines={1}>
-        {cp?.label ?? "-"}
+        {cp?.id === activeId ? `Current · ${cp.label}` : cp?.label ?? "-"}
       </Text>
       <Text style={styles.cmpPrice}>
-        {cp?.total_price
-          ? "$" + Number(cp.total_price).toLocaleString()
-          : "No price"}
+        {savedPrice(cp?.total_price)}
       </Text>
       {/* flexGrow 0, or the ScrollView competes with the image for the column's
           spare height and the picture ends up smaller than the chips under it. */}
@@ -343,6 +354,7 @@ function CompareModal({
               onPress={() => onPick(c.id)}
               accessibilityRole="button"
               accessibilityLabel={"Show " + c.label}
+              accessibilityState={{ selected: c.id === cp?.id }}
               style={[styles.cmpPick, c.id === cp?.id && styles.cmpPickActive]}
             >
               <Text
@@ -386,12 +398,19 @@ function CompareModal({
               <Icon name="x" size="md" color={Colors.text.secondary} />
             </Pressable>
           </View>
+          <Text style={styles.chipMeta}>Compare saved versions here. Your current design stays unchanged.</Text>
           <View style={[styles.cmpRow, narrow && styles.cmpRowStacked]}>
             {side(left, setLeftId)}
             {side(right, setRightId)}
           </View>
           {/* The whole point of putting two designs next to each other. */}
           <Text style={styles.cmpDelta}>{deltaText}</Text>
+          <ScrollView style={{ maxHeight: 120, flexGrow: 0 }}>
+            <Text style={styles.cmpLabel}>Changes: {left?.label} → {right?.label}</Text>
+            {designHighlights(left?.draft_state, right?.draft_state).map((line) => (
+              <Text key={line} style={styles.chipMeta}>{line}</Text>
+            ))}
+          </ScrollView>
         </View>
       </View>
     </Modal>

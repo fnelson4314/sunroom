@@ -10,6 +10,7 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import { isNetworkError } from "@/services/offlineQueue";
 import {
   previewComposite,
+  photoUploadName,
   uploadHousePhoto,
   type PreviewFit,
 } from "@/services/api";
@@ -93,7 +94,7 @@ export default function PreviewScreen() {
       try {
         const url =
           (photoCache?.uri === photoUri ? photoCache.url : "") ||
-          (await uploadHousePhoto(photoUri, `preview-${Date.now()}`));
+          (await uploadHousePhoto(photoUri, photoUploadName("preview")));
         photoCache = { uri: photoUri, url };
         if (!cancelled) setPhotoUrl(url);
 

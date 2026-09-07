@@ -70,3 +70,28 @@ if AUTH_ENABLED and not SUPABASE_URL:
         "endpoint to verify access tokens against. Set it in "
         "sunroom-backend/.env, or set AUTH_ENABLED=false to run without auth."
     )
+
+# Browser origins allowed to call this API, comma-separated:
+#
+#   CORS_ORIGINS=https://sunroom.example.com,https://staging.example.com
+#
+# Unset means "*", which is what the four-terminal dev setup needs — the Expo
+# web bundle is served from whichever port Expo picked, and pinning a list here
+# would break local work every time that port moved.
+#
+# "*" is not as bad as it looks: this API authenticates with an Authorization
+# HEADER, not cookies, so a browser will not attach a victim's credentials to a
+# cross-site request the way it would with cookie auth. It is still wider than
+# it needs to be in production, which is why AUTH_ENABLED=true without it warns
+# loudly in app/main.py. Not fatal, deliberately: refusing to boot would take a
+# live sales team down over a header, and a rep in a driveway cannot fix env
+# vars. Fail closed on things that make auth a lie; warn on things that make it
+# wider than ideal.
+# Trailing slashes are stripped: a browser sends `Origin: https://host` with no
+# path and no trailing slash, so "https://host/" in this list matches NOTHING
+# and fails as a silent CORS rejection in the browser console, far from here.
+CORS_ORIGINS = [
+    o.strip().rstrip("/")
+    for o in os.getenv("CORS_ORIGINS", "").split(",")
+    if o.strip().rstrip("/")
+] or ["*"]

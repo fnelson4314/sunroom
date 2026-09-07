@@ -41,9 +41,9 @@ export default function SaveDraftModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onCancel}
+      onRequestClose={() => { if (!isSaving) onCancel(); }}
     >
-      <Pressable style={styles.backdrop} onPress={onCancel} accessibilityLabel="Dismiss" />
+      <Pressable style={styles.backdrop} onPress={() => { if (!isSaving) onCancel(); }} disabled={isSaving} accessibilityLabel="Dismiss" />
 
       <View style={styles.centerWrap} pointerEvents="box-none">
         <View style={styles.card}>
@@ -62,6 +62,8 @@ export default function SaveDraftModal({
           <TextInput
             style={[styles.input, focused && styles.inputFocused]}
             value={name}
+            editable={!isSaving}
+            accessibilityLabel="Configuration name"
             onChangeText={setName}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -69,7 +71,7 @@ export default function SaveDraftModal({
             placeholderTextColor={Colors.text.tertiary}
             autoFocus
             returnKeyType="done"
-            onSubmitEditing={() => name.trim() && onSave(name.trim())}
+            onSubmitEditing={() => { if (!isSaving && name.trim()) onSave(name.trim()); }}
           />
 
           <View style={styles.buttons}>
@@ -83,12 +85,13 @@ export default function SaveDraftModal({
             <Button
               label="Save & exit"
               icon="check"
-              onPress={() => name.trim() && onSave(name.trim())}
+              onPress={() => { if (!isSaving && name.trim()) onSave(name.trim()); }}
               disabled={!name.trim()}
               loading={isSaving}
               style={styles.saveBtn}
             />
           </View>
+          {isSaving && <Text accessibilityLiveRegion="polite" style={styles.sub}>Saving your configuration…</Text>}
         </View>
       </View>
     </Modal>

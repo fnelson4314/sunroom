@@ -135,6 +135,11 @@ export type SavedSessionRow = {
   render_url?: string | null;
   render_urls?: string[] | null;
   house_photo_url?: string | null;
+  // The active checkpoint stores the render_key its render was drawn under, so
+  // a reopened design CAN know the inputs behind its own picture. Home's list
+  // endpoint does not select these; that path degrades to an empty key.
+  checkpoints?: { id: string; render_key?: string }[] | null;
+  active_checkpoint?: string | null;
 };
 
 const DesignSessionContext = createContext<DesignSessionValue>({
@@ -209,9 +214,17 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     // opening a render-less draft after a completed one must not leave the
     // previous design's render showing behind the Design step.
     if (urls.length > 0) {
-      // key "" — the inputs behind this render aren't known here, so Generate
-      // can never mistake it for a cache hit on the current config.
-      setLastRender({ key: "", sessionId: row.id, renderUrls: urls });
+      // The inputs behind this render ARE known whenever the row carries its
+      // checkpoints: the active one stores the render_key it was drawn under.
+      // Seeding "" made every reopened design compare as CHANGED, so pressing
+      // Regenerate after changing nothing said "this replaces your current
+      // design render" — the misread the two wordings exist to prevent — and
+      // the render-status notice could never resolve (configure returns early
+      // on an empty key). Safe now that nothing reuses a render: the key only
+      // picks that wording and rides onto the next checkpoint.
+      const activeKey =
+        row.checkpoints?.find((c) => c.id === row.active_checkpoint)?.render_key ?? "";
+      setLastRender({ key: activeKey, sessionId: row.id, renderUrls: urls });
       setFurthestStep(FLOW_STEPS.length - 1);
     } else {
       setLastRender(null);

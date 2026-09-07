@@ -1,4 +1,5 @@
 import SaveDraftModal from "@/components/configure/SaveDraftModal";
+import { renderStatus } from "@/utils/renderStatus";
 import StepIndicator from "@/components/configure/StepIndicator";
 import Step1Setup from "@/components/configure/steps/Step1Setup";
 import Step5Walls from "@/components/configure/steps/Step5Walls";
@@ -25,7 +26,7 @@ import {
 } from "@/services/api";
 import { queueDraft } from "@/services/offlineQueue";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
@@ -69,6 +70,7 @@ export default function ConfigureScreen() {
   const [productLines, setProductLines] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [loadedDraftId, setLoadedDraftId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const configure = useConfigureState();
   const navigation = useNavigation();
@@ -316,6 +318,7 @@ export default function ConfigureScreen() {
           applyCapturePresets();
           setSessionName(draft.session_name ?? "");
           setDraftId(draft.id);
+          setLoadedDraftId(params.draftId!);
         }
       } catch (e) {
         console.warn("Could not load draft:", e);
@@ -479,7 +482,12 @@ export default function ConfigureScreen() {
     return activeDraftId;
   };
 
+  const savingDraftRef = useRef(false);
   const handleSaveDraft = async (name: string) => {
+    // State updates are asynchronous; the ref also guards same-tick submissions.
+    if (savingDraftRef.current) return;
+    savingDraftRef.current = true;
+    try {
     setIsSavingDraft(true);
     try {
       const state = configure.serializeForDraft();
@@ -524,9 +532,8 @@ export default function ConfigureScreen() {
         setIsSavingDraft(false);
         setShowSaveModal(false);
         notice(
-          "This draft is saved on the phone and will sync by itself once you " +
-            "have signal.",
-          "No connection",
+          "This draft is saved on this device and queued for sync. Return to Home with a connection to retry syncing it.",
+          "Saved on this device",
         );
         router.replace("/");
         return;
@@ -541,6 +548,10 @@ export default function ConfigureScreen() {
       return;
     }
     setIsSavingDraft(false);
+    } finally {
+      savingDraftRef.current = false;
+      setIsSavingDraft(false);
+    }
   };
 
   // ─── Navigation ───────────────────────────────────────────────────────────
@@ -566,7 +577,7 @@ export default function ConfigureScreen() {
   // direct=true skips the free 3D preview and spends a generation straight
   // away. Same params either way — preview just forwards them on.
   const handleGenerate = async (direct = false) => {
-    if (!configure.canGenerate()) return;
+    if (!configure.canGenerate(wallCorners)) return;
 
     // Only GENERATING may create a row, and only because the render needs one
     // to hang on. The preview is a free 3D composite that touches no session
@@ -656,6 +667,24 @@ export default function ConfigureScreen() {
   };
 
   // ─── Loading / error ──────────────────────────────────────────────────────
+
+  const renderMessage = useMemo(() => {
+    // The product line stands in for "there is a real config here yet". A patio
+    // cover legitimately has NONE — the product line IS the wall system and a
+    // cover has no walls — so this suppressed the notice on every roof-only
+    // design. Same exemption generateBlockers() makes for the same reason;
+    // roofStyle is what says a cover has hydrated.
+    const configured =
+      !!configure.state.selectedProductLine ||
+      configure.state.roofStyle === "roof_only";
+    if (loading || !lastRender?.renderUrls.length || !configured ||
+      (params.draftId && loadedDraftId !== params.draftId)) return null;
+    if (!lastRender.key) return renderStatus("", "");
+    const current = configure.buildGenerateParams(
+      photoUri, boxCoords.box_x1, boxCoords.box_y1, boxCoords.box_x2, boxCoords.box_y2, allOptions,
+    );
+    return renderStatus(lastRender.key, renderKey({ ...current, wall_corners: wallCorners }));
+  }, [loading, lastRender, configure.state, params.draftId, loadedDraftId, photoUri, boxCoords, allOptions, wallCorners]);
 
   if (loading) {
     return (
@@ -747,7 +776,13 @@ export default function ConfigureScreen() {
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
       >
-        <Column>{renderStep()}</Column>
+        <Column>
+          {renderMessage && <View style={styles.renderStatus}>
+            <Text style={styles.renderStatusTitle}>Saved render</Text>
+            <Text style={styles.renderStatusText}>{renderMessage}</Text>
+          </View>}
+          {renderStep()}
+        </Column>
       </ScrollView>
 
       <StickyFooter>
@@ -762,7 +797,7 @@ export default function ConfigureScreen() {
         {/* Why Preview/Generate are grey. Only on the last step, where those
             buttons actually appear - listing blockers on step 2 would just be
             noise for a form the rep has not finished filling in yet. */}
-        {isLastStep && <BlockedNote reasons={configure.generateBlockers()} />}
+        {isLastStep && <BlockedNote reasons={configure.generateBlockers(wallCorners)} />}
 
         <View style={styles.footerButtons}>
           {!isFirstStep && (
@@ -791,7 +826,7 @@ export default function ConfigureScreen() {
                 variant="tinted"
                 size="lg"
                 onPress={() => handleGenerate(false)}
-                disabled={!configure.canGenerate()}
+                disabled={!configure.canGenerate(wallCorners)}
                 style={styles.prevButton}
               />
               {/* "Regenerate" once a render exists: the button no longer
@@ -802,7 +837,7 @@ export default function ConfigureScreen() {
                 iconRight={hasRender ? "refresh-cw" : "arrow-right"}
                 size="lg"
                 onPress={() => handleGenerate(true)}
-                disabled={!configure.canGenerate()}
+                disabled={!configure.canGenerate(wallCorners)}
                 style={styles.nextButton}
               />
             </>
@@ -819,7 +854,7 @@ export default function ConfigureScreen() {
           onPress={() => setShowSaveModal(true)}
           fill
         />
-        {configure.canGenerate() && !isLastStep && (
+        {configure.canGenerate(wallCorners) && !isLastStep && (
           <Button
             label="Preview design now"
             icon="eye"
@@ -895,6 +930,9 @@ const styles = StyleSheet.create({
   prevButton: { flex: 1 },
   nextButton: { flex: 2 },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },
+  renderStatus: { padding: Space.md, marginBottom: Space.md, backgroundColor: Colors.surface, borderRadius: Radius.sm, borderWidth: Hairline.base, borderColor: Colors.border, gap: Space.xs },
+  renderStatusTitle: { fontSize: FontSize.small, fontWeight: "700", color: Colors.text.primary },
+  renderStatusText: { fontSize: FontSize.small, color: Colors.text.secondary },
   errorText: {
     fontSize: FontSize.label,
     color: Colors.status.failed,

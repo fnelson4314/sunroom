@@ -1,3 +1,4 @@
+import DesignPresentation from "@/components/DesignPresentation";
 import CheckpointStrip from "@/components/CheckpointStrip";
 import FlowNav from "@/components/FlowNav";
 import Button, { IconButton } from "@/components/ui/Button";
@@ -12,13 +13,12 @@ import {
   leading,
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { getRefineStatus, refineRender } from "@/services/api";
+import { getRefineStatus, getSession, refineRender } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
-  PanResponder,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -111,25 +111,8 @@ export default function EditorScreen() {
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const [containerWidth, setContainerWidth] = useState(0);
 
-  // ─── Before / after ───────────────────────────────────────────────────────
-  // Drag a divider between the customer's own photo and the render. This is the
-  // moment the whole app exists for, and it only works if the two line up: they
-  // do, because a render comes back at the source photo's aspect ratio and both
-  // sit in the same box under resizeMode="contain".
-  const [compare, setCompare] = useState(false);
-  const [dividerX, setDividerX] = useState(0);
-  const widthRef = useRef(0);
-  // Reads the live width off the ref, so the responder below - created once -
-  // never freezes the first (zero) layout.
-  const clampX = (x: number) => Math.max(0, Math.min(x, widthRef.current || 0));
-  const comparePan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (e) => setDividerX(clampX(e.nativeEvent.locationX)),
-      onPanResponderMove: (e) => setDividerX(clampX(e.nativeEvent.locationX)),
-    }),
-  ).current;
+  const [presenting, setPresenting] = useState(false);
+  const [showChange, setShowChange] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   // A page we owe the pager a jump to, once that page actually exists. When a
   // refine lands we append a URL and select it in the same tick, but the new
@@ -139,7 +122,28 @@ export default function EditorScreen() {
 
   const selectedUrl = urls[selectedIndex] ?? renderUrl ?? null;
   // The customer's own photo, for the before/after slider below.
-  const beforeUri = photoUri || "";
+  //
+  // Falls back to the ROW when the session context has none. photoUri is only
+  // populated on the way through the flow, so a reload or a deep link onto this
+  // screen left it empty — and Present then silently dropped the before/after
+  // comparison and showed the render alone, with nothing to say the comparison
+  // exists. That comparison is the whole point of Present. quote.tsx has always
+  // fallen back this way (`photoUri || session?.house_photo_url`); this screen
+  // never did.
+  const [rowPhoto, setRowPhoto] = useState("");
+  useEffect(() => {
+    if (photoUri || !sessionId) return;
+    let cancelled = false;
+    getSession(sessionId)
+      .then((s) => {
+        if (!cancelled && s?.house_photo_url) setRowPhoto(s.house_photo_url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [photoUri, sessionId]);
+  const beforeUri = photoUri || rowPhoto;
 
   // ─── Follow-up change request ─────────────────────────────────────────────
   // The salesperson describes a small change in their own words and the current
@@ -307,9 +311,9 @@ export default function EditorScreen() {
     }
     return (
       <View style={[styles.imageFallback, width != null ? { width } : null]}>
-        {photoUri ? (
+        {beforeUri ? (
           <Image
-            source={{ uri: photoUri }}
+            source={{ uri: beforeUri }}
             style={styles.renderImage}
             resizeMode="contain"
           />
@@ -327,53 +331,25 @@ export default function EditorScreen() {
 
   return (
     <View style={styles.container}>
+      {presenting && <DesignPresentation renderUrls={urls} initialIndex={selectedIndex} beforeUri={beforeUri} onClose={() => setPresenting(false)} />}
       <View
         style={styles.imageContainer}
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           setContainerWidth(w);
-          widthRef.current = w;
-          if (dividerX === 0) setDividerX(w / 2);
         }}
       >
-        {compare && beforeUri && selectedUrl ? (
-          <View style={styles.compareWrap} {...comparePan.panHandlers}>
-            <Image
-              source={{ uri: beforeUri }}
-              style={styles.renderImage}
-              resizeMode="contain"
-            />
-            {/* The render, revealed from the left edge to the divider. Its own
-                width is the FULL container width so it stays aligned with the
-                photo underneath instead of squashing into the visible slice. */}
-            <View style={[styles.compareTop, { width: dividerX }]}>
-              <Image
-                source={{ uri: selectedUrl }}
-                style={{ width: containerWidth || undefined, height: "100%" }}
-                resizeMode="contain"
-              />
-            </View>
-            <View style={[styles.compareDivider, { left: dividerX - 1 }]} />
-            <View
-              style={[styles.compareHandle, { left: dividerX - 18 }]}
-              pointerEvents="none"
-            >
-              <Icon name="move" size="sm" color={Colors.text.primary} />
-            </View>
-            <View style={[styles.compareTag, styles.compareTagLeft]}>
-              <Text style={styles.compareTagText}>After</Text>
-            </View>
-            <View style={[styles.compareTag, styles.compareTagRight]}>
-              <Text style={styles.compareTagText}>Before</Text>
-            </View>
-          </View>
-        ) : isGallery ? (
+        {isGallery ? (
           <ScrollView
             ref={scrollRef}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
             onMomentumScrollEnd={onMomentumEnd}
+            onContentSizeChange={() => {
+              // Keep the selected page aligned when the gallery width changes.
+              scrollRef.current?.scrollTo({ x: selectedIndex * containerWidth, animated: false });
+            }}
             style={styles.swiper}
           >
             {urls.map((_, i) => (
@@ -397,32 +373,12 @@ export default function EditorScreen() {
           style={styles.backButton}
         />
 
-        {/* Hidden while comparing: the tags say which half is which, and the
-            badge sits exactly where the "Before" one goes. */}
-        {!compare && (
-          <View style={styles.renderBadge}>
-            <Icon name="zap" size="xs" color={Colors.white} />
-            <Text style={styles.renderBadgeText}>AI generated</Text>
-          </View>
-        )}
+        <View style={styles.renderBadge}>
+          <Icon name="zap" size="xs" color={Colors.white} />
+          <Text style={styles.renderBadgeText}>AI generated</Text>
+        </View>
 
-        {/* LABELLED, not an icon in a corner: this is the move a rep makes in
-            front of a customer, and it was not findable as a bare glyph among
-            the other overlay controls. */}
-        {beforeUri && selectedUrl ? (
-          <View style={styles.compareToggle}>
-            <Button
-              label={compare ? "Hide compare" : "Before / After"}
-              icon={compare ? "x" : "columns"}
-              variant={compare ? "primary" : "secondary"}
-              size="sm"
-              onDark
-              onPress={() => setCompare((v) => !v)}
-            />
-          </View>
-        ) : null}
-
-        {isGallery && !compare && (
+        {isGallery && (
           <>
             <View style={styles.counter}>
               <Text style={styles.counterText}>
@@ -471,6 +427,9 @@ export default function EditorScreen() {
             {urls.map((url, i) => (
               <Pressable
                 key={i}
+                accessibilityRole="button"
+                accessibilityLabel={`Select design image ${i + 1}`}
+                accessibilityState={{ selected: i === selectedIndex }}
                 onPress={() => selectIndex(i)}
                 style={[
                   styles.thumb,
@@ -498,17 +457,26 @@ export default function EditorScreen() {
         </View>
       )}
 
-      <View style={styles.panel}>
+      <ScrollView style={styles.panelScroll} contentContainerStyle={styles.panel} keyboardShouldPersistTaps="handled">
         <Column style={styles.panelInner}>
-        <Text style={styles.panelTitle}>Your sunroom design</Text>
+        <View style={styles.presentationHeading}>
+          <Text style={styles.panelTitle}>Your sunroom design</Text>
+          <Button label="Present" icon="maximize" variant="secondary" onPress={() => setPresenting(true)} disabled={!selectedUrl} />
+        </View>
         <Text style={styles.panelSubtitle}>
           {isGallery
             ? "Swipe or tap a thumbnail to compare the AI variations. The one you're viewing is used for the quote and share."
-            : "Review the design below. You can tweak the configuration, generate a quote, or share with the customer."}
+            : "Review the design above. You can tweak the configuration, generate a quote, or share with the customer."}
         </Text>
 
-        {/* Follow-up change request, edits the render on screen in place. */}
-        <View style={styles.changeBox}>
+        <Button
+          label={showChange ? "Hide image touch-ups" : "Image touch-ups"}
+          icon="edit-2"
+          variant="ghost"
+          onPress={() => setShowChange((value) => !value)}
+        />
+        {/* Closing the section preserves the draft text and any running request. */}
+        {(showChange || refining || !!changeError) && <View style={styles.changeBox}>
           <View style={styles.changeHead}>
             <Icon name="edit-2" size="sm" color={Colors.primary} />
             <Text style={styles.changeLabel}>Request a change</Text>
@@ -523,7 +491,8 @@ export default function EditorScreen() {
               style={styles.changeInput}
               value={changeText}
               onChangeText={setChangeText}
-              placeholder="e.g. make the kneewall siding match the house"
+              placeholder="e.g. brighten the sky"
+              accessibilityLabel="Describe an image touch-up"
               placeholderTextColor={Colors.text.tertiary}
               editable={!refining}
               maxLength={300}
@@ -545,7 +514,7 @@ export default function EditorScreen() {
           {!!changeError && (
             <Text style={styles.changeError}>{changeError}</Text>
           )}
-        </View>
+        </View>}
 
         <View style={styles.primaryActions}>
           <Button
@@ -571,7 +540,7 @@ export default function EditorScreen() {
           </Text>
         </View>
         </Column>
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -611,43 +580,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   backButton: { position: "absolute", top: Space.lg, left: Space.lg },
-  compareWrap: { flex: 1, position: "relative", overflow: "hidden" },
-  compareTop: { position: "absolute", left: 0, top: 0, bottom: 0, overflow: "hidden" },
-  compareDivider: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    width: 2,
-    backgroundColor: Colors.white,
-  },
-  compareHandle: {
-    position: "absolute",
-    top: "50%",
-    marginTop: -18,
-    width: 36,
-    height: 36,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.white,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  compareToggle: { position: "absolute", bottom: Space.lg, left: Space.lg },
-  compareTag: {
-    position: "absolute",
-    top: Space.lg,
-    backgroundColor: "rgba(11,18,32,0.6)",
-    paddingHorizontal: Space.sm,
-    paddingVertical: 4,
-    borderRadius: Radius.pill,
-  },
-  // Clear of the back button, which owns the top-left corner.
-  compareTagLeft: { left: Space.lg + 48 },
-  compareTagRight: { right: Space.lg },
-  compareTagText: {
-    fontSize: FontSize.tiny,
-    fontWeight: "700",
-    color: Colors.white,
-  },
   renderBadge: {
     position: "absolute",
     top: Space.lg,
@@ -743,6 +675,7 @@ const styles = StyleSheet.create({
     fontSize: FontSize.tiny,
     fontWeight: "700",
   },
+  panelScroll: { flexGrow: 0, maxHeight: "55%", backgroundColor: Colors.surface },
   panel: {
     backgroundColor: Colors.surface,
     paddingHorizontal: Space.lg,
@@ -751,6 +684,7 @@ const styles = StyleSheet.create({
     borderTopWidth: Hairline.thin,
     borderTopColor: Colors.border,
   },
+  presentationHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: Space.md },
   panelInner: { gap: Space.md },
   panelTitle: {
     fontSize: FontSize.title,

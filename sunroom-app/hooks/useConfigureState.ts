@@ -125,6 +125,46 @@ function gableLineFor(
  * Entered inches ceil to feet FIRST, then the overhang is added, so a 143in
  * projection bills as 12 + 1 and not 12.9 + 1.
  */
+/**
+ * A WALLED room's roof, billed: the same +2ft width / +1ft span overhang
+ * allowance, and the same reason for existing as roofOnlyBilled below.
+ *
+ * This calculation had THREE copies — getRoofCost, calculateTotal and
+ * buildPriceBreakdown — and their guards had already drifted apart:
+ * calculateTotal required a positive width AND depth, while the other two only
+ * checked that the cost came out positive. A 1-wall nook has no projection, so
+ * its depth is 0, and the customer's quote printed a "(22+2) x (0+1) ft" roof
+ * line of $4,608 that the Estimated Total below it did not include (session
+ * 2c2233c7: four lines summing to $51,072 over a printed $46,464).
+ *
+ * A room with no width, or no depth, has no roof to bill.
+ */
+export function walledRoofBilled(state: ConfigureState): {
+  width: number;
+  depth: number;
+  w: number;
+  d: number;
+  sqft: number;
+} {
+  const bWall = state.walls.find((wall) => wall.id === "B");
+  const width = inToCeilFt(bWall?.widthIn || "");
+  const depth =
+    state.numberOfWalls === 1
+      ? inToCeilFt(state.projectionDistance)
+      : inToCeilFt(
+          state.walls.find((wall) => wall.id === "A" || wall.id === "C")
+            ?.widthIn || "",
+        );
+  if (width <= 0 || depth <= 0) return { width, depth, w: 0, d: 0, sqft: 0 };
+  return {
+    width,
+    depth,
+    w: width + 2,
+    d: depth + 1,
+    sqft: (width + 2) * (depth + 1),
+  };
+}
+
 export function roofOnlyBilled(state: ConfigureState): {
   w: number;
   d: number;
@@ -650,6 +690,24 @@ export function distributeUnitWidths(
  * e.g. "125" → ceil(125/12) = 11 ft
  *      "120" → ceil(120/12) = 10 ft
  */
+/**
+ * How many walls the CAPTURE describes, read off the key it was stored under —
+ * the same mapping the camera and `_parse_capture` (app/tasks.py) use. Null
+ * when there is no capture yet, or it is unreadable.
+ */
+export function captureWallCount(raw?: string | null): 1 | 2 | 3 | null {
+  if (!raw) return null;
+  try {
+    const wc = JSON.parse(raw) as Record<string, unknown>;
+    if (wc._6pt) return 3;
+    if (wc._5pt) return 2;
+    if (wc.B) return 1;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function inToCeilFt(inches: string): number {
   const n = parseFloat(inches);
   if (!n || n <= 0) return 0;
@@ -1902,16 +1960,7 @@ export function useConfigureState() {
       const { sqft } = roofOnlyBilled(state);
       return state.roofType.unit_price * sqft;
     }
-    const bWall = state.walls.find((w) => w.id === "B");
-    const width = inToCeilFt(bWall?.widthIn || "");
-    let depth = 0;
-    if (state.numberOfWalls === 1) {
-      depth = inToCeilFt(state.projectionDistance);
-    } else {
-      const sideWall = state.walls.find((w) => w.id === "A" || w.id === "C");
-      depth = inToCeilFt(sideWall?.widthIn || "");
-    }
-    return state.roofType.unit_price * (width + 2) * (depth + 1);
+    return state.roofType.unit_price * walledRoofBilled(state).sqft;
   };
 
   // The walls the CURRENT room type actually uses. Screen rooms keep their own
@@ -2024,20 +2073,8 @@ export function useConfigureState() {
         const { sqft } = roofOnlyBilled(state);
         if (sqft > 0) total += state.roofType.unit_price * sqft;
       } else {
-        const bWall = state.walls.find((w) => w.id === "B");
-        const width = inToCeilFt(bWall?.widthIn || "");
-        let depth = 0;
-        if (state.numberOfWalls === 1) {
-          depth = inToCeilFt(state.projectionDistance);
-        } else {
-          const sideWall = state.walls.find(
-            (w) => w.id === "A" || w.id === "C",
-          );
-          depth = inToCeilFt(sideWall?.widthIn || "");
-        }
         // +2 ft width overhang, +1 ft span overhang
-        if (width > 0 && depth > 0)
-          total += state.roofType.unit_price * (width + 2) * (depth + 1);
+        total += state.roofType.unit_price * walledRoofBilled(state).sqft;
       }
     }
 
@@ -2204,25 +2241,14 @@ export function useConfigureState() {
               `posts → billed ${w} × ${d} ft (${sqft} sq ft) at $${state.roofType.unit_price}/sq ft`,
           });
       } else {
-        const bWall = state.walls.find((w) => w.id === "B");
-        const width = inToCeilFt(bWall?.widthIn || "");
-        let depth = 0;
-        if (state.numberOfWalls === 1) {
-          depth = inToCeilFt(state.projectionDistance);
-        } else {
-          const sideWall = state.walls.find(
-            (w) => w.id === "A" || w.id === "C",
-          );
-          depth = inToCeilFt(sideWall?.widthIn || "");
-        }
-        const effectiveW = width + 2;
-        const effectiveD = depth + 1;
-        const cost = state.roofType.unit_price * effectiveW * effectiveD;
-        if (cost > 0)
+        const { width, depth, w: effectiveW, d: effectiveD, sqft } =
+          walledRoofBilled(state);
+        const cost = state.roofType.unit_price * sqft;
+        if (sqft > 0)
           items.push({
             name: `Roof — ${state.roofType.name}`,
             amount: cost,
-            detail: `(${width}+2) × (${depth}+1) ft = ${effectiveW} × ${effectiveD} ft (${effectiveW * effectiveD} sq ft incl. overhangs)`,
+            detail: `(${width}+2) × (${depth}+1) ft = ${effectiveW} × ${effectiveD} ft (${sqft} sq ft incl. overhangs)`,
           });
       }
     }
@@ -2340,7 +2366,7 @@ export function useConfigureState() {
    * Step numbers are in the strings on purpose: the rep is looking at a greyed
    * button on step 9 and needs to know where to go back to.
    */
-  const generateBlockers = (): string[] => {
+  const generateBlockers = (wallCorners?: string | null): string[] => {
     const out: string[] = [];
     // A patio cover has no walls, so it has no wall SYSTEM to choose — the
     // product line IS the wall system, and Step 1 hides that picker for this
@@ -2433,6 +2459,28 @@ export function useConfigureState() {
         );
     }
 
+    // The capture and the wall count are two records of ONE fact, and only one
+    // of them can be wrong. A _5pt (2-wall) capture under a 3-wall config makes
+    // `_parse_capture` report three_wall=False, so the renderer draws the B/C
+    // pair while the quote charges for A, B and C: session fce21e3d billed wall
+    // A at $18,576 plus its transom and kneewall for a wall the customer never
+    // sees. The reverse is the documented aliasing bug, where two wall slots
+    // resolve to one spec and a wall is drawn twice.
+    // Roof-only is exempt: it is ALWAYS captured with the 6-point set and has
+    // no walls of its own. No capture yet is not blocked here — the photo step
+    // is what supplies one, and dimBlockers already covers an empty config.
+    if (state.roofStyle !== "roof_only") {
+      const captured = captureWallCount(wallCorners);
+      const configured =
+        state.selectedProductLine?.wall_system === "2_inch"
+          ? state.screenRoom.walls.length
+          : state.walls.length;
+      if (captured !== null && configured > 0 && captured !== configured)
+        out.push(
+          `Photo: the photo was plotted for ${captured} wall${captured === 1 ? "" : "s"} but this design has ${configured} — re-plot the photo, or change the wall count to match`,
+        );
+    }
+
     // Branch order mirrors the old canGenerate() exactly. Screen rooms are
     // checked FIRST and need no roof type at any roof style; roof-only needs no
     // walls; under-existing builds beneath the roof that is already there.
@@ -2489,7 +2537,8 @@ export function useConfigureState() {
     ];
   };
 
-  const canGenerate = (): boolean => generateBlockers().length === 0;
+  const canGenerate = (wallCorners?: string | null): boolean =>
+    generateBlockers(wallCorners).length === 0;
 
   // ─── Build generate params ─────────────────────────────────────────────────
 

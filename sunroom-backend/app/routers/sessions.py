@@ -441,7 +441,24 @@ _LIST_COLUMNS_LEGACY = (
     # the editor's before/after slider had no "before" to show.
     "width_ft, depth_ft, created_at, salesperson_id, house_photo_url"
 )
-_LIST_COLUMNS = _LIST_COLUMNS_LEGACY + ", archived, deal_status"
+_LIST_COLUMNS = _LIST_COLUMNS_LEGACY + ", archived, deal_status, share_token"
+
+
+def _shared_flag(rows):
+    """Replace share_token with a BOOLEAN before the list leaves the server.
+
+    The list needs to say whether a customer link is live — archiving does not
+    revoke one, so an archived deal can keep a public page with a stale price
+    and, until this flag existed, nothing on screen said so. But the token IS
+    the credential for that public page, and a list response is the widest
+    thing this API returns (every session, and /all spans the whole team), so
+    the token itself has no business travelling in it. The quote screen fetches
+    the single session when it needs the actual URL.
+    """
+    for row in rows or []:
+        if "share_token" in row:
+            row["shared"] = bool(row.pop("share_token"))
+    return rows
 
 
 def _list_sessions(salesperson_id: Optional[str] = None):
@@ -451,7 +468,7 @@ def _list_sessions(salesperson_id: Optional[str] = None):
             q = supabase.table("configurations").select(cols)
             if salesperson_id is not None:
                 q = q.eq("salesperson_id", salesperson_id)
-            return q.order("created_at", desc=True).execute().data
+            return _shared_flag(q.order("created_at", desc=True).execute().data)
         except Exception:
             if cols is _LIST_COLUMNS_LEGACY:
                 raise

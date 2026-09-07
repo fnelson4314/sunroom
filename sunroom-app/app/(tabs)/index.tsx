@@ -34,7 +34,7 @@ import {
 import { useAuth } from "@/contexts/Auth";
 import { notice } from "@/utils/confirm";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -63,6 +63,11 @@ type Session = {
   // Only present on /sessions/all (admin). The rep picker filters on it; a
   // /sessions/mine row has no need to name an owner it already implies.
   salesperson_id?: string | null;
+  // Whether a customer share link is LIVE. A boolean, never the token — the
+  // server strips that before the list leaves. Archiving does not revoke a
+  // link, so without this an archived deal kept a public page with a stale
+  // price and nothing on screen said so.
+  shared?: boolean | null;
 };
 
 const FILTERS = [
@@ -81,6 +86,8 @@ export default function HomeScreen() {
   // Whose sessions are on screen: "mine" (the default and the only option for
   // a non-admin), "all", or one salesperson's id filtered out of /sessions/all.
   const [repScope, setRepScope] = useState<RepScope>("mine");
+  const loadedScope = useRef<RepScope | null>(null);
+  const listRequest = useRef(0);
   const [repPickerOpen, setRepPickerOpen] = useState(false);
   const [reps, setReps] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -96,6 +103,9 @@ export default function HomeScreen() {
   // draft just syncs, a parked GENERATION also produces a design.
   const [pending, setPending] = useState(0);
   const [pendingRenders, setPendingRenders] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const syncRef = useRef(false);
   const [filter, setFilter] = useState<
     "all" | "drafts" | "complete" | "archived"
   >("all");
@@ -104,7 +114,9 @@ export default function HomeScreen() {
     null,
   );
 
-  const fetchSessions = useCallback(async () => {
+  const fetchSessions = useCallback(async (sync = true) => {
+    const request = ++listRequest.current;
+    if (loadedScope.current !== repScope) setLoading(true);
     try {
       setError(null);
       // Refresh the on-disk catalog while there is signal to do it with. The
@@ -118,16 +130,19 @@ export default function HomeScreen() {
         isAdmin && repScope !== "mine"
           ? await getAllSessions()
           : await getMySessions();
+      if (request !== listRequest.current) return;
       setSessions(data);
+      loadedScope.current = repScope;
       // A successful list means the network is back, so this is the cheapest
       // honest moment to retry whatever is parked.
-      flushQueue()
+      if (sync) flushQueue()
         .then(async (left) => {
           setPending(left);
           setPendingRenders(await pendingGenerations());
         })
         .catch(() => {});
     } catch (e: any) {
+      if (request !== listRequest.current) return;
       // Show what actually went wrong. The old hardcoded "Is the backend
       // running?" was wrong in the case that matters most: a backend that IS
       // running and answering, but failing to verify sign-ins (503), where the
@@ -138,10 +153,33 @@ export default function HomeScreen() {
           : e.message,
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === listRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [repScope, isAdmin]);
+
+  const handleSync = async () => {
+    if (syncRef.current) return;
+    syncRef.current = true;
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const left = await flushQueue();
+      setPending(left);
+      setPendingRenders(await pendingGenerations());
+      setSyncMessage(left > 0
+        ? `${left} ${left === 1 ? "item is" : "items are"} still waiting to sync. Check your connection and sign-in, then retry.`
+        : "No items remain in the sync queue.");
+      await fetchSessions(false);
+    } catch {
+      setSyncMessage("Could not finish checking the sync queue. Please retry.");
+    } finally {
+      syncRef.current = false;
+      setSyncing(false);
+    }
+  };
 
   // Refetch every time this screen comes into FOCUS, not just on mount.
   //
@@ -342,7 +380,11 @@ export default function HomeScreen() {
                   the empty string "" (and `width_ft && …` leaks 0) as a text-node
                   child of this View, which RN rejects. On web it spams
                   "text node cannot be a child of a <View>" and on native it throws. */}
-              {!!item.customer_name && !isSavedDraft && (
+              {/* Only when it ADDS something. A completed session's title is
+                  already customer_name, so this printed every named session's
+                  name twice — 58 of 77 rows on this account. It earns its line
+                  on a saved draft, where the title is the draft's own name. */}
+              {!!item.customer_name && item.customer_name !== displayName && (
                 <Text style={styles.productName} numberOfLines={1}>
                   {item.customer_name}
                 </Text>
@@ -353,6 +395,18 @@ export default function HomeScreen() {
                   <Text style={styles.dimensions}>
                     {item.width_ft} x {item.depth_ft} ft
                   </Text>
+                </View>
+              )}
+              {/* A live customer link. Deliberately shown on EVERY card, not
+                  only archived ones: archiving does not revoke a link, and a
+                  lost deal quietly serving a public price is the case worth
+                  seeing. Revoking stays a manual, explicit act on the quote
+                  screen — a link the rep already sent must never disappear as
+                  a side effect of tidying the list. */}
+              {!!item.shared && (
+                <View style={styles.metaRow}>
+                  <Icon name="link" size="xs" color={Colors.text.tertiary} />
+                  <Text style={styles.dimensions}>Customer link live</Text>
                 </View>
               )}
             </View>
@@ -377,11 +431,20 @@ export default function HomeScreen() {
         <View style={styles.cardBottom}>
           <View style={styles.metaRow}>
             <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
+            {/* Time as well as date. One appointment can produce several
+                sessions minutes apart — this account has five for one customer
+                on one afternoon, four of them identical in name, size, status
+                AND price. The clock was the only thing telling them apart and
+                the card did not show it, so the list offered four
+                indistinguishable rows. (Alternatives within one appointment now
+                live on ONE row as checkpoints; those five predate that.) */}
             <Text style={styles.date}>
-              {new Date(item.created_at).toLocaleDateString("en-US", {
+              {new Date(item.created_at).toLocaleString("en-US", {
                 month: "short",
                 day: "numeric",
                 year: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
               })}
             </Text>
           </View>
@@ -470,7 +533,7 @@ export default function HomeScreen() {
     );
   }
 
-  if (error) {
+  if (error && (sessions.length === 0 || loadedScope.current !== repScope)) {
     return (
       <View style={styles.centered}>
         <View style={styles.errorBadge}>
@@ -478,13 +541,22 @@ export default function HomeScreen() {
         </View>
         <Text style={styles.errorTitle}>Can't reach the server</Text>
         <Text style={styles.errorText}>{error}</Text>
-        <Button label="Try again" icon="refresh-cw" onPress={fetchSessions} />
+        <Button label="Try again" icon="refresh-cw" onPress={() => { setLoading(true); fetchSessions(); }} />
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
+      {error ? (
+        <View style={styles.syncBar}>
+          <Icon name="wifi-off" size="xs" color={Colors.text.secondary} />
+          <Text style={styles.syncText} accessibilityLiveRegion="polite">
+            Could not refresh designs. Showing the previously loaded list; recent changes may be missing.
+          </Text>
+          <Button label="Retry" variant="secondary" size="sm" onPress={() => fetchSessions()} />
+        </View>
+      ) : null}
       {authRequired ? (
         <View style={styles.accountBar}>
           <View style={styles.accountWho}>
@@ -536,15 +608,17 @@ export default function HomeScreen() {
         </View>
       ) : null}
 
-      {pending > 0 ? (
+      {pending > 0 || syncing || syncMessage ? (
         <View style={styles.syncBar}>
           <Icon name="cloud-off" size="xs" color={Colors.text.secondary} />
-          <Text style={styles.syncText}>
-            {pendingRenders > 0
+          <Text accessibilityLiveRegion="polite" style={styles.syncText}>
+            {syncing ? "Syncing saved work…" : syncMessage || (pendingRenders > 0
               ? `${pending} ${pending === 1 ? "design is" : "designs are"} saved on this device. ` +
                 `${pendingRenders === 1 ? "One will render" : `${pendingRenders} will render`} automatically once you have signal.`
-              : `${pending} ${pending === 1 ? "draft is" : "drafts are"} saved on this device and will sync when you have signal.`}
+              : `${pending} ${pending === 1 ? "draft is" : "drafts are"} saved on this device and will sync when you have signal.`)}
           </Text>
+          <Button label="Sync now" variant="secondary" size="sm" loading={syncing} onPress={handleSync} />
+          {pending === 0 && !syncing && <Button label="Dismiss" variant="ghost" size="sm" onPress={() => setSyncMessage(null)} />}
         </View>
       ) : null}
 

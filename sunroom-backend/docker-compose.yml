@@ -1,0 +1,62 @@
+# The four backend processes that CLAUDE.md tells you to run in four terminals,
+# as one stack:  docker compose up --build
+#
+# This is for a deployable image set and a one-command local stack. It is NOT a
+# replacement for the dev terminals — uvicorn --reload and Expo fast-refresh are
+# still the right way to iterate.
+#
+#   docker compose up --build          start everything
+#   docker compose logs -f worker      follow one service
+#   docker compose down                stop
+#
+# Secrets come from sunroom-backend/.env at RUNTIME (env_file). They are never
+# baked into an image — .dockerignore excludes .env for exactly that reason.
+
+services:
+  redis:
+    image: redis:7-alpine
+    # No port published. Only the API and the worker need it, and they reach it
+    # over the compose network; publishing it would expose an unauthenticated
+    # Redis on the host.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  renderer:
+    build: ./sunroom-3d
+    # Published so tools/comp_only.py and the renderer's own tests can reach it
+    # from the host, the same way they do today.
+    ports:
+      - "3001:3001"
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      # These OVERRIDE .env, which necessarily points at localhost for the
+      # four-terminal setup. Inside the compose network the hostnames are the
+      # service names, and a stale localhost here is the failure that looks like
+      # "Celery never picks the job up".
+      REDIS_URL: redis://redis:6379
+      RENDERER_3D_URL: http://renderer:3001
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      RENDERER_3D_URL: http://renderer:3001
+    # PREFORK, not --pool=solo. Solo is a Windows workaround (see CLAUDE.md);
+    # this image is Linux, and solo would serialise every generation so two reps
+    # generating at once would queue behind each other.
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=2
+    depends_on:
+      redis:
+        condition: service_healthy

@@ -956,15 +956,20 @@ app.post("/render", async (req, res) => {
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 
-app.listen(PORT, async () => {
-  console.log(`[server] 3D renderer listening on :${PORT}`);
-  // Warm up browser
-  try {
-    await getBrowser();
-    console.log("[server] Puppeteer browser ready");
-  } catch (err) {
-    console.error("[server] Browser warmup failed:", err.message);
-  }
-});
+// Only when run directly. Requiring this file from a test must not bind the
+// port (the renderer is usually already running on it) or leave a live server
+// + Puppeteer holding the process open.
+if (require.main === module) {
+  app.listen(PORT, async () => {
+    console.log(`[server] 3D renderer listening on :${PORT}`);
+    // Warm up browser
+    try {
+      await getBrowser();
+      console.log("[server] Puppeteer browser ready");
+    } catch (err) {
+      console.error("[server] Browser warmup failed:", err.message);
+    }
+  });
+}
 
 module.exports = { parseConfig, getPnPDims };

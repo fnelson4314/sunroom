@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import warm_jwks
-from app.config import AUTH_ENABLED, DEV_SALESPERSON_ID
+from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
 from app.routers import catalog, sessions, generate, share
 
 logger = logging.getLogger(__name__)
@@ -22,9 +22,18 @@ if not AUTH_ENABLED:
         DEV_SALESPERSON_ID,
     )
 
+if AUTH_ENABLED and CORS_ORIGINS == ["*"]:
+    # Real accounts behind a wide-open origin list. Same reasoning as the AUTH
+    # warning above: the danger of a permissive default is that a deployed
+    # instance keeps it forever because nothing looks broken.
+    logger.warning(
+        "CORS is open to every origin while AUTH_ENABLED=true. Set "
+        "CORS_ORIGINS to the real web origin(s) before this host is public."
+    )
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )

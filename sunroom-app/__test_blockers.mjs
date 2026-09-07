@@ -382,3 +382,67 @@ const captureKeyFor = (wallCount) => (wallCount === 1 ? "B" : wallCount === 3 ? 
 assert.strictEqual(captureKeyFor(3), "_6pt", "roof-only pins wallCount to 3");
 
 console.log("roof only: footprint is required, and it captures as the 6-point set");
+
+// ─── the capture and the wall count must agree ───────────────────────────────
+// Two records of ONE fact. A _5pt (2-wall) capture under a 3-wall config makes
+// _parse_capture report three_wall=False, so the renderer draws the B/C pair
+// while the quote charges for all three: session fce21e3d billed wall A at
+// $18,576 plus its transom and kneewall for a wall the customer never sees.
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const hookSrc = readFileSync(new URL("./hooks/useConfigureState.ts", import.meta.url), "utf8");
+const captureFn = hookSrc.match(/export function captureWallCount[\s\S]*?\n}/)[0];
+const capExports = {};
+new Function("exports", ts.transpileModule(
+  captureFn.replace("export function", "function") + "\nexports.captureWallCount = captureWallCount;",
+  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
+).outputText)(capExports);
+const { captureWallCount } = capExports;
+
+// The key IS the shape — the same mapping the camera and _parse_capture use.
+assert.strictEqual(captureWallCount(JSON.stringify({ B: [[0, 0]] })), 1);
+assert.strictEqual(captureWallCount(JSON.stringify({ _5pt: [[0, 0]] })), 2);
+assert.strictEqual(captureWallCount(JSON.stringify({ _6pt: [[0, 0]] })), 3);
+// _6pt wins when a row carries more than one, matching _parse_capture's order.
+assert.strictEqual(captureWallCount(JSON.stringify({ _6pt: [[0, 0]], _5pt: [[0, 0]] })), 3);
+// A roofline alongside the points must not be mistaken for a shape.
+assert.strictEqual(captureWallCount(JSON.stringify({ _5pt: [[0, 0]], _roofline: [[0, 0]] })), 2);
+// No capture, empty, or unreadable never blocks: the photo step supplies one.
+for (const raw of [undefined, null, "", "{}", "not json", JSON.stringify({ _roofline: [] })])
+  assert.strictEqual(captureWallCount(raw), null, `expected null for ${raw}`);
+
+const capState = (walls, corners, extra = {}) => ({
+  productLine: "4_inch", roofStyle: "gable", roofType: "r1", wallType: "w1",
+  walls, screenWalls: [], corners, ...extra,
+});
+// Mirrors the rule in generateBlockers.
+const captureMismatch = (s) => {
+  if (s.roofStyle === "roof_only") return false;
+  const captured = captureWallCount(s.corners);
+  const configured = s.productLine === "2_inch" ? s.screenWalls.length : s.walls.length;
+  return captured !== null && configured > 0 && captured !== configured;
+};
+
+const two = JSON.stringify({ _5pt: [[0, 0]] });
+const three = JSON.stringify({ _6pt: [[0, 0]] });
+const w3 = [W("A", "120", "96"), W("B", "120", "96"), W("C", "120", "96")];
+const w2 = [W("B", "120", "96"), W("C", "120", "96")];
+
+// The real fce21e3d: a 2-wall capture under three configured walls.
+assert.ok(captureMismatch(capState(w3, two)), "a _5pt capture with 3 walls must block");
+// The reverse aliases two wall slots onto one spec and draws a wall twice.
+assert.ok(captureMismatch(capState(w2, three)), "a _6pt capture with 2 walls must block");
+// Agreement passes, in both directions.
+assert.ok(!captureMismatch(capState(w2, two)));
+assert.ok(!captureMismatch(capState(w3, three)));
+// A patio cover is ALWAYS captured with the 6-point set and has no walls.
+assert.ok(!captureMismatch(capState([], three, { roofStyle: "roof_only" })));
+assert.ok(!captureMismatch(capState(w3, three, { roofStyle: "roof_only" })));
+// A screen room is counted off its OWN wall list, not the sunroom one.
+assert.ok(captureMismatch({ ...capState([], two), productLine: "2_inch", screenWalls: w3 }));
+assert.ok(!captureMismatch({ ...capState([], two), productLine: "2_inch", screenWalls: w2 }));
+// An empty config is not blocked by this rule — dimBlockers already covers it.
+assert.ok(!captureMismatch(capState([], three)));
+
+console.log("capture vs wall count: a 2-wall capture cannot generate a 3-wall room, roof only is exempt");

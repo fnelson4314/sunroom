@@ -1,0 +1,21 @@
+# Secrets never enter an image — compose passes .env at RUNTIME via env_file.
+.env
+.env.*
+.jwks-cache.json
+
+venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# Its own image.
+sunroom-3d/
+
+# Development harnesses, not runtime code.
+tests/
+tools/
+scripts/
+debug-composites/
+*.md
+Dockerfile
+.dockerignore

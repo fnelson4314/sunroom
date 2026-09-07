@@ -1,3 +1,4 @@
+import { escapeHtml } from "@/utils/escapeHtml";
 import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
@@ -47,20 +48,37 @@ type LineItem = { name: string; amount: number; detail: string };
 // no background colors, the app's own buttons). Instead open a clean window with
 // ONLY the quote HTML and print that — colors print via print-color-adjust and
 // the base64 images embed reliably. Returns true if it handled the print.
-function printHtmlWeb(html: string): boolean {
-  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+function openProposalWindow(): Window | null {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
   const win = window.open("", "_blank", "width=900,height=1200");
+  if (!win) throw new Error("The proposal window was blocked. Allow popups for this app and try again.");
+  win.document.title = "Preparing proposal";
+  win.document.body.textContent = "Preparing your proposal…";
+  return win;
+}
+
+async function printHtmlWeb(html: string, win: Window | null): Promise<boolean> {
   if (!win) return false;
+  if (win.closed) throw new Error("The proposal window was closed. Please try again.");
   win.document.open();
   win.document.write(html);
   win.document.close();
-  const doPrint = () => {
-    win.focus();
-    win.print();
-  };
-  // Give the (base64) images a tick to lay out before printing.
-  if (win.document.readyState === "complete") setTimeout(doPrint, 450);
-  else win.onload = () => setTimeout(doPrint, 450);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.all(Array.from(win.document.images, (img) => img.decode())),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Photo loading timed out")), 20000);
+      }),
+    ]);
+  } catch {
+    throw new Error("The proposal photos could not finish loading. Check your connection and try again.");
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (win.closed) throw new Error("The proposal window was closed. Please try again.");
+  win.focus();
+  win.print();
   return true;
 }
 
@@ -140,7 +158,13 @@ export default function QuoteScreen() {
 
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [pricingResult, setPricingResult] = useState<{ session: unknown; error: boolean } | null>(null);
+  const [pricingAttempt, setPricingAttempt] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const outputBusyRef = useRef(false);
   const [beforeErr, setBeforeErr] = useState(false);
   const [afterErr, setAfterErr] = useState(false);
 
@@ -160,18 +184,34 @@ export default function QuoteScreen() {
   // What the server already holds. Starts null so the debounce below cannot
   // write empty strings over a real discount in the gap before the row loads.
   const lastSavedInputs = useRef<string | null>(null);
+  const inputSavePending = useRef<Promise<void> | null>(null);
+  const [inputSaveStatus, setInputSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [inputSaveAttempt, setInputSaveAttempt] = useState(0);
 
   // ─── Customer share link ──────────────────────────────────────────────────
   // A read-only page the rep texts from the driveway. Held in state because it
   // is created on demand: most quotes never get one.
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const shareBusyRef = useRef(false);
 
   useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setLoadError(false);
+    setSession(null);
+    setShareToken(null);
+    setBeforeErr(false);
+    setAfterErr(false);
+    lastSavedInputs.current = null;
+    setInputSaveStatus("idle");
     const fetchSession = async () => {
       try {
         if (sessionId) {
           const data = await getSession(sessionId);
+          if (!alive) return;
+          if (!data) throw new Error("Saved quote unavailable");
           setSession(data);
           const qi = data?.quote_inputs ?? {};
           setFdPctStr(qi.fd_pct ?? "");
@@ -190,13 +230,16 @@ export default function QuoteScreen() {
           enterSavedSession(data);
         }
       } catch (e) {
+        if (!alive) return;
+        setLoadError(true);
         console.warn("Could not load session:", e);
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     };
     fetchSession();
-  }, [sessionId]);
+    return () => { alive = false; };
+  }, [sessionId, loadAttempt]);
 
   // Save the sales inputs back to the row. Debounced — they are typed a
   // character at a time — and skipped when nothing actually changed, so opening
@@ -209,27 +252,62 @@ export default function QuoteScreen() {
       deposit: depositStr,
     };
     const json = JSON.stringify(payload);
-    if (json === lastSavedInputs.current) return;
+    if (json === lastSavedInputs.current && !inputSavePending.current) {
+      setInputSaveStatus("idle");
+      return;
+    }
+    let alive = true;
+    setInputSaveStatus("saving");
     const t = setTimeout(() => {
-      updateSession(sessionId, { quote_inputs: payload })
-        .then(() => {
-          lastSavedInputs.current = json;
+      // Finish any earlier write first, including when the user restores the
+      // original value while a different value is still being saved.
+      const pending = (inputSavePending.current ?? Promise.resolve())
+        .then(async () => {
+          if (alive) await updateSession(sessionId, { quote_inputs: payload });
         })
-        .catch((e) => console.warn("Could not save quote inputs:", e));
+        .then(() => {
+          if (alive) {
+            lastSavedInputs.current = json;
+            setInputSaveStatus("saved");
+          }
+        })
+        .catch((e) => {
+          if (alive) setInputSaveStatus("error");
+          console.warn("Could not save quote inputs:", e);
+        })
+        .finally(() => {
+          if (inputSavePending.current === pending) inputSavePending.current = null;
+        });
+      inputSavePending.current = pending;
     }, 800);
-    return () => clearTimeout(t);
-  }, [sessionId, fdPctStr, yesPctStr, depositStr]);
+    return () => { alive = false; clearTimeout(t); };
+  }, [sessionId, fdPctStr, yesPctStr, depositStr, inputSaveAttempt]);
 
   // Rebuild the pricing from the row's own draft_state when no priceBreakdown
   // param came with us. Costs one catalog fetch and only on the revisit path.
   useEffect(() => {
+    let alive = true;
+    setAllOptions([]);
+    setPricingResult(null);
     if (priceBreakdown || !session?.draft_state) return;
     configure.hydrateFromDraft(session.draft_state);
     getFullCatalog()
-      .then((d) => setAllOptions(d.options))
-      .catch(() => {});
+      .then((d) => {
+        if (!alive) return;
+        if (!d.options?.length) throw new Error("Pricing catalog unavailable");
+        setAllOptions(d.options);
+        setPricingResult({ session, error: false });
+      })
+      .catch(() => {
+        if (alive) setPricingResult({ session, error: true });
+      });
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, priceBreakdown]);
+  }, [session, priceBreakdown, pricingAttempt]);
+
+  const needsPricing = !priceBreakdown && !!session?.draft_state;
+  const pricingPending = needsPricing && pricingResult?.session !== session;
+  const pricingError = needsPricing && pricingResult?.session === session && pricingResult?.error;
 
   const today = new Date().toLocaleDateString("en-US", {
     year: "numeric",
@@ -363,6 +441,8 @@ export default function QuoteScreen() {
   // Fall back to the session's stored house photo when arriving from a saved
   // session (where the local photoUri param isn't present), so "before" loads.
   const beforeUrl = photoUri || session?.house_photo_url || "";
+  useEffect(() => { setBeforeErr(false); }, [beforeUrl]);
+  useEffect(() => { setAfterErr(false); }, [afterUrl]);
 
   // ─── PDF ──────────────────────────────────────────────────
 
@@ -393,8 +473,8 @@ export default function QuoteScreen() {
             .map(
               (item) => `
           <tr>
-            <td>${item.name}</td>
-            <td>${item.detail}</td>
+            <td>${escapeHtml(item.name)}</td>
+            <td>${escapeHtml(item.detail)}</td>
             <td>$${item.amount.toLocaleString()}</td>
           </tr>`,
             )
@@ -406,17 +486,17 @@ export default function QuoteScreen() {
         ? `<div class="photos-grid">
             <div class="photo-card">
               <div class="photo-label">BEFORE</div>
-              <img src="${beforeDataUri}" />
+              <img src="${escapeHtml(beforeDataUri)}" />
             </div>
             <div class="photo-card">
               <div class="photo-label after">AFTER (AI VISUALIZATION)</div>
-              <img src="${afterDataUri}" />
+              <img src="${escapeHtml(afterDataUri)}" />
             </div>
           </div>`
-        : afterDataUri
+        : (afterDataUri || beforeDataUri)
           ? `<div class="photo-card-full">
-              <div class="photo-label">AI DESIGN VISUALIZATION</div>
-              <img src="${afterDataUri}" style="width:100%;height:260px;object-fit:cover;border-radius:6px;" />
+              <div class="photo-label">${afterDataUri ? "AI DESIGN VISUALIZATION" : "ORIGINAL HOUSE PHOTO"}</div>
+              <img src="${escapeHtml(afterDataUri || beforeDataUri)}" style="width:100%;height:260px;object-fit:contain;border-radius:6px;" />
             </div>`
           : "";
 
@@ -468,7 +548,7 @@ export default function QuoteScreen() {
   .spec-value { font-size: 13px; font-weight: 600; color: #1b232e; }
   .divider { height: 1px; background: #e5e7eb; margin: 16px 0; }
   .photos-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 4px; }
-  .photo-card img { width: 100%; height: 175px; object-fit: cover; border-radius: 8px; border: 1px solid #e5e7eb; display: block; }
+  .photo-card img { width: 100%; height: 175px; object-fit: contain; border-radius: 8px; border: 1px solid #e5e7eb; display: block; }
   .photo-label { font-size: 9.5px; font-weight: 700; letter-spacing: 1.2px; color: #6b7280; margin-bottom: 6px; text-transform: uppercase; }
   .photo-label.after { color: #E1251B; }
   table { width: 100%; border-collapse: collapse; }
@@ -554,30 +634,30 @@ export default function QuoteScreen() {
 
 <div class="header">
   <div>
-    <div class="company">${Brand.company}</div>
+    <div class="company">${escapeHtml(Brand.company)}</div>
     <div class="tagline">Windows &bull; Sunrooms &bull; Home Exteriors</div>
   </div>
   <div class="meta-right">
     <div class="meta-kicker">Sunroom Proposal</div>
-    <div class="quote-num">${quoteNumber}</div>
-    <div class="meta-date">${today}</div>
+    <div class="quote-num">${escapeHtml(quoteNumber)}</div>
+    <div class="meta-date">${escapeHtml(today)}</div>
   </div>
 </div>
 
 <div class="two-col">
   <div class="col">
     <div class="label">Prepared For</div>
-    <div class="customer-name">${customerName}</div>
-    ${customerEmail ? `<div class="customer-email">${customerEmail}</div>` : ""}
+    <div class="customer-name">${escapeHtml(customerName)}</div>
+    ${customerEmail ? `<div class="customer-email">${escapeHtml(customerEmail)}</div>` : ""}
   </div>
   ${
     widthFt || depthFt || heightFt
       ? `<div class="col">
       <div class="label">Project Specifications</div>
       <div class="specs-grid">
-        ${widthFt ? `<div><div class="spec-label">Front Width</div><div class="spec-value">${widthFt} ft</div></div>` : ""}
-        ${depthFt ? `<div><div class="spec-label">Depth</div><div class="spec-value">${depthFt} ft</div></div>` : ""}
-        ${heightFt ? `<div><div class="spec-label">Wall Height</div><div class="spec-value">${heightFt} ft</div></div>` : ""}
+        ${widthFt ? `<div><div class="spec-label">Front Width</div><div class="spec-value">${escapeHtml(widthFt)} ft</div></div>` : ""}
+        ${depthFt ? `<div><div class="spec-label">Depth</div><div class="spec-value">${escapeHtml(depthFt)} ft</div></div>` : ""}
+        ${heightFt ? `<div><div class="spec-label">Wall Height</div><div class="spec-value">${escapeHtml(heightFt)} ft</div></div>` : ""}
         ${widthFt && depthFt ? `<div><div class="spec-label">Floor Area</div><div class="spec-value">${(widthFt * depthFt).toFixed(0)} sq ft</div></div>` : ""}
       </div>
     </div>`
@@ -588,7 +668,7 @@ export default function QuoteScreen() {
 ${
   photosHTML
     ? `<div class="divider"></div>
-       <div class="label" style="margin-bottom:10px">Design Visualization</div>
+       <div class="label" style="margin-bottom:10px">${afterDataUri ? "Design Visualization" : "Project Photo"}</div>
        ${photosHTML}`
     : ""
 }
@@ -618,7 +698,7 @@ ${
     ? `<div class="divider"></div>
        <div class="notes-box">
          <div class="label" style="margin-bottom:6px">Notes &amp; Requirements</div>
-         <p>${notes}</p>
+         <p>${escapeHtml(notes).replace(/\r?\n/g, "<br/>")}</p>
        </div>`
     : ""
 }
@@ -626,18 +706,18 @@ ${
 <div class="footer">
   This proposal is an estimate based on the selected configuration and is subject to site inspection.<br/>
   Final pricing may vary based on structural requirements, permits, and site conditions.<br/>
-  <span class="validity">Valid for 30 days · ${today}</span>
+  <span class="validity">Valid for 30 days · ${escapeHtml(today)}</span>
 </div>
 
 <div class="page2">
   <div class="header" style="margin-bottom:18px">
     <div>
-      <div class="company">${Brand.company}</div>
+      <div class="company">${escapeHtml(Brand.company)}</div>
       <div class="tagline">Your Investment &amp; Financing</div>
     </div>
     <div class="meta-right">
       <div class="meta-kicker">Sunroom Proposal</div>
-      <div class="quote-num">${quoteNumber}</div>
+      <div class="quote-num">${escapeHtml(quoteNumber)}</div>
     </div>
   </div>
 
@@ -647,14 +727,14 @@ ${
   </div>
 
   <div class="divider"></div>
-  <div class="label" style="margin-bottom:8px">${Brand.promoName}</div>
-  <div class="promo-line"><span>${Brand.promoName} Savings${fdPct ? " (" + fdPct + "%)" : ""}</span><span class="save">&minus;${money(fdSavings)}</span></div>
-  <div class="invest-line"><span>${Brand.investName}</span><span class="amt">${money(factoryDirectInvestment)}</span></div>
-  <div class="fin-basis">Monthly options based on your ${Brand.investName}</div>
+  <div class="label" style="margin-bottom:8px">${escapeHtml(Brand.promoName)}</div>
+  <div class="promo-line"><span>${escapeHtml(Brand.promoName)} Savings${fdPct ? " (" + fdPct + "%)" : ""}</span><span class="save">&minus;${money(fdSavings)}</span></div>
+  <div class="invest-line"><span>${escapeHtml(Brand.investName)}</span><span class="amt">${money(factoryDirectInvestment)}</span></div>
+  <div class="fin-basis">Monthly options based on your ${escapeHtml(Brand.investName)}</div>
   ${financeCardsHTML(factoryDirectInvestment)}
 
   <div class="divider"></div>
-  <div class="label yes" style="margin-bottom:8px">${Brand.financeName}</div>
+  <div class="label yes" style="margin-bottom:8px">${escapeHtml(Brand.financeName)}</div>
   <div class="promo-line"><span>Additional Savings${yesPct ? " (" + yesPct + "%)" : ""}</span><span class="save">&minus;${money(yesSavings)}</span></div>
   <div class="invest-line strong"><span>Total Investment</span><span class="amt">${money(totalInvestment)}</span></div>
   ${
@@ -674,7 +754,8 @@ ${
   };
 
   const handleShare = async () => {
-    if (!sessionId || sharing) return;
+    if (!sessionId || shareBusyRef.current) return;
+    shareBusyRef.current = true;
     setSharing(true);
     try {
       const url = shareToken
@@ -683,20 +764,30 @@ ${
       if (!shareToken) setShareToken(url.split("/share/")[1] ?? null);
 
       // navigator.share needs a user gesture and only exists on some browsers;
-      // the clipboard is the fallback that always works. On native the OS sheet
+      // the clipboard is a fallback when allowed. On native the OS sheet
       // is the whole point - it puts the link straight into a text message.
       if (Platform.OS === "web") {
         const nav: any = globalThis.navigator;
         if (nav?.share) {
-          await nav.share({ title: "Your sunroom design", url });
-        } else {
-          await nav?.clipboard?.writeText?.(url);
+          try {
+            await nav.share({ title: "Your sunroom design", url });
+            return;
+          } catch (e: any) {
+            if (e?.name === "AbortError") return;
+          }
+        }
+        try {
+          if (!nav?.clipboard?.writeText) throw new Error("Clipboard unavailable");
+          await nav.clipboard.writeText(url);
           notice(url, "Link copied");
+        } catch {
+          notice(`Your link is ready, but this browser could not copy it automatically:\n\n${url}`, "Share link ready");
         }
       } else {
         await Share.share({ message: url });
       }
     } catch (e: any) {
+      if (e?.name === "AbortError") return;
       console.warn("Share failed:", e);
       notice(
         "Could not create a share link. If this keeps happening the database " +
@@ -704,20 +795,28 @@ ${
         "Share failed",
       );
     } finally {
+      shareBusyRef.current = false;
       setSharing(false);
     }
   };
 
   const handleStopSharing = () => {
-    if (!sessionId) return;
+    if (!sessionId || shareBusyRef.current) return;
     confirmLeave(
       "Stop sharing this design? The link you sent the customer will stop working.",
       async () => {
+        if (shareBusyRef.current) return;
+        shareBusyRef.current = true;
+        setRevoking(true);
         try {
           await revokeShareLink(sessionId);
           setShareToken(null);
         } catch (e) {
           console.warn("Could not revoke share link:", e);
+          notice("Could not stop sharing. The customer link may still be active. Check your connection and try Stop sharing again.", "Sharing could not be stopped");
+        } finally {
+          shareBusyRef.current = false;
+          setRevoking(false);
         }
       },
       { title: "Stop sharing?", confirmText: "Stop sharing" },
@@ -725,8 +824,13 @@ ${
   };
 
   const handleExportPDF = async () => {
+    if (outputBusyRef.current) return;
+    outputBusyRef.current = true;
     setExporting(true);
+    let proposalWindow: Window | null = null;
     try {
+      // Open during the click, before photo preparation loses browser activation.
+      proposalWindow = openProposalWindow();
       // Convert both images to base64 so they embed in the PDF regardless of URI type
       const [beforeB64, afterB64] = await Promise.all([
         toBase64DataUri(beforeUrl),
@@ -738,7 +842,7 @@ ${
       const html = buildQuoteHTML(beforeB64 || beforeUrl, afterB64 || afterUrl);
 
       // Web: print a clean dedicated window (use the browser's "Save as PDF").
-      if (printHtmlWeb(html)) return;
+      if (await printHtmlWeb(html, proposalWindow)) return;
 
       const { uri } = await Print.printToFileAsync({ html, base64: false });
       const canShare = await Sharing.isAvailableAsync();
@@ -748,16 +852,26 @@ ${
           dialogTitle: `Quote ${quoteNumber}`,
           UTI: "com.adobe.pdf",
         });
+      } else {
+        notice("PDF sharing is unavailable on this device. Use Print to choose an available output destination.", "PDF sharing unavailable");
       }
-    } catch (e) {
+    } catch (e: any) {
+      proposalWindow?.close();
       console.warn("PDF export failed:", e);
+      notice(e?.message || "The proposal could not be exported. Please try again.", "Could not export PDF");
     } finally {
+      outputBusyRef.current = false;
       setExporting(false);
     }
   };
 
   const handlePrint = async () => {
+    if (outputBusyRef.current) return;
+    outputBusyRef.current = true;
+    setPrinting(true);
+    let proposalWindow: Window | null = null;
     try {
+      proposalWindow = openProposalWindow();
       const [beforeB64, afterB64] = await Promise.all([
         toBase64DataUri(beforeUrl),
         toBase64DataUri(afterUrl),
@@ -765,14 +879,19 @@ ${
       // Prefer embedded base64; fall back to the raw URL (the dedicated print
       // window / native printer can load remote images even if fetch was blocked).
       const html = buildQuoteHTML(beforeB64 || beforeUrl, afterB64 || afterUrl);
-      if (printHtmlWeb(html)) return;
+      if (await printHtmlWeb(html, proposalWindow)) return;
       await Print.printAsync({ html });
-    } catch (e) {
+    } catch (e: any) {
       console.warn("Print failed:", e);
+      proposalWindow?.close();
+      notice(e?.message || "The proposal could not be printed. Please try again.", "Could not print proposal");
+    } finally {
+      outputBusyRef.current = false;
+      setPrinting(false);
     }
   };
 
-  if (loading) {
+  if (loading || pricingPending) {
     return (
       <View style={styles.container}>
         <Column style={styles.loadingWrap}>
@@ -789,12 +908,36 @@ ${
     );
   }
 
+  if (loadError || pricingError) {
+    return (
+      <View style={styles.container}>
+        <Column style={styles.loadingWrap}>
+          <Text style={styles.company} accessibilityRole="header">Quote unavailable</Text>
+          <Text style={styles.loadingText} accessibilityRole="alert">
+            {pricingError
+              ? "Could not load pricing details. Check your connection and try again before sharing or printing this quote."
+              : "Could not load this saved quote. Check your connection and try again."}
+          </Text>
+          <Button label="Retry" onPress={() => {
+            if (pricingError) {
+              setPricingResult(null);
+              setPricingAttempt((attempt) => attempt + 1);
+            } else setLoadAttempt((attempt) => attempt + 1);
+          }} />
+          <Button label="Back" variant="secondary" onPress={() => router.back()} />
+        </Column>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
       >
         {/* Header */}
         <View style={styles.header}>
@@ -869,10 +1012,13 @@ ${
                       <Text style={styles.photoFallbackText}>
                         Photo unavailable
                       </Text>
+                      <Button label="Retry photo" variant="ghost" size="sm"
+                        onPress={() => setBeforeErr(false)} />
                     </View>
                   ) : (
                     <Image
                       source={{ uri: beforeUrl }}
+                      accessibilityLabel="Original house photo"
                       style={styles.photoImage}
                       resizeMode="contain"
                       onError={() => setBeforeErr(true)}
@@ -890,10 +1036,13 @@ ${
                       <Text style={styles.photoFallbackText}>
                         Render unavailable
                       </Text>
+                      <Button label="Retry render" variant="ghost" size="sm"
+                        onPress={() => setAfterErr(false)} />
                     </View>
                   ) : (
                     <Image
                       source={{ uri: afterUrl }}
+                      accessibilityLabel="Proposed sunroom design, AI visualization"
                       style={styles.photoImage}
                       resizeMode="contain"
                       onError={() => setAfterErr(true)}
@@ -983,6 +1132,19 @@ ${
         </View>
 
         {/* ─── Factory Direct Promotion ─── */}
+        {sessionId && inputSaveStatus !== "idle" ? (
+          <View style={styles.shareRow}>
+            <Text style={styles.shareText} accessibilityLiveRegion="polite">
+              {inputSaveStatus === "saving" ? "Saving discounts and deposit…"
+                : inputSaveStatus === "saved" ? "Discounts and deposit saved"
+                : "Discounts and deposit could not be saved. Keep this quote open and retry."}
+            </Text>
+            {inputSaveStatus === "error" ? (
+              <Button label="Retry save" variant="ghost" size="sm"
+                onPress={() => setInputSaveAttempt((attempt) => attempt + 1)} />
+            ) : null}
+          </View>
+        ) : null}
         <Text style={styles.sectionLabel}>
           {Brand.promoName.toUpperCase()} (SAVINGS)
         </Text>
@@ -991,6 +1153,9 @@ ${
             <TextInput
               style={styles.pctInput}
               value={fdPctStr}
+              accessibilityLabel={`${Brand.promoName} discount percentage`}
+              accessibilityHint="Percentage deducted from the original MSRP."
+              inputMode="decimal"
               onChangeText={setFdPctStr}
               keyboardType="decimal-pad"
               placeholder="0"
@@ -1022,6 +1187,9 @@ ${
             <TextInput
               style={styles.pctInput}
               value={yesPctStr}
+              accessibilityLabel={`${Brand.financeName} discount percentage`}
+              accessibilityHint="Additional percentage deducted from the original MSRP."
+              inputMode="decimal"
               onChangeText={setYesPctStr}
               keyboardType="decimal-pad"
               placeholder="0"
@@ -1045,6 +1213,9 @@ ${
             <TextInput
               style={styles.moneyInput}
               value={depositStr}
+              accessibilityLabel="Optional deposit in dollars"
+              accessibilityHint="Reduces the amount financed after discounts."
+              inputMode="decimal"
               onChangeText={setDepositStr}
               keyboardType="decimal-pad"
               placeholder="0"
@@ -1081,6 +1252,7 @@ ${
           </>
         ) : null}
 
+
         {/* Only once a link exists: a "stop sharing" for something never shared
             is noise, and this is the one control that takes something back. */}
         {shareToken ? (
@@ -1094,6 +1266,8 @@ ${
               variant="ghost"
               size="sm"
               onPress={handleStopSharing}
+              loading={revoking}
+              disabled={sharing}
             />
           </View>
         ) : null}
@@ -1119,6 +1293,7 @@ ${
           size="lg"
           onPress={handleExportPDF}
           loading={exporting}
+          disabled={printing}
           fill
         />
         <View style={styles.secondaryRow}>
@@ -1132,10 +1307,11 @@ ${
               variant="secondary"
               onPress={handleShare}
               loading={sharing}
+              disabled={revoking}
               fill
             />
           ) : null}
-          <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} fill />
+          <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} fill />
           <Button
             label="Design"
             icon="arrow-left"

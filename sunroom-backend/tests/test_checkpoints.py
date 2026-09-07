@@ -117,5 +117,64 @@ assert renamed[0]["total_price"] == 48300
 assert renamed[1]["label"] == "V2"
 assert cp.sync_after_rename([dict(v1)], "nope", "x")[0]["label"] == "V1"
 
-print("checkpoints: append pairs config with render, activate restores all three")
+# ── the size columns move with the switch ────────────────────────────────────
+# They are live columns exactly like the price. Leaving them behind printed the
+# PREVIOUS version's dimensions in the customer's own PROJECT SPECS, directly
+# above line items priced from the RESTORED one: session cff95258 restored to a
+# 120in side wall still read "Depth 11 ft" over "120in -> 10 x 8 ft".
+two_wall = {"walls": [
+    {"id": "A", "widthIn": "122", "heightIn": "96"},
+    {"id": "B", "widthIn": "168", "heightIn": "96"},
+]}
+assert cp.dimensions_of(two_wall) == {"width_ft": 14.0, "depth_ft": 11.0, "height_ft": 8.0}
+
+# Feet are CEILED, matching the configurator's inToCeilFt: 122in is 11ft, and
+# the pricing and the printed dimension have to agree about that.
+narrowed = {"walls": [dict(two_wall["walls"][0], widthIn="120"), two_wall["walls"][1]]}
+assert cp.dimensions_of(narrowed)["depth_ft"] == 10.0
+
+# A patio cover has no walls; its footprint is its own three fields.
+assert cp.dimensions_of({
+    "walls": [], "roofOnlyWidthIn": "120", "roofOnlyDepthIn": "144",
+    "roofOnlyWallHeightIn": "84",
+}) == {"width_ft": 10.0, "depth_ft": 12.0, "height_ft": 7.0}
+
+# Undeducible dimensions are OMITTED, never written as null — a one-wall nook
+# has no side wall, and blanking a size the row already holds is worse.
+assert "depth_ft" not in cp.dimensions_of({"walls": [{"id": "B", "widthIn": "96", "heightIn": "96"}]})
+assert cp.dimensions_of({}) == {}
+assert cp.dimensions_of(None) == {}
+assert cp.dimensions_of({"walls": "junk"}) == {}
+assert cp.dimensions_of({"walls": [{"id": "B", "widthIn": "0"}]}) == {}
+
+# A screen room keeps its own wall array — the activeWalls() rule. The two are
+# kept in sync by the configurator, so this only stops that sync being
+# load-bearing for a dimension the customer sees.
+screen_state = {
+    "selectedProductLine": {"wall_system": "2_inch"},
+    "walls": [{"id": "B", "widthIn": "999", "heightIn": "999"}],
+    "screenRoom": {"walls": [
+        {"id": "A", "widthIn": "145", "heightIn": "84"},
+        {"id": "B", "widthIn": "145", "heightIn": "84"},
+    ]},
+}
+assert cp.dimensions_of(screen_state) == {"width_ft": 13.0, "depth_ft": 13.0, "height_ft": 7.0}
+# A non-screen room still reads the sunroom array, untouched.
+assert cp.dimensions_of({
+    "selectedProductLine": {"wall_system": "4_inch"},
+    "walls": [{"id": "B", "widthIn": "240", "heightIn": "96"}],
+    "screenRoom": {"walls": [{"id": "B", "widthIn": "12", "heightIn": "12"}]},
+})["width_ft"] == 20.0
+# A screen room with no screen walls yet falls back rather than crashing.
+assert cp.dimensions_of({"selectedProductLine": {"wall_system": "2_inch"}}) == {}
+
+# ...and activate_patch carries them, so the switch is a FULL restore.
+sized = cp.activate_patch({"id": "c9", "draft_state": narrowed, "render_urls": ["u"],
+                           "total_price": 52032})
+assert sized["depth_ft"] == 10.0 and sized["width_ft"] == 14.0
+assert sized["total_price"] == 52032 and sized["active_checkpoint"] == "c9"
+# A checkpoint with no config must not blank the row's dimensions.
+assert "width_ft" not in cp.activate_patch({"id": "c0", "render_urls": ["u"]})
+
+print("checkpoints: append pairs config with render, activate restores all four")
 sys.exit(0)
