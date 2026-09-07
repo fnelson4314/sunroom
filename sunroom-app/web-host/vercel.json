@@ -1,0 +1,9 @@
+{
+  "routes": [
+    { "src": "/assets/node_modules/(.*)", "dest": "/assets/vendor/$1" },
+    { "handle": "filesystem" },
+    { "src": "/session/[^/]+/?", "dest": "/index.html" },
+    { "src": "/([^/.]+)/?", "dest": "/$1.html" },
+    { "src": "/(.*)", "dest": "/index.html" }
+  ]
+}

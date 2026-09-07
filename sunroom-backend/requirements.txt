@@ -17,5 +17,8 @@ pydantic==2.13.4
 pyjwt==2.13.0
 python-dotenv==1.2.2
 redis==7.4.0
+# Error reporting (app/observability.py). Inert unless SENTRY_DSN is set, so it
+# changes nothing locally or in the test suite.
+sentry-sdk==2.42.0
 supabase==2.30.0
 uvicorn==0.47.0

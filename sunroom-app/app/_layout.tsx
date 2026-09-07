@@ -4,6 +4,7 @@ import { Colors } from "@/constants/Colors";
 import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
 import { DesignSessionProvider } from "@/contexts/DesignSession";
 import LoginScreen from "@/app/login";
+import { initObservability } from "@/services/observability";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
 import { useEffect } from "react";
@@ -36,6 +37,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   if (!signedIn) return <LoginScreen />;
   return <>{children}</>;
 }
+
+// At module scope, before React renders anything. An error thrown while the
+// providers mount is exactly the "white screen and no idea why" case this
+// exists for, and an init inside a component would be too late to catch it.
+// No-ops on native and whenever EXPO_PUBLIC_SENTRY_DSN is unset.
+initObservability();
 
 export default function RootLayout() {
   return (

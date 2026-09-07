@@ -1,0 +1,7 @@
+# Netlify / Cloudflare Pages equivalent of web-host/vercel.json.
+# The dynamic route first — it must win over the catch-all below it.
+/session/*   /session/[id].html   200
+# Clean URLs: Expo Router navigates to /configure, not /configure.html, so a
+# refresh or a shared link on any route 404s on a plain static host. Verified:
+# every extensionless route returned 404 before this existed.
+/*           /index.html          200

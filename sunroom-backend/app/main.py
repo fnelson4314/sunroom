@@ -4,10 +4,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import warm_jwks
+from app.observability import init_sentry
 from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
 from app.routers import catalog, sessions, generate, share
 
 logger = logging.getLogger(__name__)
+
+init_sentry("api")
 
 app = FastAPI(title="Sunroom API")
 

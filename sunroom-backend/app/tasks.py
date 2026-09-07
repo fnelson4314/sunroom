@@ -6,7 +6,9 @@ from app.prompt_builder import (
     build_gpt_instruction,
     build_kontext_instruction,
 )
+from app.observability import note_session
 from app.replicate_service import (
+    PermanentUpstreamError,
     prepare_and_mask,
     run_flux_fill_lora,
     run_flux_control_dev,
@@ -626,6 +628,10 @@ def generate_sunroom(
 
     try:
         validate_uuid(session_id)
+        # So a report reads "generation failed for 322b6521" rather than
+        # "generation failed". The id is what makes it reproducible: the row
+        # holds the photo, the capture and the exact config that broke.
+        note_session(session_id)
 
         if is_cancelled():
             logger.info(f"[{session_id}] Cancelled before start — aborting")
@@ -1111,6 +1117,10 @@ def generate_sunroom(
 
         results: list[str | None] = [None] * n
         glass_scores: dict[int, float] = {}  # index -> in-glass hallucination score
+        # Kept so a total failure can say whether it is worth retrying. A
+        # variation that died on bad credentials will die the same way next
+        # time, and the retry re-runs the 3D composite too.
+        var_errors: list[Exception] = []
         with ThreadPoolExecutor(max_workers=n) as pool:
             future_to_index = {
                 pool.submit(render_one, i, base_seed + i): i for i in range(n)
@@ -1121,6 +1131,7 @@ def generate_sunroom(
                     results[i] = future.result()
                     logger.info(f"[{session_id}] [v{i}] complete: {results[i]}")
                 except Exception as var_err:
+                    var_errors.append(var_err)
                     logger.warning(f"[{session_id}] [v{i}] failed: {var_err}")
 
         if is_cancelled():
@@ -1130,6 +1141,16 @@ def generate_sunroom(
         # Keep submission order (variation 0..n-1) so the gallery is stable.
         render_urls = [url for url in results if url]
         if not render_urls:
+            # Preserve permanence through the collapse. Every variation failing
+            # for a reason a retry cannot fix makes the WHOLE job unretryable —
+            # otherwise "all variations failed" is an opaque Exception and the
+            # task re-renders the composite twice more to reach the same 401.
+            if var_errors and all(
+                isinstance(err, PermanentUpstreamError) for err in var_errors
+            ):
+                raise PermanentUpstreamError(
+                    f"all variations failed: {var_errors[0]}"
+                )
             raise Exception("all variations failed")
 
         # Over-generate filter: score the pool, keep the best NUM_VARIATIONS.
@@ -1326,4 +1347,14 @@ def generate_sunroom(
             "The sunroom render did not finish.",
             {"session_id": session_id},
         )
+        # A retry re-runs EVERYTHING, the 3D composite included. That is right
+        # for a timeout or a 5xx and wrong for bad credentials, no billing or a
+        # rejected request: the same call fails the same way, and the only
+        # result is more renderer load. Fail once, loudly.
+        if isinstance(e, PermanentUpstreamError):
+            logger.error(
+                f"[{session_id}] Not retrying — this cannot succeed until it is "
+                f"fixed upstream: {e}"
+            )
+            raise
         raise self.retry(exc=e, countdown=10)

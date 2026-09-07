@@ -7,6 +7,7 @@ import {
   supabase,
 } from "@/services/auth";
 import type { Session } from "@supabase/supabase-js";
+import { noteRep } from "@/services/observability";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /**
@@ -107,6 +108,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // screen, instead of leaving a signed-out app looking signed in.
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
       if (alive) setSession(next);
+      // Tag reports with WHICH rep, so "everyone" and "one person's device" are
+      // distinguishable. The id, never the email — that is enough to answer the
+      // question without putting an identity in a third-party dashboard.
+      noteRep(next?.user?.id ?? null);
     });
     return () => {
       alive = false;

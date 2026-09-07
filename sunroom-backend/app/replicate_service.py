@@ -27,14 +27,34 @@ LORA_SCALE = float(os.getenv("LORA_SCALE", "0.85"))
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+class PermanentUpstreamError(Exception):
+    """An upstream failure that retrying cannot fix.
+
+    Bad credentials, no billing, a malformed request: the same call will fail
+    the same way in ten seconds. `generate_sunroom` retries twice on ANY
+    exception, and the whole pipeline — including the 3D composite — runs again
+    each time. A revoked Replicate token therefore cost FOUR renderer runs
+    before failing identically (observed in production 2026-09-07), and with
+    several reps that is real load bought for nothing.
+
+    NOT for 429 or 5xx: those are exactly the cases a retry exists for.
+    """
+
+
 def _handle_http_error(e: httpx.HTTPStatusError):
     status = e.response.status_code
     if status == 401:
-        raise Exception("Replicate API key is invalid or missing")
+        raise PermanentUpstreamError(
+            "Replicate API key is invalid or missing"
+        )
     elif status == 402:
-        raise Exception("Replicate account requires payment — add billing at replicate.com/account/billing")
+        raise PermanentUpstreamError(
+            "Replicate account requires payment — add billing at replicate.com/account/billing"
+        )
     elif status == 422:
-        raise Exception(f"Replicate rejected the request (422) — check input fields: {e.response.text}")
+        raise PermanentUpstreamError(
+            f"Replicate rejected the request (422) — check input fields: {e.response.text}"
+        )
     elif status == 429:
         raise Exception("Replicate rate limit hit — retry later")
     else:
@@ -851,7 +871,9 @@ def run_gpt_image(image_url: str, prompt: str, model_slug: str = None) -> str:
     model = model_slug or os.getenv("GPT_IMAGE_MODEL", "openai/gpt-image-2")
     key = os.getenv("OPENAI_API_KEY")
     if not key:
-        raise Exception("OPENAI_API_KEY missing — required by the gpt-image models")
+        raise PermanentUpstreamError(
+            "OPENAI_API_KEY missing — required by the gpt-image models"
+        )
 
     # Header read only — the source URL is already public, so it goes to the
     # model untouched. We just need its shape to pick the ratio and to hand the
