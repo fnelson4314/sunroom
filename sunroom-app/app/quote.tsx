@@ -5,6 +5,7 @@ import Icon from "@/components/ui/Icon";
 import { Column, StickyFooter } from "@/components/ui/Layout";
 import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
+import { goHome } from "@/utils/goHome";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import {
   FontSize,
@@ -1327,7 +1328,7 @@ ${
             onPress={() =>
               confirmLeave(
                 "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
-                () => router.dismissAll(),
+                goHome,
                 { title: "Start a new design?", confirmText: "New Design" },
               )
             }

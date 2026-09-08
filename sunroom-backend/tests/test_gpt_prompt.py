@@ -106,14 +106,26 @@ for pt in ("fixed_glass", "fixed_tk", "oper_kneewall"):
 sliding = build_gpt_instruction(wall_data=wall_data(panel_type="door", door="sliding"))
 assert "sliding glass patio door" in sliding
 # The hardware wording must match what THIS mode's composite draws. scene.html is
-# mode-aware: the leaf frame, kick rail, threshold and long vertical bar pull are
-# all gated on GLASS_STYLE === "kontext", and the live mode is "gpt", which draws
-# a bold central stile and a small dark C-SHAPED pull instead. Describing the
-# kontext hardware here put a handle in the prompt that is not in the picture
-# (user, 2026-08-25).
+# mode-aware: the leaf frame, kick rail and long vertical bar pull are gated on
+# GLASS_STYLE === "kontext", and the live mode is "gpt", which draws a bold
+# central stile and a small dark C-SHAPED pull instead. Describing the kontext
+# hardware here put a handle in the prompt that is not in the picture (user,
+# 2026-08-25).
 assert "C-shaped pull" in sliding, "gpt draws a C-shaped pull, not a bar"
 assert "central stile" in sliding
-for kontext_only in ("kick rail", "threshold", "leaf frame", "vertical pull handle"):
+# THE THRESHOLD MOVED SIDES ON 2026-09-08, and this assertion moved with it.
+# It used to sit in the list below, correctly: the gpt composite drew no
+# threshold, so naming one was naming what was not there. It was behind
+# `GLASS_STYLE === "kontext"` -- the hand-enumerated mode gate readsPixels()
+# exists to prevent -- and `gpt` had simply never been added, so the door the
+# product ships had none. It is now drawn in every pixel-reading mode, verified
+# with a magenta probe (54px wide, ~112 luma against a 217 cream kneewall), so
+# the words may name it. This is the rule working in the intended direction:
+# pixels first, words after.
+assert "threshold" in sliding, (
+    "the composite draws a threshold now; the phrase must say so"
+)
+for kontext_only in ("kick rail", "leaf frame", "vertical pull handle"):
     assert kontext_only not in sliding, f"kontext-only hardware in a gpt prompt: {kontext_only}"
 
 # The kontext table must NOT be dragged along: it describes the kontext
@@ -165,7 +177,10 @@ assert "sliding glass patio door" in sliding_t
 # Same hardware wording as the plain sliding door: the composite draws the same
 # stile and pull whether or not there is a transom above.
 assert "C-shaped pull" in sliding_t and "central stile" in sliding_t
-for kontext_only in ("kick rail", "threshold", "leaf frame", "vertical pull handle"):
+# ...including the threshold, which the composite now draws in every
+# pixel-reading mode. See the note on the plain sliding door above.
+assert "threshold" in sliding_t
+for kontext_only in ("kick rail", "leaf frame", "vertical pull handle"):
     assert kontext_only not in sliding_t, kontext_only
 assert "hinged" not in sliding_t, "a sliding door must not mention hinged doors"
 
@@ -227,16 +242,26 @@ assert "sunroom" in build_gpt_instruction(wall_system="4_inch")
 longest = build_gpt_instruction(
     wall_color="tan", wall_data=wall_data(knee="vinyl", wing="hardieboard")
 )
-# 780: base + kneewall clause + the longest door clause (sliding, ~150 chars).
-# Two clauses were added on 2026-08-25 and this is now the third bump. Treat a
-# further one as a signal to re-run the short-vs-long comparison rather than as a
-# number to raise: length is not free on this model, it is just cheaper than the
-# config coming out wrong.
+# THIS IS A RUNAWAY GUARD, NOT A QUALITY CAP (user, 2026-09-08). The earlier
+# number was 780 and treated as a ceiling to defend. The user's call: a longer
+# prompt is not a problem if the extra words are needed for a better result.
+#
+# That is consistent with what the evidence actually says. The A/B that LOST was
+# the 1900-char Kontext instruction, which was accumulated PROHIBITIONS from
+# arguing with FLUX; the roof-only regression at 774 chars was decorative gutter
+# detail. Neither is evidence against a clause that buys discrimination the
+# model does not otherwise have. What costs adherence is words that compete with
+# the image, not words that resolve it.
+#
+# So the bound stays only to catch a clause that has genuinely run away, and it
+# is deliberately generous. If you raise it, the question to answer is not "is
+# this too long" but "does this sentence tell the model something it cannot see,
+# that it is currently getting wrong".
 longest_with_door = build_gpt_instruction(
     wall_color="tan",
     wall_data=wall_data(knee="vinyl", wing="hardieboard", panel_type="door_t", door="sliding"),
 )
-assert len(longest_with_door) < 780, len(longest_with_door)
+assert len(longest_with_door) < 1400, len(longest_with_door)
 
 # ── ROOF ONLY: an open patio cover ───────────────────────────────────────────
 # The one style whose subject is NOT an enclosed room. Every other render in
@@ -484,11 +509,19 @@ for i in range(0, 101):
     p = pos([{"wall": "B", "t": i / 100}])
     assert "It is " in p, f"t={i/100} produced no position: {p}"
 
-# Two doors: say how many and stop. Naming two positions in one sentence starts
-# competing with the image instead of pointing at it.
+# Two doors: say NOTHING here. Naming two positions in one sentence starts
+# competing with the image instead of pointing at it, and the COUNT moved into
+# the clause's opening on 2026-09-08 so it can agree with "the 2 doors: each
+# is ...". It used to append "There are 2 of them." after a sentence that had
+# just said "the door ... it is", which contradicted itself on cff95258 --
+# three of that room's four visible bays are doors.
 two = pos([{"wall": "B", "t": 0.1}, {"wall": "B", "t": 0.8}])
-assert "There are 2 of them." in two, two
-assert "far left" not in two and "far right" not in two, two
+assert "It is " not in two, two
+for placed in ("far left", "far right", "left of centre", "right of centre",
+               "in the middle", "leftmost", "rightmost", "panel bay "):
+    assert placed not in two, (placed, two)
+# ...and the count is carried by the opening instead, where it agrees.
+assert "the 2 doors: each is " in two, two
 
 # No positions reported (an older renderer, a harness) -> the clause degrades to
 # exactly what it said before. It must never invent a position.
@@ -514,3 +547,310 @@ assert "It is at the" not in no_door, no_door
 for style in ("sliding", "sliding_t"):
     assert "wide" not in GPT_DOOR_PHRASES[style], f"{style}: {GPT_DOOR_PHRASES[style]}"
 print("doors: the clause says WHERE, and 'wide' stays out of the phrase")
+
+def test_roof_sentence_only_when_the_roof_is_in_the_picture():
+    """The prompt may only describe what is in the composite.
+
+    819de3bc: a screened porch on a raised deck, camera on the lawn below the
+    eave, so the roof is edge on and has no surface in the composite. The
+    instruction still ended with its highest-emphasis sentence demanding
+    shingles, and the model manufactured a hipped roof to satisfy it, eating the
+    solid wing next to it. Same failure as naming a door on a back-facing wall.
+    """
+    wall_data = json.dumps([{"id": "A", "gableGlass": {"glassType": "solid"}}])
+    kw = dict(wall_system="2_inch", wall_color="white", wall_data=wall_data)
+
+    seen = build_gpt_instruction(roof_style="studio", roof_visible=True, **kw)
+    assert "shingles" in seen, "a visible roof must still be described"
+
+    hidden = build_gpt_instruction(roof_style="studio", roof_visible=False, **kw)
+    assert "shingles" not in hidden
+    assert "roof" not in hidden.lower(), (
+        "a roof with no pixels must not be named at all -- naming it is what "
+        "makes the model draw one"
+    )
+
+    # FAILS OPEN. An older renderer, a harness, or an unsolved camera reports
+    # nothing, and that must keep today's wording rather than silently stop
+    # describing every roof.
+    unknown = build_gpt_instruction(roof_style="studio", **kw)
+    assert "shingles" in unknown
+    assert unknown == build_gpt_instruction(roof_style="studio", roof_visible=None, **kw)
+    assert unknown == seen, "None and True must produce byte-identical text"
+
+    # under_existing draws NO new roof at all (buildRoof is skipped), and that
+    # needs no camera to know, so it holds even from a harness.
+    ue = build_gpt_instruction(roof_style="under_existing", **kw)
+    assert "shingles" not in ue
+
+    # The open patio cover keeps its own noun when its roof IS visible -- that
+    # is the one style whose roof is the entire product.
+    cover = build_gpt_instruction(roof_style="roof_only", roof_visible=True, **kw)
+    assert "patio cover roof is done with shingles" in cover
+
+
+test_roof_sentence_only_when_the_roof_is_in_the_picture()
+print("roof: named only when the composite actually shows one")
+
+def test_door_is_identified_by_bay_not_by_region():
+    """Which BAY, not roughly where. Session 2e71aae7, re-run 2026-09-08.
+
+    Four identical 69in bays, door in bay 1, every other visible bay an
+    `oper_tk` with a transom AND a kneewall. Width says nothing, the top rail
+    says nothing, and the raw model output put the door in bay 2 while giving
+    bay 1 a kneewall it does not have -- the floor treatment shifted one bay.
+
+    "At the far left end" is satisfied by bay 2, so it could never separate the
+    two. Perspective makes the true bay the NARROWEST in the frame while the
+    model's prior wants a door at least as wide as a window, so every ambiguity
+    resolves one bay inwards. Two facts fix it, and both are KNOWN VALUES: an
+    exact ordinal from the renderer, and the floor contrast from the config.
+    """
+    walls = [
+        {"id": "B", "panelTypes": ["door_t", "oper_tk", "oper_tk", "oper_tk"],
+         "unitDoorStyles": ["sliding"]},
+        {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
+    ]
+    wd = json.dumps(walls)
+    kw = dict(wall_system="4_inch", wall_color="white", wall_data=wd,
+              roof_style="under_existing", roof_visible=False,
+              visible_walls=["B", "C"])
+    spot = [{"wall": "B", "t": 0.0408, "index": 1, "bays": 6}]
+
+    txt = build_gpt_instruction(door_spots=spot, **kw)
+
+    # The ORDINAL, exact where a region is not.
+    assert "the leftmost of the 6 panel bays" in txt, txt
+    # The region stays, because the two agree and reinforce -- but it must not
+    # say "sunroom" twice in one sentence.
+    assert "at the far left end." in txt
+    assert "across the sunroom, at the far left end of the sunroom" not in txt
+
+    # The FLOOR CONTRAST: what the kneewall clause and the door clause never
+    # shared. Affirmative in both directions, and it names no absence.
+    assert "the door is the only bay whose glass runs all the way down to the floor" in txt
+    assert "Every other bay stands on a solid kneewall panel" in txt
+    assert "no kneewall" not in txt, "must not put `kneewall` in the door's own negation"
+
+    # Order: style, then which bay. The two bay facts sit together, immediately
+    # before the closing sentence, because identifying the bay is the failure.
+    i_style = txt.index("sliding glass patio door")
+    i_floor = txt.index("Every other bay stands")
+    i_rank = txt.index("the leftmost of the 6")
+    assert i_style < i_floor < i_rank, (i_style, i_floor, i_rank)
+
+    # A middle door counts from the left and never relies on the total.
+    mid = build_gpt_instruction(
+        door_spots=[{"wall": "B", "t": 0.5, "index": 3, "bays": 6}], **kw)
+    assert "panel bay 3 of the 6 across the sunroom, counting from the left" in mid
+    last = build_gpt_instruction(
+        door_spots=[{"wall": "B", "t": 0.97, "index": 6, "bays": 6}], **kw)
+    assert "the rightmost of the 6 panel bays" in last
+
+    # FAILS OPEN to exactly the old wording when the renderer reports no index
+    # (an older renderer, or a harness).
+    old = build_gpt_instruction(door_spots=[{"wall": "B", "t": 0.0408}], **kw)
+    assert "It is at the far left end of the sunroom." in old
+    assert "panel bays" not in old
+
+
+def test_floor_contrast_is_only_claimed_when_it_is_true():
+    """A false claim in the highest-attention sentence is worse than no claim."""
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
+              roof_visible=False, visible_walls=["B"])
+    spot = [{"wall": "B", "t": 0.04, "index": 1, "bays": 3}]
+
+    # A full-height FIXED pane also reaches the floor, so the door is not the
+    # only one and the sentence must not be emitted.
+    mixed = json.dumps([{"id": "B", "panelTypes": ["door_t", "oper_tk", "fixed_glass"],
+                         "unitDoorStyles": ["sliding"]}])
+    txt = build_gpt_instruction(wall_data=mixed, door_spots=spot, **kw)
+    assert "runs all the way down to the floor" not in txt
+    assert "the leftmost of the 3 panel bays" in txt, "the ordinal is unaffected"
+
+    # No kneewall anywhere: nothing to contrast against.
+    none_kn = json.dumps([{"id": "B", "panelTypes": ["door_t", "fixed_glass"],
+                           "unitDoorStyles": ["sliding"]}])
+    assert "runs all the way down to the floor" not in build_gpt_instruction(
+        wall_data=none_kn, door_spots=spot, **kw)
+
+    # Two doors read as plural rather than "the door".
+    two = json.dumps([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
+                       "unitDoorStyles": ["sliding", "sliding"]}])
+    t2 = build_gpt_instruction(wall_data=two, door_spots=spot, **kw)
+    assert "the 2 doors are the only bays whose glass runs all the way down" in t2
+
+    # A HIDDEN wall cannot make the claim false for the walls on screen, and a
+    # hidden wall that breaks it fails CLOSED rather than lying.
+    hidden_ok = json.dumps([
+        {"id": "B", "panelTypes": ["door_t", "oper_tk"], "unitDoorStyles": ["sliding"]},
+        {"id": "A", "panelTypes": ["fixed_glass"]},
+    ])
+    assert "runs all the way down to the floor" in build_gpt_instruction(
+        wall_data=hidden_ok, door_spots=spot, **kw)
+
+
+test_door_is_identified_by_bay_not_by_region()
+print("doors: named by BAY (ordinal + floor contrast), not by a region of the picture")
+test_floor_contrast_is_only_claimed_when_it_is_true()
+print("doors: the floor contrast is claimed only when it is literally true")
+
+def test_the_bay_grid_is_stated_by_corner_not_by_wall_name():
+    """What the model rebuilds wrong is the DIVISION of the wall, not the parts.
+
+    2e71aae7, second round: the ordinal put the door in the right bay, and the
+    model then drew that door about two bays wide, swallowed its neighbour and
+    started the kneewall a bay late. Six bays and "door leftmost" both still
+    held -- only the widths moved, which is why nothing about the door alone
+    could reach it. Counts either side of the corner can.
+    """
+    walls = [
+        {"id": "B", "panelTypes": ["door_t", "oper_tk", "oper_tk", "oper_tk"],
+         "unitDoorStyles": ["sliding"]},
+        {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
+    ]
+    kw = dict(wall_system="4_inch", wall_color="white", wall_data=json.dumps(walls),
+              roof_style="under_existing", roof_visible=False, visible_walls=["B", "C"])
+    txt = build_gpt_instruction(
+        door_spots=[{"wall": "B", "t": 0.04, "index": 1, "bays": 6, "runs": [4, 2]}], **kw)
+    assert ("There are 6 panel bays in view: 4 to the left of the outside corner "
+            "and 2 to the right of it.") in txt, txt
+
+    # The CORNER, never a wall name: naming a wall hands the model a noun it has
+    # to map onto the image, and that is how this project has drawn phantoms.
+    for noun in ("front wall", "side wall", "wall B", "left-hand wall"):
+        assert noun not in txt, noun
+
+    # Structure before parts: the grid is stated before anything that describes
+    # a single element, so the division is settled first.
+    assert txt.index("panel bays in view") < txt.index("The frames and posts are")
+    assert txt.index("panel bays in view") < txt.index("attention to the door")
+
+    # One visible wall has no corner to split on, so it must not invent one.
+    one = build_gpt_instruction(
+        door_spots=[{"wall": "B", "t": 0.1, "index": 1, "bays": 4, "runs": [4]}], **kw)
+    assert "There are 4 panel bays in view." in one
+    assert "outside corner" not in one
+
+    # FAILS OPEN: an older renderer reports no runs and the sentence is skipped
+    # rather than guessed at.
+    old = build_gpt_instruction(
+        door_spots=[{"wall": "B", "t": 0.04, "index": 1, "bays": 6}], **kw)
+    assert "panel bays in view" not in old
+    assert "the leftmost of the 6 panel bays" in old, "the ordinal is independent"
+
+    # A config with no door pays nothing for the grid sentence.
+    no_door = build_gpt_instruction(
+        wall_system="4_inch", wall_color="white", roof_style="under_existing",
+        wall_data=json.dumps([{"id": "B", "panelTypes": ["oper_tk", "oper_tk"]}]),
+        door_spots=[{"wall": "B", "t": 0.04, "index": 1, "bays": 2, "runs": [2]}])
+    assert "panel bays in view" not in no_door
+
+
+test_the_bay_grid_is_stated_by_corner_not_by_wall_name()
+print("doors: the bay GRID is stated by the corner, before any single element")
+
+def test_the_door_width_is_stated_with_its_reason():
+    """The fact three rounds of prompt work never mentioned.
+
+    Measured on 2e71aae7, composite against raw model output:
+
+        composite bays   58   74  102  140 px
+        model's windows  51   56   71   96 px   perspective honoured
+        model's door                      137 px   the widest bay's width
+
+    The model reproduced the windows' foreshortening almost exactly, so it never
+    failed to see the grid. It overrode the DOOR'S width with a prior about how
+    wide a patio door should be. Position, floor contrast and bay counts all say
+    nothing about width, which is why none of them moved it.
+    """
+    walls = [
+        {"id": "B", "panelTypes": ["door_t", "oper_tk", "oper_tk", "oper_tk"],
+         "unitDoorStyles": ["sliding"]},
+        {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
+    ]
+    kw = dict(wall_system="4_inch", wall_color="white", wall_data=json.dumps(walls),
+              roof_style="under_existing", roof_visible=False, visible_walls=["B", "C"])
+    spot = lambda **kw2: [{"wall": "B", "t": 0.04, "index": 1, "bays": 6,
+                           "runs": [4, 2], **kw2}]
+
+    txt = build_gpt_instruction(door_spots=spot(narrowest=True, widthRatio=0.37), **kw)
+    assert "It is the narrowest bay in the whole picture" in txt, txt
+    assert "about a third as wide as the widest one" in txt
+    # THE REASON IS LOAD-BEARING. Without it the model is told something that
+    # looks wrong -- a patio door narrower than the windows -- and its prior
+    # wins. With a cause the picture agrees with, there is nothing to correct.
+    assert "because it is the farthest from the camera" in txt
+    assert "Keep it that narrow" in txt
+
+    # Buckets, not the raw figure: "37% of the widest" is a number to reason
+    # about, "about a third as wide" is a size to draw.
+    assert "37" not in txt and "%" not in txt
+
+    # Each bucket has to be a COMPLETE comparative. "clearly narrower as the
+    # widest one" shipped for one build and is not English.
+    half = build_gpt_instruction(door_spots=spot(narrowest=True, widthRatio=0.5), **kw)
+    assert "about half as wide as the widest one" in half
+    mild = build_gpt_instruction(door_spots=spot(narrowest=True, widthRatio=0.7), **kw)
+    assert "clearly narrower than the widest one" in mild
+    assert "narrower as the widest" not in mild
+
+    # Claimed ONLY when the geometry says so. A door that is not the narrowest,
+    # or is within a fifth of the widest, carries no distinguishing fact.
+    for bad in (dict(narrowest=False, widthRatio=0.3),
+                dict(narrowest=True, widthRatio=0.85),
+                dict(narrowest=True, widthRatio=None),
+                dict(narrowest=True),
+                dict()):
+        out = build_gpt_instruction(door_spots=spot(**bad), **kw)
+        assert "narrowest bay in the whole picture" not in out, bad
+        # ...and the rest of the door clause is untouched either way.
+        assert "the leftmost of the 6 panel bays" in out, bad
+
+
+test_the_door_width_is_stated_with_its_reason()
+print("doors: the drawn WIDTH is stated, with the reason that makes it stick")
+
+def test_singular_and_plural_agree_with_the_doors_the_camera_can_see():
+    """One room, three doors: the clause must not say "the door ... it is".
+
+    cff95258 is a real session where three of the four VISIBLE bays are doors.
+    The clause opened "Pay very close attention to the door: it is ..." and then
+    appended "There are 3 of them." -- a singular description contradicted by a
+    count two sentences later. The count now lives in the opening, where it can
+    agree.
+    """
+    one = json.dumps([{"id": "B", "panelTypes": ["door_t", "oper_tk"],
+                       "unitDoorStyles": ["sliding"]}])
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
+              roof_visible=False, visible_walls=["B"])
+    t1 = build_gpt_instruction(
+        wall_data=one, door_spots=[{"wall": "B", "t": 0.1, "index": 1, "bays": 2, "runs": [2]}], **kw)
+    assert "Pay very close attention to the door: it is " in t1
+    assert "There are 1 of them" not in t1
+
+    many = json.dumps([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
+                        "unitDoorStyles": ["sliding", "sliding"]}])
+    t3 = build_gpt_instruction(
+        wall_data=many,
+        door_spots=[{"wall": "B", "t": 0.1, "index": 1, "bays": 3, "runs": [3]},
+                    {"wall": "B", "t": 0.5, "index": 2, "bays": 3, "runs": [3]}],
+        **kw)
+    assert "Pay very close attention to the 2 doors: each is " in t3, t3
+    # The self-contradicting trailer is gone, and no position is claimed for a
+    # room with several doors -- naming several at once competes with the image.
+    assert "of them." not in t3
+    assert "the leftmost" not in t3 and "panel bay" not in t3.split("Change ONLY")[0].split("doors:")[1]
+
+    # The COUNT is per door, not per distinct style: two sliding doors are two
+    # doors, and reading it off the style list would say one.
+    assert "the 2 doors" in t3
+    # And the two sentences AGREE. The opening counts door_spots (what the
+    # camera sees); the floor contrast counts panel types on visible walls.
+    # They are the same set in production, and a mismatch would read as "the 2
+    # doors: each is ... so the door is the only bay".
+    assert "so the 2 doors are the only bays whose glass" in t3, t3
+
+
+test_singular_and_plural_agree_with_the_doors_the_camera_can_see()
+print("doors: the clause is singular or plural to match what the camera sees")

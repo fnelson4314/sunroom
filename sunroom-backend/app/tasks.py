@@ -883,6 +883,11 @@ def generate_sunroom(
                 # the gable was sold solid, in which case saying "open on every
                 # side" is the thing that would delete it.
                 roof_style=roof_style,
+                # None (an older renderer, a harness, or a camera that could
+                # not be solved) keeps today's wording; only an explicit
+                # False drops the shingle sentence. See roofVisible() in
+                # server.js and build_gpt_instruction.
+                roof_visible=render_data.get("roofVisible"),
                 # The sub-style is not in the options blob — it travels as
                 # its own field — and the open-gable clause needs it. Merged
                 # here rather than plumbed through _parse_roof_only_opts, so

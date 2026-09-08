@@ -30,7 +30,7 @@ new Function("require", "module", "exports", code)((name) => {
   };
   if (name.includes("contexts/DesignSession")) return { useDesignSession: () => context };
   if (name.includes("services/api")) return {};
-  if (name.includes("utils/confirm")) return {};
+  if (name.includes("utils/confirm") || name.includes("utils/goHome")) return {};
   if (name.includes("constants/")) return new Proxy({}, { get: () => tokens });
   if (name.includes("ui/Button")) return { default: "Button", IconButton: "IconButton" };
   if (name.includes("ui/Layout")) return { Column: "Column" };

@@ -15,6 +15,7 @@ import {
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getRefineStatus, getSession, refineRender } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
+import { goHome } from "@/utils/goHome";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -291,7 +292,7 @@ export default function EditorScreen() {
   const handleNewDesign = () => {
     confirmLeave(
       "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
-      () => router.dismissAll(),
+      goHome,
       { title: "Start a new design?", confirmText: "New Design" },
     );
   };

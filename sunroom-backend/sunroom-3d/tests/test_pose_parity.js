@@ -5,6 +5,18 @@ const assert = require("assert");
 const { parseConfig, getPnPDims } = require("../server.js");
 const { solveCameraAutoFit } = require("../pnp.js");
 
+// server.js installs process-level uncaughtException / unhandledRejection
+// handlers AT IMPORT, so one bad render can never kill the renderer. A test
+// that requires it inherits them, and a failed top-level assert is then merely
+// LOGGED: the process stays up, exits 0, and the runner reports PASS. This file
+// could not fail until this handler was added. Any new test that requires
+// server.js needs the same three lines.
+process.on("uncaughtException", (e) => {
+  console.error(e);
+  process.exit(1);
+});
+
+
 const W = 1280, H = 960;
 // Plausible L-shaped 5-point capture (normalized), same for both.
 const pts = [

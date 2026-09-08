@@ -179,6 +179,13 @@
       //
       // ↓↓ CHANGE THIS to make the frames between units thinner/thicker ↓↓
       const SIDE_FW = 2;
+      // Sliding-door threshold height, in multiples of the thin frame width fw
+      // (~2in), so ~2in tall. TASTE KNOB — read it here, never from a doc, and
+      // calibrate against a real composite (tools/comp_only.py). It has to
+      // survive the VERTICAL scale, which is the uncompressed axis: on
+      // 2e71aae7 that is 3.2 px/in, so this lands ~6px tall against a 58px-wide
+      // door. The old kontext-only value was fw*0.5, about half a pixel.
+      const DOOR_THRESHOLD_H = 1.5;
       // How hard the lap-siding courses read on vinyl / hardieboard solids.
       // A TASTE KNOB the user re-tunes - like SIDE_FW, do not trust a value
       // quoted in a doc, read the file. 1.0 was the original (measured DEAD FLAT
@@ -947,30 +954,65 @@
             // leading stile (see the real install photos), so this is both more
             // accurate and legible. Sized to survive the composite: ~1.5in wide,
             // ~20% of the glass height, dark metal, drawn well proud.
-            if (GLASS_STYLE === "kontext") {
-              // NOTE: the prominent vertical pull is already drawn by the glass-
-              // door leaf-frame block above (handleMat, latch side) — adding a
-              // second one here gave the door TWO handles. Only the threshold is
-              // added in this branch.
-              // Threshold/track at the floor: the second real door cue, and the
-              // one that separates a door from a window whose glass happens to
-              // reach low. A window never has one. Deliberately NOT a mid-height
-              // rail — that was tried and turned the leaf into a 4-lite window.
-              // Width computed locally: `ddw` lives in the leaf-frame block above
-              // and is NOT in scope here (that ReferenceError threw the whole
-              // scene and 500'd the renderer). Same value: the glass span inside
-              // the two stiles.
+            // THRESHOLD/TRACK AT THE FLOOR — for every pixel-reading mode, not
+            // just kontext. It sat behind `GLASS_STYLE === "kontext"`, which is
+            // the hand-enumerated mode gate this file has been bitten by before
+            // (see readsPixels): `gpt` became the live mode and nobody came back
+            // to add it, so the door the product actually ships had no threshold
+            // at all.
+            //
+            // It is the lever because of WHICH AXIS it lives on. Measured on the
+            // composite for 2e71aae7: the front wall is seen almost edge-on, so
+            // horizontal is compressed about 4x against vertical — 0.84 px/in
+            // across versus 3.2 px/in up. The door bay is 58px wide and 241px
+            // tall, and the mullion between the door and the window beside it is
+            // THREE PIXELS, the narrowest member in the picture. That is the
+            // edge the model kept erasing: it merged the two bays into one wide
+            // door three generations running, through an ordinal, a floor
+            // contrast and an explicit bay count. No vertical member can fix it
+            // — widening the jamb by fw*1.25 buys about 2px on the compressed
+            // axis.
+            //
+            // A threshold is HORIZONTAL, so it is not compressed: 58px long and
+            // ~6px tall, dark against a white frame, and its right end lands
+            // exactly on the boundary. It is also the one cue a window cannot
+            // have (CLAUDE.md), and it is AFFIRMATIVE — a thing that is there,
+            // rather than the missing kneewall the model kept overriding.
+            //
+            // Height is a TASTE KNOB calibrated against a render, like SIDE_FW
+            // and LAP_SHADE: the kontext value of fw*0.5 is ~1in, which is under
+            // half a pixel here and could never have been read. Do not trust a
+            // number in a doc — measure it on a real composite.
+            //
+            // `ddw` is NOT in scope here (it lives in the leaf-frame block
+            // above, and reaching for it threw a ReferenceError that 500'd the
+            // whole renderer). Same value, computed locally.
+            if (readsPixels()) {
               g.add(
                 box(
                   w - sfw * 2,
-                  fw * 0.5,
-                  fw * 0.6,
-                  new THREE.MeshBasicMaterial({ color: 0x6b7075 }),
+                  fw * DOOR_THRESHOLD_H,
+                  fw * 0.9,
+                  // Near-black, and UNLIT, for the reason the pull below is:
+                  // the composite's tone pass lifts the whole structure, so a
+                  // mid grey (0x6b7075, the kontext value) came back at luma
+                  // ~180 against a cream rail at ~195 and carried no contrast
+                  // at all. Measured with a magenta probe: proud like this it
+                  // renders at full strength, so the hex is what you see.
+                  new THREE.MeshBasicMaterial({ color: 0x23272c }),
                   w / 2,
-                  botY + fw * 0.25,
-                  camZ * (fw * 0.3),
+                  botY + (fw * DOOR_THRESHOLD_H) / 2,
+                  // Well proud. At fw*0.3 the bar sat inside the bottom rail and
+                  // only ~25% of it composited; at fw*0.8 it is in front of
+                  // everything and reads at its own value.
+                  camZ * (fw * 0.8),
                 ),
               );
+            }
+            if (GLASS_STYLE === "kontext") {
+              // The prominent vertical pull is already drawn by the glass-door
+              // leaf-frame block above (handleMat, latch side); a second one
+              // here gave the door TWO handles. Nothing else to add.
             } else {
               // Canny: unlit DARK stretched C-torus — a lit material washes to
               // mid-grey and Canny missed it; dark = strong edge on white frame.
@@ -4127,6 +4169,15 @@
           mask: maskURL,
           glassMask: glassMaskURL,
           shadowMask: shadowMaskURL,
+          // For roofVisible() in server.js. The RISE is only final here --
+          // it is fitted (riseScale / fitScale) after the camera solve, so
+          // server.js cannot recompute it -- and whether a roof exists at all
+          // is this file's decision: buildRoof is skipped for an under-existing
+          // room (it goes beneath the house's own roof) and for a single-wall
+          // nook (drawn flat, no depth). Both are configs the prompt used to
+          // demand shingles on regardless.
+          roofRise: typeof ROOF_RISE === "number" ? ROOF_RISE : 0,
+          roofDrawn: !underExisting && !singleWall,
         };
         if (window.__done) window.__done(window.__result);
       }

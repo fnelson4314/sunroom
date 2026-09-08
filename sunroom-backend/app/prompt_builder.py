@@ -240,10 +240,19 @@ DOOR_STYLE_EMPHASIS = {
 # AFFIRMATIVE ONLY, same rule as DOOR_STYLE_EMPHASIS - never say what the door is
 # NOT. Including "not a hinged entry door" once doubled that noun and the model
 # painted hinged doors (2026-07-12).
+# THE THRESHOLD IS IN THE COMPOSITE NOW, so the words may name it (2026-09-08).
+# It is the one cue a window cannot have, and it is the cue this door needed:
+# measured on 2e71aae7 the wall is seen almost edge-on, 0.84 px/in across
+# against 3.2 px/in up, so the mullion between the door and the window beside it
+# is THREE PIXELS -- and the model merged the two bays into one wide door three
+# generations running. The threshold is HORIZONTAL, so it is not compressed:
+# 54px wide at ~112 luma against a 217 cream kneewall. Words follow pixels here,
+# never the other way round.
 GPT_DOOR_PHRASES = {
     "sliding": (
         "a sliding glass patio door, two full-height glass panels split by "
-        "a central stile with a small dark C-shaped pull on the left panel"
+        "a central stile with a small dark C-shaped pull on the left panel, "
+        "sitting on a low dark threshold track across its floor"
     ),
     # A door WITH a transom is a different phrase, not the same phrase plus a
     # note. "two full-height glass panels" is affirmatively wrong over a transom
@@ -259,9 +268,9 @@ GPT_DOOR_PHRASES = {
     # entry in this table that mentioned a transom at all.
     "sliding_t": (
         "a sliding glass patio door, two glass panels split by a central "
-        "stile with a small dark C-shaped pull on the left panel, under a "
-        "separate glass transom panel spanning the full width above the door's "
-        "head rail"
+        "stile with a small dark C-shaped pull on the left panel, sitting on "
+        "a low dark threshold track across its floor, under a separate glass "
+        "transom panel spanning the full width above the door's head rail"
     ),
     "french": (
         "french double doors, two glass leaves meeting at a central stile with a "
@@ -699,13 +708,18 @@ def _door_position_phrase(door_spots: list | None) -> str:
     spots = [s for s in door_spots if isinstance(s, dict) and s.get("t") is not None]
     if not spots:
         return ""
-    # More than one door: say how many and leave placing them to the composite.
-    # Naming two positions in one sentence is where this would start competing
-    # with the image instead of pointing at it.
+    # More than one door: the COUNT is carried by the clause's opening now (see
+    # build_gpt_instruction), so there is nothing to add here. It used to append
+    # "There are 3 of them." after a sentence that had just said "the door ...
+    # it is", which contradicted itself on cff95258 -- three of that room's four
+    # visible bays are doors. Placing them is left to the composite: naming
+    # several positions in one sentence starts competing with the image instead
+    # of pointing at it.
     if len(spots) > 1:
-        return f"There are {len(spots)} of them. "
+        return ""
 
-    t = float(spots[0]["t"])
+    spot = spots[0]
+    t = float(spot["t"])
     where = (
         "at the far left end of the sunroom"
         if t < 0.2
@@ -717,7 +731,183 @@ def _door_position_phrase(door_spots: list | None) -> str:
         if t <= 0.8
         else "at the far right end of the sunroom"
     )
+
+    # ORDINAL FIRST, region second (2026-09-08). A region cannot separate bay 1
+    # from bay 2, and that is the whole failure: on 2e71aae7 the instruction
+    # said "at the far left end" and the model put the door in bay 2, which
+    # satisfies it. Perspective makes the true bay the NARROWEST in the frame
+    # while the model's prior wants a door at least as wide as a window, so
+    # every ambiguity resolves one bay inwards.
+    #
+    # An index is exact, and it is a claim the model can check against its own
+    # output instead of a place to look. The region is kept after it because the
+    # two agree and reinforce: if the count is misread, "far left end" still
+    # steers, and the ordinal never depends on the total being right.
+    index, bays = spot.get("index"), spot.get("bays")
+    if isinstance(index, int) and isinstance(bays, int) and 1 <= index <= bays:
+        # "across the sunroom" lives INSIDE rank for all three, or the middle
+        # case collides with its own count: "panel bay number 2 from the left,
+        # of 4 across the sunroom" (shipped once, on 291abf0f).
+        if index == 1:
+            rank = f"the leftmost of the {bays} panel bays across the sunroom"
+        elif index == bays:
+            rank = f"the rightmost of the {bays} panel bays across the sunroom"
+        else:
+            rank = (
+                f"panel bay {index} of the {bays} across the sunroom, "
+                f"counting from the left"
+            )
+        # The rank already names the sunroom, so the region drops its own copy
+        # rather than saying it twice in one sentence.
+        return f"It is {rank}, {where.replace(' of the sunroom', '')}. "
+    # Older renderer or a harness: exactly what this said before.
     return f"It is {where}. "
+
+
+def _door_floor_contrast(wall_data: str, visible_walls: list | None = None) -> str:
+    """The cue that actually separates a door from its neighbours here.
+
+    In the layout this exists for, every visible bay is 69in and carries a
+    transom, so width and top rail say NOTHING. The one decisive difference is
+    at the FLOOR: the door's glass runs down to it while every other bay stands
+    on a solid kneewall, and the composite draws exactly that -- a single band
+    whose left edge is the door's own stile.
+
+    The model moved that edge one bay left and gave the door a kneewall it does
+    not have (raw output, 2026-09-08). The instruction never connected the two
+    facts: the kneewall clause and the door clause were separate sentences
+    sharing nothing, so nothing said the door is where the band STOPS.
+
+    Both halves are KNOWN VALUES from the config, which is the bar this
+    instruction holds to -- no panel type with a door carries a kneewall, so
+    this is structural rather than incidental. It is also affirmative in both
+    directions: what the other bays have, and what the door has. Not "the door
+    has no kneewall", which would put `kneewall` in the door's sentence, the
+    move that doubled `hinged` and painted hinged doors in 2026-07.
+
+    Emitted ONLY when it is literally true -- every visible non-door bay has a
+    kneewall. A config with a full-height fixed pane alongside would make "the
+    only bay whose glass runs to the floor" false, and a false claim in the
+    highest-attention sentence is worse than no claim.
+    """
+    if not wall_data:
+        return ""
+    try:
+        walls = json.loads(wall_data) or []
+    except Exception:
+        logger.warning("gpt: could not parse wall_data - skipping floor contrast")
+        return ""
+    panels = []
+    for wall in walls:
+        if visible_walls is not None and wall.get("id") not in visible_walls:
+            continue
+        panels.extend(str(pt) for pt in (wall.get("panelTypes") or []) if pt)
+    doors = [p for p in panels if "door" in p]
+    kneewalled = [p for p in panels if p in KNEEWALL_PANEL_TYPES]
+    if not doors or not kneewalled:
+        return ""
+    if len(doors) + len(kneewalled) != len(panels):
+        return ""  # something else also reaches the floor; the claim would be false
+    subject = (
+        "the door is the only bay whose glass"
+        if len(doors) == 1
+        else f"the {len(doors)} doors are the only bays whose glass"
+    )
+    return (
+        f"Every other bay stands on a solid kneewall panel, so {subject} "
+        f"runs all the way down to the floor. "
+    )
+
+
+def _door_width_phrase(door_spots: list | None) -> str:
+    """The door's drawn WIDTH, which is the fact everything else missed.
+
+    Measured on 2e71aae7 (2026-09-08), composite against raw model output:
+
+        composite bays   58   74  102  140 px
+        model's windows  51   56   71   96 px   <- perspective honoured
+        model's door                      137 px   <- the widest bay's width
+
+    The model reproduced the windows' foreshortening almost exactly. It did not
+    fail to see the boundary, and it was not regularising the grid. It overrode
+    the DOOR'S width with a prior about how wide a patio door ought to be, then
+    swallowed the neighbouring bay to find the room. Three rounds of position,
+    floor contrast and bay counting never mentioned width, so none of them could
+    touch it.
+
+    So: state the width, and state WHY it is that width. The reason is doing
+    real work here. Without it the model is being told something that looks
+    wrong -- a patio door narrower than the windows -- and its prior wins. With
+    it, the narrowness has a cause the picture agrees with, and there is nothing
+    left to correct.
+
+    Only when the renderer says the door genuinely IS the narrowest bay, and
+    only when it is narrow enough for the claim to mean something. A tie, or a
+    door within a fifth of the widest bay, says nothing and is left out.
+    """
+    if not door_spots:
+        return ""
+    spot = next(
+        (s for s in door_spots if isinstance(s, dict) and s.get("narrowest")), None
+    )
+    if not spot:
+        return ""
+    ratio = spot.get("widthRatio")
+    if not isinstance(ratio, (int, float)) or not 0 < ratio < 0.8:
+        return ""
+    # Buckets, not the raw number: "37% of the widest" is a figure to reason
+    # about, "about a third as wide" is a size to draw. Same reason the position
+    # phrase buckets instead of quoting t.
+    share = (
+        "about a third as wide as the widest one"
+        if ratio < 0.45
+        else "about half as wide as the widest one"
+        if ratio < 0.62
+        else "clearly narrower than the widest one"
+    )
+    return (
+        f"It is the narrowest bay in the whole picture, {share}, because it is "
+        f"the farthest from the camera. Keep it that narrow. "
+    )
+
+
+def _bay_grid_phrase(door_spots: list | None) -> str:
+    """The bay GRID, as counts either side of the outside corner.
+
+    The model does not reuse the composite's grid, it rebuilds one -- and it
+    rebuilds it wrong in a way no sentence about the door can reach. Once the
+    ordinal put the door in the right bay (2e71aae7, 2026-09-08) the model drew
+    that door about TWO bays wide, swallowed its neighbour, and started the
+    kneewall a bay late. Both of the facts the instruction stated still held:
+    six bays, door leftmost. Only the WIDTHS moved.
+
+    Counts on each side of the corner do constrain it, because a double-width
+    door leaves 3 bays where this says 4. It is a structural claim the model can
+    check against its own output rather than a place to look.
+
+    Uses the CORNER, never a wall name. The visible walls partition the picture
+    and meet at exactly one corner, so "left of the corner" is something in the
+    image; "the front wall" is a noun the model has to map onto the image, and
+    every time this project handed it one of those it drew one.
+    """
+    if not door_spots:
+        return ""
+    runs = next(
+        (s.get("runs") for s in door_spots if isinstance(s, dict) and s.get("runs")),
+        None,
+    )
+    if not runs or not all(isinstance(n, int) and n > 0 for n in runs):
+        return ""
+    total = sum(runs)
+    if len(runs) == 1:
+        return f"There are {total} panel bays in view. "
+    if len(runs) != 2:
+        return ""  # more than one corner in frame is not a shape this draws
+    left, right = runs
+    return (
+        f"There are {total} panel bays in view: {left} to the left of the "
+        f"outside corner and {right} to the right of it. "
+    )
 
 
 def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
@@ -844,6 +1034,7 @@ def build_gpt_instruction(
     # wing / solid gable flags are read here — everything else in the blob is
     # geometry the composite already carries.
     roof_only_opts: dict | None = None,
+    roof_visible: bool | None = None,
     # Wall ids the camera can SEE, from the renderer. None = describe every
     # wall, which is what this did before and is right for a caller that cannot
     # know (a harness, an older renderer).
@@ -1130,13 +1321,62 @@ def build_gpt_instruction(
     # a door on a wall the camera cannot see. Visibility is a known value the
     # renderer can state, so it is stated, and this sentence goes back to
     # describing a door that is actually on screen.
+    bay_grid_clause = _bay_grid_phrase(door_spots) if doors else ""
+
+    # STYLE, then the FLOOR CONTRAST, then WHERE -- and that order is the point.
+    # The style says what a door looks like, which the model already knew (it
+    # drew a correct slider); the last two say WHICH BAY, which is the thing it
+    # got wrong. The contrast sits immediately before the position so the two
+    # facts that identify the bay are adjacent and agree: the bay where the
+    # kneewall band stops IS the leftmost bay.
+    # Singular or plural, agreeing with how many doors the camera can SEE.
+    # `doors` is the distinct STYLES; the count comes from door_spots, which is
+    # per door. They differ whenever one room has two doors of the same style.
+    _n_doors = len([
+        s for s in (door_spots or []) if isinstance(s, dict) and s.get("t") is not None
+    ])
+    _lead = (
+        f"Pay very close attention to the {_n_doors} doors: "
+        + ("each is " if len(doors) == 1 else "they are ")
+        if _n_doors > 1
+        else "Pay very close attention to the door: it is "
+    )
     door_clause = (
-        "Pay very close attention to the door: it is "
+        _lead
         + " and ".join(GPT_DOOR_PHRASES[d] for d in doors)
         + ", exactly as drawn in the composite. "
+        + _door_floor_contrast(wall_data, visible_walls)
         + _door_position_phrase(door_spots)
+        + _door_width_phrase(door_spots)
         if doors
         else ""
+    )
+
+    # THE PROMPT MAY ONLY DESCRIBE WHAT IS IN THE COMPOSITE, and this sentence
+    # is the one that broke that rule hardest, because it sits LAST -- the
+    # highest-emphasis position in a short instruction -- and it asserts a roof.
+    #
+    # Session 819de3bc: a screened porch on a raised deck, camera on the lawn
+    # below the eave. The composite drew the roof correctly, which from there
+    # means edge on: a thin fascia line and no roof surface at all. Told to
+    # shingle it anyway, the model manufactured a surface it could shingle -- a
+    # hipped roof rising into what the composite drew as sky -- and absorbed the
+    # solid wing beside it to make room. Exactly the door clause's failure on a
+    # back-facing wall: naming what has no pixels is an instruction to invent it.
+    #
+    # FAILS OPEN. Only an explicit False drops the sentence, so an older
+    # renderer, a harness, or any request where the camera could not be solved
+    # keeps today's wording. Under-existing is decided from the config as well
+    # as by the renderer, because that style draws no new roof at all and the
+    # answer needs no camera to know.
+    no_roof_drawn = roof_style == "under_existing"
+    shingle_clause = (
+        ""
+        if roof_visible is False or no_roof_drawn
+        else (
+            f"Make sure that the {'patio cover' if is_roof_only else 'sunroom'} "
+            f"roof is done with shingles matching the house."
+        )
     )
 
     return (
@@ -1149,7 +1389,12 @@ def build_gpt_instruction(
         f"{'roof design' if is_roof_only else 'wall design'} and turn it into a "
         f"photorealistic {noun}: keep the exact "
         f"{'structure, posts and roof line' if is_roof_only else 'structure, framing and panel layout'}"
-        f" that is drawn. The frames and posts are {colour}. "
+        f" that is drawn. "
+        # The grid, before anything that describes a single element. Stated
+        # early and structurally, because what the model rebuilds wrong is the
+        # DIVISION of the wall, not the parts.
+        f"{bay_grid_clause}"
+        f"The frames and posts are {colour}. "
         f"{roof_only_clause}"
         f"{kneewall_clause}"
         f"{door_clause}"
@@ -1159,8 +1404,7 @@ def build_gpt_instruction(
         # is what the measured A/B shipped with, and a screened porch reading
         # "sunroom roof" here has never been a reported problem. Only the open
         # cover, which has no shipped baseline to disturb, gets its own noun.
-        f"Make sure that the {'patio cover' if is_roof_only else 'sunroom'} roof "
-        f"is done with shingles matching the house."
+        f"{shingle_clause}"
     )
 
 

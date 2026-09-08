@@ -3,7 +3,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave } from "@/utils/confirm";
-import { router } from "expo-router";
+import { goHome } from "@/utils/goHome";
 import { Pressable, StyleSheet } from "react-native";
 
 // "Leave this design" escape hatch, in the header of EVERY flow screen.
@@ -29,8 +29,10 @@ import { Pressable, StyleSheet } from "react-native";
 // Photo/Configure really does lose the photo, the plotted points and the
 // configuration.
 //
-// `router.dismissAll()` — pops the whole stack back to the tab root — is the
-// same "go home" the existing New Design buttons in editor/quote use.
+// `goHome()` — the same "go home" the New Design buttons in editor/quote and
+// session detail use. It is NOT a bare `router.dismissAll()`: that dispatches
+// POP_TO_TOP, which is dropped in silence when there is nothing to pop, and
+// that is the stack you get after a reload. See utils/goHome.ts.
 export default function ExitToHome() {
   const { lastRender } = useDesignSession();
 
@@ -50,7 +52,7 @@ export default function ExitToHome() {
           "generated design itself stays in your sessions."
         : "You'll lose this design: the photo, the plotted points and " +
           "everything you've configured. This can't be undone.",
-      () => router.dismissAll(),
+      goHome,
       {
         title: saved ? "Leave this design?" : "Leave and lose your progress?",
         confirmText: "Discard & leave",

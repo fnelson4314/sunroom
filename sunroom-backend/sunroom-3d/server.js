@@ -277,6 +277,63 @@ function visibleWalls(combo, dims, camParams) {
   return out;
 }
 
+// Is any of the roof's TOP surface actually turned towards the camera?
+//
+// Session 819de3bc is why this exists. A screened porch up on a raised deck:
+// the eave sits ~15ft up and the camera stands on the lawn, so the composite
+// showed the roof exactly as it should -- edge on, a thin fascia line, no roof
+// surface at all. The instruction still ended with its highest-emphasis
+// sentence, "Make sure that the sunroom roof is done with shingles matching
+// the house." You cannot shingle a line, so the model manufactured a surface to
+// shingle: a full hipped roof rising into what the composite drew as sky, and
+// it ate the solid wing next to it to make room. Same failure as the door
+// clause on a back-facing wall (eaf356c5, 8 for 8) -- naming something with no
+// pixels is not a risk of a hallucination, it is an instruction to produce one.
+//
+// The test is which SIDE of the roof's plane the camera is on, not whether the
+// eave is above eye level. A studio slopes down towards the viewer, so for an
+// ordinary ground-level shot the plane extrapolates below the camera and the
+// roof IS visible -- which is why normal renders show one and must keep saying
+// so. Raise the structure onto a deck and the same plane passes overhead.
+//
+// Returns null when it cannot tell (no camera solved, or an older scene.html
+// that reports no rise), and the prompt FAILS OPEN on null: describing a roof
+// that is there beats dropping one that is.
+function roofVisible(roofStyle, dims, camParams, roofRise, roofDrawn) {
+  if (roofDrawn === false) return false; // under-existing / nook: none drawn
+  const p = camParams && camParams.position;
+  if (!p || typeof p.y !== "number") return null;
+  const rise = Number(roofRise);
+  if (!isFinite(rise) || rise <= 0) return null;
+  const { wallW_B, wallW_C, wallH } = dims;
+
+  // A plane through P0 with outward (upward) normal n is turned towards the
+  // camera when the camera is on the normal's side of it.
+  const faces = (n, P0) =>
+    n[0] * (p.x - P0[0]) + n[1] * (p.y - P0[1]) + n[2] * (p.z - P0[2]) > 0;
+
+  // Gable: which way the ridge runs is scene.html's decision (gableOnFront =
+  // cSpec.wall_id === "B") and it is not known here, so BOTH orientations are
+  // tested and any slope facing the camera counts. That deliberately
+  // over-reports, which is the same direction as the null case: keeping the
+  // sentence on a roof that is only just in view is cheap, dropping it on one
+  // in plain sight is not. It still answers the case this exists for, because a
+  // camera below the whole structure is below all four slopes at once.
+  if (roofStyle === "gable") {
+    const halfC = wallW_C / 2,
+      halfB = wallW_B / 2;
+    return (
+      faces([-rise, halfC, 0], [0, wallH, 0]) ||
+      faces([rise, halfC, 0], [wallW_C, wallH, 0]) ||
+      faces([0, halfB, rise], [0, wallH, wallW_B]) ||
+      faces([0, halfB, -rise], [0, wallH, 0])
+    );
+  }
+  // Studio: one plane, high at the house (z=0), falling to wallH at the front
+  // (z=wallW_B). Normal points up and towards the front.
+  return faces([0, wallW_B, rise], [0, wallH, wallW_B]);
+}
+
 // Where each visible door sits ACROSS THE PICTURE, 0 = the structure's leftmost
 // drawn edge, 1 = its rightmost.
 //
@@ -364,7 +421,22 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
   }
   if (!isFinite(lo) || hi - lo < 1) return [];
 
-  const out = [];
+  // EVERY visible bay, projected and sorted left to right, so a door can be
+  // named by its ORDINAL and not only by a region of the picture.
+  //
+  // Session 2e71aae7 is why. Four identical 69in bays with the door in bay 1,
+  // camera off the far right end. The instruction said "at the far left end of
+  // the sunroom" and the render put the door in bay 2 -- which satisfies that
+  // phrase. A region cannot separate bay 1 from bay 2; an index can. It matters
+  // most in exactly this layout, because the model's own prior wants a door at
+  // least as wide as a window and perspective makes bay 1 the NARROWEST thing
+  // in the frame, so "near the left, and wide enough to be a door" lands on
+  // bay 2 every time.
+  //
+  // Sorted by PROJECTED x, never by unit order: which end of a wall is
+  // image-left depends on where the camera stands, and the side walls have no
+  // invariant there (see the mirrored-wall note in CLAUDE.md).
+  const bays = [];
   for (const w of walls) {
     const slot = slots[w.wall_id];
     if (!slot || !visible.includes(w.wall_id)) continue;
@@ -372,18 +444,96 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
     const total = units.reduce((s, u) => s + (u.width_in || 0), 0) || 1;
     let acc = 0;
     for (const u of units) {
-      const mid = (acc + (u.width_in || 0) / 2) / total;
-      acc += u.width_in || 0;
-      if (!String(u.panel_type || "").includes("door")) continue;
+      const wIn = u.width_in || 0;
+      const t0 = acc / total,
+        mid = (acc + wIn / 2) / total,
+        t1 = (acc + wIn) / total;
+      acc += wIn;
       const uPx = px(...along(slot, mid));
+      // Project both EDGES too, so each bay has a drawn WIDTH in pixels and not
+      // just a position. That width is the thing the model overrides.
+      const e0 = px(...along(slot, t0)),
+        e1 = px(...along(slot, t1));
       if (!isFinite(uPx)) continue;
-      out.push({
+      bays.push({
         wall: w.wall_id,
-        // 0 = leftmost drawn edge of the structure, 1 = rightmost.
-        t: Math.max(0, Math.min(1, (uPx - lo) / (hi - lo))),
+        panel: String(u.panel_type || ""),
+        uPx,
+        wPx: isFinite(e0) && isFinite(e1) ? Math.abs(e1 - e0) : null,
       });
     }
   }
+  bays.sort((a, b) => a.uPx - b.uPx);
+
+  // The bays grouped into RUNS in image order -- [{wall:"B",count:4},
+  // {wall:"C",count:2}] -- which is the grid itself, stated as counts either
+  // side of the outside corner.
+  //
+  // Needed because the model does not re-use the composite's grid, it rebuilds
+  // one. After the ordinal landed the door in the right bay it then drew that
+  // door about TWO bays wide, absorbing its neighbour, and started the kneewall
+  // a bay late. Bay count and door position both survived that; only the widths
+  // moved, so nothing about the door alone could constrain it. Counts on each
+  // side of the corner can: a double-width door leaves 3 bays where the
+  // instruction says 4.
+  //
+  // The corner is used rather than a wall NAME on purpose. The visible walls
+  // partition the picture and meet at exactly one corner, so "left of the
+  // corner" is a feature the model can see, while "the front wall" is a noun it
+  // has to map onto the image -- and every time this project has done that, it
+  // drew one.
+  const runs = [];
+  for (const b of bays) {
+    const last = runs[runs.length - 1];
+    if (last && last.wall === b.wall) last.count += 1;
+    else runs.push({ wall: b.wall, count: 1 });
+  }
+
+  // Widths across every visible bay, for the narrowest-bay claim below.
+  const widths = bays.map((b) => b.wPx).filter((v) => v && isFinite(v));
+  const minW = widths.length ? Math.min(...widths) : null;
+  const maxW = widths.length ? Math.max(...widths) : null;
+  // Which panel type owns the minimum, so a door only claims "narrowest" when
+  // it genuinely is -- a tie with a window is not a distinguishing fact.
+  const atMin = bays.filter((b) => b.wPx === minW);
+  const narrowestPanel = atMin.length === 1 ? atMin[0].panel : null;
+
+  const out = [];
+  bays.forEach((b, i) => {
+    if (!b.panel.includes("door")) return;
+    out.push({
+      wall: b.wall,
+      // 0 = leftmost drawn edge of the structure, 1 = rightmost.
+      t: Math.max(0, Math.min(1, (b.uPx - lo) / (hi - lo))),
+      // 1-based position among ALL visible bays, counting from image-left, and
+      // how many there are. The prompt turns these into "the leftmost of the 6
+      // panel bays" -- a claim the model can check against its own output.
+      index: i + 1,
+      bays: bays.length,
+      // Is this door the NARROWEST bay on screen, and by how much?
+      //
+      // The measurement that forced this (2e71aae7, 2026-09-08): the composite
+      // drew four bays at 58, 74, 102 and 140px and the model reproduced the
+      // WINDOWS at 51, 56, 71 and 96 -- it honoured the perspective gradient
+      // perfectly. Then it drew the door at 137px, essentially the width of the
+      // widest bay, and swallowed its neighbour to find the room.
+      //
+      // So it never failed to SEE the boundary. It overrode the door's drawn
+      // width with a prior about how wide a patio door ought to be, and three
+      // rounds of position, floor contrast and bay counting said nothing about
+      // width at all. This is the fact that contradicts the prior, and it is
+      // only ever stated when the geometry actually says so.
+      narrowest: narrowestPanel !== null && b.panel === narrowestPanel && b.wPx === minW,
+      widthRatio:
+        b.wPx && maxW ? Math.round((b.wPx / maxW) * 100) / 100 : null,
+      // On the SPOT, not on the array. A property hung off an array is dropped
+      // by JSON.stringify, so it would have reached the backend as undefined
+      // and the clause would have silently degraded to the old wording -- the
+      // same way doorSpots itself was dropped when the response hand-listed
+      // its fields.
+      runs: runs.map((r) => r.count),
+    });
+  });
   return out;
 }
 
@@ -857,6 +1007,14 @@ async function render3D(body) {
       // short positional phrase, because "a door exists" is not enough to place
       // it when the door is the farthest, smallest unit in the frame.
       doorSpots: spots,
+      // Whether the prompt is allowed to talk about the roof at all.
+      roofVisible: roofVisible(
+        spec.style,
+        dims,
+        camParams,
+        result.roofRise,
+        result.roofDrawn,
+      ),
       // How well the configured structure actually fits the captured markers.
       // reprojErr is in photo pixels: the assumed-K Euclidean PnP floors around
       // ~16px on hand-clicked markers, so >30 means the box cannot be aligned
@@ -979,4 +1137,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseConfig, getPnPDims };
+module.exports = { parseConfig, getPnPDims, roofVisible };

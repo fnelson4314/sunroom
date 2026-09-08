@@ -5,6 +5,7 @@ import Icon from "@/components/ui/Icon";
 import { Column, StickyFooter } from "@/components/ui/Layout";
 import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
+import { goHome } from "@/utils/goHome";
 import { Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
@@ -435,7 +436,7 @@ export default function SessionDetailScreen() {
             label="New design"
             icon="plus"
             variant="secondary"
-            onPress={() => router.dismissAll()}
+            onPress={goHome}
             fill
           />
         </View>

@@ -106,6 +106,9 @@ log(
 // The invariant, for a prettier-formatted file where ONLY top-level functions
 // start at column 0: a column-0 `function` is genuinely top-level iff every
 // column-0 function before it has already been closed by a column-0 `}`.
+// doorSpotsFn is hoisted so the ordinal section at the end of this file can
+// use the SAME extracted function instead of grabbing it out of source twice.
+let doorSpotsFn;
 {
   const fs = require("node:fs");
   const src = fs
@@ -165,6 +168,7 @@ console.log("visible walls: the helper is at module scope, so render3D can call 
     grab("doorSpots") + "\nmodule.exports = doorSpots;",
   )(pnp.projectPoint, mod);
   const doorSpots = mod.exports;
+  doorSpotsFn = doorSpots;
 
   const capture = [
     [0.3733387662988967, 0.4172517552657974],
@@ -356,3 +360,146 @@ console.log("visible walls: the helper is at module scope, so render3D can call 
   }
 }
 console.log("render response: the whole result object is forwarded, nothing re-listed");
+
+// ── The door's BAY ORDINAL ───────────────────────────────
+// doorSpots reports index/bays as well as t. A region ("at the far left end")
+// cannot separate bay 1 from bay 2, and on 2e71aae7 the model put the door in
+// bay 2 -- which satisfies the region. An index can.
+{
+  const dims2 = { wallW_B: 10, wallW_C: 23, wallH: 8 };
+  const cam3 = {
+    position: { x: 36.3, y: 5.5, z: 30 },
+    target: { x: 11.5, y: 4, z: 5 },
+    up: { x: 0, y: 1, z: 0 },
+    fovY: 55,
+    solvedHeight: 8.7,
+  };
+  // 2e71aae7: four 69in bays on the front, two 60in on the visible side wall.
+  const layout = (bDoor, cDoor) => [
+    {
+      wall_id: "B",
+      units: Array.from({ length: 4 }, (_, i) => ({
+        width_in: 69,
+        panel_type: i === bDoor ? "door_t" : "oper_tk",
+      })),
+    },
+    {
+      wall_id: "C",
+      units: Array.from({ length: 2 }, (_, i) => ({
+        width_in: 60,
+        panel_type: i === cDoor ? "door_t" : "oper_tk",
+      })),
+    },
+  ];
+  const spot = (b, c, vis = ["B", "C"]) =>
+    doorSpotsFn(layout(b, c), "ABC", dims2, cam3, vis, 1280, 720)[0];
+
+  // Six visible bays, counted from what is DRAWN and never from the config.
+  assert.strictEqual(spot(0, -1).bays, 6);
+  // The real case: the door IS bay 1, and the model kept putting it in bay 2.
+  assert.strictEqual(spot(0, -1).index, 1);
+  // Walking along the front wall walks the ordinal.
+  assert.deepStrictEqual([0, 1, 2, 3].map((i) => spot(i, -1).index), [1, 2, 3, 4]);
+
+  // THE ORDER IS THE PICTURE'S, NOT THE UNIT ARRAY'S. Wall C runs house -> front
+  // corner, and from a camera out past that corner the FRONT end is image-left,
+  // so C's units project in REVERSE: unit 0 is the rightmost bay in the frame.
+  // Read the index off the array instead and both of these come out one lower,
+  // which is a sentence pointing at the wrong bay of the building.
+  assert.strictEqual(spot(-1, 0).index, 6, "C unit 0 is the rightmost bay");
+  assert.strictEqual(spot(-1, 1).index, 5, "C unit 1 sits left of C unit 0");
+  assert.ok(spot(-1, 1).t < spot(-1, 0).t, "t and index must agree");
+
+  // t and the ordinal never disagree across the whole run.
+  const all = [...[0, 1, 2, 3].map((i) => spot(i, -1)), ...[1, 0].map((i) => spot(-1, i))];
+  for (let i = 1; i < all.length; i++) {
+    assert.ok(all[i].t > all[i - 1].t, "t must rise with the ordinal");
+    assert.strictEqual(all[i].index, all[i - 1].index + 1);
+  }
+
+  // A hidden wall contributes no bays, so the count is over what is on screen.
+  assert.strictEqual(spot(0, -1, ["B"]).bays, 4);
+
+  // RUNS: the grid, as counts either side of the outside corner. Four bays
+  // before it and two after it, in IMAGE order.
+  assert.deepStrictEqual(spot(0, -1).runs, [4, 2]);
+  assert.deepStrictEqual(spot(-1, 0).runs, [4, 2], "same grid whichever bay is the door");
+  // One visible wall is one run, and no corner to split on.
+  assert.deepStrictEqual(spot(0, -1, ["B"]).runs, [4]);
+  // The runs must sum to the bay count, or the two sentences contradict.
+  const s6 = spot(0, -1);
+  assert.strictEqual(s6.runs.reduce((a, b) => a + b, 0), s6.bays);
+
+  // WIDTH -- the fact three rounds of prompt work never mentioned. Measured on
+  // 2e71aae7: the model reproduced the WINDOWS at 51/56/71/96px against the
+  // composite's 58/74/102/140, honouring the foreshortening exactly, and then
+  // drew the door at 137px, the widest bay's width. It never failed to see the
+  // grid; it overrode the door's width with a prior.
+  //
+  // widthRatio comes from PROJECTED EDGES, never from configured inches: every
+  // bay on wall B is the same 69in, so an inch-based ratio would be 1.0 for all
+  // four and the claim could never be made at all.
+  const ratios = [0, 1, 2, 3].map((i) => spot(i, -1).widthRatio);
+  assert.deepStrictEqual(
+    ratios,
+    [...ratios].sort((a, b) => a - b),
+    `widthRatio must rise with distance, got ${ratios}`,
+  );
+  assert.strictEqual(ratios[3], 1, "the nearest bay IS the widest");
+  assert.ok(ratios[0] < 0.55, `the farthest bay should be much narrower: ${ratios[0]}`);
+
+  // `narrowest` marks the true minimum and nothing else. From this camera the
+  // far end of wall C pips wall B's first bay (0.45 vs 0.46), so B's door must
+  // NOT claim it -- a false "narrowest" would tell the model to shrink a door
+  // that is drawn wide.
+  const flags = [
+    ...[0, 1, 2, 3].map((i) => spot(i, -1).narrowest),
+    ...[0, 1].map((i) => spot(-1, i).narrowest),
+  ];
+  assert.strictEqual(
+    flags.filter(Boolean).length,
+    1,
+    `exactly one bay is the narrowest, got ${flags}`,
+  );
+  assert.strictEqual(spot(-1, 0).narrowest, true, "C's far bay is the narrowest here");
+  assert.strictEqual(spot(3, -1).narrowest, false, "the widest bay never claims it");
+
+  // A TIE claims nothing. Photographed square-on, a flat wall has no
+  // foreshortening at all and every bay projects the same width -- so there is
+  // no narrowest bay and saying there is would point the model at nothing.
+  {
+    const flat = { wallW_B: 10, wallW_C: 23, wallH: 8 };
+    const square = {
+      position: { x: 11.5, y: 5.5, z: 34 },
+      target: { x: 11.5, y: 4, z: 10 },
+      up: { x: 0, y: 1, z: 0 },
+      fovY: 55,
+      solvedHeight: 8.5,
+    };
+    const oneWall = (d) => [
+      {
+        wall_id: "B",
+        units: Array.from({ length: 4 }, (_, i) => ({
+          width_in: 69,
+          panel_type: i === d ? "door_t" : "oper_tk",
+        })),
+      },
+    ];
+    for (const d of [0, 1, 2, 3]) {
+      const s = doorSpotsFn(oneWall(d), "B", flat, square, ["B"], 1280, 720)[0];
+      assert.strictEqual(s.widthRatio, 1, "square-on: every bay is the same width");
+      assert.strictEqual(
+        s.narrowest,
+        false,
+        `no bay is narrowest when they all tie (door in bay ${d + 1})`,
+      );
+    }
+  }
+
+  // It has to SURVIVE the wire. A property hung off the array would be dropped
+  // by JSON.stringify and the clause would degrade silently -- exactly how
+  // doorSpots itself was lost when the response hand-listed its fields.
+  const wire = JSON.parse(JSON.stringify(doorSpotsFn(layout(0, -1), "ABC", dims2, cam3, ["B", "C"], 1280, 720)));
+  assert.deepStrictEqual(wire[0].runs, [4, 2], "runs must survive JSON");
+}
+console.log("doors: the bay ordinal is measured from the PICTURE, not the unit array");
