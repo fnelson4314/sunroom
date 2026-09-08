@@ -15,6 +15,7 @@ import type {
   WallSelection,
 } from "@/hooks/useConfigureState";
 import {
+  frameColorsFor,
   gableGlassTypeForWallType,
   inToFtLabel,
 } from "@/hooks/useConfigureState";
@@ -1214,9 +1215,10 @@ export default function WallBuilder({
     (activeWallId === "B" && roofStyle === "gable") ||
     ((activeWallId === "A" || activeWallId === "C") && roofStyle === "studio");
   const glassLabel = activeWallId === "B" ? "Gable Glass" : "Wing Glass";
-  const isTanBronzeWallType = selectedWallType
-    ? /tan|bronze/i.test(selectedWallType.name)
-    : false;
+  // What this wall type actually sells. A picker is drawn only when there is a
+  // CHOICE: the all-season 6" is tan-only, so offering it Tan-or-Bronze was
+  // offering a frame colour that does not exist.
+  const frameColors = frameColorsFor(selectedWallType?.name);
 
   const effectiveGableConfig: GableGlassConfig = activeWall?.gableGlass ?? {
     glassType: "uninsulated",
@@ -1426,11 +1428,11 @@ export default function WallBuilder({
             </View>
           </View>
         )}
-        {isTanBronzeWallType && (
+        {frameColors.length > 1 && (
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionLabel}>Frame Color</Text>
             <View style={styles.colorPickerRow}>
-              {(["tan", "bronze"] as const).map((key) => {
+              {frameColors.map((key) => {
                 const val = FRAME_COLORS[key];
                 const isSelected = (wallColor ?? "tan") === key;
                 return (

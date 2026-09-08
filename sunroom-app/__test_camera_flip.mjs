@@ -5,11 +5,29 @@
 import assert from "node:assert";
 
 const UTILITY_CAMERA =
-  /\b(ir|infrared)\b|virtual|obs|snap camera|manycam|xsplit|nvidia broadcast|droidcam|windows hello/i;
+  /\b(ir|infrared)\b|virtual|obs|snap camera|manycam|xsplit|nvidia broadcast|droidcam|windows hello|desk view/i;
 
 function realCameras(cams) {
   const real = cams.filter((c) => !UTILITY_CAMERA.test(c.label));
   return real.length ? real : cams;
+}
+
+const FRONT_LABEL = /front|user|face/i;
+const BACK_LABEL = /back|rear|environment/i;
+
+function oneFrontOneBack(cams) {
+  const plainest = (side) =>
+    cams
+      .filter((c) => side.test(c.label))
+      .sort((a, b) => a.label.length - b.label.length)[0];
+  const front = plainest(FRONT_LABEL);
+  const back = plainest(BACK_LABEL);
+  if (!front || !back) return cams;
+  return [back, front];
+}
+
+function oppositeFacing(f) {
+  return f === "user" ? "environment" : "user";
 }
 
 function nextCameraId(ids, activeId) {
@@ -75,3 +93,51 @@ const onlyVirtual = [{ label: "OBS Virtual Camera", deviceId: "b" }];
 assert.deepStrictEqual(realCameras(onlyVirtual), onlyVirtual);
 
 console.log("camera flip: ok");
+
+// ── One front, one back ──────────────────────────────────────────────────────
+// An iPhone 17 Pro Max, as Safari actually enumerates it. Cycling this list is
+// what turned the flip button into a seven-position dial through lenses framed
+// wrongly for a house.
+const iphone = oneFrontOneBack([
+  { label: "Front Camera", deviceId: "f" },
+  { label: "Back Camera", deviceId: "b" },
+  { label: "Back Ultra Wide Camera", deviceId: "buw" },
+  { label: "Back Telephoto Camera", deviceId: "bt" },
+  { label: "Back Dual Camera", deviceId: "bd" },
+  { label: "Back Dual Wide Camera", deviceId: "bdw" },
+  { label: "Back Triple Camera", deviceId: "b3" },
+]);
+assert.deepStrictEqual(iphone.map((c) => c.deviceId), ["b", "f"]);
+// The plain wide lens, not a zoom or a virtual combo — it is what the phone's
+// own camera app opens with, and the only one framed for a whole house.
+assert.strictEqual(iphone[0].label, "Back Camera");
+// And it toggles, instead of dialling.
+assert.strictEqual(nextCameraId(iphone.map((c) => c.deviceId), "b"), "f");
+assert.strictEqual(nextCameraId(iphone.map((c) => c.deviceId), "f"), "b");
+
+// Desk View is a real camera, pointed at the desk rather than the house.
+assert.deepStrictEqual(
+  realCameras([
+    { label: "Back Camera", deviceId: "b" },
+    { label: "Desk View Camera", deviceId: "d" },
+  ]).map((c) => c.deviceId),
+  ["b"],
+);
+
+// FAILS SAFE. Desktop labels name no side, so the list is returned untouched
+// and the Surface keeps reaching its rear camera through the deviceId cycle.
+const surfaceCams = [
+  { label: "Surface Camera Front", deviceId: "sf" },
+  { label: "Integrated Webcam", deviceId: "iw" },
+];
+assert.deepStrictEqual(oneFrontOneBack(surfaceCams), surfaceCams);
+// A one-sided device is left alone too, rather than collapsed to nothing.
+const onlyBack = [{ label: "Back Camera", deviceId: "b" }];
+assert.deepStrictEqual(oneFrontOneBack(onlyBack), onlyBack);
+
+// The facingMode flip is a plain toggle: two sides, never seven.
+assert.strictEqual(oppositeFacing("user"), "environment");
+assert.strictEqual(oppositeFacing("environment"), "user");
+assert.strictEqual(oppositeFacing(oppositeFacing("user")), "user");
+
+console.log("OK  camera flip: one front, one back, and a two-way toggle");

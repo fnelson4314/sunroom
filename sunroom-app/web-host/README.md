@@ -44,3 +44,26 @@ a deploy went to `dist-web-six-ashen.vercel.app` instead of the live site.
 `web-host/.vercel` is the stashed copy and `npm run export:web` restores it, so
 the link survives a rebuild. If a deploy ever lands on an unexpected domain,
 that file is what went missing.
+
+## Do NOT connect a Git repository to the Vercel project
+
+This bit the live site on 2026-09-07. The repo was connected to the Vercel
+project, so a push to `main` (commit 709c7bf) triggered a GIT build. A git build
+runs from the REPO ROOT, and the root has no `package.json` and nothing to
+build, so Vercel produced an EMPTY deployment, marked it Ready (an empty build
+is a successful build) and promoted it over the working CLI upload. Every route
+returned `404: NOT_FOUND` while the dashboard showed a green Ready status.
+
+Nothing about this project deploys from git. The bundle is built locally with
+`npm run export:web` (which inlines `EXPO_PUBLIC_API_URL` and
+`EXPO_PUBLIC_SENTRY_DSN` at BUILD time) and uploaded with `vercel deploy --prod`
+from `dist-web`. A connected repository therefore has no upside and exactly one
+effect: it turns every push to `main` into a 404'd production site.
+
+**Vercel project settings -> Git -> Disconnect.** If it is ever reconnected,
+this is the failure to expect, and Instant Rollback to the last CLI-sourced
+deployment is the fast way back. Tell the two apart by the Source line: a good
+deploy shows no branch or commit, a git build shows `main` and a SHA.
+
+The same rule applies to the Railway services for the same reason: both build
+from an image uploaded by `railway up`, not from the repo. See RAILWAY.md.

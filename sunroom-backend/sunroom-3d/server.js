@@ -893,7 +893,14 @@ async function render3D(body) {
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
-app.get("/health", (_, res) => res.json({ status: "ok" }));
+// Reports the BROWSER, not just the process. Express answers long before
+// Chrome is warm and keeps answering after Chrome dies, so a bare {status:"ok"}
+// cannot tell "up" from "up and failing every render" — which is the state that
+// costs a debugging session. Always 200: a disconnected browser is not a reason
+// to restart the container, `getBrowser()` relaunches on the next render.
+app.get("/health", (_, res) =>
+  res.json({ status: "ok", browser: browserConnected(browser) }),
+);
 
 app.post("/render", async (req, res) => {
   const start = Date.now();

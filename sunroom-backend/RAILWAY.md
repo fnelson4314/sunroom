@@ -15,6 +15,29 @@ of what was actually done, including four things that bit on the way.
    `sunroom-3d/` still uploaded `sunroom-backend/` — so the renderer service
    built and ran the FastAPI image. Run `railway link` from INSIDE the directory
    you mean to deploy, once per service.
+1b. **`railway up <PATH>` needs `--path-as-root`, and without it fails in a way
+   that names the wrong culprit.** Bare `railway up <PATH>` roots the archive at
+   the LINKED project directory and treats the path as a folder INSIDE it, so
+   the upload arrives as `./sunroom-backend/` with an EMPTY root. Railway then
+   finds no Dockerfile, silently ignores `railway.json`'s `"builder":
+   "DOCKERFILE"`, falls back to Railpack and dies with "Railpack could not
+   determine how to build the app" plus a list of supported languages — which
+   reads like a language-detection problem and is actually a directory-shape
+   problem. The build log prints the tree it analysed; that tree is the tell.
+   Both api and renderer failed this way on 2026-09-07.
+
+   `--ci` hides all of it behind "Deploy failed". Get the reason with:
+
+   ```
+   railway logs --build --lines 60 -s <service> <deployment id>
+   ```
+
+   The deployment id is the `id=` in the Build Logs URL `railway up` prints.
+
+   This is also the nixpacks-fallback risk that parked the `.railway/railway.ts`
+   migration in TODO.md, arriving by a different door: any time the Dockerfile
+   is not at the archive root, the builder choice in `railway.json` is moot.
+
 2. **Pin `PORT=3001` on the renderer.** Railway injects `PORT=8080` otherwise,
    the server obeys it (`process.env.PORT || 3001`), and `RENDERER_3D_URL`
    pointing at 3001 then fails with a bare `Connection refused`. Pinning it
@@ -172,10 +195,15 @@ the Railway API cross-origin.
 
 | Railway service | root directory | start command |
 | --- | --- | --- |
-| `redis` | — | Railway's Redis plugin, not a container of ours |
+| `Redis-HGT6` | — | Railway's Redis plugin, not a container of ours |
 | `renderer` | `sunroom-backend/sunroom-3d` | image default (`node server.js`) |
-| `api` | `sunroom-backend` | `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-| `worker` | `sunroom-backend` | `celery -A app.worker.celery_app worker --loglevel=info --concurrency=2` |
+| `sunroom-backend` | `sunroom-backend` | `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
+| `sunroom-celery` | `sunroom-backend` | `celery -A app.worker.celery_app worker --loglevel=info --concurrency=2` |
+
+These are the LIVE service names, read back off the project on 2026-09-07. This
+table used to say `api`, `worker` and `redis`, which are the roles, not the
+names — and `railway up --service api` deploys nothing, because no such service
+exists. `.vscode/tasks.json` passes these names explicitly.
 
 `api` and `worker` build the SAME Dockerfile and differ only by start command —
 set the worker's command in its service settings, overriding `railway.json`.

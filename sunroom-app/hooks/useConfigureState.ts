@@ -54,6 +54,28 @@ export function gableGlassTypeForWallType(
     : "uninsulated";
 }
 
+export type FrameColor = "tan" | "bronze";
+
+/**
+ * The frame colours a wall type actually SELLS, read off its catalog name.
+ *
+ * Every system pairs its colours as one "Tan/Bronze" option except the
+ * all-season 6", which is sold as `6" Tan All-Season Vinyl` — tan only, no
+ * bronze. Three separate `/tan|bronze/i` tests (both builders' pickers and the
+ * wallColor default here) each matched that name on "tan" and then offered
+ * bronze anyway, so an all-season room could be configured and drawn in a frame
+ * colour that does not exist. Order matters: bronze is tested FIRST, because
+ * every name carrying bronze also carries tan.
+ *
+ * Returns [] for the white types, which have no frame colour to choose.
+ */
+export function frameColorsFor(wallTypeName?: string | null): FrameColor[] {
+  const n = wallTypeName ?? "";
+  if (/bronze/i.test(n)) return ["tan", "bronze"];
+  if (/tan/i.test(n)) return ["tan"];
+  return [];
+}
+
 const GABLE_OPTION_NAMES = [
   "Gable or Wing Glass Uninsulated",
   "Gable or Wing Glass Comfort",
@@ -1538,12 +1560,18 @@ export function useConfigureState() {
         wallTypeByLine: prev.selectedProductLine
           ? { ...prev.wallTypeByLine, [prev.selectedProductLine.id]: option }
           : prev.wallTypeByLine,
-        // Reset frame color when switching away from a tan/bronze wall type.
-        // Default to "tan" when switching INTO a tan/bronze type so the canvas
-        // immediately reflects the frame color instead of staying white.
-        wallColor: /tan|bronze/i.test(option.name)
-          ? (prev.wallColor ?? "tan")
-          : null,
+        // Reset frame color when switching to a wall type that sells none.
+        // Otherwise keep the colour already chosen, but ONLY if the new type
+        // actually offers it — switching a bronze 4" room to the all-season 6",
+        // which is tan-only, used to keep "bronze" and draw the room in a frame
+        // colour that is not for sale. Falls back to the first colour offered,
+        // so the canvas shows the real frame instead of staying white.
+        wallColor: (() => {
+          const offered = frameColorsFor(option.name);
+          if (!offered.length) return null;
+          const keep = prev.wallColor as FrameColor | null;
+          return keep && offered.includes(keep) ? keep : offered[0];
+        })(),
       };
     });
 

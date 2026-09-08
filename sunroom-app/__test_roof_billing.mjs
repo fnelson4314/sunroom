@@ -11,8 +11,13 @@ import ts from "typescript";
 const src = readFileSync(new URL("./hooks/useConfigureState.ts", import.meta.url), "utf8");
 // NB: walledRoofBilled's return TYPE annotation contains a "}" of its own, so
 // match a brace that ENDS A LINE — the body's closing brace, not the type's.
+// \r? on BOTH sides: this repo's working tree is mixed (FlowNav.tsx and
+// quote.tsx are CRLF, editor.tsx and api.ts are LF), so a bare \n after the
+// brace made this check pass or fail on the line endings of the file it reads
+// rather than on the code in it. Every other source-extracting check here
+// uses `\n}` with no trailing newline, which already matches either way.
 const grab = (name) =>
-  src.match(new RegExp(`export function ${name}[\\s\\S]*?\\n}\\n`))[0];
+  src.match(new RegExp(`export function ${name}[\\s\\S]*?\\r?\\n}\\r?\\n`))[0];
 
 const exports = {};
 new Function(

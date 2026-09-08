@@ -53,11 +53,47 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "reac
  * cost someone their preview.
  */
 const UTILITY_CAMERA =
-  /\b(ir|infrared)\b|virtual|obs|snap camera|manycam|xsplit|nvidia broadcast|droidcam|windows hello/i;
+  /\b(ir|infrared)\b|virtual|obs|snap camera|manycam|xsplit|nvidia broadcast|droidcam|windows hello|desk view/i;
 
 export function realCameras<T extends { label: string }>(cams: T[]): T[] {
   const real = cams.filter((c) => !UTILITY_CAMERA.test(c.label));
   return real.length ? real : cams;
+}
+
+const FRONT_LABEL = /front|user|face/i;
+const BACK_LABEL = /back|rear|environment/i;
+
+/**
+ * A phone has ONE front camera and ONE back camera as far as a person is
+ * concerned, but `enumerateDevices` disagrees: an iPhone 17 Pro Max reports
+ * Front, Back, Back Ultra Wide, Back Telephoto, Back Dual, Back Dual Wide and
+ * Back Triple. Cycling that list turned the flip button into a seven-position
+ * dial through lenses nobody asked for, most of them framed wrongly for a
+ * house.
+ *
+ * So each side collapses to its plainest entry. "Plainest" is the SHORTEST
+ * label, which is the main wide lens on every device seen: "Back Camera" beats
+ * "Back Ultra Wide Camera", and it is the lens the phone's own camera app opens
+ * with. Ties keep enumeration order, so the choice is stable between calls.
+ *
+ * Label matching, like `realCameras` above, and it fails the same way: unless
+ * BOTH sides are identifiable the list is returned untouched. Desktop labels
+ * ("Integrated Webcam") name no side at all, and a Surface has to keep reaching
+ * its rear camera through the deviceId cycle.
+ */
+export function oneFrontOneBack<T extends { label: string }>(cams: T[]): T[] {
+  const plainest = (side: RegExp) =>
+    cams
+      .filter((c) => side.test(c.label))
+      .sort((a, b) => a.label.length - b.label.length)[0];
+  const front = plainest(FRONT_LABEL);
+  const back = plainest(BACK_LABEL);
+  if (!front || !back) return cams;
+  return [back, front];
+}
+
+export function oppositeFacing(f: "user" | "environment") {
+  return f === "user" ? "environment" : "user";
 }
 
 /**
@@ -93,6 +129,9 @@ type Props = {
 
 const isWeb = Platform.OS === "web";
 
+/** null = let the browser choose (first open). */
+type Target = { facing: "user" | "environment" } | { deviceId: string } | null;
+
 const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
   const { style, children, onCameraCount } = props;
   // Native
@@ -104,7 +143,14 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
   const streamRef = useRef<MediaStream | null>(null);
   const camsRef = useRef<MediaDeviceInfo[]>([]);
   const activeIdRef = useRef<string | null>(null);
-  const [targetId, setTargetId] = useState<string | null>(null);
+  // What the OPEN stream reports as its side, or null when the browser does not
+  // say. Desktop never says (that is the whole reason the deviceId cycle
+  // exists); phones and tablets do, and there it is a better selector than any
+  // deviceId, because the browser then hands back that side's DEFAULT lens.
+  const activeFacingRef = useRef<"user" | "environment" | null>(null);
+  // One target, so a flip cannot leave a stale deviceId set beside a facing.
+  const [target, setTarget] = useState<Target>(null);
+  const lastGoodRef = useRef<Target>(null);
   const [mirror, setMirror] = useState(false);
 
   useEffect(() => {
@@ -116,9 +162,12 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
           audio: false,
           // No target yet: let the browser pick, and ask for the rear camera in
           // case this is a phone or an iPad, where the hint IS honoured.
-          video: targetId
-            ? { deviceId: { exact: targetId } }
-            : { facingMode: { ideal: "environment" } },
+          video:
+            target && "facing" in target
+              ? { facingMode: { exact: target.facing } }
+              : target && "deviceId" in target
+                ? { deviceId: { exact: target.deviceId } }
+                : { facingMode: { ideal: "environment" } },
         });
         if (dead) {
           stream.getTracks().forEach((t) => t.stop());
@@ -128,28 +177,41 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
 
+        lastGoodRef.current = target;
         const settings = stream.getVideoTracks()[0]?.getSettings() ?? {};
         activeIdRef.current = settings.deviceId ?? null;
-        setMirror(settings.facingMode === "user");
+        const facing = settings.facingMode;
+        activeFacingRef.current =
+          facing === "user" || facing === "environment" ? facing : null;
+        setMirror(facing === "user");
 
         // deviceIds are withheld until a camera has been granted, so the list is
         // only usable after the stream is open.
-        const cams = realCameras(
-          (await navigator.mediaDevices.enumerateDevices()).filter(
-            (d) => d.kind === "videoinput",
+        const cams = oneFrontOneBack(
+          realCameras(
+            (await navigator.mediaDevices.enumerateDevices()).filter(
+              (d) => d.kind === "videoinput",
+            ),
           ),
         );
         if (dead) return;
         camsRef.current = cams;
-        onCameraCount?.(cams.length);
+        // A device that reports a side has the other one too, and flipping goes
+        // through facingMode rather than this list — so the button is drawn on
+        // the fact of a reported side, not on a device count that counts lenses.
+        onCameraCount?.(activeFacingRef.current ? 2 : cams.length);
       } catch (e) {
         console.warn("CameraPane: could not open a camera:", e);
+        // A flip to a side this device does not have (OverconstrainedError)
+        // must not leave a dead preview: go back to what was working. Comparing
+        // identity stops the revert retrying itself for ever.
+        if (target && lastGoodRef.current !== target) setTarget(lastGoodRef.current);
       }
     })();
     return () => {
       dead = true;
     };
-  }, [targetId, onCameraCount]);
+  }, [target, onCameraCount]);
 
   useEffect(
     () => () => {
@@ -169,11 +231,23 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
       setFacing((f) => (f === "back" ? "front" : "back"));
       return;
     }
+    // Phones and tablets: ask for the other SIDE and let the browser pick that
+    // side's default lens. Stepping deviceIds here is what produced the
+    // seven-position dial on an iPhone, and it also breaks when the opening
+    // stream lands on a combined device (Back Dual Wide) that is not in the
+    // collapsed list — indexOf misses and the step goes nowhere.
+    const facing = activeFacingRef.current;
+    if (facing) {
+      setTarget({ facing: oppositeFacing(facing) });
+      return;
+    }
+    // Desktop reports no side. Cycle deviceIds, which is the only selector
+    // Chrome and Edge honour and the only way a Surface reaches its rear camera.
     const next = nextCameraId(
       camsRef.current.map((c) => c.deviceId),
       activeIdRef.current,
     );
-    if (next) setTargetId(next);
+    if (next) setTarget({ deviceId: next });
   }, []);
 
   useImperativeHandle(

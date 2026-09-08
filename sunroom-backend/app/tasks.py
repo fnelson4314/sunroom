@@ -50,6 +50,16 @@ logger = logging.getLogger(__name__)
 
 # URL of the Node.js 3D renderer service (set as env var on Railway)
 RENDERER_3D_URL = os.environ.get("RENDERER_3D_URL", "http://localhost:3001")
+# ONE timeout for every /render call — three callers had their own copy of 90s
+# and 90 is BELOW the renderer's own worst case. server.js budgets 30s for the
+# page load plus 20s for the scene, and on a failure it relaunches Chrome and
+# runs that budget a SECOND time (its browser-died retry). So a wedged Chrome
+# needs ~100s to produce a good render on the retry, and at 90s we hung up at
+# ~90 — killing the retry just before it answered and leaving an orphaned page
+# rendering into a dead connection, while Celery went on to retry the WHOLE
+# task against a renderer still busy with the work we abandoned. The client
+# must outwait the server's own recovery or that recovery is dead code.
+RENDER_TIMEOUT = 120
 
 # How the AI treats the 3D composite. The composite is the source of truth — its
 # config/placement are already correct — so the AI should ONLY restyle the grey
@@ -330,7 +340,7 @@ def render_composite_preview(
         (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
         roof_only_opts,
     )
-    with httpx.Client(timeout=90) as client:
+    with httpx.Client(timeout=RENDER_TIMEOUT) as client:
         resp = client.post(
             f"{RENDERER_3D_URL}/render",
             json=payload,
@@ -524,7 +534,7 @@ def refine_render(
                     }
                 ),
             )
-            with httpx.Client(timeout=90) as c:
+            with httpx.Client(timeout=RENDER_TIMEOUT) as c:
                 rr = c.post(f"{RENDERER_3D_URL}/render", json=payload,
                             headers={"Content-Type": "application/json"})
                 rr.raise_for_status()
@@ -715,7 +725,7 @@ def generate_sunroom(
                 roof_only_opts,
             )
 
-            with httpx.Client(timeout=90) as client:
+            with httpx.Client(timeout=RENDER_TIMEOUT) as client:
                 resp = client.post(
                     f"{RENDERER_3D_URL}/render",
                     json=render_payload,

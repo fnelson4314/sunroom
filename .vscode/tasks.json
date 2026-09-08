@@ -56,6 +56,110 @@
       "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/scripts/ports.ps1 -Kill",
       "problemMatcher": []
     },
+    // ─── Deploying ────────────────────────────────────────────────────────
+    // NONE of these fire on `git push`. Push saves your work; deploying is
+    // these tasks, run by hand, for the service you actually changed. A git
+    // build is what 404'd the live site on 2026-09-07 (see web-host/README.md).
+    //
+    // Which task for which change:
+    //   sunroom-app/**            -> "Deploy: WEB"
+    //   sunroom-backend/app/**    -> "Deploy: BACKEND (api + worker)"
+    //   sunroom-backend/sunroom-3d/** -> "Deploy: renderer"
+    //   docs only                 -> nothing
+    {
+      // EXPO_PUBLIC_* are inlined at BUILD time, which is why they live here
+      // and not in a shell. Without the API url every device points at this
+      // machine's localhost; without the DSN frontend error reporting is just
+      // OFF, and nothing says so. A Sentry DSN only permits WRITING events and
+      // is public by design (it already ships inside the bundle), so it is safe
+      // in a committed file — unlike every other secret in this project.
+      "label": "_web: export bundle",
+      "type": "shell",
+      "command": "npm run export:web",
+      "options": {
+        "cwd": "${workspaceFolder}/sunroom-app",
+        "env": {
+          "EXPO_PUBLIC_API_URL": "https://sunroom-backend-production.up.railway.app",
+          "EXPO_PUBLIC_SENTRY_DSN": "https://1c6afd5026dea2e9606028de20bbff07@o4512047293202432.ingest.us.sentry.io/4512047338291200"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      // Uploads the PREBUILT directory. Vercel must stay disconnected from the
+      // git repo: a git build runs from the repo root, which has no
+      // package.json, and promotes an empty deployment over this one.
+      "label": "_web: upload to Vercel",
+      "type": "shell",
+      "command": "vercel deploy --prod",
+      "options": { "cwd": "${workspaceFolder}/sunroom-app/dist-web" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Deploy: WEB",
+      "dependsOn": ["_web: export bundle", "_web: upload to Vercel"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      // --service, --project and --environment are ALL explicit on purpose.
+      // `railway up` otherwise uploads the LINKED directory, and the link is
+      // recorded globally against wherever `railway link` was last run — which
+      // once uploaded sunroom-backend/ to the renderer service, so the renderer
+      // built and ran the FastAPI image. Nothing here is inherited, so no link
+      // state can send a deploy to the wrong service. --ci streams the build
+      // log and exits, instead of attaching and leaving the task running.
+      //
+      // --path-as-root IS REQUIRED and its absence is not a no-op. Without it
+      // the archive is rooted at the LINKED project directory and the path
+      // argument becomes a folder INSIDE it, so the upload arrives as
+      // `./sunroom-backend/` with nothing at its root. Railway then cannot see
+      // the Dockerfile, ignores railway.json, silently falls back to Railpack
+      // and fails with "could not determine how to build the app". Both
+      // services failed exactly that way on the first run of these tasks.
+      // Read the failure with:
+      //   railway logs --build --lines 60 -s <service> <deployment id>
+      // `--ci` prints only "Deploy failed" and hides the reason.
+      "label": "Deploy: api (Railway)",
+      "type": "shell",
+      "command": "railway up --ci --path-as-root --project 6b467e76-2afb-4ce0-bec1-ae94c92cdac7 --environment production --service sunroom-backend ${workspaceFolder}/sunroom-backend",
+      "problemMatcher": []
+    },
+    {
+      // Same image and same directory as the api; they differ only by the start
+      // command, which is set in the service settings. So an app/ change needs
+      // BOTH, and deploying one alone leaves the worker running old code —
+      // exactly the stale-worker failure the restart table in CLAUDE.md warns
+      // about, but in production where there is no terminal to notice it in.
+      "label": "Deploy: worker (Railway)",
+      "type": "shell",
+      "command": "railway up --ci --path-as-root --project 6b467e76-2afb-4ce0-bec1-ae94c92cdac7 --environment production --service sunroom-celery ${workspaceFolder}/sunroom-backend",
+      "problemMatcher": []
+    },
+    {
+      "label": "Deploy: BACKEND (api + worker)",
+      "dependsOn": ["Deploy: api (Railway)", "Deploy: worker (Railway)"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Deploy: renderer (Railway)",
+      "type": "shell",
+      "command": "railway up --ci --path-as-root --project 6b467e76-2afb-4ce0-bec1-ae94c92cdac7 --environment production --service renderer ${workspaceFolder}/sunroom-backend/sunroom-3d",
+      "problemMatcher": []
+    },
+    {
+      // Read-only: what is deployed and what this directory is linked to.
+      // No `&&` — VS Code shell tasks run in PowerShell on Windows, where the
+      // chain operators are a parser error, not a fallback. Vercel's side is
+      // read off its dashboard; `vercel ls` needs a linked directory and this
+      // one is Railway's.
+      "label": "Deploy: status",
+      "type": "shell",
+      "command": "railway status",
+      "options": { "cwd": "${workspaceFolder}/sunroom-backend" },
+      "problemMatcher": []
+    },
     {
       "label": "Start all",
       "dependsOn": ["API (uvicorn)", "Celery worker", "3D renderer", "Expo"],

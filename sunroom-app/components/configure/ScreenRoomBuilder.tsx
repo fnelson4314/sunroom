@@ -12,6 +12,7 @@ import type {
   SolidMaterial,
 } from "@/hooks/useConfigureState";
 import {
+  frameColorsFor,
   handrailLinFt,
   railOnWall,
   inToCeilFt,
@@ -625,9 +626,8 @@ export default function ScreenRoomBuilder({
 }: ScreenRoomBuilderProps) {
   const walls = screenRoom.walls;
   const activeWall = walls.find((w) => w.id === activeWallId) ?? walls[0];
-  const isTanBronzeWallType = selectedWallType
-    ? /tan|bronze/i.test(selectedWallType.name)
-    : false;
+  // See WallBuilder: drawn only when the wall type sells more than one colour.
+  const frameColors = frameColorsFor(selectedWallType?.name);
   const dynamicFrame = getDynamicFrame(wallColor);
 
   const baseWallTypeOptions = allOptions.filter(
@@ -847,13 +847,13 @@ export default function ScreenRoomBuilder({
       {hasWallType && (
         <>
           {/* Wall tabs */}
-          {/* Frame color picker — only for tan/bronze wall types */}
-          {isTanBronzeWallType && (
+          {/* Frame colour picker — only when the wall type sells a choice */}
+          {frameColors.length > 1 && (
             <View style={styles.sectionCard}>
               <View style={styles.sectionBlock}>
                 <Text style={styles.sectionLabel}>Frame Color</Text>
                 <View style={{ flexDirection: "row", gap: 10 }}>
-                  {(["tan", "bronze"] as const).map((key) => {
+                  {frameColors.map((key) => {
                     const val = FRAME_COLORS[key];
                     const isSelected = (wallColor ?? "tan") === key;
                     return (
