@@ -97,8 +97,23 @@
     },
     {
       "label": "Deploy: WEB",
-      "dependsOn": ["_web: export bundle", "_web: upload to Vercel"],
+      "dependsOn": [
+        "_web: export bundle",
+        "_web: upload to Vercel",
+        "Deploy: verify web"
+      ],
       "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      // A green "Ready" in Vercel does NOT mean the site changed: an Instant
+      // Rollback pins the production domain, and later deploys do not reclaim
+      // it. Expo puts the bundle's content hash in its filename, so comparing
+      // the local index.html against the live one settles it in one request.
+      // Runs as the last step of Deploy: WEB, and is safe to run alone.
+      "label": "Deploy: verify web",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/scripts/verify-web.ps1",
       "problemMatcher": []
     },
     {

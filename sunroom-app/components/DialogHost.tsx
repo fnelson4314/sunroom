@@ -1,6 +1,10 @@
 import ConfirmModal from "@/components/ui/ConfirmModal";
-import { _setDialogPresenter, type DialogRequest } from "@/utils/confirm";
-import { useEffect, useState } from "react";
+import {
+  _clearDialogPresenter,
+  _setDialogPresenter,
+  type DialogRequest,
+} from "@/utils/confirm";
+import { useCallback, useEffect, useState } from "react";
 
 /**
  * Renders whatever `confirmLeave` / `notice` ask for. Mounted ONCE, above the
@@ -14,17 +18,32 @@ import { useEffect, useState } from "react";
 export default function DialogHost() {
   const [current, setCurrent] = useState<DialogRequest | null>(null);
 
-  useEffect(() => {
-    _setDialogPresenter((next) => {
-      setCurrent((prev) => {
-        // Two dialogs at once is a bug, but a dropped promise is a hang: settle
-        // the one being replaced instead of leaving its caller waiting forever.
-        prev?.resolve(false);
-        return next;
-      });
+  const presentDialog = useCallback((next: DialogRequest) => {
+    setCurrent((prev) => {
+      // Two dialogs at once is a bug, but a dropped promise is a hang: settle
+      // the one being replaced instead of leaving its caller waiting forever.
+      prev?.resolve(false);
+      return next;
     });
-    return () => _setDialogPresenter(null);
   }, []);
+
+  // No dependency array: this re-registers on EVERY render, on purpose.
+  //
+  // With `[]` it ran once, and a Fast Refresh could then leave the registration
+  // and the mounted component out of sync -- either the module binding reset to
+  // null, or, silently and much worse, the registration outlived its component
+  // and pointed at the setState of an unmounted host. React 18 drops that
+  // update with no warning, so `ask()` never settled and the Home button did
+  // nothing: no dialog, no error, nothing in the console. Re-registering per
+  // render means the next render after a refresh repairs it, and a render is
+  // exactly what a refresh causes. It costs one assignment.
+  useEffect(() => {
+    _setDialogPresenter(presentDialog);
+  });
+
+  // Unmount only. Conditional inside, so a host being REPLACED cannot clear the
+  // registration its replacement has already made.
+  useEffect(() => () => _clearDialogPresenter(presentDialog), [presentDialog]);
 
   if (!current) return null;
 
