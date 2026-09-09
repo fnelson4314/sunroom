@@ -47,6 +47,23 @@ def urls_of(row: Dict[str, Any]) -> List[str]:
     return [single] if single else []
 
 
+def _next_label_index(existing: List[Dict[str, Any]]) -> int:
+    """The number for the next auto-label.
+
+    Counting was enough until versions could be DELETED: with V2 gone, the count
+    of [V1, V3] is 2 and the next generation would be a SECOND "V3". So take one
+    past the highest V-number actually present, and one past the count, whichever
+    is larger. With nothing deleted the two agree, so existing rows are unchanged.
+    Renamed entries ("With gable") match no number and only feed the count.
+    """
+    highest = 0
+    for entry in existing:
+        label = str(entry.get("label") or "")
+        if len(label) > 1 and label[0] in "Vv" and label[1:].isdigit():
+            highest = max(highest, int(label[1:]))
+    return max(len(existing), highest) + 1
+
+
 def make_entry(
     row: Dict[str, Any],
     existing: List[Dict[str, Any]],
@@ -66,7 +83,7 @@ def make_entry(
     urls = [u for u in (render_urls if render_urls is not None else urls_of(row)) if u]
     return {
         "id": uuid.uuid4().hex,
-        "label": f"V{len(existing) + 1}",
+        "label": f"V{_next_label_index(existing)}",
         "created_at": _now(),
         "draft_state": row.get("draft_state") or {},
         "render_urls": urls,
@@ -128,6 +145,27 @@ def find(checkpoints: List[Dict[str, Any]], cid: str) -> Optional[Dict[str, Any]
     return next((c for c in checkpoints if c.get("id") == cid), None)
 
 
+def chosen_render(entry: Dict[str, Any]) -> Optional[str]:
+    """Which of a version's renders is the current one.
+
+    A version can hold several: the parallel variations of one generation, plus
+    every touch-up made from it. `render_url` records the one that was PICKED,
+    and only falls back to the first when it names nothing in the list — a
+    legacy entry, or one whose renders have since changed.
+
+    This used to be a bare `urls[0]`, which quietly threw the choice away. Row
+    2e71aae7 is what that looks like: a touch-up at 03:43 became the row's live
+    render, and the version it belonged to still pointed at the 00:31 original,
+    so the moment anything re-activated that version the home screen, the PDF
+    and the customer's share page all went back three hours.
+    """
+    urls = [u for u in (entry.get("render_urls") or []) if u]
+    picked = entry.get("render_url")
+    if picked and picked in urls:
+        return picked
+    return urls[0] if urls else picked
+
+
 def activate_patch(entry: Dict[str, Any]) -> Dict[str, Any]:
     """The live-column patch that makes `entry` the active design.
 
@@ -142,12 +180,75 @@ def activate_patch(entry: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "draft_state": state,
         "render_urls": urls,
-        "render_url": urls[0] if urls else entry.get("render_url"),
+        "render_url": chosen_render(entry),
         "total_price": entry.get("total_price"),
         "active_checkpoint": entry.get("id"),
         # The size columns are live columns too — see dimensions_of().
         **dimensions_of(state),
     }
+
+
+def delete_patch(
+    entries: List[Dict[str, Any]], cid: str, active_id: Optional[str]
+) -> Optional[Dict[str, Any]]:
+    """The live-column patch for removing one saved version, or None to refuse.
+
+    Refuses (None) when `cid` is not there, and when it is the LAST one. The last
+    one cannot usefully go: the editor re-seeds a render-bearing row with no
+    checkpoints on its next load, so the delete would silently undo itself and
+    read as a broken button. Deleting the whole design is what the home screen's
+    delete is for.
+
+    Deleting the ACTIVE version has to move the live columns too. The row's
+    render, config, price and size columns mirror the active checkpoint, so
+    removing it without re-pointing them leaves the row describing a design that
+    no longer has a checkpoint -- the unpaired state this whole module exists to
+    prevent. The newest survivor takes over, through the SAME `activate_patch`
+    a manual switch uses, so "what becomes live" has one implementation.
+
+    Renders in storage are untouched, deliberately: a URL can be shared with
+    another checkpoint (a refine appends to whichever is active) and the
+    customer's share page serves whatever the row points at. This is bookkeeping,
+    the same as the rest of the module.
+    """
+    entries = normalize(entries)
+    if find(entries, cid) is None:
+        return None
+    remaining = [c for c in entries if c.get("id") != cid]
+    if not remaining:
+        return None
+    patch: Dict[str, Any] = {"checkpoints": remaining}
+    if active_id == cid:
+        patch.update(activate_patch(remaining[-1]))
+    return patch
+
+
+def select_render_patch(row: Dict[str, Any], url: str) -> Optional[Dict[str, Any]]:
+    """The patch for "this is the render I picked", or None if it is not ours.
+
+    The editor's gallery says the render you are looking at is the one used for
+    the quote and the share link. It was only ever a navigation parameter, so
+    every surface that reads the ROW — the home card, session detail, the PDF
+    and the customer's page — kept showing whichever render the pipeline had
+    written last, and disagreed with the quote the rep had just built.
+
+    The choice lands on the active checkpoint too, or switching away and back
+    would discard it the same way a refine used to be discarded.
+
+    A url that is not one of this session's own renders is refused rather than
+    stored: the column feeds a public page, and a row pointing at another
+    session's picture is worse than an unchanged one.
+    """
+    urls = [u for u in (row.get("render_urls") or []) if u]
+    if urls and url not in urls:
+        return None
+    patch: Dict[str, Any] = {"render_url": url}
+    entries = normalize(row.get("checkpoints"))
+    active = find(entries, row.get("active_checkpoint") or "")
+    if active is not None and url in [u for u in (active.get("render_urls") or []) if u]:
+        active["render_url"] = url
+        patch["checkpoints"] = entries
+    return patch
 
 
 def with_appended_render(
@@ -169,6 +270,10 @@ def with_appended_render(
     if url in urls:
         return out
     target["render_urls"] = [*urls, url]
+    # ...and it becomes that version's CURRENT render, exactly as the refine
+    # already does for the row's own column. Appending to the list alone left
+    # the entry pointing at the render the edit replaced.
+    target["render_url"] = url
     return out
 
 

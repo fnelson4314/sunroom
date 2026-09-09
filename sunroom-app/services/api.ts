@@ -481,6 +481,30 @@ export const activateCheckpoint = async (
   return response.data;
 };
 
+/**
+ * Drop one saved version. The renders stay in storage — this is the same
+ * bookkeeping the rest of the feature is, so a URL a customer already has keeps
+ * working. Deleting the ACTIVE version makes the newest survivor live, which is
+ * why the response carries the row's new render list and price: the caller has
+ * to follow, exactly as it does after a switch. Refused with 400 when it is the
+ * only version left.
+ */
+export const deleteCheckpoint = async (
+  sessionId: string,
+  checkpointId: string,
+): Promise<{
+  checkpoints: Checkpoint[];
+  active_checkpoint: string | null;
+  render_url: string | null;
+  render_urls: string[];
+  total_price: number | null;
+}> => {
+  const response = await api.delete(
+    `/sessions/${sessionId}/checkpoints/${checkpointId}`,
+  );
+  return response.data;
+};
+
 export const renameCheckpoint = async (
   sessionId: string,
   checkpointId: string,

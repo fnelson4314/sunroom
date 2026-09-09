@@ -6,6 +6,7 @@ import { FontSize, Numeric } from "@/constants/Typography";
 import {
   activateCheckpoint,
   createCheckpoint,
+  deleteCheckpoint,
   getSession,
   renameCheckpoint,
   type Checkpoint,
@@ -47,10 +48,13 @@ export default function CheckpointStrip({
   onActivated,
 }: {
   sessionId: string;
-  // The activated checkpoint's render list and the fingerprint of the inputs
-  // that produced it, so the editor can swap its gallery and Generate can
-  // recognise the restored config as already rendered.
-  onActivated: (urls: string[], renderKey: string) => void;
+  // The activated checkpoint's render list, the fingerprint of the inputs that
+  // produced it, and WHICH of those renders is now live on the row. The editor
+  // needs all three: the gallery, Generate's "already rendered" test, and the
+  // page to open on. A version can hold several renders (variations plus every
+  // touch-up), so landing on the first one would show a different picture from
+  // the home card and the customer's page.
+  onActivated: (urls: string[], renderKey: string, activeUrl: string | null) => void;
 }) {
   const [items, setItems] = useState<Checkpoint[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -124,7 +128,7 @@ export default function CheckpointStrip({
           if (Array.isArray(res.checkpoints) && res.checkpoints.length) {
             setItems(res.checkpoints);
           }
-          onActivated(res.render_urls ?? [], cp.render_key ?? "");
+          onActivated(res.render_urls ?? [], cp.render_key ?? "", res.render_url ?? null);
         } catch (e: any) {
           console.warn("Could not switch checkpoint:", e);
           notice(
@@ -136,6 +140,49 @@ export default function CheckpointStrip({
         }
       },
       { title: "Switch design?", confirmText: "Switch" },
+    );
+  };
+
+  /**
+   * Remove one saved version. The strip only offers this while more than one
+   * exists, because the server refuses the last one: the editor re-seeds a
+   * render-bearing session that has no checkpoints, so it would come straight
+   * back and read as a broken button.
+   *
+   * Deleting the version that is CURRENT re-points the whole row at the newest
+   * survivor — its render, config, price and dimensions — so the warning has to
+   * say so, and the gallery has to follow through `onActivated` exactly as a
+   * switch does. Deleting any other one changes nothing on screen.
+   */
+  const remove = (cp: Checkpoint) => {
+    if (busyId || items.length < 2) return;
+    const isActive = cp.id === activeId;
+    confirmLeave(
+      isActive
+        ? `Delete ${cp.label}? It is your current design, so the one before it becomes current — its render, its configuration and its price. This can't be undone.`
+        : `Delete ${cp.label}? Your current design is not affected. This can't be undone.`,
+      async () => {
+        setBusyId(cp.id);
+        try {
+          const res = await deleteCheckpoint(sessionId, cp.id);
+          const list = res.checkpoints ?? [];
+          setItems(list);
+          setActiveId(res.active_checkpoint);
+          if (isActive) {
+            const now = list.find((c) => c.id === res.active_checkpoint);
+            onActivated(res.render_urls ?? [], now?.render_key ?? "", res.render_url ?? null);
+          }
+        } catch (e: any) {
+          console.warn("Could not delete checkpoint:", e);
+          notice(
+            `Could not delete ${cp.label}: ${e?.message ?? "Unknown error"}`,
+            "Could not delete",
+          );
+        } finally {
+          setBusyId(null);
+        }
+      },
+      { title: `Delete ${cp.label}?`, confirmText: "Delete" },
     );
   };
 
@@ -255,18 +302,34 @@ export default function CheckpointStrip({
               {busyId === cp.id ? (
                 <ActivityIndicator size="small" color={Colors.primary} />
               ) : isEditing ? null : (
-                <Pressable
-                  onPress={() => startRename(cp)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Rename ${cp.label}`}
-                >
-                  <Icon
-                    name="edit-2"
-                    size="xs"
-                    color={isActive ? Colors.primary : Colors.text.tertiary}
-                  />
-                </Pressable>
+                <View style={styles.chipActions}>
+                  <Pressable
+                    onPress={() => startRename(cp)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Rename ${cp.label}`}
+                  >
+                    <Icon
+                      name="edit-2"
+                      size="xs"
+                      color={isActive ? Colors.primary : Colors.text.tertiary}
+                    />
+                  </Pressable>
+                  {/* Hidden on the last one rather than shown disabled: the
+                      server refuses it, and a greyed control with no
+                      explanation is worse than no control. */}
+                  {items.length > 1 && (
+                    <Pressable
+                      onPress={() => remove(cp)}
+                      hitSlop={8}
+                      disabled={!!busyId}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete ${cp.label}`}
+                    >
+                      <Icon name="trash-2" size="xs" color={Colors.accent} />
+                    </Pressable>
+                  )}
+                </View>
               )}
             </View>
           );
@@ -542,6 +605,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primaryTint,
   },
   chipMain: { flex: 1, gap: 1 },
+  chipActions: { flexDirection: "row", alignItems: "center", gap: Space.sm },
   chipLabel: {
     fontSize: FontSize.body,
     fontWeight: "700",

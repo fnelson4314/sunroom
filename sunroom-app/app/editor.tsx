@@ -13,11 +13,11 @@ import {
   leading,
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { getRefineStatus, getSession, refineRender } from "@/services/api";
+import { getRefineStatus, getSession, refineRender, updateSession } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import { goHome } from "@/utils/goHome";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   NativeScrollEvent,
@@ -108,7 +108,14 @@ export default function EditorScreen() {
 
   const isGallery = urls.length > 1;
 
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  // Seeded from the render the ROW says is current, not from 0. A version can
+  // hold several renders (the variations of one generation, plus every
+  // touch-up), so reopening a design used to show the first one while the home
+  // card, the quote and the customer's page all showed the picked one.
+  const [selectedIndex, setSelectedIndex] = useState(() => {
+    const at = urls.indexOf(renderUrl ?? "");
+    return at >= 0 ? at : 0;
+  });
   const [failed, setFailed] = useState<Record<number, boolean>>({});
   const [containerWidth, setContainerWidth] = useState(0);
 
@@ -193,6 +200,10 @@ export default function EditorScreen() {
             const next = st.render_urls?.length ? st.render_urls : urls;
             setUrls(next);
             setSelectedIndex(next.length - 1);
+            // The refine already made its output the row's live render, so this
+            // is recording what the server did, not asking it to do it again.
+            savedPickRef.current = next[next.length - 1] ?? savedPickRef.current;
+            wantPickRef.current = savedPickRef.current;
             // Without this the counter and dots moved to the new version while
             // the pager stayed on page 0, so the OLD render sat on screen until
             // you tapped a thumbnail (which does scroll). User report 2026-08-23.
@@ -233,11 +244,49 @@ export default function EditorScreen() {
     scrollRef.current?.scrollTo({ x: target * containerWidth, animated: false });
   }, [urls, containerWidth]);
 
+  // ─── The picked render is a FACT, not a navigation parameter ──────────────
+  // The gallery hint says the render you are viewing is the one used for the
+  // quote and the share link. It was only ever passed to /quote as a param, so
+  // the home card, session detail, the PDF and the customer's public page all
+  // kept showing whichever render the pipeline wrote last. A touch-up made on
+  // 2e71aae7 was live on the row and the home screen still showed the original
+  // it replaced.
+  //
+  // Serialized rather than fired per swipe: while one write is in flight the
+  // newest pick queues, and intermediate ones are skipped, so a swipe through
+  // four variations is one or two writes and a slow response can never land an
+  // older pick after a newer one. Failure is warned, never blocking -- a rep
+  // mid-appointment must not be stopped by a thumbnail write.
+  const wantPickRef = useRef<string | null>(null);
+  const savedPickRef = useRef<string | null>(renderUrl ?? null);
+  const savingPickRef = useRef(false);
+  const persistPick = useCallback(async () => {
+    if (savingPickRef.current || !sessionId) return;
+    savingPickRef.current = true;
+    try {
+      while (wantPickRef.current && wantPickRef.current !== savedPickRef.current) {
+        const url = wantPickRef.current;
+        await updateSession(sessionId, { render_url: url });
+        savedPickRef.current = url;
+      }
+    } catch (e) {
+      console.warn("Could not save which render is selected:", e);
+    } finally {
+      savingPickRef.current = false;
+    }
+  }, [sessionId]);
+  const pickRender = (url: string | null) => {
+    if (!url) return;
+    wantPickRef.current = url;
+    void persistPick();
+  };
+
   const markFailed = (i: number) =>
     setFailed((prev) => (prev[i] ? prev : { ...prev, [i]: true }));
 
   const selectIndex = (i: number) => {
     setSelectedIndex(i);
+    pickRender(urls[i] ?? null);
     if (containerWidth > 0) {
       scrollRef.current?.scrollTo({ x: i * containerWidth, animated: true });
     }
@@ -246,7 +295,10 @@ export default function EditorScreen() {
   const onMomentumEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (containerWidth <= 0) return;
     const idx = Math.round(e.nativeEvent.contentOffset.x / containerWidth);
-    if (idx !== selectedIndex) setSelectedIndex(idx);
+    if (idx !== selectedIndex) {
+      setSelectedIndex(idx);
+      pickRender(urls[idx] ?? null);
+    }
   };
 
   const handleShare = async () => {
@@ -403,11 +455,19 @@ export default function EditorScreen() {
           designs to switch between. */}
       <CheckpointStrip
         sessionId={sessionId}
-        onActivated={(next, renderKey) => {
+        onActivated={(next, renderKey, activeUrl) => {
           setUrls(next);
-          setSelectedIndex(0);
+          // Open on the render the restored version actually has live, not on
+          // its first: the two differ as soon as that version carries a
+          // touch-up or a picked variation, and the row, the quote and the
+          // customer's page all follow the live one.
+          const at = activeUrl ? next.indexOf(activeUrl) : -1;
+          const idx = at >= 0 ? at : 0;
+          setSelectedIndex(idx);
+          savedPickRef.current = next[idx] ?? null;
+          wantPickRef.current = savedPickRef.current;
           setFailed({});
-          pendingScrollRef.current = 0;
+          pendingScrollRef.current = idx;
           setRestored(true);
           if (sessionId && next.length > 0) {
             // Keyed with the restored design's own fingerprint, so pressing

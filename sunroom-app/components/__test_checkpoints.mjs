@@ -86,5 +86,81 @@ await act(async()=>tree.root.findByType('TextInput').props.onSubmitEditing());
 assert.equal(renames.length,1);
 assert.ok(text().includes('Current · Original'));
 assert.equal(notices.length,1);
+// The LAST version offers no delete: the server refuses it (the editor would
+// re-seed it on the next load), so a button here could only ever fail.
+assert.equal(tree.root.findAllByType('Pressable').filter(p=>String(p.props.accessibilityLabel).startsWith('Delete')).length,0);
 await act(()=>tree.unmount());
-console.log('Saved designs: first version visible, current identified, zero price preserved, failed rename restored and reported.');
+
+// ── Deleting a version ──────────────────────────────────────────────────────
+// Two rules, and the second one is the whole risk in this feature: deleting the
+// CURRENT version re-points the row at the survivor, so the editor's gallery has
+// to follow. Deleting any other one must leave the live design alone.
+const two = [
+  {id:'v1',label:'V1',created_at:'2026-09-07T12:00:00Z',total_price:100,render_url:'a',render_urls:['a'],render_key:'key-a'},
+  {id:'v2',label:'V2',created_at:'2026-09-07T13:00:00Z',total_price:200,render_url:'b',render_urls:['b'],render_key:'key-b'},
+];
+const deletes = [], activations = [], notices2 = [];
+let failDelete = false;
+const mod2 = {exports:{}};
+new Function('require','module','exports',code)((name)=>{
+  if(name==='react-native') return {ActivityIndicator:'Loading',Image:'Image',Modal:'Modal',Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',TextInput:'TextInput',View:'View',StyleSheet:{create:s=>s},useWindowDimensions:()=>({width:1024})};
+  if(name.includes('services/api')) return {
+    getSession:async()=>({checkpoints:two.map(c=>({...c})),active_checkpoint:'v2'}),
+    deleteCheckpoint:async(sessionId,id)=>{
+      deletes.push(id);
+      if(failDelete) throw new Error('offline');
+      const remaining = two.filter(c=>c.id!==id).map(c=>({...c}));
+      const active = id==='v2' ? remaining[remaining.length-1] : two[1];
+      return {checkpoints:remaining,active_checkpoint:active.id,render_url:active.render_url,render_urls:active.render_urls,total_price:active.total_price};
+    },
+  };
+  if(name.includes('utils/designComparison')) return priceModule.exports;
+  // Confirm by running the confirmed branch: the dialog itself is DialogHost's
+  // job and is pinned elsewhere. What matters here is what happens after "yes".
+  if(name.includes('utils/confirm')) return {notice:(...args)=>notices2.push(args),confirmLeave:(_m,onConfirm)=>onConfirm()};
+  if(name.includes('constants/')) return new Proxy({}, {get:()=>tokens});
+  if(name.includes('ui/Button')) return {default:'Button'};
+  if(name.includes('ui/Icon')) return {default:'Icon'};
+  return require(name);
+},mod2,mod2.exports);
+
+let tree2;
+await act(async()=>{tree2=create(React.createElement(mod2.exports.default,{sessionId:'session',onActivated:(urls,key,live)=>activations.push([urls,key,live])}));});
+const press=(label)=>tree2.root.findAllByType('Pressable').find(p=>p.props.accessibilityLabel===label);
+const text2=()=>tree2.root.findAllByType('Text').map(n=>n.props.children).flat().join(' ');
+assert.ok(text2().includes('Current · V2'));
+
+// A failed delete reports and changes nothing.
+failDelete = true;
+await act(async()=>press('Delete V1').props.onPress());
+assert.equal(notices2.length,1);
+assert.ok(text2().includes('V1')&&text2().includes('Current · V2'));
+failDelete = false;
+
+// Deleting a version that is NOT current: the live design is untouched, so the
+// gallery must not be swapped underneath the rep.
+await act(async()=>press('Delete V1').props.onPress());
+assert.deepEqual(deletes,['v1','v1']);
+assert.ok(!text2().includes('V1'));
+assert.ok(text2().includes('Current · V2'));
+assert.deepEqual(activations,[],'deleting another version must not re-activate anything');
+await act(()=>tree2.unmount());
+
+// Deleting the CURRENT version: the survivor becomes live and the editor is
+// told, with ITS render key -- carrying the deleted one's key forward would
+// make Generate think the restored config had already been rendered.
+const activations3 = [];
+let tree3;
+await act(async()=>{tree3=create(React.createElement(mod2.exports.default,{sessionId:'session',onActivated:(urls,key,live)=>activations3.push([urls,key,live])}));});
+await act(async()=>tree3.root.findAllByType('Pressable').find(p=>p.props.accessibilityLabel==='Delete V2').props.onPress());
+// The third argument is WHICH render is live on the row now. Without it the
+// editor opens on the survivor's first render while the home card, the quote
+// and the customer's page all show the one it actually restored.
+assert.deepEqual(activations3,[[['a'],'key-a','a']]);
+const text3=tree3.root.findAllByType('Text').map(n=>n.props.children).flat().join(' ');
+assert.ok(text3.includes('Current · V1')&&!text3.includes('V2'));
+// One left, so the delete affordance is gone again.
+assert.equal(tree3.root.findAllByType('Pressable').filter(p=>String(p.props.accessibilityLabel).startsWith('Delete')).length,0);
+await act(()=>tree3.unmount());
+
+console.log('Saved designs: first version visible, current identified, zero price preserved, failed rename restored and reported; delete keeps the current design paired.');

@@ -176,5 +176,107 @@ assert sized["total_price"] == 52032 and sized["active_checkpoint"] == "c9"
 # A checkpoint with no config must not blank the row's dimensions.
 assert "width_ft" not in cp.activate_patch({"id": "c0", "render_urls": ["u"]})
 
+# ── the CHOSEN render survives ───────────────────────────────────────────────
+# A version holds several renders: the variations of one generation, plus every
+# touch-up made from it. Which one is current is a CHOICE, and it used to be
+# thrown away by a bare urls[0]. Real row 2e71aae7: a touch-up at 03:43 was the
+# row's live render while its version still pointed at the 00:31 original, so
+# re-activating that version sent the home card, the PDF and the customer's page
+# back three hours.
+picked = {"id": "p1", "render_urls": ["first", "touched"], "render_url": "touched"}
+assert cp.chosen_render(picked) == "touched"
+assert cp.activate_patch(picked)["render_url"] == "touched"
+# Falls back to the first when the stored one names nothing in the list.
+assert cp.chosen_render({"render_urls": ["a", "b"], "render_url": "gone"}) == "a"
+assert cp.chosen_render({"render_urls": ["a", "b"]}) == "a"
+# A legacy entry with no list keeps whatever single render it has.
+assert cp.chosen_render({"render_url": "solo"}) == "solo"
+assert cp.chosen_render({}) is None
+
+# A touch-up becomes that version's current render, not just another entry in
+# its list -- the row's own column has always moved, the version's did not.
+appended = cp.with_appended_render(
+    [{"id": "a1", "render_urls": ["first"], "render_url": "first"}], "a1", "touched",
+)
+assert appended[0]["render_urls"] == ["first", "touched"]
+assert appended[0]["render_url"] == "touched"
+assert cp.activate_patch(appended[0])["render_url"] == "touched"
+
+# ── picking a render in the gallery ──────────────────────────────────────────
+# It has to reach the ACTIVE version too, or switching away and back discards it.
+gallery = {
+    "render_urls": ["v1", "v2", "v3"],
+    "active_checkpoint": "c1",
+    "checkpoints": [{"id": "c1", "render_urls": ["v1", "v2", "v3"], "render_url": "v1"}],
+}
+patch = cp.select_render_patch(gallery, "v3")
+assert patch["render_url"] == "v3"
+assert patch["checkpoints"][0]["render_url"] == "v3"
+assert cp.activate_patch(patch["checkpoints"][0])["render_url"] == "v3"
+
+# A render belonging to a version that is NOT active moves the row only: the
+# row mirrors the active version, and writing the pick onto a different one
+# would rewrite history the rep is not looking at.
+other = {
+    "render_urls": ["v1", "v2"],
+    "active_checkpoint": "c2",
+    "checkpoints": [
+        {"id": "c1", "render_urls": ["v1"], "render_url": "v1"},
+        {"id": "c2", "render_urls": ["v2"], "render_url": "v2"},
+    ],
+}
+assert set(cp.select_render_patch(other, "v1")) == {"render_url"}
+
+# A url that is not one of this session's renders is REFUSED. The column feeds
+# a public page, so a row pointing at another session's picture is worse than
+# an unchanged one.
+assert cp.select_render_patch(gallery, "someone-elses") is None
+# A legacy row with no render list still accepts its single render.
+assert cp.select_render_patch({"render_url": "old"}, "old") == {"render_url": "old"}
+
+# ── delete: bookkeeping only, but the row must never outlive its checkpoint ──
+three = [
+    {"id": "c1", "label": "V1", "draft_state": {"tag": "A"}, "render_urls": ["u1"], "total_price": 100},
+    {"id": "c2", "label": "V2", "draft_state": {"tag": "B"}, "render_urls": ["u2"], "total_price": 200},
+    {"id": "c3", "label": "V3", "draft_state": {"tag": "C"}, "render_urls": ["u3"], "total_price": 300},
+]
+
+# Deleting an INACTIVE version touches nothing but the list. The live columns
+# still describe the active design, so re-pointing them would be a silent
+# price/render change nobody asked for.
+patch = cp.delete_patch(three, "c1", "c3")
+assert [c["id"] for c in patch["checkpoints"]] == ["c2", "c3"]
+assert set(patch) == {"checkpoints"}, patch
+
+# Deleting the ACTIVE one MUST move every live column onto the survivor, or the
+# row keeps describing a design that no longer has a checkpoint -- render, price
+# and config all disagreeing with the version the strip says is current.
+patch = cp.delete_patch(three, "c3", "c3")
+assert [c["id"] for c in patch["checkpoints"]] == ["c1", "c2"]
+assert patch["active_checkpoint"] == "c2"
+assert patch["render_url"] == "u2" and patch["render_urls"] == ["u2"]
+assert patch["total_price"] == 200 and patch["draft_state"] == {"tag": "B"}
+
+# The newest survivor takes over even when the deleted one was in the middle.
+assert cp.delete_patch(three, "c2", "c2")["active_checkpoint"] == "c3"
+
+# Refusals. The last one would be re-seeded by the editor on its next load, so
+# deleting it silently undoes itself; an unknown id is not a delete at all.
+assert cp.delete_patch([three[0]], "c1", "c1") is None
+assert cp.delete_patch(three, "nope", "c3") is None
+assert cp.delete_patch(None, "c1", None) is None
+
+# The input list is not mutated -- the caller still holds the pre-delete state
+# for its error path.
+assert [c["id"] for c in three] == ["c1", "c2", "c3"]
+
+# ── auto-labels survive a delete: [V1, V3] must not produce a SECOND V3 ──────
+assert cp.make_entry(row(), [])["label"] == "V1"
+assert cp.make_entry(row(), [{"label": "V1"}, {"label": "V2"}])["label"] == "V3"
+assert cp.make_entry(row(), [{"label": "V1"}, {"label": "V3"}])["label"] == "V4"
+# A renamed version carries no number, so the count still moves things along.
+assert cp.make_entry(row(), [{"label": "With gable"}, {"label": "V2"}])["label"] == "V3"
+assert cp.make_entry(row(), [{"label": "With gable"}])["label"] == "V2"
+
 print("checkpoints: append pairs config with render, activate restores all four")
 sys.exit(0)

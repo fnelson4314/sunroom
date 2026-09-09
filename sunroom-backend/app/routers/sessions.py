@@ -349,6 +349,49 @@ def rename_checkpoint(
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
+@router.delete("/{session_id}/checkpoints/{checkpoint_id}")
+def delete_checkpoint(
+    session_id: str,
+    checkpoint_id: str,
+    me: Identity = Depends(require_identity),
+):
+    """Drop one saved version. The renders themselves stay in storage.
+
+    Deleting the ACTIVE one re-points the row's live columns at the newest
+    survivor, through the same `activate_patch` a manual switch uses — the row
+    always mirrors a real checkpoint, and the frontend warns before calling.
+    Deleting the only one is refused: the editor re-seeds a render-bearing row
+    that has no checkpoints, so it would silently come straight back.
+    """
+    validate_uuid(session_id)
+    try:
+        row = load_owned_session(session_id, me)
+        entries = cp.normalize(row.get("checkpoints"))
+        if cp.find(entries, checkpoint_id) is None:
+            raise HTTPException(status_code=404, detail="Checkpoint not found")
+
+        patch = cp.delete_patch(entries, checkpoint_id, row.get("active_checkpoint"))
+        if patch is None:
+            raise HTTPException(
+                status_code=400,
+                detail="This is the only saved design. Delete the whole session instead.",
+            )
+        supabase.table("configurations").update(patch).eq("id", session_id).execute()
+        remaining = patch["checkpoints"]
+        return {
+            "checkpoints": remaining,
+            "active_checkpoint": patch.get("active_checkpoint", row.get("active_checkpoint")),
+            "render_url": patch.get("render_url", row.get("render_url")),
+            "render_urls": patch.get("render_urls", row.get("render_urls") or []),
+            "total_price": patch.get("total_price", row.get("total_price")),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Delete checkpoint error: {str(e)}")
+        raise HTTPException(status_code=500, detail="An internal error occurred")
+
+
 # ─── Sharing ──────────────────────────────────────────────────────────────────
 # Declared with the checkpoint routes, BEFORE the catch-all "/{session_id}".
 
@@ -563,7 +606,22 @@ def update_session(
         if not update_data:
             raise HTTPException(status_code=400, detail="No fields to update")
 
-        load_owned_session(session_id, me)
+        row = load_owned_session(session_id, me)
+
+        # Picking a render in the editor gallery is a real choice, and it has to
+        # reach the ACTIVE VERSION as well as the row -- otherwise switching away
+        # and back restores that version's first render and silently undoes it.
+        # See checkpoints.select_render_patch for the failure this closes.
+        picked = update_data.get("render_url")
+        if picked:
+            chosen = cp.select_render_patch(row, picked)
+            if chosen is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="That render does not belong to this session",
+                )
+            update_data.update(chosen)
+
         result = supabase.table("configurations")\
             .update(update_data)\
             .eq("id", session_id)\
