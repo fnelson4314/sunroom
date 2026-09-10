@@ -463,6 +463,12 @@ def refine_render(
     meta = ds.get("_meta") or {}
 
     urls = row.get("render_urls") or ([row["render_url"]] if row.get("render_url") else [])
+    # The source is CLIENT-SUPPLIED. Unvalidated it named ANY url on the
+    # internet, and that url is what the image model is told to fetch and edit,
+    # with the result stored on this row. Restrict it to this session's own
+    # renders, the same rule select_render_patch applies to a picked render.
+    if source_render_url and urls and source_render_url not in urls:
+        raise ValueError("source_render_url is not a render of this session")
     src = source_render_url or (urls[-1] if urls else None)
     if not src:
         raise ValueError("no existing render to refine")
@@ -572,12 +578,28 @@ def refine_render(
     # Append, never replace — every version stays reachable in the editor gallery
     # so a bad request costs nothing but the one call. The same URL is recorded
     # on the ACTIVE checkpoint: V2's wording edits must not follow you back to V1.
-    new_urls = [*urls, out_url]
+    # RE-READ before writing. `row` is ~2 minutes old by now (the model call),
+    # and BOTH of these columns are read-modify-write. Two refines in flight, or
+    # a refine overlapping a generation, each wrote from its own stale snapshot
+    # and silently dropped the other's render -- or, through `checkpoints`, a
+    # whole saved version. This does not make the write atomic; it shrinks the
+    # window from the length of a model call to the length of one query.
+    fresh = row
+    try:
+        _got = supabase.table("configurations").select(
+            "render_urls, render_url, checkpoints, active_checkpoint"
+        ).eq("id", session_id).execute().data
+        if _got:
+            fresh = _got[0]
+    except Exception as reread_err:
+        logger.warning(f"[{session_id}] refine re-read failed, using the stale row: {reread_err}")
+    latest = fresh.get("render_urls") or ([fresh["render_url"]] if fresh.get("render_url") else [])
+    new_urls = [*(latest or urls), out_url]
     try:
         patch = {"render_urls": new_urls, "render_url": out_url}
         try:
             cps = checkpoints.with_appended_render(
-                row.get("checkpoints"), row.get("active_checkpoint"), out_url
+                fresh.get("checkpoints"), fresh.get("active_checkpoint"), out_url
             )
             if cps:
                 patch["checkpoints"] = cps
@@ -1352,10 +1374,22 @@ def generate_sunroom(
             logger.info(f"[{session_id}] Exception during cancelled task — suppressing")
             return {"status": "cancelled"}
         logger.error(f"[{session_id}] Generation failed: {str(e)}")
-        supabase.table("configurations")\
-            .update({"status": "failed"})\
-            .eq("id", session_id)\
-            .execute()
+        # The price and size columns were written BEFORE the pipeline ran, so
+        # they describe the design we were about to draw. Nothing was drawn, so
+        # put them back to the one that exists -- otherwise the home card and
+        # the customer's share page quote a render that does not exist. The
+        # rep's edited draft_state is left alone; it is what they will retry.
+        failed_patch = {"status": "failed"}
+        try:
+            _prev = supabase.table("configurations").select(
+                "checkpoints, active_checkpoint").eq("id", session_id).execute().data
+            if _prev:
+                failed_patch.update(checkpoints.rollback_live_price(_prev[0]))
+        except Exception as roll_err:
+            logger.warning(f"[{session_id}] could not roll back live columns: {roll_err}")
+        supabase.table("configurations").update(failed_patch).eq(
+            "id", session_id
+        ).execute()
         send_push(
             push_token,
             "Generation failed",

@@ -251,6 +251,33 @@ def select_render_patch(row: Dict[str, Any], url: str) -> Optional[Dict[str, Any
     return patch
 
 
+def rollback_live_price(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Price and size columns back to the design that actually EXISTS.
+
+    generate.tsx writes `total_price` and width/depth/height_ft onto the row
+    BEFORE the pipeline runs -- it has to, because `_append_checkpoint` reads the
+    price off the row to build the entry. When the generation then fails or is
+    cancelled, no checkpoint is written and those columns are left describing a
+    design that was never drawn. Row 6641ee9a is what that looks like: the home
+    card, session detail and the CUSTOMER'S share page all read $81,169 and 23ft
+    over a render that is the $64,865, 21ft design.
+
+    Only the money and the measurements roll back. `draft_state` deliberately
+    does NOT: the rep's edited configuration is the work they are about to retry,
+    and throwing it away is the failure that destroyed two sessions before.
+
+    Empty when there is no active checkpoint -- a first generation that fails has
+    no earlier design to describe, so its columns are the intent and can stay.
+    """
+    active = find(normalize(row.get("checkpoints")), row.get("active_checkpoint") or "")
+    if active is None:
+        return {}
+    return {
+        "total_price": active.get("total_price"),
+        **dimensions_of(active.get("draft_state")),
+    }
+
+
 def with_appended_render(
     checkpoints: List[Dict[str, Any]], active_id: Optional[str], url: str
 ) -> List[Dict[str, Any]]:

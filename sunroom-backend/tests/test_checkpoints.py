@@ -176,6 +176,41 @@ assert sized["total_price"] == 52032 and sized["active_checkpoint"] == "c9"
 # A checkpoint with no config must not blank the row's dimensions.
 assert "width_ft" not in cp.activate_patch({"id": "c0", "render_urls": ["u"]})
 
+# ── a failed or cancelled generation must not leave a phantom price ─────────
+# generate.tsx writes total_price and width/depth/height_ft onto the row BEFORE
+# the pipeline runs (_append_checkpoint reads the price off the row). If nothing
+# is drawn, those columns describe a design that does not exist. Real row
+# 6641ee9a: $81,169 and 23ft on the home card, session detail and the CUSTOMER'S
+# share page, over a render that is the $64,865, 21ft design.
+prior = {
+    "checkpoints": [{
+        "id": "k1", "label": "V1", "total_price": 64865, "render_urls": ["r"],
+        "draft_state": {"walls": [
+            {"id": "B", "widthIn": "250", "heightIn": "96"},
+            {"id": "A", "widthIn": "120"}]},
+    }],
+    "active_checkpoint": "k1",
+}
+back = cp.rollback_live_price(prior)
+assert back["total_price"] == 64865
+assert back["width_ft"] == 21.0 and back["depth_ft"] == 10.0 and back["height_ft"] == 8.0
+# It restores the MONEY and the MEASUREMENTS only. draft_state is the rep's
+# edited configuration and the thing they are about to retry -- putting the old
+# one back is the write that destroyed two sessions before checkpoints existed.
+assert "draft_state" not in back and "render_urls" not in back and "render_url" not in back
+assert "active_checkpoint" not in back
+# A first generation that fails has no earlier design to describe, so its
+# columns are the intent and are left exactly as they are.
+assert cp.rollback_live_price({"checkpoints": [], "active_checkpoint": None}) == {}
+assert cp.rollback_live_price({"checkpoints": [{"id": "k1"}], "active_checkpoint": "gone"}) == {}
+assert cp.rollback_live_price({}) == {}
+# A dimension the old config cannot supply is OMITTED, never nulled -- blanking
+# a size the row already holds would be worse than leaving it.
+assert cp.rollback_live_price({
+    "checkpoints": [{"id": "k", "total_price": 10, "draft_state": {}}],
+    "active_checkpoint": "k",
+}) == {"total_price": 10}
+
 # ── the CHOSEN render survives ───────────────────────────────────────────────
 # A version holds several renders: the variations of one generation, plus every
 # touch-up made from it. Which one is current is a CHOICE, and it used to be

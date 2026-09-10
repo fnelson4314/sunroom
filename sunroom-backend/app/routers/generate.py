@@ -10,6 +10,7 @@ from app.database import supabase
 from app.config import validate_uuid
 from app.worker import celery_app
 from app.auth import Identity, load_owned_session, require_identity
+from app import checkpoints as cp
 from app.rate_limit import rate_limit
 import logging
 
@@ -332,10 +333,20 @@ def cancel_generation(
             logger.info(f"Revoked task {task_id} for session {session_id}")
 
         # Update status
-        supabase.table("configurations")\
-            .update({"status": "cancelled"})\
-            .eq("id", session_id)\
-            .execute()
+        # Put the price and size columns back to the design that actually
+        # exists. generate.tsx writes them BEFORE the pipeline runs, so a
+        # cancelled generation otherwise leaves the home card and the customer's
+        # share page quoting a render nobody ever produced. The edited
+        # draft_state stays: it is the work the rep is about to retry.
+        cancel_patch = {"status": "cancelled"}
+        try:
+            prev = load_owned_session(session_id, me, "checkpoints, active_checkpoint")
+            cancel_patch.update(cp.rollback_live_price(prev))
+        except Exception as roll_err:
+            logger.warning(f"[{session_id}] could not roll back live columns: {roll_err}")
+        supabase.table("configurations").update(cancel_patch).eq(
+            "id", session_id
+        ).execute()
 
         return {"cancelled": True, "session_id": session_id}
 
