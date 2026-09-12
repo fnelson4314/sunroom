@@ -97,32 +97,46 @@ api.interceptors.request.use(async (cfg) => {
 // Before this, every failure reached the home screen as the same hardcoded
 // "Is the backend running?" — which was actively misleading during a real
 // outage where the backend was running and answering, just 503ing on auth.
-api.interceptors.response.use(
-  (r) => r,
-  async (error) => {
-    const status = error?.response?.status;
-    if (status === 401) {
-      // One refresh attempt before giving up, and ONLY for a request that
-      // actually carried a token. A 401 does not always mean supabase-js knows
-      // the session is dead: the backend can reject a token supabase still
-      // considers current (clock skew, an audience change, a key rotation).
+export const onResponseError = async (error: any) => {
+  const status = error?.response?.status;
+  if (status === 401) {
+    // One refresh attempt before giving up, and ONLY for a request that
+    // actually carried a token. A 401 does not always mean supabase-js knows
+    // the session is dead: the backend can reject a token supabase still
+    // considers current (clock skew, an audience change, a key rotation).
+    //
+    // Requests made with no token at all are a different thing entirely —
+    // they happen on the login screen — and asking to refresh a session that
+    // does not exist there just adds a failed round trip to every attempt.
+    const cfg = error?.config;
+    const hadToken = !!cfg?.headers?.Authorization;
+    const recovered =
+      hadToken && !cfg.__retried401 ? await refreshSession() : false;
+    if (recovered) {
+      // REPLAY the request, don't just apologise for it. This used to refresh
+      // the token and then reject anyway with "try again", so the refresh only
+      // ever helped the NEXT request the rep happened to make — and every
+      // screen that catches its own failure quietly showed an empty state
+      // until the rep navigated away and back. The camera's re-plot load is
+      // the sharp one: a swallowed 401 there shows a live camera over an
+      // existing design, which reads as "start a new capture".
       //
-      // Requests made with no token at all are a different thing entirely —
-      // they happen on the login screen — and asking to refresh a session that
-      // does not exist there just adds a failed round trip to every attempt.
-      const hadToken = !!error?.config?.headers?.Authorization;
-      const recovered = hadToken ? await refreshSession() : false;
-      error.message = recovered
-        ? "That request expired mid-flight. Try again."
-        : "Your session has expired — sign in again.";
-    } else if (status === 503) {
-      error.message =
-        error?.response?.data?.detail ??
-        "The server can't verify your sign-in right now. Try again shortly.";
+      // __retried401 rides on the request config, so one bad token costs one
+      // extra round trip and cannot loop; the request interceptor puts the
+      // fresh token on during the replay.
+      cfg.__retried401 = true;
+      return api(cfg);
     }
-    return Promise.reject(error);
-  },
-);
+    error.message = "Your session has expired — sign in again.";
+  } else if (status === 503) {
+    error.message =
+      error?.response?.data?.detail ??
+      "The server can't verify your sign-in right now. Try again shortly.";
+  }
+  return Promise.reject(error);
+};
+
+api.interceptors.response.use((r) => r, onResponseError);
 
 // ─── Catalog ─────────────────────────────────────────────
 

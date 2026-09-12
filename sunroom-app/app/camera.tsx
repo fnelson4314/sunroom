@@ -8,6 +8,8 @@ import { Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getFullCatalog, getSession } from "@/services/api";
+import { reportError } from "@/services/observability";
+import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
 import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPane";
 import Icon from "@/components/ui/Icon";
@@ -657,35 +659,41 @@ export default function CameraScreen() {
       return;
     }
     reachStep(0);
+    // What is ALREADY in memory goes up first, whether or not there is a row to
+    // fetch. enterSavedSession seeds photoUri from the row it was opened with,
+    // so this is normally the right photo before a single request is made — and
+    // it is what stops a slow or failed fetch showing a live camera over an
+    // existing design. That was the "photo and points didn't show up, then did
+    // when I came back" report: the fetch below failed once, this branch was
+    // reachable only when params.draftId was absent, and nothing else ever
+    // looked at the copy sitting in context the whole time.
+    if (sessionPhoto) {
+      setPhotoUri(sessionPhoto);
+      setMode("review");
+    }
+    if (sessionCapture) {
+      // Restore the SETTINGS before the points: they decide how many points
+      // this capture has, which guide lines are drawn between them, and what
+      // the instructions say.
+      setWallCount(sessionCapture.wallCount);
+      setWallCombo(sessionCapture.wallCombo);
+      setBuildType(sessionCapture.buildType);
+      setExistingRoof(sessionCapture.existingRoof);
+      try {
+        const wc = JSON.parse(sessionCapture.wallCorners) as Record<
+          string,
+          number[][]
+        >;
+        const pts = pointsFromWallCorners(wc);
+        if (pts.length)
+          setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
+      } catch (e) {
+        console.warn("Could not read in-session points:", e);
+      }
+    }
     // Still in the design we were just on: everything needed is in memory, and
     // there may be no row yet at all (offline, or before the first auto-save).
-    if (!params.draftId) {
-      if (sessionPhoto) {
-        setPhotoUri(sessionPhoto);
-        setMode("review");
-      }
-      if (sessionCapture) {
-        // Restore the SETTINGS before the points: they decide how many points
-        // this capture has, which guide lines are drawn between them, and what
-        // the instructions say.
-        setWallCount(sessionCapture.wallCount);
-        setWallCombo(sessionCapture.wallCombo);
-        setBuildType(sessionCapture.buildType);
-        setExistingRoof(sessionCapture.existingRoof);
-        try {
-          const wc = JSON.parse(sessionCapture.wallCorners) as Record<
-            string,
-            number[][]
-          >;
-          const pts = pointsFromWallCorners(wc);
-          if (pts.length)
-            setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
-        } catch (e) {
-          console.warn("Could not read in-session points:", e);
-        }
-      }
-      return;
-    }
+    if (!params.draftId) return;
     (async () => {
       try {
         const s = await getSession(params.draftId!);
@@ -731,6 +739,18 @@ export default function CameraScreen() {
           setExistingRoof(meta.preset_existing_roof);
       } catch (e) {
         console.warn("Could not load design for re-plot:", e);
+        // reportError had no call sites at all, so a failure here was invisible
+        // in Sentry AND invisible on screen — the worst pair.
+        reportError(e, "camera:load-design");
+        // Nothing in memory to fall back on either, so the screen is about to
+        // look like a brand-new capture over somebody's finished design, which
+        // invites the rep to re-tap six points over a good one. Say what
+        // happened instead of silently offering the camera.
+        if (!sessionPhoto)
+          notice(
+            "Could not load this design's photo and points. Go back and open it again.",
+            "Couldn't load design",
+          );
       }
     })();
   }, [params.draftId]);
