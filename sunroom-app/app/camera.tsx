@@ -882,9 +882,18 @@ export default function CameraScreen() {
       return (
         <View style={styles.centered}>
           <Text style={styles.permissionText}>Camera access is required</Text>
-          <Pressable style={styles.button} onPress={requestPermission}>
-            <Text style={styles.buttonText}>Grant Camera Access</Text>
-          </Pressable>
+          {/* THE Button, per DESIGN.md. This was a hand-rolled Pressable
+              wearing `styles.button` — which is `{flex: 1}` and nothing else,
+              a LAYOUT style for the footer's real <Button>s. So the permission
+              screen drew white label text on the light `centered` background
+              with no surface behind it: legible only as a faint smudge, on the
+              one screen a rep sees before they can do anything at all. */}
+          <Button
+            label="Grant camera access"
+            icon="camera"
+            size="lg"
+            onPress={requestPermission}
+          />
         </View>
       );
     }
@@ -1439,6 +1448,28 @@ export default function CameraScreen() {
   );
 }
 
+// Controls that float over the LIVE camera preview cannot assume a background.
+// A translucent WHITE chip with white text is invisible the moment the lens is
+// pointed at white siding or a bright sky — reported 2026-09-13 on the wall
+// count and AB/BC chips, and true of every control on this screen. A DARK
+// scrim is the only fill that holds against both extremes (sky and siding are
+// the two bright ends; grass and shadow are already darker than the text), and
+// the shadow carries each glyph even where the scrim is thin. One recipe, so a
+// new overlay control cannot be added back in the faint style.
+const overCamera = {
+  chip: {
+    backgroundColor: "rgba(17,22,28,0.62)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.55)",
+  },
+  text: {
+    color: "#fff",
+    textShadowColor: "rgba(0,0,0,0.85)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+} as const;
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#000" },
   centered: {
@@ -1498,11 +1529,15 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 16,
   },
-  wallCountLabel: { color: "#fff", fontSize: FontSize.body, fontWeight: "600" },
+  wallCountLabel: {
+    ...overCamera.text,
+    fontSize: FontSize.body,
+    fontWeight: "600",
+  },
   wallCountDivider: {
     width: 1,
     height: 20,
-    backgroundColor: "rgba(255,255,255,0.3)",
+    backgroundColor: "rgba(255,255,255,0.55)",
     marginHorizontal: 4,
   },
   // Camera-screen controls are used one-handed outdoors, often in gloves/sun —
@@ -1511,16 +1546,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.3)",
+    ...overCamera.chip,
   },
   wallCountBtnActive: {
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
   wallCountBtnText: {
-    color: "#fff",
+    ...overCamera.text,
     fontSize: FontSize.callout,
     fontWeight: "600",
   },
@@ -1534,9 +1567,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 14,
     borderRadius: 26,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.35)",
+    ...overCamera.chip,
   },
   buildTypeBtnActive: {
     backgroundColor: Colors.primary,
@@ -1555,7 +1586,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   existingRoofLabel: {
-    color: "rgba(255,255,255,0.85)",
+    ...overCamera.text,
     fontSize: FontSize.body,
     fontWeight: "600",
   },
@@ -1563,12 +1594,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 11,
     borderRadius: 22,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.3)",
+    ...overCamera.chip,
   },
   subTypeBtnText: {
-    color: "#fff",
+    ...overCamera.text,
     fontSize: FontSize.callout,
     fontWeight: "600",
   },
@@ -1632,7 +1661,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.45)",
   },
   uploadButtonText: {
-    color: "#fff",
+    ...overCamera.text,
     fontSize: FontSize.callout,
     fontWeight: "500",
     textAlign: "center",
@@ -1662,7 +1691,6 @@ const styles = StyleSheet.create({
   },
   button: { flex: 1 },
   buttonDisabled: { opacity: 0.4 },
-  buttonText: { color: "#fff", fontSize: FontSize.label, fontWeight: "600" },
   secondaryButton: {
     flex: 1,
     backgroundColor: "rgba(255,255,255,0.14)",
