@@ -2062,6 +2062,34 @@
         return g;
       }
 
+      // How far the camera sits ABOVE the studio roof plane, in feet, measured
+      // perpendicular to it. Negative = the camera is UNDER the plane and is
+      // looking at the roof's UNDERSIDE.
+      //
+      // MODULE SCOPE, deliberately, and beside its only caller. Three functions
+      // in this file have been declared at column 0 inside another function's
+      // braces (CLAUDE.md logs all three); indentation is not scope here.
+      //
+      // Local frame is buildRoof's canonical shed: the eave is the LOW edge and
+      // the plane rises by `slope` over `depth` going back to the house. Which
+      // world axis that runs along flips with alongX, so `u` (distance out from
+      // the eave, towards the yard) is the one thing that has to branch.
+      function camAboveRoofPlane(camEye, alongX, depth, slope, wallH, wallW_B) {
+        if (!camEye || !(depth > 0) || !(slope > 0)) return null;
+        const u = alongX ? -camEye.x : camEye.z - wallW_B;
+        const planeY = wallH - (slope * u) / depth;
+        // Vertical gap scaled onto the plane's normal.
+        return (camEye.y - planeY) * (depth / Math.hypot(depth, slope));
+      }
+
+      // Below this clearance the roof plane contributes nothing but a sliver, so
+      // the eave has to carry the roof on its own. Measured on session fa592874:
+      // the camera solved 1.5ft UNDER the plane and every generation lost the
+      // roof; 3332879f, same config and same photo, sat 2.1ft above it and came
+      // out right. 1.0 keeps the near-edge-on case (which renders the same
+      // two-pixel line) on the drawn side.
+      const ROOF_GRAZING_FT = 1.0;
+
       function buildRoof(
         wallW_B,
         wallW_C,
@@ -2070,6 +2098,10 @@
         shHex,
         fc,
         gableOnFront = false,
+        // The solved camera eye, so the studio branch can tell whether its roof
+        // plane is actually in view. Defaults to null and FAILS to today's
+        // behaviour, which keeps every harness that calls this by hand working.
+        camEye = null,
       ) {
         const g = new THREE.Group(),
           fmat = frameMat(fc),
@@ -2268,14 +2300,78 @@
             sg.position.x = wallW_C;
           }
           g.add(sg);
-          // NO front fascia board. That thin board along the front eave WAS the
-          // "tan line outlining the roof": whatever colour it was given (white, or
-          // a dark tone), the warm scene lights washed it to a light tan strip
-          // spanning the whole eave, a different colour from the frames — proven
-          // by tinting it and watching exactly that strip light up (user report,
-          // three rounds, 2026-07-21). The unlit dark roof plane and its overhang
-          // already give the eave its edge and depth, so the board is pure
-          // liability. Gone.
+
+          // ── The eave, and ONLY when the roof plane is not in view ──────────
+          //
+          // Still NO board when the plane IS visible. That board was the "tan
+          // line outlining the roof" (user, three rounds, 2026-07-21): whatever
+          // colour it was given, the warm lights washed it to a light tan strip
+          // a different colour from the frames, proven by tinting it and
+          // watching exactly that strip light up. The reason it was deleted —
+          // the unlit dark plane and its overhang already give the eave depth —
+          // is correct whenever there IS a plane to see.
+          //
+          // What that reasoning assumed away is that a studio slopes TOWARDS
+          // the viewer, so the plane passes close to a standing eye: at 5.4ft
+          // you must be roughly twice the room's DEPTH back from the house
+          // before any roof surface projects at all. Inside that line the whole
+          // roof IS the eave, seen edge-on, and this branch drew nothing there.
+          // The composite handed gpt-image-2 a two-pixel white line and it
+          // faithfully painted a two-pixel white line — no shingles, no
+          // thickness, no shadow. Session fa592874 solved to a 4.25ft camera,
+          // 1.5ft UNDER the plane, and lost the roof on all three generations;
+          // 3332879f is the same config on the same photograph from 6.79ft and
+          // came out correct. The clicked points differ by ~55px.
+          //
+          // So this is not a prompt problem and was not fixable by one: the
+          // rule is that the instruction may only describe what is in the
+          // composite, and there was no roof in the composite to describe.
+          const above = camAboveRoofPlane(
+            camEye,
+            alongX,
+            depth,
+            slope,
+            wallH,
+            wallW_B,
+          );
+          if (above !== null && above < ROOF_GRAZING_FT) {
+            // Both pieces go in `sg`, in the canonical local frame, so the
+            // alongX rotation carries them exactly like the roof plane itself.
+            const eaveZ = depth + OH * Math.cos(pAng);
+            const eaveY = wallH - OH * Math.sin(pAng);
+            const FASCIA_H = 0.4; // the gable branch's board, same product
+            // VERTICAL, which is the whole point: a grazing view compresses the
+            // roof's depth to nothing and leaves height alone, so this is the
+            // one face that survives the angle that caused the bug.
+            sg.add(
+              box(
+                width + OH * 2,
+                FASCIA_H,
+                0.12,
+                fmat,
+                width / 2,
+                eaveY - FASCIA_H / 2,
+                eaveZ,
+              ),
+            );
+            // The soffit behind it. Under the plane you are looking straight at
+            // the overhang's underside, and shingleMat is DoubleSide, so
+            // without this the "ceiling" of the eave is dark asphalt. A real
+            // boxed eave is a light panel, and it is what turns the roof from a
+            // plane into something with thickness.
+            const sofD = Math.max(0.05, eaveZ - depth);
+            sg.add(
+              box(
+                width + OH * 2,
+                0.06,
+                sofD,
+                fmat,
+                width / 2,
+                eaveY - FASCIA_H + 0.03,
+                depth + sofD / 2,
+              ),
+            );
+          }
         }
         return g;
       }
@@ -3844,6 +3940,7 @@
             shHex,
             fc,
             gableOnFront,
+            camera && camera.position ? camera.position : null,
           );
           // Tag the whole roof so the glass-mask pass keeps it in the AI region:
           // the AI's shingled roof blends to the house far better than the flat
