@@ -301,6 +301,20 @@ export const loadDraft = async (
   id: string;
   session_name: string;
   draft_state: Record<string, unknown>;
+  // Configure needs these to re-seed the flow context after a browser refresh,
+  // which lands there with an empty DesignSession and no other way to learn a
+  // render exists. They are SELECTED EXPLICITLY by GET /sessions/draft/load —
+  // this type once declared them on the assumption that the endpoint returned
+  // the whole row, which it did not, so the seeding silently never ran.
+  //
+  // active_render_key is DERIVED server-side from the active checkpoint. The
+  // checkpoints array itself is not sent: it reaches 326KB on a row whose
+  // render_key embeds a base64 data-uri photo.
+  render_url?: string | null;
+  render_urls?: string[] | null;
+  house_photo_url?: string | null;
+  active_checkpoint?: string | null;
+  active_render_key?: string | null;
 }> => {
   const response = await api.get(`/sessions/draft/load/${draftId}`);
   return response.data;
@@ -415,6 +429,47 @@ export const previewComposite = async (data: {
     { timeout: 120000 },
   );
   return { url: response.data.composite_url, fit: response.data.fit ?? null };
+};
+
+/**
+ * The 3D VIEWER's scene: the configured structure, solved, with no image.
+ *
+ * Cheap — no Chrome, no AI, no credits, nothing written. The renderer splits
+ * its camera solve out of the render path, so this is milliseconds of linear
+ * algebra and a few KB back (the house photo is stripped; the viewer draws a
+ * plain sky). Takes the SAME fields as previewComposite because it goes through
+ * the same payload builder: the rep rotates the structure that would actually
+ * be rendered, not a near-miss.
+ */
+export type SceneConfig = Parameters<typeof previewComposite>[0];
+
+export const sceneForViewer = async (data: SceneConfig): Promise<any> => {
+  const response = await api.post(
+    "/generate/scene",
+    {
+      session_id: "00000000-0000-0000-0000-000000000000",
+      selected_options: [],
+      ...data,
+    },
+    { timeout: 60000 },
+  );
+  return response.data;
+};
+
+/**
+ * The viewer page itself — the SAME scene.html the composite renders through,
+ * relayed by the API.
+ *
+ * Fetched rather than pointed at with an iframe src, because an iframe carries
+ * no Authorization header. The page comes back as HTML and the caller puts it
+ * in a sandboxed frame; the scene it draws arrives separately.
+ */
+export const sceneViewerHtml = async (): Promise<string> => {
+  const response = await api.get("/generate/scene.html", {
+    responseType: "text",
+    timeout: 60000,
+  });
+  return response.data as string;
 };
 
 /**

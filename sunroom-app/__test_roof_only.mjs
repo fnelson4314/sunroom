@@ -6,6 +6,7 @@
 // implementations of one rule is two too many, so if you change a rule, change
 // it in all three — this file is what catches you when you don't.
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 
 const ceilFt = (n) => (!n || n <= 0 ? 0 : Math.ceil(n / 12));
 
@@ -201,3 +202,28 @@ assert.strictEqual(
   0,
 );
 console.log("roof only: solid panels priced 2 for a gable, 1 per wing, never across sub-styles");
+
+// ── The cover's CEILING follows the roof colour ──────────────────────────────
+// The catalog sells White and Tan roofs ('Roof 4" Tan Studio'), and the
+// renderer never sees the catalog, so useConfigureState reads the colour off
+// the roof option's NAME. That test was written `/\btan\b/i` and the file held a
+// literal BACKSPACE (0x08) where the `\b` belonged — an invisible character
+// that can never match, so every tan cover shipped a white ceiling. Found
+// 2026-09-16 while editing the same file.
+const ceilingFor = (roofName) => (/\btan\b/i.test(roofName ?? "") ? "tan" : "white");
+assert.strictEqual(ceilingFor('Roof 4" Tan Studio'), "tan");
+assert.strictEqual(ceilingFor('Roof 6" Tan Gable'), "tan");
+assert.strictEqual(ceilingFor('Roof 4" White Studio'), "white");
+assert.strictEqual(ceilingFor(null), "white");
+// "Tan" is a whole word, not a substring — no catalog name should match by
+// accident (this is what the \b is FOR, and why losing it is silent).
+assert.strictEqual(ceilingFor("Rolled Roofing Titanium"), "white");
+
+// STRUCTURAL: no invisible control characters in the hook. This is the only way
+// to catch the bug above — the source LOOKS right in every editor and diff.
+{
+  const src = readFileSync(new URL("./hooks/useConfigureState.ts", import.meta.url), "utf8");
+  const bad = src.split("\n").findIndex((l) => /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(l));
+  assert.strictEqual(bad, -1, `control character on line ${bad + 1} of useConfigureState.ts`);
+}
+console.log("roof only: a tan roof gives a tan ceiling, and the source has no invisible characters");

@@ -13,7 +13,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
-import { renderKey, useDesignSession } from "@/contexts/DesignSession";
+import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
 import type { Option } from "@/hooks/useConfigureState";
 import { useConfigureState } from "@/hooks/useConfigureState";
@@ -76,6 +76,7 @@ export default function ConfigureScreen() {
   const navigation = useNavigation();
   const {
     lastRender,
+    setLastRender,
     reachStep,
     setDraftId: setSessionDraftId,
     photoUri,
@@ -269,7 +270,7 @@ export default function ConfigureScreen() {
       });
     if (meta?.wall_corners && !params.wall_corners)
       setWallCorners(meta.wall_corners);
-    configure.hydrateFromDraft(sessionDraftState);
+    configure.hydrateFromDraft(sessionDraftState, allOptions);
     // Re-apply the camera's presets AFTER hydrating: the rep may have just
     // changed the wall count on the photo screen, and that is newer than the
     // config this memory copy was serialized from.
@@ -302,7 +303,7 @@ export default function ConfigureScreen() {
           // came in as params (e.g. the user just re-plotted on the camera).
           if (meta?.wall_corners && !params.wall_corners)
             setWallCorners(meta.wall_corners);
-          configure.hydrateFromDraft(draft.draft_state);
+          configure.hydrateFromDraft(draft.draft_state, allOptions);
           // ...then re-apply the CAMERA's presets, for the same reason the
           // points above are skipped when fresh ones arrive: the rep may have
           // just changed the wall count on the photo screen, and the row still
@@ -319,6 +320,55 @@ export default function ConfigureScreen() {
           setSessionName(draft.session_name ?? "");
           setDraftId(draft.id);
           setLoadedDraftId(params.draftId!);
+          // ── Re-seed the flow context after a BROWSER REFRESH ──────────────
+          //
+          // DesignSession is in-memory only, so a refresh on /configure wipes
+          // it: draftId, lastRender and furthestStep all come back empty. The
+          // config above re-hydrates from the row, but nothing ever told the
+          // context a render EXISTS — and FlowNav gates Design on `lastRender`
+          // and Quote on `lastRender || quoteDraft`. So both greyed out and the
+          // rep was stranded on the configurator with no way back to work they
+          // were looking at seconds earlier (user, 2026-09-13: "I refreshed and
+          // then design and quote were suddenly greyed out").
+          //
+          // This is the same gap enterSavedSession was written for — the flow
+          // context is filled going FORWARD, so every re-entry has to fill it
+          // too — but a refresh is a re-entry path that never went through
+          // Home, session detail or quote, which are the three places that call
+          // it.
+          //
+          // ADDITIVE ON PURPOSE, and it does NOT call enterSavedSession.
+          // That function ASSIGNS: it clears photoUri, capture, draftState and
+          // quoteDraft and mints a new localId. Right for switching designs,
+          // destructive here — the forward path (camera -> configure) can also
+          // arrive with a params.draftId while the context holds a capture the
+          // rep just plotted, and clearing it would throw those points away.
+          // So only fill what is genuinely MISSING, and only when there is a
+          // render to point at.
+          const urls = (
+            draft.render_urls?.length
+              ? draft.render_urls
+              : draft.render_url
+                ? [draft.render_url]
+                : []
+          ).filter(Boolean) as string[];
+          if (!lastRender && urls.length > 0) {
+            // The key the active checkpoint's render was drawn under, derived
+            // server-side. Seeding "" instead would make the design compare as
+            // CHANGED for ever — "the design changed even though it really
+            // didn't" — and that is the misread the two Regenerate wordings
+            // exist to prevent.
+            const activeKey = draft.active_render_key ?? "";
+            setSessionDraftId(draft.id);
+            setLastRender({
+              key: activeKey,
+              sessionId: draft.id,
+              renderUrls: urls,
+            });
+            reachStep(FLOW_STEPS.length - 1);
+            if (!photoUri && draft.house_photo_url)
+              setPhotoUri(draft.house_photo_url);
+          }
         }
       } catch (e) {
         console.warn("Could not load draft:", e);

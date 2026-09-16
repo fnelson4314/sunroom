@@ -1,4 +1,5 @@
 import BlockedNote from "@/components/ui/BlockedNote";
+import SceneViewer from "@/components/SceneViewer";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { StickyFooter } from "@/components/ui/Layout";
@@ -13,11 +14,12 @@ import {
   photoUploadName,
   uploadHousePhoto,
   type PreviewFit,
+  type SceneConfig,
 } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
 // Module scope so they survive this screen unmounting: Preview → Back to the
 // configurator → Preview again with nothing composite-affecting changed reuses
@@ -49,6 +51,11 @@ export default function PreviewScreen() {
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The 3D viewer's scene is solved from the SAME fields the composite was
+  // built from, so it is kept as it was SENT rather than rebuilt from params —
+  // rebuilding is how the two would drift into showing different structures.
+  const [viewer, setViewer] = useState(false);
+  const [viewerConfig, setViewerConfig] = useState<SceneConfig | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +95,10 @@ export default function PreviewScreen() {
         setPhotoUrl(compositeCache.photoUrl);
         setFit(compositeCache.fit);
         setCompositeUrl(compositeCache.url);
+        // The cached branch skips the request, so the viewer's config has to
+        // be seeded here too — otherwise coming BACK to a cached preview shows
+        // the composite with a Rotate button that opens nothing.
+        setViewerConfig({ house_photo_url: compositeCache.photoUrl, ...config });
         return;
       }
 
@@ -98,10 +109,9 @@ export default function PreviewScreen() {
         photoCache = { uri: photoUri, url };
         if (!cancelled) setPhotoUrl(url);
 
-        const composite = await previewComposite({
-          house_photo_url: url,
-          ...config,
-        });
+        const sent = { house_photo_url: url, ...config };
+        const composite = await previewComposite(sent);
+        if (!cancelled) setViewerConfig(sent);
         compositeCache = {
           key,
           url: composite.url,
@@ -118,10 +128,20 @@ export default function PreviewScreen() {
         // signal there is simply no preview to show. Say that plainly instead
         // of an error the rep can only stare at: Generate still works from here
         // (it parks the render for later) and so does the quote.
+        // Both of these park the design and let Generate carry on, but they
+        // are NOT the same thing and must not read as the same thing. A 5xx
+        // means the server ANSWERED and failed: the rep has signal, and
+        // "No signal" sends them to check their phone's bars while the real
+        // fault is ours. That is what hid a renderer crash for a whole session
+        // on 2026-09-16 — every preview returned 502 and the screen said the
+        // driveway had no service. Same rule as 401 vs 503 in services/api.ts.
+        const answered = !!e?.response;
         setOffline(isNetworkError(e));
         setError(
           isNetworkError(e)
-            ? "No signal, so the 3D preview can't be drawn here."
+            ? answered
+              ? "The preview service is having trouble right now — this is not your connection."
+              : "No signal, so the 3D preview can't be drawn here."
             : (e?.response?.data?.detail ??
               e?.message ??
               "Could not build the preview"),
@@ -231,7 +251,7 @@ export default function PreviewScreen() {
             {offline ? (
               <Text style={styles.errorText}>
                 Carry on: Generate below saves the design and renders it as soon
-                as you have service.
+                as it can.
               </Text>
             ) : null}
             <Button
@@ -244,13 +264,33 @@ export default function PreviewScreen() {
         )}
 
         {compositeUrl && (
-          <Image
-            source={{ uri: compositeUrl }}
-            style={styles.image}
-            resizeMode="contain"
-          />
+          <>
+            <Image
+              source={{ uri: compositeUrl }}
+              style={styles.image}
+              resizeMode="contain"
+            />
+            {/* The composite shows the room from ONE place — wherever the rep
+                stood — so the third wall and the inside can never appear in it.
+                Web only: reps are on the web app, and a native build would need
+                react-native-webview for a surface nobody is on yet. */}
+            {Platform.OS === "web" && (
+              <Button
+                label="Rotate in 3D"
+                icon="box"
+                variant="secondary"
+                onPress={() => setViewer(true)}
+              />
+            )}
+          </>
         )}
       </ScrollView>
+
+      <SceneViewer
+        visible={viewer}
+        config={viewerConfig}
+        onClose={() => setViewer(false)}
+      />
 
       <StickyFooter>
         {/* The generate button waits on the free 3D composite. Without a reason

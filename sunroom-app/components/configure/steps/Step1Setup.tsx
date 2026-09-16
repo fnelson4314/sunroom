@@ -196,10 +196,16 @@ export default function Step1Setup({ configure, productLines }: Props) {
             <View style={styles.roofDimField}>
               <Text style={styles.roofDimLabel}>Mount Height</Text>
               <FtInInput
-                style={stepStyles.textInput}
+                style={[
+                  stepStyles.textInput,
+                  !configure.state.mountHeight && styles.inputRequired,
+                ]}
                 value={configure.state.mountHeight}
                 onChangeText={configure.setMountHeight}
-                placeholder="11"
+                placeholder={configure.state.mountHeight ? "11" : "Required"}
+                placeholderTextColor={
+                  configure.state.mountHeight ? undefined : Colors.status.failed
+                }
               />
             </View>
           </View>
@@ -310,10 +316,16 @@ export default function Step1Setup({ configure, productLines }: Props) {
             }
           />
           <FtInInput
-            style={stepStyles.textInput}
+            style={[
+              stepStyles.textInput,
+              !configure.state.mountHeight && styles.inputRequired,
+            ]}
             value={configure.state.mountHeight}
             onChangeText={configure.setMountHeight}
-            placeholder="11"
+            placeholder={configure.state.mountHeight ? "11" : "Required"}
+            placeholderTextColor={
+              configure.state.mountHeight ? undefined : Colors.status.failed
+            }
           />
         </View>
       )}
@@ -383,6 +395,11 @@ export default function Step1Setup({ configure, productLines }: Props) {
 }
 
 const styles = StyleSheet.create({
+  // Same alert treatment the panel-height fields wear in WallBuilder
+  // (dimInputRequired): mount height blocks a patio cover outright and sets the
+  // gable peak / wing glass top edge everywhere else, and it is the one Step 1
+  // field with nothing else on screen to say it is missing.
+  inputRequired: { borderColor: Colors.status.failed, borderWidth: 2 },
   // Narrow: a post count is one or two digits, and a full-width box for it
   // reads as a field expecting something longer.
   postCountInput: { maxWidth: 96 },

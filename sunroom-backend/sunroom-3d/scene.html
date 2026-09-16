@@ -19,8 +19,28 @@
     <script>
       (async function main() {
         try {
+          // The config arrives one of two ways and they are the same string.
+          // The renderer loads this file over file:// with ?config=<base64>;
+          // the app serves it into a sandboxed iframe by srcDoc, which has no
+          // query string, and injects the identical base64 as
+          // window.__sceneConfig. One parser, so there is no second way in to
+          // keep working.
           const params = new URLSearchParams(location.search);
-          const payload = JSON.parse(atob(params.get("config")));
+          const raw = params.get("config") || window.__sceneConfig;
+          if (!raw) throw new Error("no scene config");
+          const payload = JSON.parse(
+            decodeURIComponent(escape(atob(raw))),
+          );
+          // Yield ONCE before building anything. This IIFE is called during
+          // script evaluation, so everything renderScene does before its first
+          // await runs while the module-level consts BELOW it (SIDE_FW,
+          // LAP_SHADE, the colour tables) are still in their temporal dead
+          // zone. The composite got away with it only because it awaited the
+          // house photo early; the viewer skips that await, ran on past the
+          // same point, and died on "Cannot access 'SIDE_FW' before
+          // initialization". Awaiting here hands control back to the script,
+          // which finishes initializing before any of this runs.
+          await Promise.resolve();
           await renderScene(payload);
         } catch (err) {
           window.__error = err.message;
@@ -755,6 +775,51 @@
         mirrored = false,
         splitTransom = false,
         splitKneewall = false,
+        // WHICH local z-face points at the camera, +1 or -1. Defaults to the old
+        // `mirrored ? -1 : 1`, so the AB/BC pairs are untouched.
+        //
+        // Same trap as houseAtLocalZero, and the second half of it. `mirrored`
+        // answers "was this wall drawn with a handedness flip", and that is NOT
+        // the same question. Work the three slots through:
+        //
+        //   bSpec  rot.y=-PI/2                       local +z -> world -x, outside -x   +1
+        //   cSpec  rot.y=PI,   scale.x=-1, z=wallW_B local +z -> world -z, outside +z   -1
+        //   dSpec  rot.y=PI/2, scale.x=-1, x=wallW_C local +z -> world +x, outside +x   +1
+        //
+        // dSpec is `mirrored` and still faces out on local +z: the scale.x=-1
+        // flips handedness without flipping which z-face is outward. So every
+        // member drawn proud on one face only — the door pull, the sliding-door
+        // threshold, the operable sash, the wing's backing plate — was pushed
+        // THROUGH wall C into the room interior. From outside you saw a door
+        // with no handle and no threshold (user, 2026-09-13: "the doorhandle is
+        // on the inside of the wall instead of the outside").
+        //
+        // 3-wall only, because dSpec only exists there. Wall A and the front
+        // wall were always right, which is why this survived every 2-wall job.
+        outwardZ = mirrored ? -1 : 1,
+        // Does THIS wall contain at least one unit that is not a door?
+        //
+        // The threshold is a DISCRIMINATING cue, not decoration. It was added
+        // for 2e71aae7, where one narrow far door sat among three operables and
+        // the model merged it into its neighbour three generations running: a
+        // horizontal bar is the one member the grazing angle does not compress,
+        // and the one cue a window cannot have. All of that holds while there is
+        // a window to be told apart from.
+        //
+        // When EVERY bay is a door the bars butt together into one unbroken dark
+        // line at ground level around the whole building, and that is a strong
+        // prior for something else entirely — a plinth, a base trim, a
+        // foundation band. The model draws the thing it recognises. Measured on
+        // the 2026-09-13 regenerate of fa592874 (six sliding doors, every
+        // visible bay), composite versus raw model output at the same columns:
+        //
+        //     composite  14-21px at luma ~120      the track as drawn
+        //     model      31-40px at luma  61-101   about 2x tall, much darker
+        //
+        // It did not copy the track, it promoted it. So the bar is skipped where
+        // it discriminates nothing. 2e71aae7 is unaffected — three of its four
+        // bays are operables — and so is every ordinary one-door wall.
+        hasNonDoor = true,
       ) {
         const g = new THREE.Group(),
           fmat = frameMat(fc),
@@ -940,7 +1005,7 @@
             // is done on a wrapper group so it's clean world-Y, independent of the
             // in-plane rotation that orients the opening.
             const handleX = fw * 2.2;
-            const camZ = mirrored ? -1 : 1;
+            const camZ = outwardZ;
             // The handle is the ONLY strong "this is a door" cue an all-glass
             // sliding door has: geometrically it is two panes and a mullion, i.e.
             // identical to two fixed windows. A flush FINGER-GRIP was tried here
@@ -987,7 +1052,7 @@
             // `ddw` is NOT in scope here (it lives in the leaf-frame block
             // above, and reaching for it threw a ReferenceError that 500'd the
             // whole renderer). Same value, computed locally.
-            if (readsPixels()) {
+            if (readsPixels() && hasNonDoor) {
               g.add(
                 box(
                   w - sfw * 2,
@@ -1054,13 +1119,86 @@
             );
           }
         }
+        // ── Hinged entry / storm door: a LEVER and a THRESHOLD ──────────────
+        //
+        // These had no door-specific geometry at all, so the composite drew a
+        // tall glass rectangle and the model painted a tall glass rectangle —
+        // "it kinda just looks like a long glass pane" (user, 2026-09-13). The
+        // text was the only thing carrying the door, and CLAUDE.md's first rule
+        // runs both ways: the prompt may only describe what is in the composite,
+        // so a door the composite does not draw is one the words cannot rescue.
+        //
+        // NOT a hand-listed style check. This is everything that is a door, is
+        // not a screen door, and is not sliding/french — so a style added later
+        // gets hardware instead of silently getting none, which is the mode-gate
+        // mistake readsPixels() exists to prevent (and which cost the sliding
+        // door its threshold for a whole architecture).
+        //
+        // Two pieces, both chosen for the axis they live on:
+        //
+        //   LEVER      horizontal, and horizontal is the axis a grazing view
+        //              does NOT compress (measured on 2e71aae7: 0.84 px/in
+        //              across against 3.2 px/in up). A round knob is ~2in and
+        //              would be sub-pixel on most walls; a lever is ~5in of bar.
+        //   THRESHOLD  the one cue a window can never have, and the same bar the
+        //              sliding door already gets. Shares DOOR_THRESHOLD_H so the
+        //              two cannot drift, and the same hasNonDoor gate: a wall
+        //              where every bay is a door turns a row of these into a
+        //              plinth and the model paints one.
+        //
+        // Unlit near-black for the documented reason: the composite's tone pass
+        // lifts the whole structure, so a mid grey came back at luma ~180
+        // against a ~195 rail and carried no contrast at all.
+        if (
+          !isScreen &&
+          isDoor &&
+          !["sliding", "french"].includes(unit.door_style)
+        ) {
+          const hw = new THREE.MeshBasicMaterial({ color: 0x23272c });
+          // Latch side: the same local offset the sliding pull uses, so every
+          // door on a wall carries its hardware on the same side.
+          const leverX = fw * 2.2;
+          // ~36in up an 80in door.
+          const leverY = botY + glH * 0.45;
+          const leverL = fw * 2.6,
+            leverT = fw * 0.45;
+          // Rose first, then the lever reaching IN towards the middle of the
+          // door — which is the way a real one points, and it keeps the bar off
+          // the jamb where the frame would swallow it.
+          g.add(box(fw * 0.9, fw * 0.9, fw * 0.4, hw, leverX, leverY, outwardZ * (fw * 0.5)));
+          g.add(
+            box(
+              leverL,
+              leverT,
+              fw * 0.55,
+              hw,
+              leverX + leverL / 2,
+              leverY,
+              outwardZ * (fw * 0.8),
+            ),
+          );
+          if (readsPixels() && hasNonDoor) {
+            g.add(
+              box(
+                w - sfw * 2,
+                fw * DOOR_THRESHOLD_H,
+                fw * 0.9,
+                hw,
+                w / 2,
+                botY + (fw * DOOR_THRESHOLD_H) / 2,
+                outwardZ * (fw * 0.8),
+              ),
+            );
+          }
+        }
+
         if (isOper) {
           // Operable slider: ONE unit with a split pane — the operable half is a
           // separate framed sash sitting slightly PROUD of the fixed half and
           // overlapping the center meeting line, the way a real horizontal
-          // slider reads. camZ keeps "proud" facing the camera on the mirrored
-          // front wall (local +z points away there — see the mirrored-wall note).
-          const camZ = mirrored ? -1 : 1,
+          // slider reads. camZ keeps "proud" facing the camera — told to us, not
+          // inferred from handedness (see outwardZ in the signature).
+          const camZ = outwardZ,
             // Sash frame width (the blue-outlined frame around the sliding pane).
             // ↓ CHANGE THIS to make the operable sash frame thicker/thinner. Kept
             // shrinking because it reads chunky and eats the operable pane: 0.7 →
@@ -1208,6 +1346,28 @@
         // handedness put its wing tall at the front and low at the house — the
         // reverse of wall A on the same roof.
         houseAtLocalZero = !mirrored,
+        // WHICH local z-face points at the camera, +1 or -1. Defaults to the old
+        // `mirrored ? -1 : 1`, so the AB/BC pairs are untouched.
+        //
+        // Same trap as houseAtLocalZero, and the second half of it. `mirrored`
+        // answers "was this wall drawn with a handedness flip", and that is NOT
+        // the same question. Work the three slots through:
+        //
+        //   bSpec  rot.y=-PI/2                       local +z -> world -x, outside -x   +1
+        //   cSpec  rot.y=PI,   scale.x=-1, z=wallW_B local +z -> world -z, outside +z   -1
+        //   dSpec  rot.y=PI/2, scale.x=-1, x=wallW_C local +z -> world +x, outside +x   +1
+        //
+        // dSpec is `mirrored` and still faces out on local +z: the scale.x=-1
+        // flips handedness without flipping which z-face is outward. So every
+        // member drawn proud on one face only — the door pull, the sliding-door
+        // threshold, the operable sash, the wing's backing plate — was pushed
+        // THROUGH wall C into the room interior. From outside you saw a door
+        // with no handle and no threshold (user, 2026-09-13: "the doorhandle is
+        // on the inside of the wall instead of the outside").
+        //
+        // 3-wall only, because dSpec only exists there. Wall A and the front
+        // wall were always right, which is why this survived every 2-wall job.
+        outwardZ = mirrored ? -1 : 1,
       ) {
         const g = new THREE.Group();
         // structFw = the real frame width (from the wall system) — KEPT for the
@@ -1243,6 +1403,12 @@
         let curX = fw;
         const dividers = []; // x of each frame BETWEEN units, for gable alignment
         const unitSpans = []; // {x0, x1, isDoor} — for skirt/rail gaps at doors
+        // Whether the door threshold discriminates anything on this wall — see
+        // hasNonDoor in buildPanel. Derived ONCE here rather than per panel: it
+        // is a property of the wall, and a panel cannot see its siblings.
+        const hasNonDoor = wall.units.some(
+          (u) => !(u.panel_type || "").includes("door"),
+        );
         const kneeInfo = []; // per unit: solid kneewall + its wall-coord top Y
         for (let ui = 0; ui < wall.units.length; ui++) {
           const unit = wall.units[ui];
@@ -1256,6 +1422,8 @@
             mirrored,
             wall.split_transom,
             wall.split_kneewall,
+            outwardZ,
+            hasNonDoor,
           );
           panel.position.set(curX, fw, 0);
           g.add(panel);
@@ -1658,6 +1826,7 @@
               flatH,
               mirrored,
               houseAtLocalZero,
+              outwardZ,
             ),
           );
 
@@ -1945,6 +2114,9 @@
         flatH = 0,
         mirrored = false,
         houseAtLocalZero = !mirrored,
+        // Which local z-face is outward — see buildWall. The backing plate below
+        // has to sit BEHIND the wing, and on wall C `mirrored` put it in front.
+        outwardZ = mirrored ? -1 : 1,
       ) {
         // Studio shed-roof WING: right-triangle fill between the SIDE wall's top
         // and the sloping roof — rise = wallW*0.08 (matching buildRoof's slope,
@@ -2038,7 +2210,9 @@
               side: THREE.DoubleSide,
             }),
           );
-          back.position.z = mirrored ? 0.25 : -0.2;
+          // Asymmetric on purpose (0.25 / -0.2), both hand-tuned, so this keeps
+          // each magnitude exactly and only changes what picks between them.
+          back.position.z = outwardZ < 0 ? 0.25 : -0.2;
           g.add(back);
         }
 
@@ -3243,6 +3417,215 @@
         return c.toDataURL("image/png");
       }
 
+/**
+       * Live, orbitable view of the structure that was just built.
+       *
+       * Everything here is additive and viewer-only. It runs after the scene
+       * graph is complete and before any export pass, so it can never alter a
+       * composite: renderScene returns straight after calling it.
+       */
+      function startViewer(renderer, scene, sunroom, solvedCam, clipPlane, dims) {
+        // A plain sky and a ground plane stand in for the photo. Without a
+        // ground the structure floats in a void and you cannot tell which way
+        // is up while dragging.
+        scene.background = new THREE.Color(0xbdd7ee);
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(400, 400),
+          new THREE.MeshStandardMaterial({ color: 0x8faa72 }),
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.position.set(dims.wallW_C / 2, -0.02, dims.wallW_B / 2);
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        // Every surface gets a BACK. The composite is only ever seen from
+        // outside, so single-sided materials are free there; from inside the
+        // room they would be invisible and you would look straight out through
+        // a wall that is supposed to be behind you.
+        sunroom.traverse((o) => {
+          const m = o.material;
+          if (!m) return;
+          for (const mm of Array.isArray(m) ? m : [m]) mm.side = THREE.DoubleSide;
+        });
+
+        // The under-existing cut, in 3D. The composite hides the over-tall
+        // walls by painting the photo back over them, which only works from the
+        // solved camera; this is the same cut as a real plane, so it holds from
+        // any angle. See underExistingClipPlane in server.js.
+        if (clipPlane && Array.isArray(clipPlane.normal)) {
+          renderer.clippingPlanes = [
+            new THREE.Plane(
+              new THREE.Vector3(
+                clipPlane.normal[0],
+                clipPlane.normal[1],
+                clipPlane.normal[2],
+              ),
+              clipPlane.constant,
+            ),
+          ];
+        }
+
+        const cam = new THREE.PerspectiveCamera(
+          solvedCam.fovY,
+          renderer.domElement.width / renderer.domElement.height,
+          0.05,
+          800,
+        );
+        // Orbit about the middle of the room at eye height, so rotating spins
+        // the structure rather than swinging it off screen.
+        const target = new THREE.Vector3(
+          dims.wallW_C / 2,
+          dims.wallH * 0.5,
+          dims.wallW_B / 2,
+        );
+
+        // Spherical coordinates about that target. Hand-rolled because
+        // OrbitControls is not in the three.min.js bundle this file already
+        // loads, and this is the whole of what a viewer needs.
+        const HOME = (() => {
+          const d = new THREE.Vector3(
+            solvedCam.position.x,
+            solvedCam.position.y,
+            solvedCam.position.z,
+          ).sub(target);
+          return {
+            r: d.length(),
+            // phi from +Y, theta about +Y from +X.
+            phi: Math.acos(Math.max(-1, Math.min(1, d.y / (d.length() || 1)))),
+            theta: Math.atan2(d.z, d.x),
+          };
+        })();
+        const view = { ...HOME };
+        const MIN_R = 0.5;
+        const roomR = Math.hypot(dims.wallW_C, dims.wallW_B);
+
+        function apply() {
+          view.r = Math.max(MIN_R, Math.min(roomR * 6, view.r));
+          // Stop just short of the poles: exactly overhead the up vector is
+          // undefined and the view snaps through itself.
+          view.phi = Math.max(0.05, Math.min(Math.PI - 0.05, view.phi));
+          const sp = Math.sin(view.phi);
+          cam.position.set(
+            target.x + view.r * sp * Math.cos(view.theta),
+            target.y + view.r * Math.cos(view.phi),
+            target.z + view.r * sp * Math.sin(view.theta),
+          );
+          cam.up.set(0, 1, 0);
+          cam.lookAt(target);
+          cam.updateProjectionMatrix();
+        }
+        apply();
+
+        // ── Input ──────────────────────────────────────────────────────────
+        const el = renderer.domElement;
+        el.style.touchAction = "none"; // or the browser pans the page instead
+        const pointers = new Map();
+        let pinch = 0;
+        el.addEventListener("pointerdown", (e) => {
+          el.setPointerCapture(e.pointerId);
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          pinch = 0;
+        });
+        el.addEventListener("pointermove", (e) => {
+          const prev = pointers.get(e.pointerId);
+          if (!prev) return;
+          pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pointers.size === 1) {
+            // Horizontal drag GRABS the room: drag right and the near corner
+            // follows your finger, the way a turntable does. The first version
+            // moved the camera right instead, which is the same motion seen
+            // from the other side and read as inverted (user, 2026-09-17).
+            // Vertical is unchanged — dragging down already tips the roof
+            // towards you, which is the same grab.
+            view.theta += (e.clientX - prev.x) * 0.008;
+            view.phi -= (e.clientY - prev.y) * 0.008;
+            apply();
+          } else if (pointers.size === 2) {
+            const [a, b] = [...pointers.values()];
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            if (pinch) {
+              view.r *= pinch / (d || 1);
+              apply();
+            }
+            pinch = d;
+          }
+        });
+        const release = (e) => {
+          pointers.delete(e.pointerId);
+          if (pointers.size < 2) pinch = 0;
+        };
+        el.addEventListener("pointerup", release);
+        el.addEventListener("pointercancel", release);
+        el.addEventListener(
+          "wheel",
+          (e) => {
+            e.preventDefault();
+            view.r *= e.deltaY > 0 ? 1.1 : 0.9;
+            apply();
+          },
+          { passive: false },
+        );
+
+        // ── Host messages ──────────────────────────────────────────────────
+        // The app drives the buttons; this file owns no UI of its own, so the
+        // viewer looks like the rest of the app instead of like a debug page.
+        window.addEventListener("message", (e) => {
+          const cmd = e.data && e.data.sunroom;
+          if (cmd === "reset") {
+            // Snap back is EXACT: the solved camera is right there in the
+            // payload, so this is the view the composite was rendered from.
+            Object.assign(view, HOME);
+            apply();
+          } else if (cmd === "inside") {
+            // Standing at the house wall looking OUT through the front, which
+            // is what a customer means by "what does it look like from
+            // inside" — not a camera hovering at the middle of the room.
+            //
+            // The camera orbits the room's centre, so sitting it on the HOUSE
+            // side (theta = -PI/2, z below centre) is what aims it at the front
+            // wall. Backing off 42% of the depth puts it just inside the house
+            // wall; any closer and it looks at a point a few inches away and
+            // the frame fills with whatever is off to the side, which is how
+            // this first read as broken.
+            view.phi = Math.PI / 2;
+            view.theta = -Math.PI / 2;
+            view.r = Math.max(2, dims.wallW_B * 0.42);
+            apply();
+          }
+        });
+        window.addEventListener("resize", () => {
+          const w = window.innerWidth,
+            h = window.innerHeight;
+          renderer.setSize(w, h);
+          cam.aspect = w / h;
+          cam.updateProjectionMatrix();
+        });
+
+        let raf = null;
+        const loop = () => {
+          renderer.render(scene, cam);
+          raf = requestAnimationFrame(loop);
+        };
+        loop();
+
+        // A still of whatever is on screen. The drawing buffer is NOT preserved
+        // (that would cost memory for every frame of a live view), so reading
+        // the canvas at any other moment gives a cleared one — the render and
+        // the read have to happen in the same task. Hence a function rather
+        // than "just call toDataURL": both the test and anything that wants to
+        // put a rotated view in front of a customer need this exact pairing.
+        window.__snap = () => {
+          renderer.render(scene, cam);
+          return renderer.domElement.toDataURL("image/png");
+        };
+        // Tell the host it is up, so a blank canvas can be told from a slow one.
+        window.__viewerReady = true;
+        try {
+          parent.postMessage({ sunroom: "ready" }, "*");
+        } catch (e) {}
+        return () => cancelAnimationFrame(raf);
+      }
+
       async function renderScene(payload) {
         const {
           photoDataUrl,
@@ -3254,17 +3637,30 @@
           photoH,
         } = payload;
 
+        // The 3D VIEWER (2026-09-16): the SAME scene, drawn live and orbitable
+        // instead of composited onto the photo. It shares every build function
+        // above, which is the point — a separate viewer would be a second
+        // sunroom geometry to keep in step with the one that gets rendered.
+        //
+        // It only ever SKIPS work: no photo background, no interior occluder, no
+        // mask passes, no 2D roofline clip. Nothing in the composite path reads
+        // `viewer`, so this cannot change a render.
+        const VIEWER = payload.viewer === true;
+
         const canvas = document.getElementById("c");
-        canvas.width = photoW;
-        canvas.height = photoH;
+        canvas.width = VIEWER ? window.innerWidth : photoW;
+        canvas.height = VIEWER ? window.innerHeight : photoH;
 
         const renderer = new THREE.WebGLRenderer({
           canvas,
           antialias: true,
           alpha: true,
         });
-        renderer.setSize(photoW, photoH);
-        renderer.setPixelRatio(1);
+        renderer.setSize(canvas.width, canvas.height);
+        // The viewer is looked at by a person, not measured by a mask pass, so
+        // it gets the device's real pixels. The composite stays pinned at 1 —
+        // every measurement in CLAUDE.md is in photo pixels.
+        renderer.setPixelRatio(VIEWER ? Math.min(window.devicePixelRatio || 1, 2) : 1);
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.outputEncoding = THREE.sRGBEncoding;
@@ -3293,6 +3689,11 @@
           );
           scene.environment = SKY_ENV;
         }
+        // The viewer has no photo — /scene strips it, because the backdrop is
+        // only valid from the solved camera anyway and it is the bulk of the
+        // payload. Awaiting a TextureLoader on undefined never settles, so this
+        // guard is what stops the viewer hanging on a blank page.
+        if (!VIEWER)
         await new Promise((res, rej) => {
           new THREE.TextureLoader().load(
             photoDataUrl,
@@ -3923,6 +4324,12 @@
               // MIRRORED, but its house end is still local x=0 — same as wall A.
               // The default (!mirrored) would say otherwise and flip its wing.
               true,
+              // ...and MIRRORED, but still facing out on local +z: the scale.x=-1
+              // flips handedness without flipping which z-face is outward. The
+              // default (mirrored ? -1 : 1) pushed the door pull, the threshold,
+              // the operable sash and the wing's backing plate through this wall
+              // into the room. See outwardZ in buildWall.
+              1,
             );
             wallD.rotation.y = Math.PI / 2;
             wallD.scale.x = -1;
@@ -3962,7 +4369,11 @@
         // SUPPOSED to be visible straight through it. Drawing the occluder there
         // filled the space between the posts with a solid dark slab that reads as
         // a wall — which is exactly what it is, just one that should not exist.
-        if (!roofOnly) {
+        // VIEWER: skipped for the same reason roof-only skips it — it is a solid
+        // dark box filling the room, and the whole point of the viewer is to
+        // look INTO the room. It exists to stop the house bleeding through the
+        // glass into the AI's input, and there is no house and no AI here.
+        if (!roofOnly && !VIEWER) {
           const inset = 0.5; // ft inside each wall, so it never pokes through glass
           // Under-existing: extend the occluder up past the gable/wing fill so the
           // glass fill shows a dark interior (not the existing roof bleeding through).
@@ -4010,6 +4421,15 @@
         }
 
         scene.add(sunroom);
+
+        if (VIEWER) {
+          startViewer(renderer, scene, sunroom, camera, payload.clipPlane, {
+            wallW_B,
+            wallW_C,
+            wallH,
+          });
+          return;
+        }
 
         // ── Pass 1: the photoreal-ish composite (sunroom over the photo) ──
         renderer.render(scene, cam);

@@ -291,11 +291,21 @@ export default function QuoteScreen() {
     setAllOptions([]);
     setPricingResult(null);
     if (priceBreakdown || !session?.draft_state) return;
-    configure.hydrateFromDraft(session.draft_state);
+    // Captured before the await so the .then() does not need a non-null
+    // assertion — __test_quote_pricing_load.mjs runs this block as PLAIN JS and
+    // a TS-only `!` is a syntax error there.
+    const draftState = session.draft_state;
     getFullCatalog()
       .then((d) => {
         if (!alive) return;
         if (!d.options?.length) throw new Error("Pricing catalog unavailable");
+        // Hydrate AFTER the catalog, not before it. hydrateFromDraft re-derives
+        // the door add-ons from the unit styles, and it needs the real options
+        // to do it — three lines up this effect calls setAllOptions([]), so the
+        // `allOptions` in scope here is still the empty array from this render
+        // and the re-derive would quietly do nothing. Ordering matters more
+        // than it looks: an entry door's $6,487 line is created by this call.
+        configure.hydrateFromDraft(draftState, d.options);
         setAllOptions(d.options);
         setPricingResult({ session, error: false });
       })
@@ -336,6 +346,42 @@ export default function QuoteScreen() {
     parseFloat(session?.total_price || "0");
   const totalFormatted =
     parsedTotal > 0 ? `$${parsedTotal.toLocaleString()}` : "TBD";
+
+  // ── Persist a CORRECTED total back onto the row ───────────────────────────
+  //
+  // The number above is the one the customer is looking at, and until now it
+  // lived only on this screen: the quote recomputed the price from the row's own
+  // draft_state — a stored total can predate a pricing fix — showed the right
+  // figure, and never wrote it back. So the home card, the session list and the
+  // PDF all kept printing the old one, and the rep saw the new price on the
+  // quote and the old price the moment they pressed Home (user, 2026-09-13,
+  // after the entry door's Cambridge line started billing).
+  //
+  // Guards, each of which matters:
+  //   - only when the price was genuinely REBUILT here (allOptions loaded and
+  //     calculateTotal returned something), never from a nav param we were
+  //     handed, and never the 0 that means "catalog still loading".
+  //   - only when it actually DIFFERS from what is stored, so opening a quote
+  //     does not write on every render.
+  //   - ONCE per session id, via a ref, because this runs in a component that
+  //     re-renders on every keystroke in the discount fields.
+  // The backend mirrors it onto the active checkpoint (cp.reprice_patch), or
+  // switching versions would copy the stale price straight back.
+  const repricedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!sessionId || !session) return;
+    if (!(rebuiltTotal > 0)) return;
+    const stored = parseFloat(session.total_price || "0");
+    if (Math.abs(stored - rebuiltTotal) < 0.5) return;
+    if (repricedFor.current === sessionId) return;
+    repricedFor.current = sessionId;
+    updateSession(sessionId, { total_price: rebuiltTotal }).catch((e) => {
+      // Never block the quote on this. The figure on screen is already correct;
+      // this only stops the LIST disagreeing with it.
+      repricedFor.current = null;
+      console.warn("Could not persist the recomputed total:", e);
+    });
+  }, [sessionId, session, rebuiltTotal]);
 
   // Financing — monthly estimates. Option 1 is deferred (no payment / no interest);
   // options 2 & 3 use the lender's per-dollar payment factors. Keep in sync w/ PDF.

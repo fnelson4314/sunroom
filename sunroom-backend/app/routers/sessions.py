@@ -67,6 +67,11 @@ class UpdateSessionRequest(BaseModel):
     # note about it. `deal_note` is not `notes`: that one prints on the
     # customer's quote PDF.
     deal_status: Optional[str] = None
+    # The recomputed quote total. The quote screen rebuilds the price from the
+    # row's own draft_state (a stored total can predate a pricing fix), and this
+    # is how that correction reaches the home card and the PDF instead of living
+    # only on screen.
+    total_price: Optional[float] = None
     deal_note: Optional[str] = None
     house_photo_url: Optional[str] = None
     status: Optional[str] = None
@@ -209,9 +214,40 @@ def load_draft(
         # "Tweak"/"Edit Configuration" must load draft_state regardless of status.
         # Filtering to status="saved_draft" (the old behaviour) 404'd after
         # generation and reset the configurator to step 1 with nothing restored.
-        return load_owned_session(
-            session_id, me, "id, session_name, draft_state, created_at, salesperson_id"
+        row = load_owned_session(
+            session_id,
+            me,
+            "id, session_name, draft_state, created_at, salesperson_id, "
+            "render_url, render_urls, house_photo_url, active_checkpoint, "
+            "checkpoints",
         )
+        # The render columns are here so the CONFIGURATOR can re-seed its flow
+        # context. DesignSession is in-memory only, so a browser refresh on
+        # /configure wipes draftId, lastRender and furthestStep; the config
+        # rehydrates from draft_state but nothing told the context a render
+        # EXISTS, and FlowNav gates Design on lastRender and Quote on
+        # lastRender||quoteDraft. Both greyed out and the rep was stranded
+        # (user, 2026-09-13). The frontend fix read these fields off this
+        # response and silently did nothing, because they were never selected.
+        #
+        # The checkpoints ARRAY is deliberately NOT returned. Only the ACTIVE
+        # checkpoint's render_key is needed — it decides the "nothing has
+        # changed" vs "this replaces your render" wording — and the array is
+        # enormous on any row whose render_key embeds a base64 data-uri photo:
+        # 326KB on session 78c4c853, on top of a 159KB draft_state. Sending it
+        # would roughly triple a response the configurator fetches on every
+        # open. Derive the one string and drop the rest.
+        checkpoints = row.pop("checkpoints", None) or []
+        active = row.get("active_checkpoint")
+        row["active_render_key"] = next(
+            (
+                c.get("render_key") or ""
+                for c in checkpoints
+                if isinstance(c, dict) and c.get("id") == active
+            ),
+            "",
+        )
+        return row
 
     except HTTPException:
         raise

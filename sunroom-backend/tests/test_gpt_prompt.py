@@ -21,6 +21,7 @@ Two things it must get right, both of which cost a paid render if wrong:
     python test_gpt_prompt.py        (no network, no credits)
 """
 import json
+from pathlib import Path
 import os
 import re
 import sys
@@ -102,8 +103,19 @@ for pt in ("fixed_glass", "fixed_transom", "door", "door_t"):
 for pt in ("fixed_glass", "fixed_tk", "oper_kneewall"):
     assert "the door" not in build_gpt_instruction(wall_data=wall_data(panel_type=pt)), pt
 
+# A wall with a door AND a non-door — the shape the threshold exists for, and
+# the only shape that draws one. See the all-door case below.
+def mixed_wall(door="sliding"):
+    return json.dumps([{
+        "id": "B",
+        "panelTypes": ["door", "fixed_glass"],
+        "unitDoorStyles": [door, ""],
+        "unitMaterials": [{"kneewall": "glass", "transom": "glass"}] * 2,
+    }])
+
+
 # The style is STATED, from the config, per style.
-sliding = build_gpt_instruction(wall_data=wall_data(panel_type="door", door="sliding"))
+sliding = build_gpt_instruction(wall_data=mixed_wall())
 assert "sliding glass patio door" in sliding
 # The hardware wording must match what THIS mode's composite draws. scene.html is
 # mode-aware: the leaf frame, kick rail and long vertical bar pull are gated on
@@ -124,6 +136,72 @@ assert "central stile" in sliding
 # pixels first, words after.
 assert "threshold" in sliding, (
     "the composite draws a threshold now; the phrase must say so"
+)
+
+# ...AND THE SAME RULE RUNS BACKWARDS (2026-09-13).
+# The bar is a DISCRIMINATING cue. On a wall where every bay is a door it
+# discriminates nothing, and the bars butt into one unbroken dark line at ground
+# level that the model reads as a plinth -- measured on the regenerate of
+# fa592874, composite 14-21px at luma ~120 came back 31-40px at luma 61-101, so
+# it promoted the track rather than copying it. scene.html now skips it there
+# (buildWall's hasNonDoor), and these words have to go with it: naming hardware
+# with no pixels, inside "Pay very close attention to the door ... exactly as
+# drawn in the composite", is the shape that painted a door onto a bare wall
+# eight generations running (eaf356c5).
+all_doors = build_gpt_instruction(
+    wall_data=json.dumps([{
+        "id": "B",
+        "panelTypes": ["door", "door"],
+        "unitDoorStyles": ["sliding", "sliding"],
+        "unitMaterials": [{"kneewall": "glass", "transom": "glass"}] * 2,
+    }])
+)
+assert "sliding glass patio door" in all_doors, "the door itself is still described"
+assert "threshold" not in all_doors, (
+    "every bay is a door, so the composite draws no threshold — naming one puts "
+    "a phantom in the highest-emphasis sentence of the instruction"
+)
+# The clause is the ONLY thing that goes. The door is still fully described.
+assert "C-shaped pull" in all_doors and "central stile" in all_doors
+
+# ── A hinged ENTRY door is described too (2026-09-13) ───────────────────────
+# It used to be five words, "a single hinged entry door", because the composite
+# drew NOTHING door-specific for it — a tall glass rectangle, which is what the
+# model then painted. scene.html now gives it a lever and a threshold, so the
+# words may name them. Same direction as the sliding threshold on 2026-09-08:
+# pixels first, words after.
+entry = build_gpt_instruction(wall_data=mixed_wall(door="entry"))
+assert "hinged entry door" in entry
+assert "lever handle" in entry, "the composite draws a lever now; say so"
+assert "threshold" in entry, "the composite draws a threshold now; say so"
+# ...and it is the SHARED clause, so the all-door gate strips it from these too.
+entry_all_doors = build_gpt_instruction(
+    wall_data=json.dumps([{
+        "id": "B",
+        "panelTypes": ["door", "door"],
+        "unitDoorStyles": ["entry", "entry"],
+        "unitMaterials": [{"kneewall": "glass", "transom": "glass"}] * 2,
+    }])
+)
+assert "lever handle" in entry_all_doors, "the lever is drawn regardless"
+assert "threshold" not in entry_all_doors, (
+    "every bay is a door, so no threshold is drawn — the entry phrase must use "
+    "the shared _THRESHOLD_CLAUSE so the gate reaches it"
+)
+# Affirmative only, like every other entry in the table.
+assert " not " not in entry and "n't" not in entry
+
+# The rule lives in TWO languages and they must not drift, exactly like
+# RENDER_TIMEOUT. scene.html is the writer; this is the reader.
+_scene = (Path(__file__).resolve().parents[1] / "sunroom-3d" / "scene.html").read_text(
+    encoding="utf8", errors="replace"
+)
+assert 'const hasNonDoor = wall.units.some(' in _scene, (
+    "scene.html no longer derives hasNonDoor — _threshold_drawn() is now lying "
+    "about what the composite draws"
+)
+assert "readsPixels() && hasNonDoor" in _scene, (
+    "scene.html no longer gates the threshold on hasNonDoor"
 )
 for kontext_only in ("kick rail", "leaf frame", "vertical pull handle"):
     assert kontext_only not in sliding, f"kontext-only hardware in a gpt prompt: {kontext_only}"
@@ -160,6 +238,20 @@ assert "hinged" not in sliding, "a sliding door must not mention hinged doors"
 for style, phrase in GPT_DOOR_PHRASES.items():
     assert " not " not in phrase and "n't" not in phrase, f"negation in {style}: {phrase}"
 
+# Any phrase that mentions a threshold must mention it via the SHARED constant.
+# The all-door gate strips the threshold by replacing that exact string, so a
+# hand-typed copy works right up until someone edits the constant — and then the
+# strip silently stops reaching that style and the phantom is back. Same "two
+# writers, one rule" trap as RENDER_TIMEOUT.
+from app.prompt_builder import _THRESHOLD_CLAUSE  # noqa: E402
+
+for style, phrase in GPT_DOOR_PHRASES.items():
+    if "threshold" in phrase:
+        assert _THRESHOLD_CLAUSE in phrase, (
+            f"{style} names a threshold in wording the all-door gate cannot "
+            f"strip — build it from _THRESHOLD_CLAUSE: {phrase}"
+        )
+
 # ── A door WITH a transom (door_t) ──────────────────────────────────────────
 # The bug this pins (real render, 2026-08-26): _door_styles collapsed door and
 # door_t onto the same style key, so a sliding door under a transom was described
@@ -167,7 +259,16 @@ for style, phrase in GPT_DOOR_PHRASES.items():
 # at its head rail with a transom band above, so the prompt was arguing with the
 # picture on the one unit that had both — and the words won. The model ran the
 # glass to the top and the transom vanished from a config that had one.
-sliding_t = build_gpt_instruction(wall_data=wall_data(panel_type="door_t", door="sliding"))
+# Mixed wall, for the same reason as `sliding` above: a wall where every bay is
+# a door draws no threshold, and this block asserts the threshold wording.
+sliding_t = build_gpt_instruction(
+    wall_data=json.dumps([{
+        "id": "B",
+        "panelTypes": ["door_t", "fixed_glass"],
+        "unitDoorStyles": ["sliding", ""],
+        "unitMaterials": [{"kneewall": "glass", "transom": "glass"}] * 2,
+    }])
+)
 assert "full-height" not in sliding_t, (
     "a door under a transom must never be called full-height — that is the "
     "instruction that deleted one"

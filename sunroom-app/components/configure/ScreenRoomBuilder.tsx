@@ -1,3 +1,4 @@
+import WallTabs from "@/components/configure/WallTabs";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
@@ -904,29 +905,11 @@ export default function ScreenRoomBuilder({
           )}
 
           {/* Wall tabs */}
-          {walls.length > 1 && (
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {walls.map((w) => (
-                <TouchableOpacity
-                  key={w.id}
-                  style={[
-                    styles.tab,
-                    activeWallId === w.id && styles.tabActive,
-                  ]}
-                  onPress={() => onActiveWallChange(w.id)}
-                >
-                  <Text
-                    style={[
-                      styles.tabText,
-                      activeWallId === w.id && styles.tabTextActive,
-                    ]}
-                  >
-                    Wall {w.id}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
+          <WallTabs
+            walls={walls}
+            activeWallId={activeWallId}
+            onChange={onActiveWallChange}
+          />
 
           {/* Active wall card */}
           <View style={styles.sectionCard}>
@@ -1584,22 +1567,6 @@ const styles = StyleSheet.create({
   wallTypeChipTextSel: { color: Colors.primary },
   wallTypeChipPrice: { fontSize: FontSize.tiny, color: Colors.text.tertiary },
 
-  tab: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    alignItems: "center",
-  },
-  tabActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText: {
-    fontSize: FontSize.callout,
-    fontWeight: "600",
-    color: Colors.text.secondary,
-  },
-  tabTextActive: { color: "#fff" },
 
   dimField: { flexGrow: 1, flexBasis: 122, minWidth: 122, gap: 4 },
   dimLabel: {

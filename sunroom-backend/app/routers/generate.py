@@ -1,10 +1,12 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Response
 from pydantic import BaseModel
 from typing import List, Optional
 from app.tasks import (
     generate_sunroom,
     refine_render_task,
     render_composite_preview,
+    render_scene_payload,
+    render_scene_html,
 )
 from app.database import supabase
 from app.config import validate_uuid
@@ -190,6 +192,68 @@ def preview_composite(
     except Exception as e:
         logger.error(f"Preview render failed: {e}")
         raise HTTPException(status_code=502, detail=f"3D preview failed: {e}")
+
+
+@router.post("/scene")
+def scene(
+    body: GenerateRequest,
+    me: Identity = Depends(require_identity),
+    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 6, GENERATE_WINDOW_SECONDS)),
+):
+    """The 3D VIEWER's scene — the structure, solved, with no image rendered.
+
+    No Chrome, no AI, no credits, no row touched: the renderer splits the camera
+    solve out of its render path, so this is a few milliseconds of linear
+    algebra. The rate limit is looser than /preview for that reason — a rep
+    opening the viewer twice costs nothing.
+
+    Same _render_payload the composite is built from, so what the rep rotates is
+    the structure that would actually be rendered.
+    """
+    try:
+        return render_scene_payload(
+            house_photo_url=body.house_photo_url,
+            box_x1=body.box_x1, box_y1=body.box_y1,
+            box_x2=body.box_x2, box_y2=body.box_y2,
+            wall_corners=body.wall_corners,
+            wall_data=body.wall_data,
+            wall_system=body.wall_system,
+            roof_style=body.roof_style,
+            wall_color=body.wall_color,
+            mount_height=body.mount_height,
+            projection_distance=body.projection_distance,
+            include_gable_wings=(
+                body.include_gable_wings if body.include_gable_wings is not None else True
+            ),
+            wall_combo=body.wall_combo,
+            screen_options=body.screen_options,
+            roof_only_sub_style=body.roof_only_sub_style,
+            roof_only_width_in=body.roof_only_width_in,
+            roof_only_depth_in=body.roof_only_depth_in,
+            roof_only_wall_height_in=body.roof_only_wall_height_in,
+            roof_only_opts=body.roof_only_opts,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Scene solve failed: {e}")
+        raise HTTPException(status_code=502, detail=f"3D scene failed: {e}")
+
+
+@router.get("/scene.html")
+def scene_html(me: Identity = Depends(require_identity)):
+    """The viewer page, relayed from the renderer.
+
+    Authenticated like everything else, and the app fetches it rather than
+    pointing an iframe at it — an iframe carries no Authorization header, and
+    the alternative was a public static route. The page holds no customer data;
+    the scene it draws arrives separately from POST /scene.
+    """
+    try:
+        return Response(content=render_scene_html(), media_type="text/html")
+    except Exception as e:
+        logger.error(f"Scene page relay failed: {e}")
+        raise HTTPException(status_code=502, detail="3D viewer unavailable")
 
 
 class RefineRequest(BaseModel):

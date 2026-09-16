@@ -36,8 +36,10 @@ assert.ok(i > 0, "the threshold block is gone");
 const block = src.slice(i, i + 4500);
 
 // GATED ON readsPixels(), never on a mode name. That is the whole bug.
+// One extra CONFIG-derived conjunct is allowed (hasNonDoor, below); a mode name
+// is not, and the GLASS_STYLE assert underneath is what enforces that.
 assert.ok(
-  /if \(readsPixels\(\)\) \{/.test(block),
+  /if \(readsPixels\(\)(?: && [A-Za-z_$][\w$]*)?\) \{/.test(block),
   "the threshold must be gated on readsPixels(), not a hand-listed mode",
 );
 assert.ok(
@@ -73,3 +75,40 @@ assert.ok(
 );
 
 console.log("door threshold: drawn in every pixel mode, unlit, proud, and bay-wide");
+
+// ── It is a DISCRIMINATING cue, so it is skipped where it discriminates nothing
+//
+// The bar exists to tell a door from the window beside it: horizontal, so the
+// grazing angle cannot compress it, and the one member a window never has. With
+// EVERY bay a door the bars butt into one unbroken dark line at ground level
+// around the whole building — a plinth, a base trim, a foundation band — and the
+// model draws the thing it recognises instead of the track it was shown.
+// Measured on the 2026-09-13 regenerate of fa592874 (six sliding doors),
+// composite vs raw model output at matched columns:
+//
+//     composite  14-21px at luma ~120
+//     model      31-40px at luma  61-101     about 2x tall, much darker
+//
+// It promoted the track rather than copying it. 2e71aae7, the session the
+// threshold was built for, keeps it: three of its four bays are operables.
+assert.ok(
+  /if \(readsPixels\(\) && hasNonDoor\) \{/.test(block),
+  "the threshold no longer skips a wall whose every bay is a door — six in a " +
+    "row read as a plinth and the model paints one",
+);
+// Derived in buildWall, from the WALL, because a panel cannot see its siblings.
+// A per-panel version would be true for every door and the gate would be dead.
+assert.ok(
+  /const hasNonDoor = wall\.units\.some\(\s*\(u\) => !\(u\.panel_type \|\| ""\)\.includes\("door"\),?\s*\);/.test(
+    src,
+  ),
+  "hasNonDoor must be derived once per WALL in buildWall",
+);
+// ...and actually handed down. A parameter that is never passed degrades
+// silently to its default (true), which is the old behaviour and no symptom.
+assert.ok(
+  /wall\.split_kneewall,\s*outwardZ,\s*hasNonDoor,/.test(src),
+  "buildWall no longer passes hasNonDoor to buildPanel — the gate is dead code",
+);
+
+console.log("door threshold: drawn, legible, and skipped on an all-door wall");

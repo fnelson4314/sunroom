@@ -634,7 +634,88 @@ async function getBrowser() {
 
 // ─── Core render function ─────────────────────────────────────────────────────
 
-async function render3D(body) {
+/**
+ * The under-existing cut line, as a PLANE in world space. VIEWER ONLY.
+ *
+ * Under-existing walls are built deliberately TOO TALL and the excess is hidden
+ * in 2D: applyUnderExisting paints the original photo back over everything above
+ * the traced roofline. That is exact for the one camera it was solved for and
+ * meaningless for any other, so the 3D viewer would show walls running up past a
+ * roof that is not in the scene. The geometry is real; only the cut is missing.
+ *
+ * THE TRACE ALONE CANNOT GIVE IT. A single image of a line carries no depth —
+ * every plane that misses the camera centre meets all those rays in exactly one
+ * point each, and those points are always coplanar. Least squares over
+ * back-projected vertices therefore fits anything you like, which is worse than
+ * useless: it looks principled and is unconstrained.
+ *
+ * What DOES pin it is the pair of heights the renderer already trusts:
+ *
+ *   at z = 0 (the house):    the header, where the room meets the siding —
+ *                            the wall height the camera solve settled on.
+ *   at z = wallW_B (front):  the roof EDGE, from the rep's own clicks
+ *                            (camera.tsx points 7-8) back-projected onto the
+ *                            front wall plane by heightAtPlaneZ. That is the
+ *                            same number wallsToRoofEdge builds the walls to,
+ *                            measured on test5 at 8.42ft against a 7.50ft
+ *                            header, and it is pinned by test_roof_edge_height.
+ *
+ * Two heights at two depths give a plane, LEVEL across the width because an
+ * eave is level — the rule CLAUDE.md already states for the 2D clip's
+ * endpoints. No fitting, no ray-to-wall guessing, and nothing new to trust.
+ *
+ * Without roof-edge clicks (a 2-wall freehand trace) it levels off at the
+ * header. A flat cut a little low still reads as a room under a roof; no cut
+ * at all reads as walls growing through one.
+ */
+function underExistingClipPlane(camParams, dims, photoW, photoH, roofPts) {
+  const headerH = camParams.solvedHeight || dims.wallH;
+  if (!isFinite(headerH) || headerH <= 0) return null;
+  const depth = dims.wallW_B;
+
+  let edgeH = null;
+  if (Array.isArray(roofPts) && roofPts.length && depth > 0) {
+    const hs = roofPts
+      .filter((q) => Array.isArray(q) && q.length >= 2)
+      .map((q) =>
+        heightAtPlaneZ(camParams, q[0] * photoW, q[1] * photoH, photoW, photoH, depth),
+      )
+      .filter((h) => typeof h === "number" && isFinite(h));
+    // The TALLER click, matching wallsToRoofEdge — the walls are built to it,
+    // so cutting at the shorter one would slice the structure the renderer
+    // deliberately made taller.
+    if (hs.length) edgeH = Math.max(...hs);
+  }
+  // A roof edge below the header is a mis-click, not a roof. Level off rather
+  // than tilt the cut backwards into the house.
+  if (edgeH === null || !isFinite(edgeH) || edgeH <= 0 || edgeH < headerH * 0.5)
+    return { normal: [0, 1, 0], constant: -headerH, level: true, headerFt: r1(headerH), edgeFt: null };
+
+  // y = headerH + m*z, level in x.  ->  0*x + 1*y - m*z - headerH = 0
+  const m = (edgeH - headerH) / depth;
+  const len = Math.hypot(1, m);
+  return {
+    normal: [0, 1 / len, -m / len],
+    constant: -headerH / len,
+    level: false,
+    headerFt: r1(headerH),
+    edgeFt: r1(edgeH),
+  };
+}
+const r1 = (n) => Math.round(n * 10) / 10;
+
+/**
+ * Everything the composite needs EXCEPT Chrome: parse the config, solve the
+ * camera, auto-fit the footprint, rescale the wall specs, and build the
+ * payload scene.html reads. Milliseconds, no browser.
+ *
+ * Split out of render3D on 2026-09-16 so the 3D VIEWER can have the identical
+ * scene without paying for Puppeteer. Both callers go through this ONE
+ * function, which is the only thing keeping the viewer and the composite
+ * showing the same structure — a second solve would be a second answer to
+ * "where is the camera and how big is the room".
+ */
+async function solveScene(body) {
   const { photoBase64, photoW, photoH } = body;
   let { pts } = body;
   const spec = parseConfig(body);
@@ -674,11 +755,23 @@ async function render3D(body) {
     // solveCameraThreeWall in pnp.js for the world frame and why the flags are
     // required rather than derived from the configured depth.
     const front = spec.walls.find((w) => w.wall_id === "B") || spec.walls[0];
-    const side = spec.walls.find((w) => w.wall_id === "A") ||
-      spec.walls.find((w) => w.wall_id === "C") || spec.walls[1];
+    const sideA = spec.walls.find((w) => w.wall_id === "A");
+    const sideC = spec.walls.find((w) => w.wall_id === "C");
+    const side = sideA || sideC || spec.walls[1];
+    // A and C are separate fields and may be typed DIFFERENT lengths — a house
+    // is never square, and the configurator stopped refusing that on
+    // 2026-09-15. The drawn footprint is one rectangle either way, so take the
+    // DEEPER side: the front wall has to reach both of them, and drawing the
+    // shallower one makes the room look smaller than it is priced. The rescale
+    // below then normalizes BOTH side specs to this, which is the only thing
+    // keeping the box shut.
+    const depthIn =
+      Math.max(sideA?.width_in || 0, sideC?.width_in || 0) ||
+      side?.width_in ||
+      144;
     dims = {
       wallW_C: (front?.width_in || 168) / 12, // front wall, across the house
-      wallW_B: (side?.width_in || 144) / 12,  // side walls = how far it projects
+      wallW_B: depthIn / 12,                  // side walls = how far it projects
       wallH: (front?.height_in || 96) / 12,
     };
     // Auto-fit, not just auto-height: the flags are the ground truth for how
@@ -731,13 +824,14 @@ async function render3D(body) {
   // Footprint auto-fit: if the solve adopted photo-implied wall widths, the
   // DRAWN walls must use them too (scene.html reads the spec widths). Pricing
   // is untouched — this only affects the render. (Single-wall never auto-fits.)
-  if (!body.singleWall && camParams.fittedDims) {
+  // A 3-wall payload ALWAYS runs this, auto-fit or not: A and C are separate
+  // fields that may legitimately differ, and normalizing both to one depth is
+  // the only thing keeping the box closed. Gated on fittedDims it did not fire
+  // when the typed dims already matched the flags, so unequal sides that happen
+  // to fit drew wall C running past the front wall — which is what the
+  // configurator used to refuse outright.
+  if (!body.singleWall && (camParams.fittedDims || combo === "ABC")) {
     const byId = (id) => spec.walls.find((w) => w.wall_id === id);
-    // 3-wall: BOTH side walls take the fitted depth. That is also the only
-    // thing keeping the box closed — A and C are separate fields in the
-    // configurator and the first real capture had them 1ft apart (132in vs
-    // 144in), which draws wall C running a foot past the front wall and reads
-    // as the walls being detached from each other.
     const sideWall = combo === "ABC" ? byId("A") : combo === "AB" ? byId("A") || spec.walls[0] : byId("B") || spec.walls[0];
     const farSideWall = combo === "ABC" ? byId("C") : null;
     const frontWall = combo === "ABC" ? byId("B")
@@ -934,6 +1028,25 @@ async function render3D(body) {
       `solvedHeight=${camParams.solvedHeight}ft`,
   );
 
+  // configuredDims is the footprint as TYPED, captured before the auto-fit
+  // rewrites the specs. render3D reports it back so the preview screen can tell
+  // the rep their dimensions disagree with their markers — so it has to cross
+  // the split. Leaving it behind is what broke every preview on 2026-09-16:
+  // `configuredDims is not defined`, thrown inside the render handler where
+  // node --check cannot see it and no test that renders scene.html directly
+  // ever runs. Anything render3D reads must come back through here.
+  return {
+    payload, spec, combo, dims, camParams, photoW, photoH, reproErr,
+    configuredDims,
+  };
+}
+
+async function render3D(body) {
+  const {
+    payload, spec, combo, dims, camParams, photoW, photoH, reproErr,
+    configuredDims,
+  } = await solveScene(body);
+
   const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64");
   const sceneFile = path.resolve(__dirname, "scene.html");
   const sceneURL = `file://${sceneFile}?config=${encodeURIComponent(payloadB64)}`;
@@ -1056,6 +1169,51 @@ async function render3D(body) {
 // cannot tell "up" from "up and failing every render" — which is the state that
 // costs a debugging session. Always 200: a disconnected browser is not a reason
 // to restart the container, `getBrowser()` relaunches on the next render.
+// The 3D VIEWER's scene, with no Chrome involved.
+//
+// Same solve, same wall specs, same camera as the composite — solveScene is
+// the one implementation and both routes call it, so the structure the rep
+// rotates is the structure that gets rendered. What differs is only what is
+// STRIPPED and what is ADDED:
+//
+//   - photoDataUrl goes. The viewer draws a plain sky, and the photo is the
+//     bulk of the payload (a megabyte of base64 for a few KB of geometry).
+//   - clipPlane arrives for under-existing, because those walls are built too
+//     tall and the 2D pass that hides the excess cannot follow a moving
+//     camera. See underExistingClipPlane.
+//
+// Never serves a render, so no Puppeteer, no browser, no queue: this is a few
+// milliseconds of linear algebra and it is safe to call on every open.
+app.post("/scene", async (req, res) => {
+  try {
+    const { payload, camParams, dims, photoW, photoH } = await solveScene(req.body);
+    const { photoDataUrl, ...rest } = payload;
+    const clipPlane =
+      payload.roof && payload.roof.style === "under_existing"
+        ? underExistingClipPlane(camParams, dims, photoW, photoH, req.body.roofPts)
+        : null;
+    if (clipPlane)
+      console.log(
+        `[scene] under-existing clip: header ${clipPlane.headerFt}ft` +
+          (clipPlane.level
+            ? " (level — no roof-edge clicks to slope it)"
+            : ` -> roof edge ${clipPlane.edgeFt}ft at the front`),
+      );
+    res.json({ ...rest, viewer: true, clipPlane });
+  } catch (e) {
+    console.error("[scene] error:", e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// The viewer page itself. The SAME scene.html the composite renders through,
+// served rather than copied — a copy in the web bundle would be a second
+// sunroom geometry to keep in step, which is the one thing this feature must
+// not create. The API relays it so the renderer stays off the public network.
+app.get("/scene.html", (_, res) =>
+  res.sendFile(path.resolve(__dirname, "scene.html")),
+);
+
 app.get("/health", (_, res) =>
   res.json({ status: "ok", browser: browserConnected(browser) }),
 );
@@ -1137,4 +1295,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseConfig, getPnPDims, roofVisible };
+module.exports = {
+  parseConfig,
+  getPnPDims,
+  roofVisible,
+  solveScene,
+  underExistingClipPlane,
+};

@@ -76,6 +76,55 @@ export function frameColorsFor(wallTypeName?: string | null): FrameColor[] {
   return [];
 }
 
+/**
+ * Base wall types, grouped by GLASS SYSTEM with the colour variants together.
+ *
+ * The six 4" options were one wrapping row, so at three-across the pairs split
+ * across the wrap: `4" White Single Pane` ended row one and
+ * `4" Tan/Bronze Single Pane` began row two, which is the hardest possible
+ * place to compare two things that differ only in colour (user, 2026-09-16).
+ *
+ * The family is the catalog name with the size prefix and the colour token
+ * removed, and the chip then only has to carry the colour. The colour sits at
+ * the END on a 2" screen wall and at the FRONT everywhere else, so it is
+ * stripped wherever it appears rather than by position. A name with no colour
+ * word is its own family and keeps its full name — an unrecognized option still
+ * shows up, it just does not get grouped.
+ *
+ * Order is the CATALOG's order, for families and within them. The catalog is
+ * sorted good/better/best and re-sorting here would quietly re-rank what the rep
+ * sees first.
+ */
+// tan/bronze BEFORE tan: alternation is leftmost-first, so the short one would
+// match inside the pair and leave a stray "/Bronze" behind.
+const WALL_TYPE_COLOUR = /\b(tan\/bronze|white|tan|bronze)\b/i;
+
+export function wallTypeFamily(name: string): string {
+  return name
+    .replace(/^\d+"\s*/, "")
+    .replace(WALL_TYPE_COLOUR, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function wallTypeColorLabel(name: string): string {
+  const m = name.match(WALL_TYPE_COLOUR);
+  return m ? m[0] : name;
+}
+
+export function groupWallTypes<T extends { name: string }>(
+  options: T[],
+): { label: string; options: T[] }[] {
+  const out: { label: string; options: T[] }[] = [];
+  for (const o of options) {
+    const label = wallTypeFamily(o.name) || o.name;
+    const group = out.find((g) => g.label === label);
+    if (group) group.options.push(o);
+    else out.push({ label, options: [o] });
+  }
+  return out;
+}
+
 const GABLE_OPTION_NAMES = [
   "Gable or Wing Glass Uninsulated",
   "Gable or Wing Glass Comfort",
@@ -756,6 +805,22 @@ export function inToFtLabel(inches: string): string {
  *
  * Storm door  → catalog option matching "storm door"      — priced per unit count
  * French door → catalog option matching "cambridge double door" — priced per unit count
+ * Entry door  → catalog option matching "cambridge door single" — priced per unit count
+ *
+ * ENTRY was missing (user, 2026-09-13). Storm and french had always synced an
+ * addOn, so a rep could put a $6,487 Full View 21-LE Cambridge entry door on a
+ * wall and the quote would not move. Every hinged door is a separate catalog
+ * item; only a SLIDING door is carried by the wall's per-sq-ft price, because it
+ * is glass in the same frame.
+ *
+ * The two Cambridge needles cannot collide: "full view 21-le cambridge door
+ * single" contains "cambridge door single" and not "cambridge double door", and
+ * the double contains the reverse.
+ *
+ * This is the ONE place door styles turn into money. Do not add a second path
+ * that also prices them — a parallel helper double-billed storm doors for one
+ * deploy on 2026-09-13, because this function was missed on a case-sensitive
+ * grep for "Cambridge".
  */
 function syncDoorStyleAddOns(
   wall: WallSelection,
@@ -766,11 +831,13 @@ function syncDoorStyleAddOns(
 
   let stormCount = 0;
   let frenchCount = 0;
+  let entryCount = 0;
   wall.panelTypes.forEach((ptId, i) => {
     if (ptId !== "door" && ptId !== "door_t") return;
     const ds = wall.unitDoorStyles[i] ?? "sliding";
     if (ds === "storm") stormCount++;
     if (ds === "french") frenchCount++;
+    if (ds === "entry") entryCount++;
   });
 
   const stormOpt = allOptions.find(
@@ -790,6 +857,16 @@ function syncDoorStyleAddOns(
   if (frenchOpt) {
     if (frenchCount > 0) result[frenchOpt.id] = String(frenchCount);
     else delete result[frenchOpt.id];
+  }
+
+  const entryOpt = allOptions.find(
+    (o) =>
+      o.category === "wall_type" &&
+      o.name.toLowerCase().includes("cambridge door single"),
+  );
+  if (entryOpt) {
+    if (entryCount > 0) result[entryOpt.id] = String(entryCount);
+    else delete result[entryOpt.id];
   }
 
   return result;
@@ -903,12 +980,25 @@ export function handrailLinFt(screenRoom: ScreenRoomConfig): number {
 }
 
 /** Re-lay a glass wall's unit widths with fixed-width doors honoured. */
-function relayoutGlassWidths(w: WallSelection): string[] {
+const fixedDoorFlags = (w: WallSelection): boolean[] =>
+  w.panelTypes.map((pt, i) => isFixedWidthDoor(pt, w.unitDoorStyles[i]));
+
+/**
+ * `prev` is the wall BEFORE a panel-type / door-style change. Without it, taking
+ * the last entry or storm door off a wall hit the "no fixed doors" early return
+ * and the freed unit kept the 36in leaf width for ever — switching entry back to
+ * sliding left a 36in sliding door instead of re-sharing the wall. Callers that
+ * only resize (applyGlassDim) pass nothing and keep the early return, which is
+ * what preserves locked and hand-tuned widths.
+ */
+function relayoutGlassWidths(
+  w: WallSelection,
+  prev?: WallSelection,
+): string[] {
   const totalIn = parseFloat(w.widthIn) || 0;
-  const flags = w.panelTypes.map((pt, i) =>
-    isFixedWidthDoor(pt, w.unitDoorStyles[i]),
-  );
-  if (!flags.some(Boolean)) return w.unitWidths;
+  const flags = fixedDoorFlags(w);
+  const had = prev ? fixedDoorFlags(prev).some(Boolean) : false;
+  if (!flags.some(Boolean) && !had) return w.unitWidths;
   return distributeUnitWidths(totalIn, flags);
 }
 
@@ -1646,7 +1736,7 @@ export function useConfigureState() {
         // entry/storm take the fixed 36in leaf; switching to or from one changes
         // this unit's width, so the rest of the wall re-shares what is left.
         const withStyle = { ...w, unitDoorStyles: newStyles };
-        return { ...withStyle, unitWidths: relayoutGlassWidths(withStyle) };
+        return { ...withStyle, unitWidths: relayoutGlassWidths(withStyle, w) };
       });
 
       const wallAddOns = { ...prev.wallAddOns };
@@ -1819,7 +1909,7 @@ export function useConfigureState() {
           i === unitIndex ? panelTypeId : pt,
         );
         const withType = { ...w, panelTypes: newPanelTypes };
-        return { ...withType, unitWidths: relayoutGlassWidths(withType) };
+        return { ...withType, unitWidths: relayoutGlassWidths(withType, w) };
       });
 
       const updatedWall = updatedWalls.find((w) => w.id === wallId);
@@ -2467,25 +2557,15 @@ export function useConfigureState() {
         );
     };
 
-    // A 3-wall room sits on a FLAT house wall, so its footprint is a rectangle
-    // and the two side walls are the same run. They are separate fields, and the
-    // first real 3-wall capture had them a foot apart (A 132in, C 144in) — which
-    // draws wall C running past the front wall and reads as the walls being
-    // detached from one another. The renderer's auto-fit now forces both to the
-    // flagged depth, but that only fires when the typed dims disagree with the
-    // photo; unequal sides that happen to fit would still draw an open box.
-    // Cheaper to refuse the impossible shape than to silently pick a side.
-    if (state.numberOfWalls === 3) {
-      const ws = state.selectedProductLine?.wall_system === "2_inch"
-        ? state.screenRoom.walls
-        : state.walls;
-      const a = ws.find((w) => w.id === "A");
-      const c = ws.find((w) => w.id === "C");
-      if (a?.widthIn && c?.widthIn && a.widthIn !== c.widthIn)
-        out.push(
-          `Step 5: walls A and C must be the same width (${a.widthIn}in vs ${c.widthIn}in) — they are the two sides of one rectangle`,
-        );
-    }
+    // A 3-wall room's two side walls may be DIFFERENT lengths (user,
+    // 2026-09-15). A house is never square and a rep should be able to type
+    // what they measured. This used to be refused, because the DRAWN footprint
+    // is one rectangle and wall C at its own length runs past the front wall
+    // and reads as the walls being detached. The renderer now normalizes both
+    // sides to the DEEPER one on every 3-wall payload (server.js, the ABC arm
+    // of the auto-fit rescale), so the box always closes and there is nothing
+    // left to refuse. The size columns follow the same rule — see sizeFields()
+    // in generate.tsx and dimensions_of() in checkpoints.py.
 
     // The capture and the wall count are two records of ONE fact, and only one
     // of them can be wrong. A _5pt (2-wall) capture under a 3-wall config makes
@@ -2848,7 +2928,7 @@ export function useConfigureState() {
         // 2026-09-02). The colour only exists in the roof option's NAME
         // ("Roof 6\" Tan Gable"), so read it here — the renderer never sees
         // the catalog. White when nothing is picked yet.
-        ceiling: /tan/i.test(state.roofType?.name ?? "") ? "tan" : "white",
+        ceiling: /\btan\b/i.test(state.roofType?.name ?? "") ? "tan" : "white",
         // Drawn only when it is on the quote. A gutter the customer has not
         // bought should not be in the picture they are shown.
         gutter: Object.entries(state.lineItems).some(
@@ -2884,20 +2964,54 @@ export function useConfigureState() {
     return JSON.parse(JSON.stringify(state));
   };
 
-  const hydrateFromDraft = (savedState: Record<string, unknown>) => {
+  const hydrateFromDraft = (
+    savedState: Record<string, unknown>,
+    // Needed to turn door styles back into priced add-ons below. Defaults to []
+    // so a caller that has not loaded the catalog yet degrades to "leave the
+    // stored copy alone" — syncDoorStyleAddOns finds no option and touches
+    // nothing — rather than deleting every add-on on the row.
+    allOptions: Option[] = [],
+  ) => {
     try {
       const saved = savedState as Partial<ConfigureState>;
-      setState((prev) => ({
-        ...prev,
-        ...saved,
-        // Drafts saved before the transom moved to a single structure-wide
-        // setting have no screenRoom.transom — keep the default rather than
-        // hydrating it away as undefined.
-        screenRoom: { ...prev.screenRoom, ...(saved.screenRoom ?? {}) },
-        // Drafts saved before shared solid styles existed have none — keep the
-        // default rather than hydrating the whole object away as undefined.
-        solidStyles: { ...prev.solidStyles, ...(saved.solidStyles ?? {}) },
-      }));
+      setState((prev) => {
+        const merged = {
+          ...prev,
+          ...saved,
+          // Drafts saved before the transom moved to a single structure-wide
+          // setting have no screenRoom.transom — keep the default rather than
+          // hydrating it away as undefined.
+          screenRoom: { ...prev.screenRoom, ...(saved.screenRoom ?? {}) },
+          // Drafts saved before shared solid styles existed have none — keep the
+          // default rather than hydrating the whole object away as undefined.
+          solidStyles: { ...prev.solidStyles, ...(saved.solidStyles ?? {}) },
+        };
+        // ── Re-derive the door add-ons instead of trusting the stored copy ──
+        //
+        // syncDoorStyleAddOns only ran from setUnitDoorStyle and
+        // setWallPanelType, so the counts were only ever correct for a door the
+        // rep touched IN THIS SESSION. Reopening a saved design restored
+        // whatever was in wallAddOns at save time and never looked again, so a
+        // design drawn with an entry door simply never gained its $6,487 line
+        // and the rep had to re-pick the style on every door to make the quote
+        // move (user, 2026-09-13).
+        //
+        // Same rule the gable pane count already follows: a stored copy of a
+        // DERIVED value is always either redundant or stale, and the 55-draft
+        // scan that found $42,920 of undercharging is what that cost last time.
+        // Re-deriving here is idempotent — an already-correct draft comes back
+        // byte-identical — and it repairs storm and french counts too.
+        const addOns: Record<string, Record<string, string>> = {
+          ...(merged.wallAddOns ?? {}),
+        };
+        for (const wall of merged.walls ?? [])
+          addOns[wall.id] = syncDoorStyleAddOns(
+            wall,
+            addOns[wall.id] ?? {},
+            allOptions,
+          );
+        return { ...merged, wallAddOns: addOns };
+      });
     } catch (e) {
       console.warn("hydrateFromDraft failed:", e);
     }

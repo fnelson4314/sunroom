@@ -132,7 +132,12 @@ def dimensions_of(draft_state: Any) -> Dict[str, Any]:
             raw = screen["walls"]
     walls = [w for w in raw if isinstance(w, dict)] if isinstance(raw, list) else []
     front = next((w for w in walls if w.get("id") == "B"), None)
-    side = next((w for w in walls if w.get("id") in ("A", "C")), None)
+    # A and C may be different lengths (user, 2026-09-15). The renderer draws
+    # one rectangle at the DEEPER of them, so the depth column follows that
+    # rather than whichever side wall comes first. sizeFields() in generate.tsx
+    # is the other writer of these columns and carries the identical rule.
+    sides = [w for w in walls if w.get("id") in ("A", "C")]
+    side = max(sides, key=lambda w: _ceil_ft(w.get("widthIn")) or 0, default=None)
     out = {
         "width_ft": _ceil_ft(front.get("widthIn")) if front else _ceil_ft(ds.get("roofOnlyWidthIn")),
         "depth_ft": _ceil_ft(side.get("widthIn")) if side else _ceil_ft(ds.get("roofOnlyDepthIn")),
@@ -247,6 +252,35 @@ def select_render_patch(row: Dict[str, Any], url: str) -> Optional[Dict[str, Any
     active = find(entries, row.get("active_checkpoint") or "")
     if active is not None and url in [u for u in (active.get("render_urls") or []) if u]:
         active["render_url"] = url
+        patch["checkpoints"] = entries
+    return patch
+
+
+def reprice_patch(row: Dict[str, Any], total: float) -> Dict[str, Any]:
+    """The patch for "this design's price was recomputed", row + active version.
+
+    The quote screen RECOMPUTES the total from the row's own draft_state rather
+    than trusting the stored one, because a stored total can predate a pricing
+    fix — the gable undercharge auto-corrects on load, and so does the entry
+    door's Cambridge line added on 2026-09-13. It showed the corrected number and
+    never wrote it back, so the home card, the session list and the PDF all kept
+    printing the old one: "I see the new price ... but when I go back to the home
+    screen the new price and quote did not save" (user, 2026-09-13).
+
+    Lands on the ACTIVE CHECKPOINT as well as the row, for the same reason
+    select_render_patch does: the row's live columns mirror the active version,
+    and switching away and back is a copy BACK onto them. Without that, the
+    corrected price would survive until the rep touched the version strip and
+    then silently revert.
+
+    Only the ACTIVE entry moves. The other checkpoints keep the price their own
+    design was quoted at, which is what makes a version worth restoring.
+    """
+    patch: Dict[str, Any] = {"total_price": total}
+    entries = normalize(row.get("checkpoints"))
+    active = find(entries, row.get("active_checkpoint") or "")
+    if active is not None:
+        active["total_price"] = total
         patch["checkpoints"] = entries
     return patch
 

@@ -364,6 +364,93 @@ def render_composite_preview(
     }
 
 
+def render_scene_payload(**kwargs) -> dict:
+    """The 3D VIEWER's scene: the same solve, with no Chrome and no image.
+
+    Everything the composite needs except the drawing — the camera solve, the
+    footprint auto-fit, the wall specs — is milliseconds of linear algebra, and
+    the renderer splits it out as solveScene so both paths share ONE answer to
+    "where is the camera and how big is the room". A viewer built on a second
+    solve would drift from the render it is previewing.
+
+    Takes render_composite_preview's own arguments and goes through the same
+    _render_payload, for the same reason: the viewer must show the structure
+    that would actually be rendered, not a near-miss.
+
+    Cheap enough to call on every open — no Puppeteer, no queue, no upload. The
+    response has no photo in it (the renderer strips it) and is a few KB.
+    """
+    parsed_screen_options = None
+    if kwargs.get("screen_options"):
+        try:
+            parsed_screen_options = json.loads(kwargs["screen_options"])
+        except Exception:
+            logger.warning("scene: could not parse screen_options")
+
+    pts, single_wall, three_wall, roofline, roof_pts = _parse_capture(
+        kwargs.get("wall_corners") or ""
+    )
+    if pts is None:
+        raise ValueError("No perspective markers in wall_corners")
+
+    # The scene needs the photo's DIMENSIONS (the camera solve is in photo
+    # pixels) but not the photo. Fetching the resized image is the honest way to
+    # get them — it is the same image the composite solves against, so the
+    # viewer's camera matches the render's exactly.
+    resized_image_url, _ = prepare_and_mask(
+        kwargs["house_photo_url"],
+        kwargs.get("box_x1") or 0.0,
+        kwargs.get("box_y1") or 0.0,
+        kwargs.get("box_x2") or 1.0,
+        kwargs.get("box_y2") or 1.0,
+    )
+    with httpx.Client(timeout=30) as client:
+        photo_bytes = client.get(resized_image_url).content
+
+    payload = _render_payload(
+        photo_bytes, pts, single_wall, three_wall, roofline, roof_pts,
+        kwargs.get("wall_data") or "",
+        kwargs.get("wall_system") or "4_inch",
+        kwargs.get("wall_color") or "white",
+        kwargs.get("roof_style") or "studio",
+        kwargs.get("mount_height") or "",
+        kwargs.get("projection_distance") or "",
+        kwargs.get("include_gable_wings", True),
+        kwargs.get("wall_combo"),
+        parsed_screen_options,
+        kwargs.get("roof_only_sub_style"),
+        (
+            kwargs.get("roof_only_width_in") or "",
+            kwargs.get("roof_only_depth_in") or "",
+            kwargs.get("roof_only_wall_height_in") or "",
+        ),
+        kwargs.get("roof_only_opts") or "",
+    )
+    with httpx.Client(timeout=30) as client:
+        resp = client.post(
+            f"{RENDERER_3D_URL}/scene",
+            json=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+def render_scene_html() -> str:
+    """The viewer page, relayed from the renderer.
+
+    The SAME scene.html the composite renders through — served rather than
+    copied. A copy in the web bundle would be a second sunroom geometry to keep
+    in step, which is the one thing this feature must not create. Relaying it
+    also keeps the renderer off the public network: it has no auth of its own,
+    and /render spawns a browser for anyone who asks.
+    """
+    with httpx.Client(timeout=30) as client:
+        resp = client.get(f"{RENDERER_3D_URL}/scene.html")
+        resp.raise_for_status()
+        return resp.text
+
+
 def _append_checkpoint(session_id: str, render_urls: list, render_key: str = "") -> None:
     """Record a completed generation as a restore point on the session row.
 

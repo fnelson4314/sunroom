@@ -92,3 +92,65 @@ for (const f of [
 }
 
 console.log("OK  frame colours: white none, tan/bronze paired, all-season tan only");
+
+// ── Base wall types group by GLASS SYSTEM, colour variants together ──────────
+// Six 4" options in one wrapping row split the pairs across the wrap: white
+// Single Pane ended row 1 and Tan/Bronze Single Pane began row 2 (user,
+// 2026-09-16). Mirrors groupWallTypes / wallTypeFamily / wallTypeColorLabel.
+const WALL_TYPE_COLOUR = /\b(tan\/bronze|white|tan|bronze)\b/i;
+const wallTypeFamily = (name) =>
+  name.replace(/^\d+"\s*/, "").replace(WALL_TYPE_COLOUR, "").replace(/\s+/g, " ").trim();
+const wallTypeColorLabel = (name) => (name.match(WALL_TYPE_COLOUR) || [name])[0];
+const groupWallTypes = (options) => {
+  const out = [];
+  for (const o of options) {
+    const label = wallTypeFamily(o.name) || o.name;
+    const g = out.find((x) => x.label === label);
+    if (g) g.options.push(o);
+    else out.push({ label, options: [o] });
+  }
+  return out;
+};
+
+// tan/bronze must be tried BEFORE tan — alternation is leftmost-first, so the
+// short one matches inside the pair and leaves a stray "/Bronze" behind. Same
+// trap as frameColorsFor testing bronze before tan, two functions above.
+assert.strictEqual(wallTypeFamily('4" Tan/Bronze Single Pane'), "Single Pane");
+assert.strictEqual(wallTypeColorLabel('4" Tan/Bronze Single Pane'), "Tan/Bronze");
+
+// The 4" line: three families of two, in CATALOG order. Re-sorting would
+// silently re-rank what the rep is shown first.
+const four = [
+  '4" White Convertible Screen Room', '4" Tan/Bronze Convertible Screen Room',
+  '4" White Single Pane', '4" Tan/Bronze Single Pane',
+  '4" White G1 Insulated', '4" Tan/Bronze G1 Insulated',
+].map((name) => ({ name }));
+assert.deepStrictEqual(
+  groupWallTypes(four).map((g) => [g.label, g.options.map((o) => wallTypeColorLabel(o.name))]),
+  [
+    ["Convertible Screen Room", ["White", "Tan/Bronze"]],
+    ["Single Pane", ["White", "Tan/Bronze"]],
+    ["G1 Insulated", ["White", "Tan/Bronze"]],
+  ],
+);
+
+// The colour sits at the END on a 2" screen wall and at the FRONT everywhere
+// else, so it is stripped wherever it appears, not by position.
+assert.strictEqual(wallTypeFamily('2" Screen Wall Tan/Bronze'), "Screen Wall");
+// The 6" pair is White and TAN — not Tan/Bronze — and still groups as one.
+assert.deepStrictEqual(
+  groupWallTypes([{ name: '6" White All-Season Vinyl' }, { name: '6" Tan All-Season Vinyl' }]),
+  [{ label: "All-Season Vinyl", options: [{ name: '6" White All-Season Vinyl' }, { name: '6" Tan All-Season Vinyl' }] }],
+);
+
+// An option with no colour word still SHOWS — its own group, its full name. A
+// catalog rename must not make a purchasable wall type disappear from the list.
+assert.deepStrictEqual(
+  groupWallTypes([{ name: "Mystery Wall" }]).map((g) => g.label), ["Mystery Wall"],
+);
+assert.strictEqual(wallTypeColorLabel("Mystery Wall"), "Mystery Wall");
+// Nothing is ever dropped, whatever the names.
+assert.strictEqual(
+  groupWallTypes(four).reduce((n, g) => n + g.options.length, 0), four.length,
+);
+console.log("wall types: grouped by glass system, colour variants paired, nothing dropped");

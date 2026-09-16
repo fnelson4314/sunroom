@@ -228,7 +228,17 @@ export default function GenerateScreen() {
   // null width_ft/depth_ft while draft_state held the real numbers.
   const sizeFields = (wallData: any[]) => {
     const wallB = wallData.find((w: any) => w.id === "B");
-    const sideWall = wallData.find((w: any) => w.id === "A" || w.id === "C");
+    // The two side walls may be different lengths (user, 2026-09-15) and the
+    // renderer draws one rectangle at the DEEPER of them, so the stored depth
+    // follows the same rule rather than whichever wall happens to come first in
+    // the array. dimensions_of() in checkpoints.py is the other writer of these
+    // columns and carries the identical rule — change one, change both.
+    const sides = wallData.filter((w: any) => w.id === "A" || w.id === "C");
+    const sideWall = sides.reduce(
+      (deep: any, w: any) =>
+        parseFloat(w?.widthFt || "0") > parseFloat(deep?.widthFt || "0") ? w : deep,
+      sides[0],
+    );
     // CEILED feet — the same inToCeilFt rule the wall payload uses, so a cover's
     // stored size follows the same convention as a walled room's and matches
     // what checkpoints.dimensions_of() writes back on a version switch.

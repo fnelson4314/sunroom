@@ -366,3 +366,95 @@ assert.strictEqual(setWallCombo(configured2, "AB"), configured2, "same combo is 
 assert.strictEqual(setWallCombo(configured2, "BC").walls[0].widthIn, "", "a real switch rebuilds");
 
 console.log("re-plotting points keeps the wall config; a real change still rebuilds");
+
+// ── A BROWSER REFRESH is a re-entry path too (2026-09-13) ───────────────────
+// DesignSession is in-memory only, so refreshing on /configure wipes it. The
+// config re-hydrates from the row, but nothing told the context a render EXISTS
+// — and FlowNav gates Design on lastRender and Quote on lastRender||quoteDraft,
+// so both greyed out and the rep was stranded on the configurator with no way
+// back to work they were looking at seconds earlier.
+//
+// Mirrors the seeding block in app/configure.tsx's fetchDraft.
+const seedAfterRefresh = (ctx, draft) => {
+  const urls = (
+    draft.render_urls?.length
+      ? draft.render_urls
+      : draft.render_url
+        ? [draft.render_url]
+        : []
+  ).filter(Boolean);
+  if (ctx.lastRender || urls.length === 0) return ctx; // nothing missing to fill
+  // Derived SERVER-SIDE now: draft/load sends active_render_key and drops the
+  // checkpoints array, which reaches 326KB on a row whose render_key embeds a
+  // base64 data-uri photo.
+  const activeKey = draft.active_render_key ?? "";
+  return {
+    ...ctx,
+    draftId: draft.id,
+    lastRender: { key: activeKey, sessionId: draft.id, renderUrls: urls },
+    furthestStep: FLOW_STEPS.length - 1,
+    photoUri: ctx.photoUri || draft.house_photo_url || "",
+  };
+};
+
+const FRESH = {
+  draftId: null, lastRender: null, furthestStep: 0,
+  photoUri: "", capture: null, draftState: null, quoteDraft: null,
+};
+// The real Blair row: two checkpoints, V2 active.
+const blair = {
+  id: "78c4c853",
+  render_url: "https://x/r1.jpg",
+  render_urls: ["https://x/r1.jpg"],
+  house_photo_url: "https://x/house.jpg",
+  active_checkpoint: "1189c536",
+  active_render_key: "k-v2",
+};
+
+// A cold refresh fills the context, and Design + Quote unlock.
+{
+  const s = seedAfterRefresh(FRESH, blair);
+  assert.strictEqual(s.draftId, "78c4c853");
+  assert.strictEqual(s.lastRender.renderUrls.length, 1);
+  assert.strictEqual(s.lastRender.key, "k-v2", "the key must come from the ACTIVE checkpoint");
+  assert.strictEqual(s.photoUri, "https://x/house.jpg");
+  for (const step of FLOW_STEPS) {
+    const idx = FLOW_STEPS.indexOf(step);
+    const blocked =
+      (step.route === "/editor" && !s.lastRender) ||
+      (step.route === "/quote" && !s.lastRender && !s.quoteDraft);
+    assert.ok(!blocked, `${step.route} still blocked after a refresh`);
+    assert.ok(idx <= s.furthestStep, `${step.route} not reachable after a refresh`);
+  }
+}
+
+// ADDITIVE, never destructive. The forward path (camera -> configure) can also
+// carry a params.draftId while the context holds a capture the rep just
+// plotted; enterSavedSession would CLEAR it, so this must not run at all once a
+// render is already known.
+{
+  const mid = { ...FRESH, lastRender: { key: "live", sessionId: "78c4c853", renderUrls: ["https://x/live.jpg"] },
+                photoUri: "file:///local.jpg", capture: { wallCorners: "{}" } };
+  const s = seedAfterRefresh(mid, blair);
+  assert.strictEqual(s, mid, "must not touch a context that already has a render");
+  assert.strictEqual(s.capture.wallCorners, "{}", "the just-plotted capture survives");
+  assert.strictEqual(s.photoUri, "file:///local.jpg", "the local photo is not replaced");
+}
+
+// A render-less draft seeds nothing — Design has nothing to show, and claiming
+// otherwise would unlock a step that then renders an empty gallery.
+{
+  const s = seedAfterRefresh(FRESH, { id: "x", render_urls: [], render_url: null });
+  assert.strictEqual(s, FRESH);
+}
+
+// A row with no key degrades to an empty one rather than throwing. Seeding ""
+// makes the design compare as CHANGED — wrong, but recoverable; throwing would
+// break the configurator open.
+{
+  const s = seedAfterRefresh(FRESH, { id: "y", render_url: "https://x/a.jpg" });
+  assert.strictEqual(s.lastRender.key, "");
+  assert.strictEqual(s.lastRender.renderUrls.length, 1);
+}
+
+console.log("session revisit: a browser refresh on configure re-seeds the flow");

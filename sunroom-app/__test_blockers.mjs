@@ -275,9 +275,13 @@ console.log(
   `blockers: old table held across ${cases} states; transom/kneewall heights now required`,
 );
 
-// ── (c) A 3-wall room is a rectangle: its two sides must match ───────────────
-// First real 3-wall capture had A=132in and C=144in, which draws wall C a foot
-// past the front wall and reads as the walls being detached from each other.
+// ── (c) A 3-wall room's two sides may be DIFFERENT lengths ──────────────────
+// This used to BLOCK (A=132in vs C=144in on the first real 3-wall capture),
+// because the drawn footprint is one rectangle and wall C at its own length
+// runs past the front wall. A house is never square and a rep should be able to
+// type what they measured (user, 2026-09-15), so the refusal moved into the
+// renderer: server.js normalizes both sides to the DEEPER run on every 3-wall
+// payload, and node tests/test_uneven_sides.js guards that.
 const threeWall = (aW, cW) => ({
   productLine: "4_inch", roofStyle: "gable", roofType: "r1", wallType: "w1",
   numberOfWalls: 3, screenWalls: [],
@@ -287,26 +291,29 @@ const threeWall = (aW, cW) => ({
     { id: "C", widthIn: cW, heightIn: "96", panelTypes: ["fixed_glass"], unitTransomHeights: [""], unitKneewallHeights: [""] },
   ],
 });
-const threeBlockers = (s) => {
-  const out = [];
-  if (s.numberOfWalls === 3) {
-    const a = s.walls.find((w) => w.id === "A");
-    const c = s.walls.find((w) => w.id === "C");
-    if (a?.widthIn && c?.widthIn && a.widthIn !== c.widthIn)
-      out.push(
-        `Step 5: walls A and C must be the same width (${a.widthIn}in vs ${c.widthIn}in) - they are the two sides of one rectangle`,
-      );
-  }
-  return out;
-};
-assert.strictEqual(threeBlockers(threeWall("132", "144")).length, 1, "unequal sides must block");
-assert.strictEqual(threeBlockers(threeWall("144", "144")).length, 0, "equal sides must pass");
-// A 2-wall room's A and C are unrelated; never complain there.
-assert.strictEqual(
-  threeBlockers({ ...threeWall("132", "144"), numberOfWalls: 2 }).length, 0,
-  "only a 3-wall room is a rectangle",
+for (const [aW, cW] of [["132", "144"], ["144", "144"], ["144", "132"]])
+  assert.strictEqual(
+    blockers(threeWall(aW, cW)).length, 0,
+    `unequal side walls must generate (${aW}in vs ${cW}in)`,
+  );
+// A blank side wall is still missing geometry, unequal or not.
+assert.ok(
+  blockers(threeWall("", "144")).some((b) => b.includes("wall A needs")),
+  "a blank side wall is still blocked",
 );
-console.log("3-wall: the two side walls must be equal (a rectangle has two equal sides)");
+// STRUCTURAL: blockers() above is a hand-mirror, so it cannot notice the rule
+// coming back in the real one. The renderer's normalization is what makes
+// unequal sides safe; a refusal re-added here would just be friction again.
+{
+  const src = await import("node:fs").then((f) =>
+    f.readFileSync(new URL("./hooks/useConfigureState.ts", import.meta.url), "utf8"),
+  );
+  assert.ok(
+    !/must be the same width/.test(src),
+    "generateBlockers must not refuse side walls of different lengths",
+  );
+}
+console.log("3-wall: side walls of different lengths generate; blank ones still block");
 
 // A roof-only design generates with NO product line chosen; every other style
 // still demands one. The screen-room branch keeps winning when a 2_inch line is

@@ -248,11 +248,15 @@ DOOR_STYLE_EMPHASIS = {
 # generations running. The threshold is HORIZONTAL, so it is not compressed:
 # 54px wide at ~112 luma against a 217 cream kneewall. Words follow pixels here,
 # never the other way round.
+# Pulled out as a constant because it is CONDITIONAL on the composite, and the
+# two sliding phrases both carry it. See _threshold_drawn().
+_THRESHOLD_CLAUSE = ", sitting on a low dark threshold track across its floor"
+
 GPT_DOOR_PHRASES = {
     "sliding": (
         "a sliding glass patio door, two full-height glass panels split by "
-        "a central stile with a small dark C-shaped pull on the left panel, "
-        "sitting on a low dark threshold track across its floor"
+        "a central stile with a small dark C-shaped pull on the left panel"
+        + _THRESHOLD_CLAUSE
     ),
     # A door WITH a transom is a different phrase, not the same phrase plus a
     # note. "two full-height glass panels" is affirmatively wrong over a transom
@@ -268,16 +272,31 @@ GPT_DOOR_PHRASES = {
     # entry in this table that mentioned a transom at all.
     "sliding_t": (
         "a sliding glass patio door, two glass panels split by a central "
-        "stile with a small dark C-shaped pull on the left panel, sitting on "
-        "a low dark threshold track across its floor, under a separate glass "
-        "transom panel spanning the full width above the door's head rail"
+        "stile with a small dark C-shaped pull on the left panel"
+        + _THRESHOLD_CLAUSE
+        + ", under a separate glass transom panel spanning the full width "
+        "above the door's head rail"
     ),
     "french": (
         "french double doors, two glass leaves meeting at a central stile with a "
         "dark pull at the centre"
     ),
-    "entry": "a single hinged entry door",
-    "storm": "a storm door",
+    # THE COMPOSITE DRAWS THESE NOW (2026-09-13), so the words may name them.
+    # Both styles had no door-specific geometry at all, so scene.html drew a tall
+    # glass rectangle and the model painted a tall glass rectangle — "it kinda
+    # just looks like a long glass pane". They now get a LEVER (horizontal, the
+    # axis a grazing view does not compress; a round knob is ~2in and would be
+    # sub-pixel) and the same THRESHOLD the sliding door gets. Words follow
+    # pixels, and the threshold clause is the shared constant so _threshold_drawn
+    # strips it from these too on an all-door wall.
+    "entry": (
+        "a single hinged entry door with a dark lever handle on the latch side"
+        + _THRESHOLD_CLAUSE
+    ),
+    "storm": (
+        "a storm door with a dark lever handle on the latch side"
+        + _THRESHOLD_CLAUSE
+    ),
     "screen_door": (
         "a hinged full-view screen door of insect mesh with a horizontal mid rail "
         "across the middle and a lever handle on the latch side"
@@ -910,6 +929,54 @@ def _bay_grid_phrase(door_spots: list | None) -> str:
     )
 
 
+def _threshold_drawn(wall_data: str, visible_walls: list | None = None) -> bool:
+    """Did the composite actually draw a door threshold anywhere in view?
+
+    MIRRORS scene.html's buildWall, and must keep mirroring it:
+
+        const hasNonDoor = wall.units.some(
+          (u) => !(u.panel_type || "").includes("door"),
+        );
+
+    The bar is a DISCRIMINATING cue -- a horizontal member the grazing angle
+    cannot compress, and the one thing a window never has. On a wall where every
+    bay is a door it discriminates nothing, and the bars butt into an unbroken
+    dark line at ground level that the model reads as a plinth: measured on the
+    2026-09-13 regenerate of fa592874, composite 14-21px at luma ~120 came back
+    31-40px at luma 61-101. So scene.html skips it there, and these words have to
+    go with it.
+
+    That direction is the whole rule. GPT_DOOR_PHRASES was FORBIDDEN to name the
+    threshold until the composite drew one (2026-09-08); the moment the composite
+    stops drawing one, naming it is a phantom in the highest-emphasis sentence of
+    the instruction -- "Pay very close attention to the door ... exactly as drawn
+    in the composite" -- which is the shape that painted a door onto a wall with
+    no pixels eight generations running (eaf356c5). Words follow pixels, in both
+    directions.
+
+    One boolean for the whole picture, not one per door: the phrase is shared by
+    every door in the sentence, so the question is whether ANY visible wall that
+    carries a door also carries a non-door. FAILS OPEN on unparseable input, to
+    today's wording.
+    """
+    if not wall_data:
+        return True
+    try:
+        walls = json.loads(wall_data) or []
+    except Exception:
+        return True
+    for wall in walls:
+        wid = wall.get("id") or wall.get("wall_id")
+        if visible_walls is not None and wid is not None and wid not in visible_walls:
+            continue
+        panel_types = [str(pt or "") for pt in (wall.get("panelTypes", []) or [])]
+        if not any("door" in pt for pt in panel_types):
+            continue  # no door on this wall, so it says nothing about thresholds
+        if any("door" not in pt for pt in panel_types):
+            return True
+    return False
+
+
 def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
     """Distinct door styles the camera can actually SEE, in a stable order.
 
@@ -1343,7 +1410,12 @@ def build_gpt_instruction(
     )
     door_clause = (
         _lead
-        + " and ".join(GPT_DOOR_PHRASES[d] for d in doors)
+        + " and ".join(
+            GPT_DOOR_PHRASES[d]
+            if _threshold_drawn(wall_data, visible_walls)
+            else GPT_DOOR_PHRASES[d].replace(_THRESHOLD_CLAUSE, "", 1)
+            for d in doors
+        )
         + ", exactly as drawn in the composite. "
         + _door_floor_contrast(wall_data, visible_walls)
         + _door_position_phrase(door_spots)

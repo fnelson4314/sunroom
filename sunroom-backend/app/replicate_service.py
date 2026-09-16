@@ -16,7 +16,20 @@ HEADERS = {
 }
 
 POLL_INTERVAL = 3
-MAX_WAIT = 600
+# Give up on ONE prediction after five minutes and let Celery start a fresh one
+# (user, 2026-09-13). This was 600 — a ceiling nobody ever meant to reach. A
+# healthy gpt-image-2 edit lands in about 99s, so ten minutes is not patience,
+# it is a rep watching a spinner while a stalled provider call goes nowhere, and
+# with generate_sunroom's max_retries=2 the old worst case was near 30 minutes.
+#
+# The case that prompted it: on 2026-09-13 a prediction ran 363s and then came
+# back `failed: ReadTimeout` from Replicate's own call into OpenAI. The retry
+# after it took 99s and succeeded. All of that waiting bought nothing.
+#
+# This is a WAIT BUDGET, not an estimate of how fast the model is. Raise it only
+# if a real, SUCCEEDING prediction is measured above it — a cap that fires on
+# healthy work turns one slow render into three, which is strictly worse.
+MAX_WAIT = 300
 MAX_INPAINT_SIZE = 1280  # FLUX Fill Pro optimal range — stays square-ish at any aspect ratio
 LORA_SCALE = float(os.getenv("LORA_SCALE", "0.85"))
 
@@ -61,6 +74,27 @@ def _handle_http_error(e: httpx.HTTPStatusError):
         raise Exception(f"Replicate API error {status}: {e.response.text}")
 
 
+def _cancel_prediction(client: httpx.Client, prediction_id: str) -> None:
+    """Best-effort cancel, so giving up locally also stops the work upstream.
+
+    Without it the abandoned prediction keeps running on Replicate after we have
+    stopped caring, and the Celery retry starts a SECOND one beside it — two
+    charges and two GPUs for one render the rep will only ever see once.
+
+    Never raises. This runs on the failure path, and a cancel that fails must not
+    replace the timeout with a less useful error.
+    """
+    try:
+        client.post(
+            f"https://api.replicate.com/v1/predictions/{prediction_id}/cancel",
+            headers=HEADERS,
+            timeout=10,
+        )
+        logger.info(f"Cancelled prediction {prediction_id} after {MAX_WAIT}s")
+    except Exception as e:
+        logger.warning(f"Could not cancel prediction {prediction_id}: {e}")
+
+
 def _poll_prediction(client: httpx.Client, prediction_id: str):
     """Shared polling loop. Handles both list and string output formats."""
     elapsed = 0
@@ -89,8 +123,19 @@ def _poll_prediction(client: httpx.Client, prediction_id: str):
         elif status == "failed":
             logger.error(f"Prediction {prediction_id} failed: {result.get('error')}")
             raise Exception(f"AI generation failed: {result.get('error')}")
+        elif status == "canceled":
+            # Ours from the timeout below, or someone's from the dashboard.
+            # Either way it will never produce output, and without this branch a
+            # cancelled prediction falls through every arm and gets re-polled
+            # until MAX_WAIT — burning the whole budget on a settled answer.
+            logger.error(f"Prediction {prediction_id} was cancelled")
+            raise Exception("AI generation was cancelled")
 
-    raise Exception("AI generation timed out")
+    # Plain Exception on purpose: a stall is exactly what a retry is FOR, so it
+    # must NOT be a PermanentUpstreamError. See the retry-policy note in
+    # CLAUDE.md and tests/test_retry_policy.py.
+    _cancel_prediction(client, prediction_id)
+    raise Exception(f"AI generation timed out after {MAX_WAIT}s")
 
 
 # ---------------------------------------------------------------------------

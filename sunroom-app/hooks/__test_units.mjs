@@ -162,3 +162,29 @@ for (let total = 40; total <= 400; total += 7) {
   const { widths } = relayout(30, ["door"]);
   assert.ok(widths.every((x) => x > 0), `no negative widths: ${widths}`);
 }
+
+// relayoutGlassWidths: removing the LAST fixed-width door must re-share the wall.
+// entry/storm take a 36in leaf; switching that unit back to sliding used to leave
+// it stuck at 36in because the "no fixed doors" early return skipped the relayout.
+const isFixedWidthDoor = (pt, ds) =>
+  String(pt).includes("door") && (ds === "entry" || ds === "storm");
+const flagsOf = (w) => w.panelTypes.map((pt, i) => isFixedWidthDoor(pt, w.unitDoorStyles[i]));
+const relayoutGlass = (w, prev) => {
+  const total = parseFloat(w.widthIn) || 0;
+  const flags = flagsOf(w);
+  if (!flags.some(Boolean) && !(prev && flagsOf(prev).some(Boolean))) return w.unitWidths;
+  return distribute(total, flags);
+};
+const doorWall = (styles) => ({
+  widthIn: "144",
+  panelTypes: ["door", "fixed_glass", "fixed_glass"],
+  unitDoorStyles: styles,
+  unitWidths: [48, 48, 48],
+});
+const withEntry = { ...doorWall(["entry", "sliding", "sliding"]), unitWidths: relayoutGlass(doorWall(["entry", "sliding", "sliding"]), doorWall(["sliding", "sliding", "sliding"])) };
+assert.deepStrictEqual(withEntry.unitWidths, [36, 54, 54], "entry door takes 36in");
+const backToSliding = relayoutGlass(doorWall(["sliding", "sliding", "sliding"]), withEntry);
+assert.deepStrictEqual(backToSliding, [48, 48, 48], "sliding must go back to auto width");
+// A plain resize (no prev) still leaves hand-tuned widths alone.
+assert.deepStrictEqual(relayoutGlass({ ...doorWall(["sliding", "sliding", "sliding"]), unitWidths: [60, 42, 42] }), [60, 42, 42]);
+console.log("door widths: removing the last fixed-width door re-shares the wall");

@@ -133,6 +133,20 @@ assert cp.dimensions_of(two_wall) == {"width_ft": 14.0, "depth_ft": 11.0, "heigh
 narrowed = {"walls": [dict(two_wall["walls"][0], widthIn="120"), two_wall["walls"][1]]}
 assert cp.dimensions_of(narrowed)["depth_ft"] == 10.0
 
+# A 3-wall room's two side walls may be DIFFERENT lengths (user, 2026-09-15).
+# The renderer draws one rectangle at the DEEPER of them, so the depth COLUMN
+# follows the same rule rather than whichever side wall comes first in the
+# array — the picture and the customer's PROJECT SPECS would otherwise disagree
+# by the difference. sizeFields() in generate.tsx is the other writer and
+# carries the identical rule; change one and change the other.
+for a_in, c_in in (("132", "144"), ("144", "132")):
+    uneven = {"walls": [
+        {"id": "A", "widthIn": a_in, "heightIn": "96"},
+        {"id": "B", "widthIn": "168", "heightIn": "96"},
+        {"id": "C", "widthIn": c_in, "heightIn": "96"},
+    ]}
+    assert cp.dimensions_of(uneven)["depth_ft"] == 12.0, (a_in, c_in)
+
 # A patio cover has no walls; its footprint is its own three fields.
 assert cp.dimensions_of({
     "walls": [], "roofOnlyWidthIn": "120", "roofOnlyDepthIn": "144",
@@ -312,6 +326,43 @@ assert cp.make_entry(row(), [{"label": "V1"}, {"label": "V3"}])["label"] == "V4"
 # A renamed version carries no number, so the count still moves things along.
 assert cp.make_entry(row(), [{"label": "With gable"}, {"label": "V2"}])["label"] == "V3"
 assert cp.make_entry(row(), [{"label": "With gable"}])["label"] == "V2"
+
+# ── A recomputed total lands on the row AND the active version ──────────────
+# The quote screen rebuilds the price from the row's own draft_state (a stored
+# total can predate a pricing fix) and showed the corrected figure without ever
+# writing it back, so the home card and the PDF kept printing the old one:
+# "I see the new price ... but when I go back to the home screen the new price
+# and quote did not save" (user, 2026-09-13).
+_row = {
+    "total_price": 91353.0,
+    "active_checkpoint": "v2",
+    "checkpoints": [
+        {"id": "v1", "label": "V1", "total_price": 91353.0},
+        {"id": "v2", "label": "V2", "total_price": 91353.0},
+    ],
+}
+
+p = cp.reprice_patch(_row, 97840.0)
+assert p["total_price"] == 97840.0, "the row's live column must move"
+_after = {c["id"]: c["total_price"] for c in p["checkpoints"]}
+assert _after["v2"] == 97840.0, (
+    "the ACTIVE version must move too — the row's live columns mirror it, and "
+    "switching away and back copies them straight back"
+)
+assert _after["v1"] == 91353.0, (
+    "an inactive version keeps the price ITS design was quoted at — that is "
+    "what makes a version worth restoring"
+)
+
+# No active pointer: patch the row, touch no version, never throw.
+_orphan = cp.reprice_patch({"checkpoints": [{"id": "v1", "total_price": 1.0}]}, 42.0)
+assert _orphan["total_price"] == 42.0
+assert "checkpoints" not in _orphan or _orphan["checkpoints"][0]["total_price"] == 1.0
+
+# A row from before checkpoints existed still reprices.
+assert cp.reprice_patch({}, 55.0)["total_price"] == 55.0
+
+print("checkpoints: a recomputed total reaches the row and the active version")
 
 print("checkpoints: append pairs config with render, activate restores all four")
 sys.exit(0)

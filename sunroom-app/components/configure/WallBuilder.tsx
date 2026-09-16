@@ -1,4 +1,5 @@
 import LineItemRow from "@/components/configure/LineItemRow";
+import WallTabs from "@/components/configure/WallTabs";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import Collapsible from "@/components/ui/Collapsible";
 import FtInInput from "@/components/ui/FtInInput";
@@ -17,7 +18,9 @@ import type {
 import {
   frameColorsFor,
   gableGlassTypeForWallType,
+  groupWallTypes,
   inToFtLabel,
+  wallTypeColorLabel,
 } from "@/hooks/useConfigureState";
 import React, { useEffect, useState } from "react";
 import {
@@ -1399,33 +1402,47 @@ export default function WallBuilder({
         {baseWallTypeOptions.length > 0 && (
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionLabel}>Base Wall Type</Text>
-            <View style={styles.chipRow}>
-                {baseWallTypeOptions.map((opt) => {
-                  const isSelected = selectedWallType?.id === opt.id;
-                  return (
-                    <TouchableOpacity
-                      key={opt.id}
-                      style={[
-                        styles.wallTypeChip,
-                        isSelected && styles.wallTypeChipSelected,
-                      ]}
-                      onPress={() => onWallTypeSelect(opt)}
-                    >
-                      <Text
+            {/* Grouped by glass system, colour variants together. As one
+                wrapping row the 4" line put `White Single Pane` at the end of
+                row 1 and `Tan/Bronze Single Pane` at the start of row 2 — the
+                hardest place to compare two options that differ only in colour
+                (user, 2026-09-16). The family is the heading, so each chip only
+                has to carry its colour and its price. */}
+            {groupWallTypes(baseWallTypeOptions).map((group) => (
+              <View key={group.label} style={styles.wallTypeGroup}>
+                <Text style={styles.wallTypeGroupLabel}>{group.label}</Text>
+                <View style={styles.chipRow}>
+                  {group.options.map((opt) => {
+                    const isSelected = selectedWallType?.id === opt.id;
+                    return (
+                      <TouchableOpacity
+                        key={opt.id}
                         style={[
-                          styles.wallTypeChipText,
-                          isSelected && styles.wallTypeChipTextSel,
+                          styles.wallTypeChip,
+                          isSelected && styles.wallTypeChipSelected,
                         ]}
+                        onPress={() => onWallTypeSelect(opt)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: isSelected }}
+                        accessibilityLabel={opt.name}
                       >
-                        {opt.name}
-                      </Text>
-                      <Text style={styles.wallTypeChipPrice}>
-                        ${opt.unit_price}/sq ft
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-            </View>
+                        <Text
+                          style={[
+                            styles.wallTypeChipText,
+                            isSelected && styles.wallTypeChipTextSel,
+                          ]}
+                        >
+                          {wallTypeColorLabel(opt.name)}
+                        </Text>
+                        <Text style={styles.wallTypeChipPrice}>
+                          ${opt.unit_price}/sq ft
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+            ))}
           </View>
         )}
         {frameColors.length > 1 && (
@@ -1481,29 +1498,14 @@ export default function WallBuilder({
 
       {hasWallType && (
         <>
-      {walls.length > 1 && (
-        <View style={styles.tabsRow}>
-          {walls.map((w) => (
-            <TouchableOpacity
-              key={w.id}
-              style={[styles.tab, activeWallId === w.id && styles.tabActive]}
-              onPress={() => {
-                onActiveWallChange(w.id);
-                setModalUnitIndex(null);
-              }}
-            >
-              <Text
-                style={[
-                  styles.tabText,
-                  activeWallId === w.id && styles.tabTextActive,
-                ]}
-              >
-                Wall {w.id}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
+      <WallTabs
+        walls={walls}
+        activeWallId={activeWallId}
+        onChange={(id) => {
+          onActiveWallChange(id);
+          setModalUnitIndex(null);
+        }}
+      />
 
       <View style={styles.sectionCard}>
         <View style={styles.sectionBlock}>
@@ -2179,6 +2181,14 @@ const styles = StyleSheet.create({
   },
   // Wraps rather than scrolling: see the note on wallTypeChip.
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
+  // One glass system per block. The gap between blocks is wider than the gap
+  // between the chips inside one, so the grouping reads without a divider.
+  wallTypeGroup: { gap: 6, marginTop: Space.sm },
+  wallTypeGroupLabel: {
+    fontSize: FontSize.small,
+    fontWeight: "700",
+    color: Colors.text.secondary,
+  },
   // flexBasis + flexGrow rather than a fixed minWidth, so the options fill
   // whatever width is available: four across on a wide iPad, two across on a
   // phone, and never one clipped in half at the right edge.
@@ -2234,19 +2244,6 @@ const styles = StyleSheet.create({
   },
   colorSwatchLabelSel: { color: Colors.primary },
   colorSwatchCheck: { fontSize: FontSize.body, fontWeight: "700", color: Colors.primary },
-  tabsRow: { flexDirection: "row", gap: 8 },
-  tab: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 10,
-    backgroundColor: Colors.surface,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    alignItems: "center",
-  },
-  tabActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
-  tabText: { fontSize: FontSize.callout, fontWeight: "600", color: Colors.text.secondary },
-  tabTextActive: { color: "#fff" },
   // The heights block. Quiet once filled; wears an alert border and tint while
   // a required value is still missing, because this is the one input in the
   // builder that is easy to walk past and fatal to the render.
