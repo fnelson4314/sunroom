@@ -180,6 +180,84 @@ function gableLineFor(
 }
 
 /**
+ * Is the ACTIVE product line the 2" SCREEN system?
+ *
+ * This comparison was spelled out inline at nine call sites, three of them in
+ * the two pricing functions that MUST agree with each other. One name instead,
+ * so a third room type cannot be taught to half of them.
+ */
+export function isScreenRoomLine(state: ConfigureState): boolean {
+  return state.selectedProductLine?.wall_system === "2_inch";
+}
+
+/**
+ * The per-wall add-on lines the ACTIVE room type actually has — the ONE
+ * derivation behind calculateTotal, buildPriceBreakdown and the render payload.
+ *
+ * `wallAddOns` belongs to the GLASS builder: transom glass, kneewall glass,
+ * storm/Cambridge doors, underbuilds. A screen room is configured in
+ * `state.screenRoom` and has no screen on which to see, edit or uncheck any of
+ * it — its extras (handrail, additional screen doors) are derived from
+ * `screenRoom` elsewhere and never live here.
+ *
+ * But both builders key their walls A/B/C, and pricing walked `activeWalls()`
+ * (screen walls, for a screen room) against `state.wallAddOns[wall.id]` (glass
+ * add-ons, always). So configuring a three-season room and then switching the
+ * line to a screen room for the same customer — which deliberately KEEPS the
+ * dimensions, see applyGlassDim/applyScreenDim — carried that room's glass
+ * transom and glass kneewall onto the screen walls, at wall AREA apiece, and
+ * the rep had no way to see them let alone remove them (user, 2026-09-19).
+ *
+ * Gated rather than DELETED on the switch, deliberately: a rep flipping a line
+ * to show the customer the other product and flipping back must find the room
+ * they configured still configured, which is the same promise `wallTypeByLine`
+ * makes for the base wall type. Whichever builder is inactive keeps its work
+ * and is simply not priced or described.
+ *
+ * Quantities follow the wall, not the stored string, for the two options quoted
+ * by area (transom/kneewall glass) — unchanged, just no longer duplicated.
+ */
+export function wallAddOnLines(
+  state: ConfigureState,
+  allOptions: Option[],
+): Array<{ wallId: string; option: Option; quantity: number; amount: number }> {
+  if (isScreenRoomLine(state)) return [];
+
+  // Both of these are DERIVED at pricing time now — a stored copy is either
+  // redundant or stale (see gableLineFor / sidingSqFt).
+  const gableIds = gableOptionIds(allOptions);
+  const sidingId = allOptions.find((o) => o.name.includes("Bead Board"))?.id;
+
+  const lines: Array<{
+    wallId: string;
+    option: Option;
+    quantity: number;
+    amount: number;
+  }> = [];
+
+  state.walls.forEach((wall) => {
+    const wallSqft = inToCeilFt(wall.widthIn) * inToCeilFt(wall.heightIn);
+    Object.entries(state.wallAddOns[wall.id] || {}).forEach(([optionId, qty]) => {
+      if (gableIds.has(optionId) || sidingId === optionId) return;
+      const option = allOptions.find((o) => o.id === optionId);
+      if (!option) return;
+      const isArea =
+        option.name.toLowerCase().includes("transom glass") ||
+        option.name.toLowerCase().includes("kneewall glass");
+      const quantity = isArea ? wallSqft : parseFloat(qty) || 0;
+      lines.push({
+        wallId: wall.id,
+        option,
+        quantity,
+        amount: option.unit_price * quantity,
+      });
+    });
+  });
+
+  return lines;
+}
+
+/**
  * What a patio cover's roof is BILLED on.
  *
  * Post width + 2ft and post projection + 1ft (user, 2026-09-04) — the same
@@ -314,7 +392,14 @@ export function sidingSqFt(state: ConfigureState): number {
   const mountIn = parseFloat(state.mountHeight) || 0;
   let sqft = 0;
 
-  state.walls.forEach((wall) => {
+  // GLASS-builder solids only. `state.walls` keeps its per-unit materials while
+  // a screen room is the active line (the same parked config wallAddOnLines
+  // describes), so a three-season room with vinyl kneewalls went on billing
+  // Bead Board by the sq ft after the line was switched to screen — for
+  // kneewalls the screen room does not have.
+  const glassWalls = isScreenRoomLine(state) ? [] : state.walls;
+
+  glassWalls.forEach((wall) => {
     const wallWIn = parseFloat(wall.widthIn) || 0;
     const wallHIn = parseFloat(wall.heightIn) || 0;
     // Per-unit overrides normalized onto the real wall width, else an even
@@ -2085,9 +2170,7 @@ export function useConfigureState() {
   // wall array; everything else uses state.walls. Anything that prices or lists
   // per-wall data must go through this or screen rooms silently price nothing.
   const activeWalls = (): { id: string; widthIn: string; heightIn: string }[] =>
-    state.selectedProductLine?.wall_system === "2_inch"
-      ? state.screenRoom.walls
-      : state.walls;
+    isScreenRoomLine(state) ? state.screenRoom.walls : state.walls;
 
   /**
    * Underbuild wall up-charge — AUTOMATIC for under-existing 4"/6" rooms (it used
@@ -2135,9 +2218,9 @@ export function useConfigureState() {
   const calculateTotal = (allOptions: Option[]): number => {
     let total = 0;
     const getOption = (id: string) => allOptions.find((o) => o.id === id);
+    const isScreenRoom = isScreenRoomLine(state);
 
     if (state.wallType) {
-      const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
       if (isScreenRoom) {
         // Screen room — use screenRoom.walls
         state.screenRoom.walls.forEach((wall) => {
@@ -2205,31 +2288,12 @@ export function useConfigureState() {
     // Gable/wing is DERIVED from each wall's gableGlass, never read from
     // wallAddOns - see gableLineFor. Stored copies (stale, in every pre-fix
     // draft) are skipped so they can't double-count or undercount.
-    const gableIds = gableOptionIds(allOptions);
-    const sidingId = allOptions.find((o) =>
-      o.name.includes("Bead Board"),
-    )?.id;
-    const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
     const gableWalls = isScreenRoom ? state.screenRoom.walls : state.walls;
 
-    activeWalls().forEach((wall) => {
-      const wFt = inToCeilFt(wall.widthIn);
-      const hFt = inToCeilFt(wall.heightIn);
-      const wallSqft = wFt * hFt;
-      const wallOptions = state.wallAddOns[wall.id] || {};
-
-      Object.entries(wallOptions).forEach(([optionId, qty]) => {
-        // Both of these are DERIVED at pricing time now — a stored copy is
-        // either redundant or stale (see gableLineFor / getSidingCharge).
-        if (gableIds.has(optionId) || sidingId === optionId) return;
-        const option = getOption(optionId);
-        if (!option) return;
-        const isTransomOrKneewall =
-          option.name.toLowerCase().includes("transom glass") ||
-          option.name.toLowerCase().includes("kneewall glass");
-        const quantity = isTransomOrKneewall ? wallSqft : parseFloat(qty) || 0;
-        total += option.unit_price * quantity;
-      });
+    // Per-wall add-ons: ONE derivation, shared with buildPriceBreakdown, so the
+    // total and the list the customer reads cannot disagree about them.
+    wallAddOnLines(state, allOptions).forEach((line) => {
+      total += line.amount;
     });
 
     gableWalls.forEach((wall) => {
@@ -2262,9 +2326,9 @@ export function useConfigureState() {
   ): Array<{ name: string; amount: number; detail: string }> => {
     const items: Array<{ name: string; amount: number; detail: string }> = [];
     const getOption = (id: string) => allOptions.find((o) => o.id === id);
+    const isScreenRoom = isScreenRoomLine(state);
 
     if (state.wallType) {
-      const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
       if (isScreenRoom) {
         state.screenRoom.walls.forEach((wall) => {
           const wFt = inToCeilFt(wall.widthIn);
@@ -2386,39 +2450,17 @@ export function useConfigureState() {
 
     // Same derivation as calculateTotal - the two MUST agree, which is exactly
     // what a stored second copy of the pane count stopped doing.
-    const gableIds = gableOptionIds(allOptions);
-    const sidingId = allOptions.find((o) =>
-      o.name.includes("Bead Board"),
-    )?.id;
-    const breakdownIsScreen =
-      state.selectedProductLine?.wall_system === "2_inch";
-    const breakdownGableWalls = breakdownIsScreen
+    const breakdownGableWalls = isScreenRoom
       ? state.screenRoom.walls
       : state.walls;
 
-    activeWalls().forEach((wall) => {
-      const wallOptions = state.wallAddOns[wall.id] || {};
-      const wFt = inToCeilFt(wall.widthIn);
-      const hFt = inToCeilFt(wall.heightIn);
-      const wallSqft = wFt * hFt;
-      Object.entries(wallOptions).forEach(([optionId, qty]) => {
-        // Both of these are DERIVED at pricing time now — a stored copy is
-        // either redundant or stale (see gableLineFor / getSidingCharge).
-        if (gableIds.has(optionId) || sidingId === optionId) return;
-        const option = getOption(optionId);
-        if (!option) return;
-        const isArea =
-          option.name.toLowerCase().includes("transom glass") ||
-          option.name.toLowerCase().includes("kneewall glass");
-        const quantity = isArea ? wallSqft : parseFloat(qty) || 0;
-        const cost = option.unit_price * quantity;
-        if (cost > 0)
-          items.push({
-            name: `Wall ${wall.id} — ${option.name}`,
-            amount: cost,
-            detail: `${quantity} ${option.unit_type.replace(/_/g, " ")}`,
-          });
-      });
+    wallAddOnLines(state, allOptions).forEach((line) => {
+      if (line.amount > 0)
+        items.push({
+          name: `Wall ${line.wallId} — ${line.option.name}`,
+          amount: line.amount,
+          detail: `${line.quantity} ${line.option.unit_type.replace(/_/g, " ")}`,
+        });
     });
 
     breakdownGableWalls.forEach((wall) => {
@@ -2426,7 +2468,7 @@ export function useConfigureState() {
         wall.id,
         wall.gableGlass,
         allOptions,
-        !breakdownIsScreen,
+        !isScreenRoom,
       );
       if (!line) return;
       const cost = line.option.unit_price * line.qty;
@@ -2579,10 +2621,9 @@ export function useConfigureState() {
     // is what supplies one, and dimBlockers already covers an empty config.
     if (state.roofStyle !== "roof_only") {
       const captured = captureWallCount(wallCorners);
-      const configured =
-        state.selectedProductLine?.wall_system === "2_inch"
-          ? state.screenRoom.walls.length
-          : state.walls.length;
+      const configured = isScreenRoomLine(state)
+        ? state.screenRoom.walls.length
+        : state.walls.length;
       if (captured !== null && configured > 0 && captured !== configured)
         out.push(
           `Photo: the photo was plotted for ${captured} wall${captured === 1 ? "" : "s"} but this design has ${configured} — re-plot the photo, or change the wall count to match`,
@@ -2592,7 +2633,7 @@ export function useConfigureState() {
     // Branch order mirrors the old canGenerate() exactly. Screen rooms are
     // checked FIRST and need no roof type at any roof style; roof-only needs no
     // walls; under-existing builds beneath the roof that is already there.
-    if (state.selectedProductLine?.wall_system === "2_inch") {
+    if (isScreenRoomLine(state)) {
       if (!state.wallType) out.push("Step 5: choose a screen system");
       // Screen rooms carry ONE structure-wide transom/kneewall/chairrail rather
       // than per-unit ones, so turning a rail on without a height is the same
@@ -2666,8 +2707,17 @@ export function useConfigureState() {
     if (state.wallType) selectedOptions.push(state.wallType.id);
     if (state.roofType) selectedOptions.push(state.roofType.id);
 
+    const isScreenRoom = isScreenRoomLine(state);
+
+    // The SAME add-ons the quote charges for (wallAddOnLines) — so a screen
+    // room's prompt cannot describe a glass transom, a glass kneewall or a
+    // Cambridge door parked on the glass builder from before the line was
+    // switched. `selectedOptions` is a render-key field, so the picture and the
+    // price now go stale together or not at all.
+    const activeAddOns = isScreenRoom ? {} : state.wallAddOns;
+
     const wallOptionsByWall: Record<string, string[]> = {};
-    Object.entries(state.wallAddOns).forEach(([wallId, options]) => {
+    Object.entries(activeAddOns).forEach(([wallId, options]) => {
       wallOptionsByWall[wallId] = Object.keys(options);
       Object.keys(options).forEach((optionId) =>
         selectedOptions.push(optionId),
@@ -2676,8 +2726,6 @@ export function useConfigureState() {
 
     Object.keys(state.roofAddOns).forEach((id) => selectedOptions.push(id));
     const uniqueOptions = [...new Set(selectedOptions)];
-
-    const isScreenRoom = state.selectedProductLine?.wall_system === "2_inch";
 
     // TWO sets of dimensions on purpose:
     //   widthIn/heightIn — EXACT entered inches. GEOMETRY (renderer + PnP camera
@@ -2888,7 +2936,7 @@ export function useConfigureState() {
       // Empty string for non-screen lines so the backend can treat it as absent.
       screenOptions: isScreenRoom ? JSON.stringify(screenOptions) : "",
       lineItems: JSON.stringify(state.lineItems),
-      wallAddOns: JSON.stringify(state.wallAddOns),
+      wallAddOns: JSON.stringify(activeAddOns),
       wallOptionsByWall: JSON.stringify(wallOptionsByWall),
       roofAddOns: JSON.stringify(state.roofAddOns),
       roofStyle: effectiveRoofStyle,

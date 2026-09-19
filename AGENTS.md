@@ -165,6 +165,9 @@ node __test_capture_restore.mjs         # reopening a capture: exact round trip,
 node __test_roof_only.mjs               # patio cover: post count + spacing (studio
                                         # off the width, gable off the projection),
                                         # billed roof area, solid panel counts
+node __test_line_switch_pricing.mjs     # switching the product line: the old line's
+                                        # add-ons and siding stop being priced, and
+                                        # are still there when you switch back
 ```
 
 > **Two of those checks are STRUCTURAL, not behavioural** — they read `server.js`
@@ -482,6 +485,26 @@ pricing time from `walls[].gableGlass` (`gableLineFor`), not stored in
 them in sync; `setWallUnits` didn't. A scan of 55 saved drafts found **14
 undercharged by $42,920 total**, some by 4 and 6 panes, plus solid wings priced
 at $0. Stored gable entries are now skipped, which auto-corrects old drafts.
+
+**The ACTIVE product line decides what is priced, and switching lines prices
+nothing of the old one** (2026-09-19). Wall dimensions are shared by both
+builders on purpose, so "configure a three-season room, then switch the line to
+a screen room for the same customer" keeps the footprint — the rep's own
+workflow. Everything else is per builder: `wallAddOns` (transom glass, kneewall
+glass, storm/Cambridge doors, underbuilds) belongs to the GLASS builder, and
+`screenRoom` to the screen one. But both key their walls `A`/`B`/`C`, and
+pricing walked `activeWalls()` (screen walls) against `state.wallAddOns[id]`
+(glass add-ons, always) — so the screen room's summary charged glass transom and
+glass kneewall at wall AREA apiece, on a screen with no control that could
+uncheck them. `sidingSqFt` had the same shape: it read the glass builder's solid
+sections whatever line was active, billing Bead Board for kneewalls the screen
+room does not have. Both now go through `wallAddOnLines(state, allOptions)` /
+`isScreenRoomLine(state)`, which is also what `buildGenerateParams` sends, so
+the prompt cannot describe a glass transom on a screen room either. The parked
+config is GATED, never deleted: flipping back must find the sunroom exactly as
+it was, the promise `wallTypeByLine` already makes for the base wall type.
+Saved quotes self-correct on open, the way the gable undercharge does.
+`node sunroom-app/__test_line_switch_pricing.mjs`.
 
 **Disabled controls explain themselves.** `generateBlockers()` returns the
 reasons; `canGenerate()` is derived from it so the two can't drift.
