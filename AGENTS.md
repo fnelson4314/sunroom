@@ -76,7 +76,8 @@ costs a whole debugging round trip.
 | `app/routers/*`, `app/main.py`, `app/database.py`, `app/auth.py`                                             | **API server** (uvicorn `--reload` picks these up on its own) **and the Celery worker** if the worker imports the same module.                                                |
 | `sunroom-backend/.env`                                                                                       | **API server AND Celery worker** — both read it at startup. See the env trap below; a restart is necessary but not always sufficient.                                          |
 | `app/auth.py`, `app/config.py`                                                                               | **API server AND Celery worker.** `AUTH_ENABLED` is read at import; the worker imports config through `tasks.py`.                                                             |
-| `sunroom-app/**`                                                                                             | **Nothing.** Expo fast-refresh. A state-shape change may need the configurator screen reopened so hooks re-initialize.                                                        |
+| `sunroom-app/**`                                                                                             | **Nothing, IF the rep is on the Expo dev server.** Fast-refresh. A state-shape change may need the configurator screen reopened so hooks re-initialize. **On the WEB app it is not live until it is rebuilt and redeployed** — see the row below.                                                        |
+| `sunroom-app/**`, and the rep uses the deployed WEB app                                                      | **Re-export and redeploy**: `EXPO_PUBLIC_API_URL=https://<api host> npm run export:web`, then `vercel deploy --prod` from `dist-web`. Nothing deploys from git (`web-host/README.md`), and `dist-web/` is a checked-in ARTIFACT — pushing a source fix changes it not at all. This cost a full round trip on 2026-09-19: a pricing fix was pushed, the rep re-tested the same session on the live site, saw the identical wrong price and reported the fix did not work. The committed bundle was six days old and built against localhost. **When the fix is for a rep working in the field, say which of these two they are on.** |
 
 > **A feature that "did not show up" is stale-process OR dropped-field, and the
 > logs now say which.** Every render prints
@@ -168,6 +169,9 @@ node __test_roof_only.mjs               # patio cover: post count + spacing (stu
 node __test_line_switch_pricing.mjs     # switching the product line: the old line's
                                         # add-ons and siding stop being priced, and
                                         # are still there when you switch back
+node __test_line_switch_e2e.mjs         # the same switch through the REAL hook:
+                                        # hydrate a saved design, tap the other
+                                        # line, read the summary the rep reads
 ```
 
 > **Two of those checks are STRUCTURAL, not behavioural** — they read `server.js`
