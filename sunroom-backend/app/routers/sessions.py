@@ -118,6 +118,47 @@ class UpdateDraftRequest(BaseModel):
         extra = "forbid"
 
 
+def _insert_configuration(row: Dict[str, Any]):
+    """Insert a configurations row, stamping WHO MADE IT.
+
+    `salesperson_name` is written HERE and nowhere else, from the verified
+    token, because it is a record of who did the session rather than a live
+    lookup of anyone's current name. Three things follow from that and all
+    three are the point:
+
+      - An ADMIN opening a rep's session sees the rep's name on the contract,
+        not their own. That is the bug this closes (user, 2026-09-19: "the
+        champion rep ... is who the session belongs to and who did the
+        session").
+      - It survives the rep renaming their account, or leaving. A contract for
+        a job done last year should still name who did it.
+      - It costs nothing at export time, which matters more here than
+        anywhere: the contract is produced in a driveway with no signal, and a
+        name that needs a network call is a blank line.
+
+    No UPDATE path ever writes it, so nothing downstream can overwrite the
+    record with whoever happens to be looking at the row.
+
+    The column is newer than the table, so a database that has not run the
+    migration retries without it rather than failing the insert — the same
+    graceful degradation `archived`, `render_urls` and `checkpoints` use. This
+    is session CREATE; 500ing it would take the whole app down over a contract
+    field.
+    """
+    try:
+        return supabase.table("configurations").insert(row).execute()
+    except Exception:
+        if "salesperson_name" not in row:
+            raise
+        logger.warning(
+            "configurations.salesperson_name is missing — run the migration; "
+            "the contract's Champion Rep line will fall back to the signed-in rep"
+        )
+        return supabase.table("configurations").insert(
+            {k: v for k, v in row.items() if k != "salesperson_name"}
+        ).execute()
+
+
 # ─── Draft routes FIRST — before /{session_id} to avoid route shadowing ──────
 
 @router.post("/draft/save")
@@ -131,6 +172,7 @@ def save_draft(
             "status": "saved_draft",
             "session_name": body.session_name,
             "salesperson_id": me.salesperson_id,
+            "salesperson_name": me.display_name,
             "draft_state": body.draft_state,
             "customer_name": body.draft_state.get("customerName"),
             "customer_email": body.draft_state.get("customerEmail"),
@@ -139,7 +181,7 @@ def save_draft(
         # yet, and writing null would wipe a url a later save had managed to set.
         if body.house_photo_url:
             row["house_photo_url"] = body.house_photo_url
-        result = supabase.table("configurations").insert(row).execute()
+        result = _insert_configuration(row)
 
         if not result.data:
             raise HTTPException(status_code=500, detail="Failed to save draft")
@@ -488,7 +530,7 @@ def create_session(
     me: Identity = Depends(require_identity),
 ):
     try:
-        result = supabase.table("configurations").insert({
+        result = _insert_configuration({
             "product_line_id": body.product_line_id,
             "selected_options": body.selected_options,
             "draft_state": body.draft_state,
@@ -499,6 +541,7 @@ def create_session(
             "customer_name": body.customer_name,
             "customer_email": body.customer_email,
             "salesperson_id": me.salesperson_id,
+            "salesperson_name": me.display_name,
             "notes": body.notes,
             "house_photo_url": body.house_photo_url,
             "status": "draft",

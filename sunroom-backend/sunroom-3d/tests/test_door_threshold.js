@@ -106,9 +106,17 @@ assert.ok(
 );
 // ...and actually handed down. A parameter that is never passed degrades
 // silently to its default (true), which is the old behaviour and no symptom.
-assert.ok(
-  /wall\.split_kneewall,\s*outwardZ,\s*hasNonDoor,/.test(src),
-  "buildWall no longer passes hasNonDoor to buildPanel — the gate is dead code",
-);
+{
+  // Its own ARGUMENT in the buildPanel call, not merely mentioned somewhere in
+  // the file. Deliberately not pinned to its neighbours: xRight was added
+  // between outwardZ and this one on 2026-09-19 and the adjacency check failed
+  // on a change that kept the gate perfectly alive.
+  const call = src.slice(src.indexOf("const panel = buildPanel("));
+  const args = call.slice(0, call.indexOf(");"));
+  assert.ok(
+    /(^|,)\s*hasNonDoor\s*,/.test(args),
+    "buildWall no longer passes hasNonDoor to buildPanel — the gate is dead code",
+  );
+}
 
 console.log("door threshold: drawn, legible, and skipped on an all-door wall");

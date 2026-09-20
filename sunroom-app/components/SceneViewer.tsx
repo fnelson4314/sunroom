@@ -147,7 +147,9 @@ export default function SceneViewer({
 
         <View style={styles.bar}>
           <Text style={styles.hint}>
-            {ready ? "Drag to rotate · pinch or scroll to zoom" : " "}
+            {ready
+              ? "Drag to rotate · pinch to zoom · tap a window or door to see which way it slides"
+              : " "}
           </Text>
           <View style={styles.actions}>
             <Button

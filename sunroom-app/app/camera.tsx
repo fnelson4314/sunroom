@@ -541,6 +541,24 @@ function Crosshair({ at }: { at: PlacedPoint }) {
   );
 }
 
+/**
+ * A gesture that has grown a SECOND finger is a pinch-zoom, not a plot.
+ *
+ * The overlay places a point on the first touch, deliberately, so that tapping
+ * and then sliding onto the exact corner is ONE gesture. The cost is that the
+ * opening finger of a pinch looks identical to a tap -- on an iPad or a Surface
+ * the rep zooms in to aim, and lands a point they never asked for (user,
+ * 2026-09-19).
+ *
+ * `touches` is every finger currently down, on native and on web alike:
+ * react-native-web builds it from the DOM's own `touches` list, and a second
+ * touchstart reaches the element that is ALREADY the responder as
+ * onResponderStart, which is the earliest this can be known.
+ */
+export const isPinchGesture = (evt: {
+  nativeEvent?: { touches?: unknown[] };
+}) => (evt?.nativeEvent?.touches?.length ?? 0) > 1;
+
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
 export default function CameraScreen() {
@@ -589,6 +607,22 @@ export default function CameraScreen() {
   // `points.slice(0, i)`, throwing that point away along with every one after
   // it, so nudging point 1 meant re-tapping the whole capture.
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  /**
+   * What the plot looked like BEFORE the current gesture, so a gesture that
+   * turns out to be a pinch can be undone whole.
+   *
+   * A snapshot rather than "remove the last point": a tap in the trace phase
+   * can also TRUNCATE the trace at an existing point, and that is not something
+   * a pop can put back. Restoring both arrays covers every branch in the
+   * handler, including whatever gets added to it next.
+   */
+  const beforeGesture = useRef<{
+    points: PlacedPoint[];
+    trace: PlacedPoint[];
+  } | null>(null);
+  /** Latched for the whole gesture: one pinch must not resume plotting when a
+   *  finger lifts and the other keeps moving. */
+  const pinchedRef = useRef(false);
 
   // A reopened design's saved points, still in 0–1 PHOTO space. They cannot be
   // placed until the overlay has been measured (onLayout) and the photo's own
@@ -1264,6 +1298,10 @@ export default function CameraScreen() {
           }
           onStartShouldSetResponder={() => true}
           onResponderGrant={(evt) => {
+            // Snapshot BEFORE anything is mutated, so a pinch can be rolled
+            // back to exactly what the rep had.
+            beforeGesture.current = { points, trace: roofTrace };
+            pinchedRef.current = false;
             const { locationX, locationY } = evt.nativeEvent;
             // A touch that lands ON a placed marker adjusts it, whatever phase
             // we are in. Checked FIRST so it always beats placing/tracing.
@@ -1298,7 +1336,24 @@ export default function CameraScreen() {
             // onto the exact corner without lifting.
             setDragIndex(points.length);
           }}
+          // Fires for the first touch too, and again for each one after it.
+          // Only the second is interesting: by then the point from the opening
+          // finger is already placed, so it is taken back rather than prevented.
+          onResponderStart={(evt) => {
+            if (pinchedRef.current || !isPinchGesture(evt)) return;
+            pinchedRef.current = true;
+            setDragIndex(null);
+            const before = beforeGesture.current;
+            if (before) {
+              setPoints(before.points);
+              setRoofTrace(before.trace);
+            }
+          }}
           onResponderMove={(evt) => {
+            // A backstop for the same thing: if a platform ever delivers the
+            // extra finger as a move rather than a start, the plot must still
+            // not follow the pinch.
+            if (pinchedRef.current || isPinchGesture(evt)) return;
             if (dragIndex === null) return;
             const { locationX, locationY } = evt.nativeEvent;
             const at = clampToPhoto(locationX, locationY);
@@ -1306,8 +1361,16 @@ export default function CameraScreen() {
               prev.map((p, i) => (i === dragIndex ? at : p)),
             );
           }}
-          onResponderRelease={() => setDragIndex(null)}
-          onResponderTerminate={() => setDragIndex(null)}
+          onResponderRelease={() => {
+            setDragIndex(null);
+            pinchedRef.current = false;
+            beforeGesture.current = null;
+          }}
+          onResponderTerminate={() => {
+            setDragIndex(null);
+            pinchedRef.current = false;
+            beforeGesture.current = null;
+          }}
         >
           <GuideLines points={points} wallCount={wallCount} />
 
@@ -1487,7 +1550,27 @@ const styles = StyleSheet.create({
   // off the overlay's measured size, so the inset never distorts the mapping.
   photoArea: { position: "absolute", top: 92, left: 0, right: 0, bottom: 132 },
   photo: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
-  overlay: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
+  // NOTHING IN THE OVERLAY IS SELECTABLE (user, 2026-09-18: the point numbers
+  // highlighting on the iPad). Plotting a point is a long-press drag over text,
+  // which is exactly the gesture iOS Safari reads as "select this" — so the
+  // number under the finger goes blue, the OS takes over the touch, and the
+  // drag the rep meant fights a selection they did not ask for.
+  //
+  // On the CONTAINER, not on each label: `user-select` inherits, RNW 0.21 only
+  // emits a rule when the deprecated `selectable` prop is passed, and the
+  // overlay is exactly the region a drag happens in — so one property covers
+  // the markers, their numbers, the crosshair and the lens, and cannot be
+  // forgotten on the next thing added here. `pointerEvents="none"` does NOT
+  // cover this: iOS selection runs below React's event system and still finds
+  // the text under the finger.
+  overlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    userSelect: "none",
+  },
   hidden: { display: "none" },
   crosshair: { position: "absolute", backgroundColor: "rgba(255,255,255,0.85)" },
   pointDotDragging: {

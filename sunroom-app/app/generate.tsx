@@ -215,7 +215,19 @@ export default function GenerateScreen() {
 
   // ─── Start the pipeline on mount ─────────────────────────
 
+  // The row this design hangs on, the moment it exists. `sessionId` is state
+  // and cannot be read back inside the async run that set it, and parkForLater
+  // used params.draftId — which is EMPTY on the preview route, where this
+  // screen is the thing that inserts the row. A parked generation with no id
+  // makes the flusher insert a SECOND one.
+  const rowIdRef = useRef<string | null>(params.draftId || null);
+
+  // Exactly once per mount. An effect with an empty dep array still runs twice
+  // under StrictMode, and each run inserts a row on the no-draft path.
+  const startedRef = useRef(false);
   useEffect(() => {
+    if (startedRef.current) return;
+    startedRef.current = true;
     startPipeline();
   }, []);
 
@@ -288,9 +300,13 @@ export default function GenerateScreen() {
         notes: params.notes || undefined,
       };
       let newSessionId: string;
-      if (params.draftId) {
-        await updateSession(params.draftId, sharedFields);
-        newSessionId = params.draftId;
+      // rowIdRef, not params.draftId: after a failure past this point the rep
+      // taps Retry, which re-runs the whole pipeline. Reading the param again
+      // there would insert a second row for a design that already has one.
+      const existingRow = rowIdRef.current;
+      if (existingRow) {
+        await updateSession(existingRow, sharedFields);
+        newSessionId = existingRow;
       } else {
         // Arriving here with no draft row is now the NORMAL path (previewing
         // and the flow menu no longer create one), so this insert has to carry
@@ -306,6 +322,7 @@ export default function GenerateScreen() {
         });
         newSessionId = session.id;
       }
+      rowIdRef.current = newSessionId;
       setSessionId(newSessionId);
       // Point the shared session at the row we just created/updated. On the
       // no-draft path this id exists NOWHERE else, so without it the editor's
@@ -413,7 +430,7 @@ export default function GenerateScreen() {
         return false;
       }
       await queueGeneration({
-        draftId: params.draftId || null,
+        draftId: rowIdRef.current,
         localId,
         sessionName: params.customerName
           ? `${params.customerName} draft`

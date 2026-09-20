@@ -230,6 +230,12 @@ class Identity:
     salesperson_id: str
     email: Optional[str] = None
     is_admin: bool = False
+    # The rep's own name, stamped onto a session at CREATE so the contract can
+    # say who did the job. From `user_metadata`, which the signed-in user can
+    # write -- fine for a name, where the worst case is a rep writing their own
+    # name wrong on their own contract, and NOT fine for the role, which is why
+    # `is_admin` above comes from `app_metadata` and must keep doing so.
+    display_name: Optional[str] = None
     # True when this came from the dev fallback rather than a verified token.
     # Only used for logging/diagnostics — never for an access decision.
     is_dev: bool = False
@@ -289,6 +295,24 @@ def _claims(token: str) -> Dict[str, Any]:
         )
 
 
+def _display_name(claims: Dict[str, Any]) -> Optional[str]:
+    """The rep's own name out of `user_metadata`, or None.
+
+    The same three keys, in the same order, as `nameFromSession` in the app's
+    Auth context -- Supabase writes whichever one the dashboard or the client
+    used, and a rep whose name is under `full_name` should not come out blank.
+
+    It NEVER falls back to the email. A gmail address printed on a contract's
+    Champion Rep line is worse than a blank the rep fills in by hand.
+    """
+    meta = claims.get("user_metadata") or {}
+    for key in ("display_name", "full_name", "name"):
+        value = meta.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 def identity_from_claims(claims: Dict[str, Any]) -> Identity:
     """Map verified claims onto an Identity.
 
@@ -311,6 +335,7 @@ def identity_from_claims(claims: Dict[str, Any]) -> Identity:
         email=claims.get("email"),
         is_admin=role == "admin",
         is_dev=False,
+        display_name=_display_name(claims),
     )
 
 

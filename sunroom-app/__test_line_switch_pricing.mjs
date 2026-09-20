@@ -72,7 +72,13 @@ const screenWall = (id, widthIn, heightIn) => ({ id, widthIn, heightIn, unitType
 const configured = (wall_system) => ({
   selectedProductLine: { id: `pl-${wall_system}`, wall_system },
   walls: [glassWall("B", "144", "96")],
-  screenRoom: { walls: [screenWall("B", "144", "96")] },
+  screenRoom: {
+    walls: [screenWall("B", "144", "96")],
+    kneewall: { enabled: false, heightIn: "", solidStyle: "panel", walls: [] },
+    chairrail: { enabled: false, heightIn: "", walls: [] },
+    handrail: { enabled: false, walls: [] },
+    transom: { enabled: false, heightIn: "" },
+  },
   wallAddOns: { B: { "o-transom": "96", "o-kneewall": "96", "o-storm": "1" } },
   solidStyles: { transom: "vinyl", kneewall: "vinyl", wing: "vinyl" },
   defaultTransomHeightIn: "18",

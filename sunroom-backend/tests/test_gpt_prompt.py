@@ -3,7 +3,9 @@
 Two things it must get right, both of which cost a paid render if wrong:
   - the frame colour is stated (without it the model took colour purely from the
     pixels and repainted a tan composite charcoal);
-  - the prompt says NOTHING about siding, for any material.
+  - no clause reaches for the HOUSE's siding, for any material. (Naming OUR
+    OWN material for a region the composite draws is a different thing and is
+    deliberate -- see _wing_phrase and _solid_kneewall_phrase.)
 
     It used to tell the model to match the house's siding "unless the house is
     brick". On a real brick job it did the opposite: it pulled the siding to a
@@ -28,7 +30,12 @@ import sys
 
 # app/ lives one level up now that this file is in tests/ (or tools/).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from app.prompt_builder import _door_styles, build_gpt_instruction  # noqa: E402
+from app.prompt_builder import (  # noqa: E402
+    _all_kneewalls_glass,
+    _door_phrases,
+    _door_styles,
+    build_gpt_instruction,
+)
 
 
 def wall_data(
@@ -50,6 +57,24 @@ def wall_data(
     if wing:
         w["gableGlass"] = {"glassType": "solid", "solidStyle": wing}
     return json.dumps([w])
+
+
+def walls_json(walls, kneewall="solid"):
+    """json.dumps for a wall list, filling in the unitMaterials the app always
+    sends.
+
+    A REAL payload always carries them (useConfigureState stamps them onto every
+    unit), and server.js resolves a missing one to GLASS -- so a fixture that
+    omitted them was describing a wall the renderer draws with glass kneewalls.
+    The prompt used to read the panel TYPE alone and call every one of them
+    solid, which is exactly the bug these tests now pin (a0729f07, 2026-09-18).
+    """
+    for w in walls:
+        w.setdefault(
+            "unitMaterials",
+            [{"kneewall": kneewall, "transom": "glass"} for _ in w.get("panelTypes", [])],
+        )
+    return json.dumps(walls)
 
 
 MATCH = "same colour as the house"
@@ -306,8 +331,15 @@ assert "sliding glass patio door" in build_gpt_instruction(
     wall_data=wall_data(panel_type="door")
 ), "an unset door style must fall back to sliding, like the renderer"
 
-# No siding wording for ANY material, anywhere in the config — kneewall, transom
-# or gable wing. The composite already draws it; the model only has to copy it.
+# NOTHING may reach for the HOUSE's siding, for any material anywhere in the
+# config. That is the brick bug and it stays deleted: it asked the model to
+# perceive, judge, then recolour a region it cannot segment, and it pulled the
+# gable and transom glass along with it.
+#
+# Naming OUR OWN material for a region the composite draws is a different
+# thing and is now deliberate — _wing_phrase for the accent panel, and
+# _solid_kneewall_phrase for the band — so this no longer bans the word
+# "siding" outright. What it bans is the house.
 for wd in (
     wall_data(),
     wall_data(knee="vinyl"),
@@ -318,7 +350,66 @@ for wd in (
     p = build_gpt_instruction(wall_color="tan", wall_data=wd)
     assert MATCH not in p, "the house-matching clause must stay gone"
     assert "brick" not in p, "no brick judgement — the model cannot make it"
-    assert "siding" not in p, "no siding wording at all"
+    assert "house's" not in p, "nothing may derive a colour from the house"
+
+# A PANEL kneewall earns no material sentence: it is the system's own
+# always-white aluminium, it has no courses to describe, and describing it was
+# how the deleted clause pulled it towards the house.
+assert "They are " not in build_gpt_instruction(
+    wall_color="tan", wall_data=wall_data(knee="panel")
+), "a panel kneewall must earn no material sentence at all"
+
+# A VINYL or HARDIEBOARD one does. The band is drawn with real lap courses and
+# said nothing about them — geometry only ("keep the sections exactly the
+# height and position they are drawn") — which is the wing clause's situation
+# before 2026-09-17, and the wing came back flat on a correctly drawn
+# composite. The courses are the weaker of the two signals: the band is seen
+# at a grazing angle, and CLAUDE.md records it measuring DEAD FLAT.
+for style, words in (
+    ("vinyl", "white vinyl lap siding"),
+    ("hardieboard", "hardieboard lap siding"),
+):
+    p = build_gpt_instruction(wall_color="tan", wall_data=wall_data(knee=style))
+    assert words in p, f"{style} kneewall is unnamed: {p}"
+
+# MIXED falls back to silence, the same answer _wing_phrase gives: naming one
+# of them needs a wall NAME, and this builder never hands the model one.
+mixed_knee = json.dumps([
+    {
+        "id": "B",
+        "panelTypes": ["oper_kneewall", "oper_kneewall"],
+        "unitDoorStyles": ["", ""],
+        "unitMaterials": [
+            {"kneewall": "solid", "kneewallSolidStyle": "vinyl"},
+            {"kneewall": "solid", "kneewallSolidStyle": "hardieboard"},
+        ],
+    }
+])
+assert "lap siding" not in build_gpt_instruction(wall_data=mixed_knee), mixed_knee
+
+# ...and it is VISIBLE-scoped like every other claim here. A vinyl band on a
+# wall the camera cannot see has no pixels, and naming what has no pixels is
+# how this project painted a door onto a bare wall eight times running.
+two_walls = json.dumps([
+    {
+        "id": "B",
+        "panelTypes": ["oper_kneewall"],
+        "unitDoorStyles": [""],
+        "unitMaterials": [{"kneewall": "solid", "kneewallSolidStyle": "panel"}],
+    },
+    {
+        "id": "C",
+        "panelTypes": ["oper_kneewall"],
+        "unitDoorStyles": [""],
+        "unitMaterials": [{"kneewall": "solid", "kneewallSolidStyle": "vinyl"}],
+    },
+])
+assert "lap siding" not in build_gpt_instruction(
+    wall_data=two_walls, visible_walls=["B"]
+), "a hidden wall's vinyl band must not be described"
+assert "white vinyl lap siding" in build_gpt_instruction(
+    wall_data=two_walls, visible_walls=["C"]
+), "the visible wall's band must be"
 
 # Sentences must never run together — they did once, giving the model
 # "...are white.Change ONLY...". Asserted as the CLASS rather than one adjacency:
@@ -531,7 +622,7 @@ print(f"ok — frame colour always stated, no siding wording, kneewall clause "
 # (x = -6.37, wall C at x = 12.00) sees from behind. Eight generations in a row
 # painted a door onto a visible wall. Eight for eight out of a stochastic model
 # is the tell: it was obeying, not guessing.
-side_door = json.dumps([
+side_door = walls_json([
     {"id": "A", "panelTypes": ["oper_kneewall", "oper_kneewall"],
      "unitDoorStyles": ["sliding", "sliding"]},
     {"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
@@ -587,7 +678,7 @@ print(f"doors: only described when the camera can see the wall they are on "
 # structure's leftmost drawn edge, 1 = its rightmost) and this turns it into one
 # short phrase. Buckets rather than a percentage: "at 4% from the left" is a
 # number to reason about, "at the far left end" is a place to look.
-one_door = json.dumps([
+one_door = walls_json([
     {"id": "B", "panelTypes": ["door_t", "oper_tk", "oper_tk", "oper_tk"],
      "unitDoorStyles": ["sliding"] * 4},
 ])
@@ -635,7 +726,7 @@ for empty in (None, []):
 # cannot carry a stray position sentence.
 no_door = build_gpt_instruction(
     wall_system="4_inch", wall_color="white",
-    wall_data=json.dumps([{"id": "B", "panelTypes": ["oper_tk"], "unitDoorStyles": [""]}]),
+    wall_data=walls_json([{"id": "B", "panelTypes": ["oper_tk"], "unitDoorStyles": [""]}]),
     roof_style="studio", visible_walls=["B"], door_spots=[{"wall": "B", "t": 0.1}],
 )
 assert "door" not in no_door.lower(), no_door
@@ -712,7 +803,7 @@ def test_door_is_identified_by_bay_not_by_region():
          "unitDoorStyles": ["sliding"]},
         {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
     ]
-    wd = json.dumps(walls)
+    wd = walls_json(walls)
     kw = dict(wall_system="4_inch", wall_color="white", wall_data=wd,
               roof_style="under_existing", roof_visible=False,
               visible_walls=["B", "C"])
@@ -755,6 +846,9 @@ def test_door_is_identified_by_bay_not_by_region():
     assert "panel bays" not in old
 
 
+CONTRAST = "Every other bay stands on a solid kneewall panel"
+
+
 def test_floor_contrast_is_only_claimed_when_it_is_true():
     """A false claim in the highest-attention sentence is worse than no claim."""
     kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
@@ -763,27 +857,31 @@ def test_floor_contrast_is_only_claimed_when_it_is_true():
 
     # A full-height FIXED pane also reaches the floor, so the door is not the
     # only one and the sentence must not be emitted.
-    mixed = json.dumps([{"id": "B", "panelTypes": ["door_t", "oper_tk", "fixed_glass"],
+    mixed = walls_json([{"id": "B", "panelTypes": ["door_t", "oper_tk", "fixed_glass"],
                          "unitDoorStyles": ["sliding"]}])
     txt = build_gpt_instruction(wall_data=mixed, door_spots=spot, **kw)
+    assert CONTRAST not in txt
     assert "runs all the way down to the floor" not in txt
     assert "the leftmost of the 3 panel bays" in txt, "the ordinal is unaffected"
 
-    # No kneewall anywhere: nothing to contrast against.
-    none_kn = json.dumps([{"id": "B", "panelTypes": ["door_t", "fixed_glass"],
+    # No kneewall anywhere: nothing to contrast the door AGAINST, so the
+    # contrast sentence stays out. The room still says its glass reaches the
+    # floor -- a different claim, about every bay rather than about the one
+    # that is a door, and it is tested on its own below.
+    none_kn = walls_json([{"id": "B", "panelTypes": ["door_t", "fixed_glass"],
                            "unitDoorStyles": ["sliding"]}])
-    assert "runs all the way down to the floor" not in build_gpt_instruction(
+    assert CONTRAST not in build_gpt_instruction(
         wall_data=none_kn, door_spots=spot, **kw)
 
     # Two doors read as plural rather than "the door".
-    two = json.dumps([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
+    two = walls_json([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
                        "unitDoorStyles": ["sliding", "sliding"]}])
     t2 = build_gpt_instruction(wall_data=two, door_spots=spot, **kw)
     assert "the 2 doors are the only bays whose glass runs all the way down" in t2
 
     # A HIDDEN wall cannot make the claim false for the walls on screen, and a
     # hidden wall that breaks it fails CLOSED rather than lying.
-    hidden_ok = json.dumps([
+    hidden_ok = walls_json([
         {"id": "B", "panelTypes": ["door_t", "oper_tk"], "unitDoorStyles": ["sliding"]},
         {"id": "A", "panelTypes": ["fixed_glass"]},
     ])
@@ -795,6 +893,282 @@ test_door_is_identified_by_bay_not_by_region()
 print("doors: named by BAY (ordinal + floor contrast), not by a region of the picture")
 test_floor_contrast_is_only_claimed_when_it_is_true()
 print("doors: the floor contrast is claimed only when it is literally true")
+
+def test_a_glass_kneewall_is_never_called_solid():
+    """Session a0729f07 (user, 2026-09-18). The panel TYPE is not the material.
+
+    Every kneewall in that room is GLASS. The instruction said both of these:
+
+      "Pay very close attention to where there is kneewall: keep the solid
+       kneewall sections exactly the height and position they are drawn"
+      "Every other bay stands on a solid kneewall panel, so the 3 doors are the
+       only bays whose glass runs all the way down to the floor."
+
+    -- about sections that are not drawn anywhere. The model obliged: it gave
+    the one visible operable window a solid kneewall and invented one under a
+    door as well. Two readers of the config tested `panelTypes` against
+    KNEEWALL_PANEL_TYPES, which only says a kneewall SECTION exists;
+    `unitMaterials[i].kneewall` is what says whether it is glass or solid, and
+    server.js resolves a missing one to GLASS.
+
+    Both clauses go through _visible_bays now, so they cannot disagree.
+    """
+    kw = dict(wall_system="4_inch", wall_color="bronze", roof_style="under_existing",
+              roof_visible=False, visible_walls=["B", "C"])
+    bays = ["door_t", "oper_tk", "door_t", "door_t"]
+    spots = [{"wall": "B", "t": 0.05, "index": 1, "bays": 4, "runs": [1, 3],
+              "narrowest": True, "widthRatio": 0.5},
+             {"wall": "C", "t": 0.6, "index": 3, "bays": 4},
+             {"wall": "C", "t": 0.9, "index": 4, "bays": 4}]
+    wall = lambda kn: walls_json(
+        [{"id": "B", "panelTypes": bays,
+          "unitDoorStyles": ["sliding", "", "sliding", "sliding"]}], kneewall=kn)
+
+    glass = build_gpt_instruction(wall_data=wall("glass"), door_spots=spots, **kw)
+    assert "kneewall" not in glass, glass
+    assert CONTRAST not in glass
+    # The rest of the instruction is untouched -- this drops two claims, it does
+    # not disable the door clause.
+    assert "sliding glass patio door" in glass
+    assert "There are 4 panel bays in view" in glass
+
+    # The SAME config with solid kneewalls still earns both, or the fix would
+    # just be "never mention kneewalls".
+    solid = build_gpt_instruction(wall_data=wall("solid"), door_spots=spots, **kw)
+    assert "keep the solid kneewall sections" in solid
+    assert "the 3 doors are the only bays whose glass runs all the way down" in solid
+
+    # MULTI-DOOR: "It is the narrowest bay" follows "the 3 doors are ...", so
+    # the pronoun has no referent and the only available reading is that all
+    # three should be that narrow. Withheld, exactly as the position phrase is.
+    assert "It is the narrowest bay" not in solid, solid
+    assert "It is the narrowest bay" not in glass
+    one = build_gpt_instruction(
+        wall_data=walls_json([{"id": "B", "panelTypes": ["door_t", "oper_tk"],
+                               "unitDoorStyles": ["sliding", ""]}]),
+        door_spots=[{"wall": "B", "t": 0.05, "index": 1, "bays": 2,
+                     "narrowest": True, "widthRatio": 0.4}], **kw)
+    assert "It is the narrowest bay" in one, "one door still gets the width fact"
+
+    # A kneewall on a HIDDEN wall is not in the picture, so it is not described.
+    hidden = walls_json([
+        {"id": "B", "panelTypes": ["door_t", "fixed_glass"], "unitDoorStyles": ["sliding", ""]},
+        {"id": "A", "panelTypes": ["oper_tk"]},
+    ])
+    assert "kneewall" not in build_gpt_instruction(
+        wall_data=hidden, door_spots=[spots[0]],
+        **{**kw, "visible_walls": ["B"]})
+
+
+
+def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
+    """Session 47dc11d9 (user, 2026-09-19). Silence is not neutral.
+
+    Four operable bays, every kneewall GLASS, and the a0729f07 fix above did
+    its job: the instruction said nothing at all about kneewalls. Checked
+    against the stored debug triple, the composite drew them correctly as glass
+    over a rail, and the RAW model output came back with a solid white skirt
+    across all four bays.
+
+    So the model is not missing the pixels, it is overriding them with its own
+    prior about what sits at the base of a sunroom -- the door-width and
+    wing-panel pattern exactly, and the fix is the same one both of those got:
+    state the fact the config knows, affirmatively, and the prior has nothing
+    left to correct.
+    """
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="studio",
+              roof_visible=True, visible_walls=["B", "C"])
+    glassy = walls_json(
+        [{"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+          "unitDoorStyles": ["", ""]},
+         {"id": "C", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+          "unitDoorStyles": ["", ""]}], kneewall="glass")
+    txt = build_gpt_instruction(wall_data=glassy, **kw)
+    assert "The low panel at the bottom of every bay is glass" in txt, txt
+    # AFFIRMATIVE. It may not reach for the thing it is trying to prevent: the
+    # noun in the sentence is the noun the model draws (hinged doors, 2026-07).
+    assert "solid" not in txt and "skirt" not in txt, txt
+    # And it is still SHORT. The long variant lost a measured A/B.
+    assert len(txt) < 1400, len(txt)
+
+    # The SOLID config keeps its own clause and never gets this one, or the two
+    # would be claiming opposite things about the same band.
+    solid = build_gpt_instruction(wall_data=walls_json(
+        [{"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+          "unitDoorStyles": ["", ""]}], kneewall="solid"), **kw)
+    assert "keep the solid kneewall sections" in solid
+    assert "The low panel at the bottom of every bay is glass" not in solid, solid
+
+    # A DOOR BAY HAS NO KNEEWALL SECTION, so "every bay" would be a false claim
+    # about the doorway -- and a false claim here is how a doorway gets filled
+    # in. Mixed falls back to silence.
+    mixed = build_gpt_instruction(wall_data=walls_json(
+        [{"id": "B", "panelTypes": ["door", "oper_kneewall"],
+          "unitDoorStyles": ["sliding", ""]}], kneewall="glass"), **kw)
+    assert "The low panel at the bottom of every bay" not in mixed, mixed
+
+    # VISIBLE WALLS ONLY, like everything else in this builder. The real
+    # session's only door is on wall A, which the camera cannot see -- that is
+    # why its visible bays are all glass-kneewalled and it earns the sentence.
+    real = [{"id": "A", "panelTypes": ["door"], "unitDoorStyles": ["sliding"]},
+            {"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+             "unitDoorStyles": ["", ""]},
+            {"id": "C", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+             "unitDoorStyles": ["", ""]}]
+    seen = build_gpt_instruction(wall_data=walls_json(real, kneewall="glass"), **kw)
+    assert "The low panel at the bottom of every bay is glass" in seen, seen
+    all_walls = build_gpt_instruction(
+        wall_data=walls_json(real, kneewall="glass"),
+        **{**kw, "visible_walls": None})
+    assert "The low panel at the bottom of every bay" not in all_walls, all_walls
+
+    # The helper's own contract, because the if/else above hides half of it:
+    # a MIXED band never reaches the else branch at all (_has_solid_kneewall is
+    # already true), so nothing else here can tell the material test from a
+    # test that only asks whether the section exists.
+    mixed_band = json.dumps([{"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
+                              "unitDoorStyles": ["", ""],
+                              "unitMaterials": [{"kneewall": "solid", "transom": "glass"},
+                                                {"kneewall": "glass", "transom": "glass"}]}])
+    assert not _all_kneewalls_glass(mixed_band, ["B"]), "one solid bay is not all glass"
+
+    # A room with no kneewall anywhere gets the GENERAL sentence instead --
+    # see the next test. There is no "low panel" in a fixed_glass bay, so this
+    # wording would be a false claim about a region that is not drawn.
+    none = build_gpt_instruction(wall_data=walls_json(
+        [{"id": "B", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""]}]), **kw)
+    assert "The low panel at the bottom of every bay" not in none, none
+
+
+test_a_glass_kneewall_is_named_rather_than_left_unsaid()
+print("kneewall: a GLASS kneewall is stated, not left for the model to guess")
+
+
+FLOOR = "runs all the way down to the floor in every bay"
+
+
+def test_a_room_with_no_kneewall_says_its_glass_reaches_the_floor():
+    """The 47dc11d9 lesson, one step more general (2026-09-19).
+
+    That fix only reaches bays that own a kneewall SECTION, so it is silent on
+    the rooms with no kneewall at all -- a wall of fixed_glass, a wall of
+    fixed_transom, or any glass-kneewall room that also has a door in view,
+    which is the commonest shape there is. Those said nothing whatsoever about
+    their base.
+
+    Silence is not neutral: the prior that beat correctly-drawn glass
+    kneewalls on 47dc11d9 is "a sunroom has a solid band at its base", and a
+    room with no kneewall meets it with even less in the picture arguing back
+    -- there is not even a rail whose material could be read the right way.
+
+    The sentence says nothing about a "low panel", so unlike the one above it
+    is true of a doorway too.
+    """
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="studio",
+              roof_visible=True, visible_walls=["B"])
+    for types in (["fixed_glass", "fixed_glass"],
+                  ["fixed_transom", "fixed_transom"],
+                  ["door", "fixed_glass"]):
+        txt = build_gpt_instruction(
+            wall_data=walls_json([{"id": "B", "panelTypes": types,
+                                   "unitDoorStyles": ["sliding"] * len(types)}]), **kw)
+        assert f"The glass {FLOOR}" in txt, (types, txt)
+        # AFFIRMATIVE: the noun in the sentence is the noun the model draws.
+        assert "skirt" not in txt, txt
+
+    # A glass kneewall beside a DOOR now earns it, where the "low panel"
+    # wording had to stand down.
+    with_door = build_gpt_instruction(
+        wall_data=walls_json([{"id": "B", "panelTypes": ["door", "oper_kneewall"],
+                               "unitDoorStyles": ["sliding", ""]}], kneewall="glass"), **kw)
+    assert f"The glass {FLOOR}" in with_door, with_door
+
+    # ONE solid band anywhere in view and the claim is false, so it is not
+    # made. This is the whole guard: the sentence is about EVERY bay.
+    solid = build_gpt_instruction(
+        wall_data=walls_json([{"id": "B", "panelTypes": ["fixed_glass", "oper_kneewall"],
+                               "unitDoorStyles": ["", ""]}], kneewall="solid"), **kw)
+    assert FLOOR not in solid, solid
+    # ...and a full-height SOLID PANEL bay kills it too, which the case above
+    # cannot prove: a solid kneewall sends the clause down the other branch
+    # entirely, so only a solid bay with no kneewall reaches this test.
+    panel_bay = build_gpt_instruction(
+        wall_data=walls_json([{"id": "B", "panelTypes": ["fixed_glass", "solid_panel"],
+                               "unitDoorStyles": ["", ""]}], kneewall="glass"), **kw)
+    assert FLOOR not in panel_bay, panel_bay
+
+    # VISIBLE walls only, like everything else here.
+    hidden_solid = walls_json([
+        {"id": "B", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""]},
+        {"id": "A", "panelTypes": ["oper_kneewall"], "unitDoorStyles": [""]},
+    ], kneewall="solid")
+    assert f"The glass {FLOOR}" in build_gpt_instruction(wall_data=hidden_solid, **kw)
+    assert FLOOR not in build_gpt_instruction(
+        wall_data=hidden_solid, **{**kw, "visible_walls": None})
+
+    # A SCREEN room says insect screen, not glass -- and only when its
+    # structure-wide kneewall skirt is off. That band is solid panel / vinyl /
+    # hardieboard and lives in screenOptions, NOT in wallData, so a reader
+    # given only wallData cannot tell a porch that is mesh to the ground from
+    # one with a knee-high band across it.
+    scr = walls_json([{"id": "B", "panelTypes": ["screen_t", "screen_t"],
+                       "unitDoorStyles": ["", ""]}], kneewall="screen")
+    skw = {**kw, "wall_system": "2_inch"}
+    off = build_gpt_instruction(
+        wall_data=scr, screen_options={"kneewall": {"enabled": False}}, **skw)
+    assert f"The insect screen {FLOOR}" in off, off
+    assert "glass" not in off, "a screened porch has no glass"
+    on = build_gpt_instruction(
+        wall_data=scr,
+        screen_options={"kneewall": {"enabled": True, "heightIn": "24"}}, **skw)
+    assert FLOOR not in on, on
+    # Per WALL, the same test scene.html's railOnThisWall makes: a skirt on a
+    # wall the camera cannot see does not put one in the picture.
+    far = build_gpt_instruction(
+        wall_data=scr,
+        screen_options={"kneewall": {"enabled": True, "walls": ["C"]}}, **skw)
+    assert f"The insect screen {FLOOR}" in far, far
+    # FAILS CLOSED. No screenOptions at all (an older payload, a harness) could
+    # mean either, and this claim must never be made on a guess.
+    assert FLOOR not in build_gpt_instruction(wall_data=scr, **skw)
+
+
+test_a_room_with_no_kneewall_says_its_glass_reaches_the_floor()
+print("kneewall: a room with none says its glass reaches the floor, and a porch says screen")
+
+def test_a_doors_transom_follows_its_material():
+    """Same split, one clause over: `door_t` says a transom EXISTS, the material
+    says what it is, and `door_t` exposes that control (PANEL_TYPE_FEATURE_MAP)
+    while scene.html draws lap courses there on "solid". Found by sweeping for
+    the a0729f07 class rather than from a render.
+
+    Falling back to the plain "sliding" phrase is NOT the answer: it says "two
+    FULL-HEIGHT glass panels", which is how a transom got deleted in 2026-08-26.
+    """
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
+              roof_visible=False, visible_walls=["B"])
+    wall = lambda t: json.dumps([{
+        "id": "B", "panelTypes": ["door_t", "fixed_glass"],
+        "unitDoorStyles": ["sliding", ""],
+        "unitMaterials": [{"transom": t, "kneewall": "glass"},
+                          {"transom": "glass", "kneewall": "glass"}]}])
+
+    glass = build_gpt_instruction(wall_data=wall("glass"), **kw)
+    assert "a separate glass transom panel spanning the full width" in glass
+    solid = build_gpt_instruction(wall_data=wall("solid"), **kw)
+    assert "a separate solid panel spanning the full width" in solid
+    assert "glass transom" not in solid, solid
+    # Either way the door's own glass must NOT be called full-height, which is
+    # the claim that erased a transom the composite had drawn correctly.
+    for txt in (glass, solid):
+        assert "full-height glass panels" not in txt
+        assert "above the door's head rail" in txt
+
+
+test_a_glass_kneewall_is_never_called_solid()
+print("kneewall: the panel TYPE says a section exists, the MATERIAL says what it is")
+test_a_doors_transom_follows_its_material()
+print("doors: a door's transom is called glass or solid to match what is drawn")
 
 def test_the_bay_grid_is_stated_by_corner_not_by_wall_name():
     """What the model rebuilds wrong is the DIVISION of the wall, not the parts.
@@ -810,7 +1184,7 @@ def test_the_bay_grid_is_stated_by_corner_not_by_wall_name():
          "unitDoorStyles": ["sliding"]},
         {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
     ]
-    kw = dict(wall_system="4_inch", wall_color="white", wall_data=json.dumps(walls),
+    kw = dict(wall_system="4_inch", wall_color="white", wall_data=walls_json(walls),
               roof_style="under_existing", roof_visible=False, visible_walls=["B", "C"])
     txt = build_gpt_instruction(
         door_spots=[{"wall": "B", "t": 0.04, "index": 1, "bays": 6, "runs": [4, 2]}], **kw)
@@ -843,7 +1217,7 @@ def test_the_bay_grid_is_stated_by_corner_not_by_wall_name():
     # A config with no door pays nothing for the grid sentence.
     no_door = build_gpt_instruction(
         wall_system="4_inch", wall_color="white", roof_style="under_existing",
-        wall_data=json.dumps([{"id": "B", "panelTypes": ["oper_tk", "oper_tk"]}]),
+        wall_data=walls_json([{"id": "B", "panelTypes": ["oper_tk", "oper_tk"]}]),
         door_spots=[{"wall": "B", "t": 0.04, "index": 1, "bays": 2, "runs": [2]}])
     assert "panel bays in view" not in no_door
 
@@ -870,7 +1244,7 @@ def test_the_door_width_is_stated_with_its_reason():
          "unitDoorStyles": ["sliding"]},
         {"id": "C", "panelTypes": ["oper_tk", "oper_tk"]},
     ]
-    kw = dict(wall_system="4_inch", wall_color="white", wall_data=json.dumps(walls),
+    kw = dict(wall_system="4_inch", wall_color="white", wall_data=walls_json(walls),
               roof_style="under_existing", roof_visible=False, visible_walls=["B", "C"])
     spot = lambda **kw2: [{"wall": "B", "t": 0.04, "index": 1, "bays": 6,
                            "runs": [4, 2], **kw2}]
@@ -921,7 +1295,7 @@ def test_singular_and_plural_agree_with_the_doors_the_camera_can_see():
     count two sentences later. The count now lives in the opening, where it can
     agree.
     """
-    one = json.dumps([{"id": "B", "panelTypes": ["door_t", "oper_tk"],
+    one = walls_json([{"id": "B", "panelTypes": ["door_t", "oper_tk"],
                        "unitDoorStyles": ["sliding"]}])
     kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
               roof_visible=False, visible_walls=["B"])
@@ -930,7 +1304,7 @@ def test_singular_and_plural_agree_with_the_doors_the_camera_can_see():
     assert "Pay very close attention to the door: it is " in t1
     assert "There are 1 of them" not in t1
 
-    many = json.dumps([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
+    many = walls_json([{"id": "B", "panelTypes": ["door_t", "door_t", "oper_tk"],
                         "unitDoorStyles": ["sliding", "sliding"]}])
     t3 = build_gpt_instruction(
         wall_data=many,
@@ -955,3 +1329,198 @@ def test_singular_and_plural_agree_with_the_doors_the_camera_can_see():
 
 test_singular_and_plural_agree_with_the_doors_the_camera_can_see()
 print("doors: the clause is singular or plural to match what the camera sees")
+
+# ── The gable/wing accent is NAMED (2026-09-17) ─────────────────────────────
+# A walled room's gable triangle / studio wing had no textual anchor at all —
+# only the patio cover's did. CLAUDE.md parked adding one, suspecting the wing
+# was collateral damage from the roof clause and noting a wing sentence costs
+# characters where the long variant already lost an A/B.
+#
+# It is not collateral damage. A screen room's wings came back SOLID on a real
+# generation whose instruction says nothing about them anywhere. The composite
+# draws them correctly — buildWing fills the shape with screenMat, a dark unlit
+# mesh, quite distinct from the lap-coursed panel a solid wing gets — so the
+# model is not missing the pixels, it is overriding them with a prior about what
+# sits under a porch roof. Same shape as the door WIDTH bug, same fix: state the
+# fact the config knows.
+_wing_wall = lambda wid, gtype: {
+    "id": wid, "widthFt": "12", "heightFt": "8",
+    "panelTypes": ["screen", "screen"], "unitDoorStyles": ["", ""],
+    "gableGlass": {"glassType": gtype, "count": 2},
+}
+
+# A STUDIO carries the wing on the SIDE walls; a GABLE carries it on the front
+# wall. Asking for it on a wall that has none would name something with no
+# pixels, which is the mistake _door_styles made for eight straight renders.
+screen_wings = json.dumps([_wing_wall("A", "uninsulated"), _wing_wall("C", "uninsulated")])
+out = build_gpt_instruction(
+    wall_system="2_inch", wall_data=screen_wings, roof_style="studio",
+    visible_walls=["A", "C"],
+)
+assert "accent panel above the wall panels" in out, out
+assert "insect screen" in out, out
+# AFFIRMATIVE. Naming the thing it must NOT be would put that noun in the
+# sentence — how hinged doors got painted over sliding ones (2026-07-12).
+assert "not a solid" not in out.lower(), out
+assert "solid panel" not in out.lower(), out
+
+# Solid wings say so, in the SAME vocabulary the long prompt already uses for
+# these materials rather than a second one invented here.
+solid = json.dumps([_wing_wall("A", "solid"), _wing_wall("C", "solid")])
+out_solid = build_gpt_instruction(
+    wall_system="2_inch", wall_data=solid, roof_style="studio",
+    visible_walls=["A", "C"],
+)
+assert "accent panel above the wall panels" in out_solid, out_solid
+assert "insect screen" not in out_solid, out_solid
+
+# A glass room's non-solid wing is GLAZING, not mesh.
+glass = json.dumps([
+    {"id": "B", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""],
+     "gableGlass": {"glassType": "uninsulated"}},
+])
+out_glass = build_gpt_instruction(
+    wall_system="4_inch", wall_data=glass, roof_style="gable", visible_walls=["B"],
+)
+assert "accent panel above the wall panels is glass" in out_glass, out_glass
+
+# SILENT when it cannot say something true of every visible wing:
+#   - a wing the camera cannot see has no pixels to describe
+#   - a MIXED room would need a wall NAME, and the visible walls already
+#     partition the picture, so a name is a noun the model must map onto it
+for label, kw in (
+    ("hidden", dict(wall_data=screen_wings, visible_walls=["B"])),
+    ("mixed", dict(
+        wall_data=json.dumps([_wing_wall("A", "solid"), _wing_wall("C", "uninsulated")]),
+        visible_walls=["A", "C"])),
+    # A studio's front wall carries no wing at all.
+    ("wrong wall", dict(
+        wall_data=json.dumps([_wing_wall("B", "uninsulated")]), visible_walls=["B"])),
+):
+    o = build_gpt_instruction(wall_system="2_inch", roof_style="studio", **kw)
+    assert "accent panel" not in o, f"{label}: {o}"
+
+# It must sit BEFORE the kneewall/door pair, never between them: the bay where
+# the kneewall band stops IS the door's bay, and those two facts identify it
+# only while they are adjacent.
+kneed = walls_json([
+    {"id": "A", "panelTypes": ["fixed_tk", "door"], "unitDoorStyles": ["", "sliding"],
+     "unitMaterials": [{"kneewall": "solid"}, {"kneewall": "glass"}],
+     "gableGlass": {"glassType": "uninsulated"}},
+])
+o = build_gpt_instruction(
+    wall_system="4_inch", wall_data=kneed, roof_style="studio",
+    visible_walls=["A"], door_spots=[{"wall": "A", "t": 0.8}],
+)
+if "accent panel" in o and "Pay very close attention to the door" in o:
+    assert o.index("accent panel") < o.index("Pay very close attention to the door"), o
+print("wings: the end accent panel is named, affirmatively, for visible walls only")
+
+
+# ── Two doors must not describe each other out of existence (2026-09-19) ─────
+def test_two_doors_of_one_style_do_not_contradict_each_other():
+    """A door_t on the front wall and a plain door on the side, both sliding.
+
+    An entirely ordinary config, and the `and` join produced a sentence that
+    denied itself inside the highest-emphasis position in the instruction:
+
+        Pay very close attention to the 2 doors: they are a sliding glass
+        patio door, two glass panels ... under a separate glass transom panel
+        ... and a sliding glass patio door, two FULL-HEIGHT glass panels ...
+
+    That is the 2026-08-26 transom deletion exactly -- "full-height" is a
+    claim about panel height and it is false about the door standing next to
+    this one -- arriving through the join instead of through the phrase table,
+    which is why the _t variants could not catch it. It is also the same noun
+    twice, near-verbatim.
+
+    Found by sweeping the renderer's own doorSpots across camera positions,
+    not from a render: it needs two doors on two different walls with the
+    camera off the right-hand corner, which no fixture had.
+    """
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="studio",
+              roof_visible=True, visible_walls=["B", "C"])
+    spots = [{"wall": "B", "t": 0.58, "index": 4, "bays": 6, "runs": [4, 2]},
+             {"wall": "C", "t": 0.80, "index": 5, "bays": 6, "runs": [4, 2]}]
+    mixed = walls_json([
+        {"id": "B", "panelTypes": ["oper_tk", "door_t"], "unitDoorStyles": ["", "sliding"]},
+        {"id": "C", "panelTypes": ["door", "oper_tk"], "unitDoorStyles": ["sliding", ""]},
+    ])
+    txt = build_gpt_instruction(wall_data=mixed, door_spots=spots, **kw)
+
+    # ONE description, and it claims neither the transom nor full-height --
+    # what is left is true of both doors.
+    assert txt.count("sliding glass patio door") == 1, txt
+    assert "full-height" not in txt, txt
+    assert "transom" not in txt, txt
+    # The parts that identify a slider at all are still there.
+    assert "central stile" in txt and "C-shaped pull" in txt
+    # ...and the lead agrees with the one description it introduces.
+    assert "Pay very close attention to the 2 doors: each is " in txt, txt
+
+    # Two GENUINELY different styles are two different objects and both are
+    # still named -- this must not collapse everything to one phrase.
+    two_styles = walls_json([
+        {"id": "B", "panelTypes": ["door", "oper_tk"], "unitDoorStyles": ["sliding", ""]},
+        {"id": "C", "panelTypes": ["door", "oper_tk"], "unitDoorStyles": ["french", ""]},
+    ])
+    both = build_gpt_instruction(wall_data=two_styles, door_spots=spots, **kw)
+    assert "sliding glass patio door" in both and "french double doors" in both, both
+    assert "Pay very close attention to the 2 doors: they are " in both, both
+
+    # ONE door of each variant on its own keeps its full wording -- the merge
+    # may only fire when a style is in view under more than one variant, or it
+    # would delete the transom fact from every room that has one.
+    assert "transom" in " ".join(_door_phrases(["sliding_t"], True))
+    assert "full-height" in " ".join(_door_phrases(["sliding"], True))
+    # A SOLID transom collapses the same way rather than arguing with a glass
+    # one, and a screen door pair does too.
+    for keys in (["sliding_t", "sliding_ts"], ["screen_door", "screen_door_t"]):
+        merged = _door_phrases(keys, True)
+        assert len(merged) == 1, (keys, merged)
+        assert "transom" not in merged[0], (keys, merged)
+
+
+test_two_doors_of_one_style_do_not_contradict_each_other()
+print("doors: two of one style say only what is true of both")
+
+
+# ── The instruction uses ONE noun for the structure (2026-09-19) ─────────────
+def test_the_position_phrase_uses_the_callers_noun():
+    """A screened porch's instruction opened "photorealistic screened porch"
+    and closed "Change ONLY the drawn screened porch", and said "panel bay 3
+    of the 5 across the SUNROOM" in between.
+
+    A second noun for the same object is the thing this builder refuses to do
+    with wall names, for the same reason: it is a noun the model has to map
+    onto the image, and every time this project handed it one it drew one.
+
+    The ROOF sentence's own "sunroom" is deliberate and stays -- it says so in
+    place, being the wording the measured A/B shipped with.
+    """
+    wd = walls_json([{"id": "B", "panelTypes": ["screen_door", "screen", "screen"],
+                      "unitDoorStyles": ["screen", "", ""]}], kneewall="screen")
+    kw = dict(wall_color="white", roof_style="studio", roof_visible=False,
+              visible_walls=["B"],
+              door_spots=[{"wall": "B", "t": 0.1, "index": 1, "bays": 3, "runs": [3]}])
+    porch = build_gpt_instruction(wall_system="2_inch", wall_data=wd, **kw)
+    assert "across the screened porch" in porch, porch
+    assert "sunroom" not in porch, porch
+
+    room = build_gpt_instruction(wall_system="4_inch", wall_data=walls_json(
+        [{"id": "B", "panelTypes": ["door", "oper_tk", "oper_tk"],
+          "unitDoorStyles": ["sliding", "", ""]}]), **kw)
+    assert "across the sunroom" in room, room
+
+    # The region-only fallback (an older renderer reports no index) carries the
+    # noun too, and drops its duplicate when the ordinal is present.
+    far = build_gpt_instruction(
+        wall_system="2_inch", wall_data=wd,
+        **{**kw, "door_spots": [{"wall": "B", "t": 0.05}]})
+    assert "at the far left end of the screened porch" in far, far
+    assert "across the screened porch, at the far left end." in porch.replace(
+        "the leftmost of the 3 panel bays ", ""), porch
+
+
+test_the_position_phrase_uses_the_callers_noun()
+print("nouns: the whole instruction calls the structure one thing")

@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import { escapeHtml } from "@/utils/escapeHtml";
 import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
@@ -16,7 +17,8 @@ import {
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import type { Option } from "@/hooks/useConfigureState";
-import { useConfigureState } from "@/hooks/useConfigureState";
+import { useConfigureState, PANEL_TYPE_FEATURE_MAP } from "@/hooks/useConfigureState";
+import { useAuth } from "@/contexts/Auth";
 import {
   createShareLink,
   getFullCatalog,
@@ -26,6 +28,25 @@ import {
   updateSession,
 } from "@/services/api";
 import { Brand } from "@/constants/Brand";
+// STATIC imports, and that is the whole point. A dynamic import() makes Metro
+// split these into a lazy chunk — measured at 746KB — and there is NO service
+// worker on this deployment, so that chunk is a live network fetch at the
+// moment the button is pressed. The appointment happens with no signal. A
+// contract that needs the internet to print is not a contract, so it rides in
+// the main bundle like everything else the driveway depends on.
+import ContractReview from "@/components/ContractReview";
+import {
+  fillContract,
+  repNameFor,
+  type FillResult,
+} from "@/services/contract/contractFill";
+import { buildContractPdf } from "@/services/contract/exportContract";
+import type {
+  CheckboxId as ContractCheckId,
+  TextFieldId as ContractTextId,
+} from "@/services/contract/contractMap";
+import { savePdf } from "@/services/savePdf";
+import { reportError } from "@/services/observability";
 import { confirmLeave, notice } from "@/utils/confirm";
 import { localImageDataUri } from "@/services/localFiles";
 import * as Print from "expo-print";
@@ -147,6 +168,10 @@ export default function QuoteScreen() {
   // Only used when this screen is reached WITHOUT a priceBreakdown param — see
   // the rebuild effect below. Mid-flow it stays empty and costs nothing.
   const configure = useConfigureState();
+  // The contract's "Champion Rep" line names WHO DID THE SESSION, which is
+  // not always who is looking at it (user, 2026-09-19). `userId` is here so
+  // the screen can ask "is this mine"; `repNameFor` owns the rule.
+  const { displayName, userId } = useAuth();
   const [allOptions, setAllOptions] = useState<Option[]>([]);
 
   useLayoutEffect(() => {
@@ -164,6 +189,11 @@ export default function QuoteScreen() {
   const [pricingResult, setPricingResult] = useState<{ session: unknown; error: boolean } | null>(null);
   const [pricingAttempt, setPricingAttempt] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [exportingContract, setExportingContract] = useState(false);
+  // The derived marks, held between "Export contract" and the review
+  // sheet's own Export. Null until the rules have run once.
+  const [contractFill, setContractFill] = useState<FillResult | null>(null);
+  const [contractOpen, setContractOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
   const outputBusyRef = useRef(false);
   const [beforeErr, setBeforeErr] = useState(false);
@@ -332,6 +362,12 @@ export default function QuoteScreen() {
 
   const customerName = session?.customer_name || "Valued Customer";
   const customerEmail = session?.customer_email || "";
+  // The phone has no COLUMN of its own -- it rides in draft_state with the
+  // name and email, which this screen already loads to rebuild the price.
+  // See the note on ConfigureState.customerPhone.
+  const customerPhone =
+    ((session?.draft_state as { customerPhone?: string } | undefined)
+      ?.customerPhone || "").trim();
 
   // Price comes from the param (computed at configure time). On the revisit
   // path it is recomputed alongside the line items — a stored total_price can
@@ -435,7 +471,7 @@ export default function QuoteScreen() {
       <View style={styles.financeCard}>
         <Text style={styles.finTerm}>OPTION 2 / 6.99% / 5 YEARS</Text>
         <Text style={styles.finAmt}>
-          {monthlyFor(principal, OPT2_FACTOR)}
+          <Money text={monthlyFor(principal, OPT2_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
@@ -448,7 +484,7 @@ export default function QuoteScreen() {
       <View style={styles.financeCard}>
         <Text style={styles.finTerm}>OPTION 3 / 9.99% / 180 MONTHS</Text>
         <Text style={styles.finAmt}>
-          {monthlyFor(principal, OPT3_FACTOR)}
+          <Money text={monthlyFor(principal, OPT3_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
@@ -696,6 +732,7 @@ export default function QuoteScreen() {
     <div class="label">Prepared For</div>
     <div class="customer-name">${escapeHtml(customerName)}</div>
     ${customerEmail ? `<div class="customer-email">${escapeHtml(customerEmail)}</div>` : ""}
+    ${customerPhone ? `<div class="customer-email">${escapeHtml(customerPhone)}</div>` : ""}
   </div>
   ${
     widthFt || depthFt || heightFt
@@ -870,6 +907,208 @@ ${
     );
   };
 
+  /**
+   * The Champion contract, filled in from this design.
+   *
+   * SEPARATE from Export PDF and deliberately so: that one produces OUR
+   * proposal, which we own and can lay out however we like. This produces
+   * CHAMPION'S form — their pages, byte for byte, with marks drawn on top —
+   * because the rep has to hand over the company's contract, not a rebuild of
+   * it (user, 2026-09-17).
+   *
+   * Runs entirely on the device. The appointment happens with no signal and the
+   * contract is the one artifact that cannot wait for it.
+   */
+  const handleExportContract = async () => {
+    if (outputBusyRef.current) return;
+    outputBusyRef.current = true;
+    setExportingContract(true);
+    try {
+      // Everything the rules need, resolved HERE rather than inside them:
+      // option NAMES not ids, so contractFill stays pure and a catalog id
+      // change cannot quietly alter what gets crossed on a contract.
+      const st = configure.state;
+      const isScreen = st.selectedProductLine?.wall_system === "2_inch";
+      const optName = (id: string) =>
+        allOptions.find((o) => o.id === id)?.name ?? "";
+      const selectedOptionNames = [
+        ...Object.keys(st.lineItems),
+        ...Object.keys(st.roofAddOns),
+        ...Object.values(st.wallAddOns).flatMap((m) => Object.keys(m)),
+      ]
+        .map(optName)
+        .filter(Boolean);
+
+      // Gable/wing infill and doors come off the wall array the ROOM TYPE
+      // actually uses — a screen room keeps its own, which is the trap that
+      // made sidingSqFt price every screen room at zero.
+      const gables = (isScreen ? st.screenRoom.walls : st.walls)
+        .filter((w) => w.gableGlass)
+        .map((w) => ({
+          wall: w.id,
+          kind: (w.gableGlass!.glassType === "solid" ? "solid" : "glass") as
+            | "solid"
+            | "glass",
+          // PANES, for the form's "Number of pieces". Read off the config the
+          // same way gableLineFor prices it, so the number on the contract and
+          // the number on the quote cannot disagree.
+          count: w.gableGlass!.count,
+        }));
+      const doors = isScreen
+        ? st.screenRoom.walls.flatMap((w) =>
+            w.unitTypes
+              .filter((t) => t === "door")
+              .map(() => ({ wall: w.id, style: "screen" })),
+          )
+        : st.walls.flatMap((w) =>
+            w.panelTypes.flatMap((pt, i) =>
+              String(pt).includes("door")
+                ? [{ wall: w.id, style: w.unitDoorStyles[i] ?? "sliding" }]
+                : [],
+            ),
+          );
+
+      // Per-wall KNEEWALL and TRANSOM material, for the two location rows.
+      // A screen room's sections are mesh, not glass or a solid panel, so it
+      // contributes to neither list -- the form's rows are about glazing.
+      // WHICH PANEL TYPES HAVE A SECTION comes from PANEL_TYPE_FEATURE_MAP,
+      // the map the configurator already drives its own controls from. A
+      // second copy of that list is the drift CLAUDE.md records twice (the
+      // stored gable pane count, the two kneewall readers in the prompt).
+      //
+      // The MATERIAL is the other half: a type says the section EXISTS,
+      // unitMaterials says what it is made of, and server.js resolves a
+      // missing one to glass exactly as this does.
+      const hasSection = (pt: unknown, kind: "kneewall" | "transom") =>
+        (PANEL_TYPE_FEATURE_MAP[String(pt)] ?? []).includes(kind);
+      const sections = (kind: "kneewall" | "transom") =>
+        isScreen
+          ? []
+          : st.walls.flatMap((w) => {
+              const idx = (w.panelTypes ?? [])
+                .map((pt, i) => (hasSection(pt, kind) ? i : -1))
+                .filter((i) => i >= 0);
+              if (!idx.length) return [];
+              // ONE entry per wall: the form has a box per wall, not per bay.
+              // A wall counts as SOLID the moment any of its sections is,
+              // because that is the wall the rep would describe as panelled.
+              const solid = idx.some(
+                (i) => (w.unitMaterials?.[i]?.[kind] ?? "glass") === "solid",
+              );
+              return [{ wall: w.id, kind: solid ? ("solid" as const) : ("glass" as const) }];
+            });
+
+      // The priced rows, with the quantity and the raw dims the rep typed.
+      // contractFill matches them by NAME for the same reason it matches
+      // options by name: a catalog id change must not move a mark.
+      const lineItems = Object.entries(st.lineItems).map(([id, qty]) => ({
+        name: optName(id),
+        qty: String(qty ?? ""),
+        dims: st.lineItemDims[id],
+      }));
+
+      const filled = fillContract({
+        wallSystem: st.selectedProductLine?.wall_system ?? null,
+        roofStyle: st.roofStyle,
+        wallTypeName: st.wallType?.name ?? null,
+        wallColor: st.wallColor,
+        roofOptionName: st.roofType?.name ?? null,
+        selectedOptionNames,
+        gables,
+        doors,
+        kneewalls: sections("kneewall"),
+        transoms: sections("transom"),
+        lineItems,
+        customerName: st.customerName || customerName,
+        customerEmail: st.customerEmail || customerEmail,
+        customerPhone: st.customerPhone || customerPhone,
+        // WHO DID THE SESSION, not who is looking at it. This was the
+        // signed-in rep outright, so an admin reviewing someone else's
+        // design put their own name on that customer's contract.
+        repName: repNameFor(session, { userId, displayName }),
+        // Per-wall widths for the product row's A x B x C. Only the walls
+        // that exist are passed, so a 2-wall BC room leaves A empty.
+        wallWidthsIn: Object.fromEntries(
+          (isScreen ? st.screenRoom.walls : st.walls).map((w) => [w.id, w.widthIn]),
+        ),
+        // "Interior roof slopes to approx." and "Approx. mounting height",
+        // both stored in INCHES like every other measurement in this app.
+        wallHeightsIn: Object.fromEntries(
+          (isScreen ? st.screenRoom.walls : st.walls).map((w) => [w.id, w.heightIn]),
+        ),
+        mountHeightIn: st.mountHeight,
+        roofOnlyWidthIn: st.roofOnlyWidthIn,
+        roofOnlyDepthIn: st.roofOnlyDepthIn,
+        kneewallSolidStyle: isScreen
+          ? st.screenRoom.kneewall.solidStyle
+          : st.solidStyles.kneewall,
+        // A patio cover HAS a studio or gable roof; roofStyle is spent on
+        // "roof_only", so the shape travels separately or the contract
+        // answers NO to both roof rows.
+        roofOnlySubStyle: st.roofOnlySubStyle,
+      });
+      // STOP HERE and show it. The rep gets the last word on every mark
+      // before any of it is drawn -- see ContractReview.
+      setContractFill(filled);
+      setContractOpen(true);
+    } catch (e: any) {
+      reportError(e, "exportContract");
+      notice(
+        `Could not prepare the contract: ${e?.message ?? "Unknown error"}`,
+        "Contract failed",
+      );
+    } finally {
+      setExportingContract(false);
+      outputBusyRef.current = false;
+    }
+  };
+
+  /** The rep pressed Export on the review sheet. Draw exactly what it holds. */
+  const handleContractConfirmed = async (marks: {
+    checks: ContractCheckId[];
+    text: Partial<Record<ContractTextId, string>>;
+  }) => {
+    if (outputBusyRef.current) return;
+    outputBusyRef.current = true;
+    setExportingContract(true);
+    try {
+      const filled = contractFill;
+      const bytes = await buildContractPdf(marks);
+      const who = (customerName || "contract")
+        .replace(/[^\w\s-]/g, "")
+        .trim()
+        .replace(/\s+/g, "-");
+      await savePdf(bytes, `Champion-Contract-${who || "contract"}.pdf`);
+
+      // SAY what was left blank. A partial fill that keeps quiet is worse than
+      // no fill: the rep stops reading the rows they believe the app did, and
+      // an empty box at the signing table is found by the customer.
+      const done = marks.checks.length
+        ? `${marks.checks.length} box${marks.checks.length === 1 ? "" : "es"}`
+        : "nothing";
+      const written = Object.keys(marks.text).length;
+      notice(
+        [
+          `Filled in: ${done}${written ? ` and ${written} written value${written === 1 ? "" : "s"}` : ""}.`,
+          "",
+          "Still to complete by hand:",
+          ...(filled?.skipped ?? []).map((row) => `\u2022 ${row}`),
+        ].join("\n"),
+        "Contract ready",
+      );
+      setContractOpen(false);
+    } catch (e: any) {
+      reportError(e, "exportContract");
+      notice(
+        `Could not build the contract: ${e?.message ?? "Unknown error"}`,
+        "Contract failed",
+      );
+    } finally {
+      setExportingContract(false);
+      outputBusyRef.current = false;
+    }
+  };
+
   const handleExportPDF = async () => {
     if (outputBusyRef.current) return;
     outputBusyRef.current = true;
@@ -1008,6 +1247,9 @@ ${
             {customerEmail ? (
               <Text style={styles.customerEmail}>{customerEmail}</Text>
             ) : null}
+            {customerPhone ? (
+              <Text style={styles.customerEmail}>{customerPhone}</Text>
+            ) : null}
           </View>
           {(widthFt || depthFt || heightFt) && (
             <View style={styles.halfCol}>
@@ -1133,7 +1375,7 @@ ${
                     { minWidth: 80, textAlign: "right" },
                   ]}
                 >
-                  ${item.amount.toLocaleString()}
+                  <Money text={`$${item.amount.toLocaleString()}`} />
                 </Text>
               </View>
             ))
@@ -1151,14 +1393,14 @@ ${
                   { minWidth: 80, textAlign: "right" },
                 ]}
               >
-                {totalFormatted}
+                <Money text={totalFormatted} />
               </Text>
             </View>
           )}
 
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Estimated Total Investment</Text>
-            <Text style={styles.totalValue}>{totalFormatted}</Text>
+            <Money style={styles.totalValue} text={totalFormatted} />
           </View>
         </View>
         {/* ─── end "Quote Summary" — everything above mirrors PDF page 1 ─── */}
@@ -1212,14 +1454,15 @@ ${
           </View>
           <View style={styles.savingsPill}>
             <Text style={styles.savingsPillLabel}>Discount</Text>
-            <Text style={styles.savingsPillValue}>−{money(fdSavings)}</Text>
+            <Money style={styles.savingsPillValue} text={`−${money(fdSavings)}`} />
           </View>
         </View>
         <View style={styles.investRow}>
           <Text style={styles.investLabel}>{Brand.investName}</Text>
-          <Text style={styles.investValue}>
-            {money(factoryDirectInvestment)}
-          </Text>
+          <Money
+            style={styles.investValue}
+            text={money(factoryDirectInvestment)}
+          />
         </View>
         <Text style={styles.finBasis}>
           Monthly options based on your {Brand.investName}
@@ -1246,12 +1489,12 @@ ${
           </View>
           <View style={styles.savingsPill}>
             <Text style={styles.savingsPillLabel}>Discount</Text>
-            <Text style={styles.savingsPillValue}>−{money(yesSavings)}</Text>
+            <Money style={styles.savingsPillValue} text={`−${money(yesSavings)}`} />
           </View>
         </View>
         <View style={[styles.investRow, styles.investRowStrong]}>
           <Text style={styles.investLabelStrong}>TOTAL INVESTMENT</Text>
-          <Text style={styles.investValueStrong}>{money(totalInvestment)}</Text>
+          <Money style={styles.investValueStrong} text={money(totalInvestment)} />
         </View>
         <View style={styles.promoRow}>
           <Text style={styles.depositLabel}>Deposit (optional)</Text>
@@ -1275,7 +1518,7 @@ ${
             <Text style={styles.investLabel}>
               Amount Financed (after deposit)
             </Text>
-            <Text style={styles.investValue}>{money(amountFinanced)}</Text>
+            <Money style={styles.investValue} text={money(amountFinanced)} />
           </View>
         ) : null}
         <Text style={styles.finBasis}>
@@ -1334,15 +1577,30 @@ ${
 
       {/* Footer */}
       <StickyFooter>
-        <Button
-          label="Export PDF"
-          icon="download"
-          size="lg"
-          onPress={handleExportPDF}
-          loading={exporting}
-          disabled={printing}
-          fill
-        />
+        <View style={styles.secondaryRow}>
+          <Button
+            label="Export PDF"
+            icon="download"
+            size="lg"
+            onPress={handleExportPDF}
+            loading={exporting}
+            disabled={printing || exportingContract}
+            fill
+          />
+          {/* Champion's own form, filled from this design. Beside Export PDF
+              because they are the two things the rep leaves behind, and one is
+              the proposal while the other is the contract. */}
+          <Button
+            label="Export contract"
+            icon="file-text"
+            size="lg"
+            variant="secondary"
+            onPress={handleExportContract}
+            loading={exportingContract}
+            disabled={printing || exporting}
+            fill
+          />
+        </View>
         <View style={styles.secondaryRow}>
           {/* A customer link needs a row on the server. Offline there isn't
               one yet, and a button that silently does nothing is worse than an
@@ -1381,6 +1639,15 @@ ${
           />
         </View>
       </StickyFooter>
+
+      {/* The rep's last word on every mark, before any of it is drawn. */}
+      <ContractReview
+        visible={contractOpen}
+        fill={contractFill}
+        busy={exportingContract}
+        onCancel={() => setContractOpen(false)}
+        onExport={handleContractConfirmed}
+      />
     </View>
   );
 }

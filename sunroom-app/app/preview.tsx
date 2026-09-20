@@ -17,8 +17,8 @@ import {
   type SceneConfig,
 } from "@/services/api";
 import { confirmLeave } from "@/utils/confirm";
-import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Image, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
 // Module scope so they survive this screen unmounting: Preview → Back to the
@@ -202,13 +202,30 @@ export default function PreviewScreen() {
   // This is the step that actually spends AI credits, so the "replaces your
   // existing render" confirmation lives here rather than back on the
   // configurator (getting to this screen is free).
+  // Each push MOUNTS a generate screen, and that screen's first act is to
+  // insert the session row this design hangs on — so two taps in the same
+  // second are two rows, identical, a second apart. Sync, so a ref is the whole
+  // guard: it survives this screen staying mounted under the pushed one, which
+  // a state flag would too but only after a render nobody waits for.
+  const pushedRef = useRef(false);
+  // Re-arm on the way back: generate's Cancel returns here, and a button that
+  // stays dead after that is a worse bug than the one this guards.
+  useFocusEffect(
+    useCallback(() => {
+      pushedRef.current = false;
+    }, []),
+  );
+
   const goGenerate = () => {
-    const push = () =>
+    const push = () => {
+      if (pushedRef.current) return;
+      pushedRef.current = true;
       router.push({
         pathname: "/generate",
         // Pass the already-uploaded photo so generate doesn't upload it twice.
         params: { ...params, uploadedPhotoUrl: photoUrl },
       });
+    };
     if (lastRender && lastRender.renderUrls.length > 0) {
       confirmLeave(
         "This replaces your current design render. Generate now?",

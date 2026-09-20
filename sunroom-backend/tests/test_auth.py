@@ -277,6 +277,47 @@ top_level = jwt.encode(
 assert auth.require_identity(key="k", creds=Creds(top_level)).is_admin is False
 
 
+# ── display_name: the same metadata, and the OPPOSITE decision ────────────
+# The rep's NAME does come from user_metadata, and that is deliberate rather
+# than inconsistent: it is stamped onto a session at create so the contract can
+# say who did the job, and the worst a rep can do by writing it is misspell
+# their own name on their own contract. The role above is an access decision
+# and can never come from the same place. Both rules live in one function, so
+# both are pinned here.
+named = jwt.encode(
+    {"sub": "rep-1", "aud": "authenticated", "iat": now,
+     "exp": now + timedelta(hours=1), "email": "knelson@example.com",
+     "user_metadata": {"display_name": "Kevin Nelson", "role": "admin"}},
+    KEY, algorithm="ES256",
+)
+who = auth.require_identity(key="k", creds=Creds(named))
+assert who.display_name == "Kevin Nelson"
+assert who.is_admin is False, "a name from user_metadata must not carry a role with it"
+
+# Supabase writes whichever key the dashboard or the client used, so all three
+# are read, in order. A rep whose name is under full_name is not nameless.
+for key, want in (("full_name", "Foster Nelson"), ("name", "Foster Nelson")):
+    tok = jwt.encode(
+        {"sub": "rep-2", "aud": "authenticated", "iat": now,
+         "exp": now + timedelta(hours=1), "user_metadata": {key: want}},
+        KEY, algorithm="ES256",
+    )
+    assert auth.require_identity(key="k", creds=Creds(tok)).display_name == want
+
+# NEVER the email. A gmail address printed on a contract's Champion Rep line is
+# worse than a blank the rep fills in by hand, so no name means None.
+for meta in ({}, {"display_name": "   "}, {"display_name": 42}):
+    tok = jwt.encode(
+        {"sub": "rep-3", "aud": "authenticated", "iat": now,
+         "exp": now + timedelta(hours=1), "email": "rep@gmail.com",
+         "user_metadata": meta},
+        KEY, algorithm="ES256",
+    )
+    got = auth.require_identity(key="k", creds=Creds(tok))
+    assert got.display_name is None, f"{meta} should have no name, got {got.display_name}"
+    assert got.email == "rep@gmail.com", "the email is still carried, just never as a name"
+
+
 # ── Ownership ────────────────────────────────────────────────────────────────
 a = auth.Identity(salesperson_id="user-a")
 b = auth.Identity(salesperson_id="user-b")
@@ -448,5 +489,6 @@ auth._key_cache.clear()
 auth._signing_key = lambda _token: PUBLIC
 
 print("auth: ES256 against published keys, fails closed, alg-confusion refused, "
-      "roles only from app_metadata, not-yours is indistinguishable from not-there, "
+      "roles only from app_metadata and names only from user_metadata, "
+      "not-yours is indistinguishable from not-there, "
       "a dead JWKS endpoint does not sign anyone out")

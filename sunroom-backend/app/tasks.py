@@ -1017,6 +1017,11 @@ def generate_sunroom(
                 # unit in the frame (session 2e71aae7: bay 1 of 4, 59px wide
                 # against a 159px bay at the near end).
                 door_spots=render_data.get("doorSpots"),
+                # A screen room's kneewall skirt is drawn from THIS, not from
+                # wallData, so without it the builder cannot tell a porch that
+                # is mesh to the floor from one with a solid band across the
+                # bottom — and it must not claim the first on a guess.
+                screen_options=parsed_screen_options,
             )
             logger.info(f"[{session_id}] GPT instruction: {kontext_instruction}")
         elif FLUX_REPAINT_MODE == "kontext":

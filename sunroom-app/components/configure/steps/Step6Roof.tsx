@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import LineItemRow from "@/components/configure/LineItemRow";
 import FieldLabel from "@/components/ui/FieldLabel";
 import OptionChip from "@/components/ui/OptionChip";
@@ -37,7 +38,7 @@ export default function Step6Roof({ configure, allOptions }: Props) {
       <View style={stepStyles.stepTitleRow}>
         <Text style={stepStyles.stepTitle}>Roof Configuration</Text>
         {roofTotal > 0 && (
-          <Text style={stepStyles.stepSubtotal}>${roofTotal.toLocaleString()}</Text>
+          <Money style={stepStyles.stepSubtotal} text={`$${roofTotal.toLocaleString()}`} />
         )}
       </View>
 

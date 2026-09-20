@@ -277,6 +277,15 @@ GPT_DOOR_PHRASES = {
         + ", under a separate glass transom panel spanning the full width "
         "above the door's head rail"
     ),
+    # ...and that transom can be SOLID. `door_t` exposes a transom material
+    # control (PANEL_TYPE_FEATURE_MAP) and scene.html draws it with lap courses
+    # or a panel when unitMaterials[i].transom says "solid" -- so "a separate
+    # glass transom panel" is the same false claim the kneewall clause was
+    # making, in the same highest-emphasis sentence (swept 2026-09-18 after
+    # a0729f07). Falling back to plain "sliding" is NOT the fix: that phrase
+    # says "two FULL-HEIGHT glass panels", which is how a transom got deleted in
+    # 2026-08-26. Derived from the _t phrase rather than written out, so the two
+    # cannot drift, and _THRESHOLD_CLAUSE still strips out of it.
     "french": (
         "french double doors, two glass leaves meeting at a central stile with a "
         "dark pull at the centre"
@@ -307,6 +316,77 @@ GPT_DOOR_PHRASES = {
         "latch side"
     ),
 }
+GPT_DOOR_PHRASES["sliding_ts"] = GPT_DOOR_PHRASES["sliding_t"].replace(
+    "a separate glass transom panel", "a separate solid panel"
+)
+
+
+def _base_door_style(key: str) -> str:
+    """The door STYLE behind a phrase key, with the transom variant removed.
+
+    Exact, not a heuristic: `_t` and `_ts` are the only variant suffixes in
+    GPT_DOOR_PHRASES, and the base they strip back to is required to be in the
+    table before it is believed.
+    """
+    for suffix in ("_ts", "_t"):
+        if key.endswith(suffix) and key[: -len(suffix)] in GPT_DOOR_PHRASES:
+            return key[: -len(suffix)]
+    return key
+
+
+def _door_phrases(keys: list, threshold_drawn: bool) -> list:
+    """One phrase per visible door STYLE, saying only what is true of all of
+    the doors in that style.
+
+    THE `and` JOIN COULD CONTRADICT ITSELF, and the config that does it is an
+    ordinary one: a `door_t` on the front wall and a plain `door` on a side
+    wall, both sliding, both in frame. _door_styles returned ["sliding_t",
+    "sliding"] and the clause came out
+
+        Pay very close attention to the 2 doors: they are a sliding glass
+        patio door, two glass panels ... under a separate glass transom panel
+        ... and a sliding glass patio door, two FULL-HEIGHT glass panels ...
+
+    -- the same noun twice, the second description denying the first's transom,
+    inside the highest-emphasis sentence of the instruction. That is the
+    2026-08-26 transom deletion exactly, arriving through the join instead of
+    through the phrase table, and it is why the `_t` variants were written in
+    the first place: "full-height" is a claim about panel height and it is
+    false about the door standing next to this one.
+
+    So when one style is in view under more than one variant, neither
+    variant's wording is true of both and the BASE phrase is used with
+    "full-height " dropped -- what is left says nothing either door denies.
+    Two genuinely different styles (a slider beside french doors) are two
+    different objects and both are still named.
+
+    Order is the order _door_styles found them, so the sentence does not
+    reshuffle between renders of the same room.
+    """
+    seen, variants = [], {}
+    for k in keys:
+        base = _base_door_style(k)
+        if base not in variants:
+            seen.append(base)
+            variants[base] = []
+        variants[base].append(k)
+    out = []
+    for base in seen:
+        vs = variants[base]
+        phrase = (
+            GPT_DOOR_PHRASES[vs[0]]
+            if len(vs) == 1
+            # The base phrase minus its one variant-specific claim. The transom
+            # tail goes with it: a transom on one of these doors and not the
+            # other is not a fact that can be stated about "the 2 doors", and
+            # silence is this builder's answer everywhere else it cannot say
+            # something true of every bay it is describing.
+            else GPT_DOOR_PHRASES[base].replace("full-height ", "", 1)
+        )
+        out.append(
+            phrase if threshold_drawn else phrase.replace(_THRESHOLD_CLAUSE, "", 1)
+        )
+    return out
 
 
 def _solid_style_phrase(style: str) -> str:
@@ -698,7 +778,7 @@ KNEEWALL_PANEL_TYPES = {
 }
 
 
-def _door_position_phrase(door_spots: list | None) -> str:
+def _door_position_phrase(door_spots: list | None, noun: str = "sunroom") -> str:
     """Where the door sits across the picture, as one short phrase.
 
     `door_spots` comes from the RENDERER: [{"wall": "B", "t": 0.09}, ...] where t
@@ -739,16 +819,25 @@ def _door_position_phrase(door_spots: list | None) -> str:
 
     spot = spots[0]
     t = float(spot["t"])
+    # The NOUN is the caller's, not a hardcoded "sunroom". A screened porch's
+    # instruction opens "photorealistic screened porch" and closes "Change ONLY
+    # the drawn screened porch"; this sentence said "across the sunroom" in
+    # between, which is a SECOND noun for the same object in a short
+    # instruction -- the exact thing this builder refuses to do with wall names
+    # ("the front wall" is a noun the model has to map onto the image, and
+    # every time this project handed it one it drew one). The roof sentence's
+    # own "sunroom" is left alone on purpose and says why in place: it is the
+    # wording the measured A/B shipped with.
     where = (
-        "at the far left end of the sunroom"
+        f"at the far left end of the {noun}"
         if t < 0.2
         else "left of centre"
         if t < 0.4
-        else "in the middle of the sunroom"
+        else f"in the middle of the {noun}"
         if t <= 0.6
         else "right of centre"
         if t <= 0.8
-        else "at the far right end of the sunroom"
+        else f"at the far right end of the {noun}"
     )
 
     # ORDINAL FIRST, region second (2026-09-08). A region cannot separate bay 1
@@ -768,17 +857,17 @@ def _door_position_phrase(door_spots: list | None) -> str:
         # case collides with its own count: "panel bay number 2 from the left,
         # of 4 across the sunroom" (shipped once, on 291abf0f).
         if index == 1:
-            rank = f"the leftmost of the {bays} panel bays across the sunroom"
+            rank = f"the leftmost of the {bays} panel bays across the {noun}"
         elif index == bays:
-            rank = f"the rightmost of the {bays} panel bays across the sunroom"
+            rank = f"the rightmost of the {bays} panel bays across the {noun}"
         else:
             rank = (
-                f"panel bay {index} of the {bays} across the sunroom, "
+                f"panel bay {index} of the {bays} across the {noun}, "
                 f"counting from the left"
             )
-        # The rank already names the sunroom, so the region drops its own copy
-        # rather than saying it twice in one sentence.
-        return f"It is {rank}, {where.replace(' of the sunroom', '')}. "
+        # The rank already names the structure, so the region drops its own
+        # copy rather than saying it twice in one sentence.
+        return f"It is {rank}, {where.replace(' of the ' + noun, '')}. "
     # Older renderer or a harness: exactly what this said before.
     return f"It is {where}. "
 
@@ -798,34 +887,26 @@ def _door_floor_contrast(wall_data: str, visible_walls: list | None = None) -> s
     sharing nothing, so nothing said the door is where the band STOPS.
 
     Both halves are KNOWN VALUES from the config, which is the bar this
-    instruction holds to -- no panel type with a door carries a kneewall, so
-    this is structural rather than incidental. It is also affirmative in both
-    directions: what the other bays have, and what the door has. Not "the door
-    has no kneewall", which would put `kneewall` in the door's sentence, the
-    move that doubled `hinged` and painted hinged doors in 2026-07.
+    instruction holds to. It is also affirmative in both directions: what the
+    other bays have, and what the door has. Not "the door has no kneewall",
+    which would put `kneewall` in the door's sentence, the move that doubled
+    `hinged` and painted hinged doors in 2026-07.
 
-    Emitted ONLY when it is literally true -- every visible non-door bay has a
-    kneewall. A config with a full-height fixed pane alongside would make "the
-    only bay whose glass runs to the floor" false, and a false claim in the
-    highest-attention sentence is worse than no claim.
+    Emitted ONLY when it is literally true -- every visible non-door bay stands
+    on a SOLID kneewall. A full-height fixed pane alongside makes "the only bay
+    whose glass runs to the floor" false, and so does a GLASS kneewall, which is
+    what this got wrong: it read the panel TYPE and never the MATERIAL, so on
+    a0729f07 it asserted a solid band under bays that are glass to the floor and
+    the model duly painted one (user, 2026-09-18). See _visible_bays.
     """
-    if not wall_data:
+    bays = _visible_bays(wall_data, visible_walls)
+    if not bays:
         return ""
-    try:
-        walls = json.loads(wall_data) or []
-    except Exception:
-        logger.warning("gpt: could not parse wall_data - skipping floor contrast")
+    doors = [b for b in bays if "door" in b["type"]]
+    standing = [b for b in bays if b["solid_kneewall"]]
+    if not doors or not standing:
         return ""
-    panels = []
-    for wall in walls:
-        if visible_walls is not None and wall.get("id") not in visible_walls:
-            continue
-        panels.extend(str(pt) for pt in (wall.get("panelTypes") or []) if pt)
-    doors = [p for p in panels if "door" in p]
-    kneewalled = [p for p in panels if p in KNEEWALL_PANEL_TYPES]
-    if not doors or not kneewalled:
-        return ""
-    if len(doors) + len(kneewalled) != len(panels):
+    if len(doors) + len(standing) != len(bays):
         return ""  # something else also reaches the floor; the claim would be false
     subject = (
         "the door is the only bay whose glass"
@@ -865,6 +946,15 @@ def _door_width_phrase(door_spots: list | None) -> str:
     door within a fifth of the widest bay, says nothing and is left out.
     """
     if not door_spots:
+        return ""
+    # ONE visible door only. "It is the narrowest bay in the whole picture"
+    # follows a clause that has just said "the 3 doors are ...", so with several
+    # doors the pronoun has no referent and the only reading available is that
+    # they should ALL be that narrow (shipped on a0729f07, user 2026-09-18).
+    # _door_position_phrase already withholds itself here for the same reason:
+    # naming one of several bays in a sentence about all of them competes with
+    # the image instead of pointing at it.
+    if len([s for s in door_spots if isinstance(s, dict) and s.get("t") is not None]) > 1:
         return ""
     spot = next(
         (s for s in door_spots if isinstance(s, dict) and s.get("narrowest")), None
@@ -1035,61 +1125,304 @@ def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
                 # a transom was described as two FULL-HEIGHT glass panels and the
                 # model erased the transom. Falls back to the plain style where no
                 # _t variant exists, so french/entry/storm keep today's wording.
-                t_key = f"{style}_t"
+                # The panel TYPE says a transom exists; unitMaterials says
+                # whether it is glass or a solid panel, and server.js resolves a
+                # missing one to "glass". Same split as _visible_bays.
+                mats = wall.get("unitMaterials", []) or []
+                t_mat = str(
+                    (mats[i] if i < len(mats) else {}).get("transom") or "glass"
+                ).lower()
+                t_key = f"{style}_t" + ("s" if t_mat == "solid" else "")
                 key = t_key if pt == "door_t" and t_key in GPT_DOOR_PHRASES else style
             if key in GPT_DOOR_PHRASES and key not in out:
                 out.append(key)
     return out
 
 
-def _has_kneewall(wall_data: str) -> bool:
-    """Does any unit in this config carry a kneewall?
+def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
+    """Every panel bay the camera can SEE, with its kneewall RESOLVED.
 
-    Gates the kneewall clause in build_gpt_instruction so a config without one
-    pays nothing for it - the same conditional shape the siding clause used.
+    A panel TYPE says a section EXISTS; the MATERIAL says what it is MADE OF,
+    and those are two different facts. `oper_tk` is "operable window with a
+    transom and a kneewall" -- and that kneewall is GLASS unless
+    `unitMaterials[i].kneewall` says "solid".
+
+    Two readers of this config tested the TYPE alone and called every one of
+    them solid. On session a0729f07 (user, 2026-09-18) every kneewall was glass
+    and the instruction said "keep the solid kneewall sections exactly the
+    height and position they are drawn in the composite" -- about sections that
+    are not drawn -- and then "Every other bay stands on a solid kneewall
+    panel". The model did as it was told: it gave the one visible operable
+    window a solid kneewall, and invented one under a door as well.
+
+    Both callers go through here now, so a config cannot be solid to one of them
+    and glass to the other. VISIBLE walls only, the rule this whole builder
+    holds to: naming what has no pixels is an instruction to invent it.
     """
     if not wall_data:
-        return False
+        return []
     try:
         walls = json.loads(wall_data) or []
     except Exception:
-        logger.warning("gpt: could not parse wall_data - skipping kneewall clause")
-        return False
+        logger.warning("gpt: could not parse wall_data - skipping kneewall detail")
+        return []
+    bays = []
     for wall in walls:
-        for pt in wall.get("panelTypes", []) or []:
-            if str(pt) in KNEEWALL_PANEL_TYPES:
-                return True
-    return False
+        wid = wall.get("id")
+        if visible_walls is not None and wid is not None and wid not in visible_walls:
+            continue
+        mats = wall.get("unitMaterials", []) or []
+        for i, pt in enumerate(wall.get("panelTypes", []) or []):
+            pt = str(pt)
+            mat = mats[i] if i < len(mats) else {}
+            bays.append(
+                {
+                    "type": pt,
+                    # Does this bay have a kneewall SECTION at all, whatever it
+                    # is made of. A door bay has none, which is the whole basis
+                    # of the floor-contrast sentence.
+                    "kneewall": pt in KNEEWALL_PANEL_TYPES,
+                    # BOTH have to agree. A bay with no kneewall SECTION cannot
+                    # have a solid one whatever its material says -- and the
+                    # material alone is not a safe test either, because the
+                    # frontend stamps the structure-wide solid STYLE onto every
+                    # unit regardless (useConfigureState ~L2814).
+                    "solid_kneewall": pt in KNEEWALL_PANEL_TYPES
+                    and str(mat.get("kneewall") or "").lower() == "solid",
+                    # What that solid band is MADE of. Structure-wide per
+                    # feature, but read per bay so a claim about it can be
+                    # scoped to the visible walls like everything else here.
+                    "kneewall_style": str(
+                        mat.get("kneewallSolidStyle") or "panel"
+                    ).lower(),
+                }
+            )
+    return bays
 
 
-def _siding_materials(wall_data: str) -> set:
-    """Which real SIDING materials this config uses — vinyl and/or hardieboard.
+def _has_solid_kneewall(wall_data: str, visible_walls: list | None = None) -> bool:
+    """Is there a SOLID kneewall the camera can SEE? Gates the kneewall clause,
+    so a glass-kneewall or kneewall-free job pays nothing for it."""
+    return any(b["solid_kneewall"] for b in _visible_bays(wall_data, visible_walls))
 
-    "panel" is deliberately EXCLUDED. That is the system's own insulated aluminium
-    panel; it is always white (scene.html kneewallHex) and must not be pulled to
-    the house's colour. Only vinyl and hardieboard are siding chosen to match the
-    house, so only they earn the clause.
+
+def _all_kneewalls_glass(wall_data: str, visible_walls: list | None = None) -> bool:
+    """Is every bay the camera can see standing on a GLASS kneewall?
+
+    The mirror of _has_solid_kneewall, and the reason it exists is that saying
+    nothing is not neutral. Session 47dc11d9 (user, 2026-09-19): four operable
+    bays, every kneewall glass, the composite drew them correctly as glass over
+    a rail -- and the instruction, correctly, said nothing about kneewalls at
+    all, because _visible_bays had already stopped it calling them solid. The
+    model painted a solid white skirt across all four anyway.
+
+    So the a0729f07 fix was only half of it. Silence leaves the model's own
+    prior -- a sunroom has a solid band at its base -- with nothing to correct
+    it, which is the door-width and wing-panel pattern exactly: it is not
+    missing the pixels, it is overriding them. Both of those were fixed by
+    stating the fact the config knows, affirmatively, and so is this.
+
+    EVERY visible bay has to carry a glass kneewall, not just every kneewall
+    bay. A door bay has no kneewall section at all, so "the low panel at the
+    bottom of every bay" would be a false claim about the doorway, and a false
+    claim in this instruction is how a doorway gets filled in. Mixed falls back
+    to silence -- today's behaviour, and no worse.
     """
-    out = set()
+    bays = _visible_bays(wall_data, visible_walls)
+    return bool(bays) and all(b["kneewall"] and not b["solid_kneewall"] for b in bays)
+
+
+def _screen_kneewall_drawn(screen_options: dict | None, visible_walls: list | None) -> bool:
+    """Does a SCREEN room's structure-wide kneewall skirt reach any visible wall?
+
+    Mirrors scene.html's railOnThisWall: enabled, and either no `walls` list
+    (an older payload, meaning every wall) or this wall in it. That skirt is
+    solid panel / vinyl / hardieboard, not mesh, and it lives in screenOptions
+    rather than in wallData -- so a reader that only sees wallData cannot tell
+    a screened porch that is mesh to the floor from one with a knee-high band
+    across it. FAILS CLOSED, to "a skirt may be drawn": the claim it gates is
+    that nothing solid reaches the floor, and that is the claim that must not
+    be made on a guess.
+    """
+    if not isinstance(screen_options, dict):
+        return True
+    kn = screen_options.get("kneewall")
+    if not isinstance(kn, dict) or not kn.get("enabled"):
+        return False
+    walls = kn.get("walls")
+    if not isinstance(walls, list):
+        return True  # no list = every wall, same as the renderer
+    if visible_walls is None:
+        return bool(walls)
+    return any(w in visible_walls for w in walls)
+
+
+def _reaches_the_floor(
+    wall_data: str,
+    visible_walls: list | None = None,
+    screen_options: dict | None = None,
+) -> bool:
+    """Does every visible bay run all the way to the floor in its own material?
+
+    The mirror of _has_solid_kneewall over a WIDER set than
+    _all_kneewalls_glass, which requires every bay to own a kneewall SECTION
+    and so is silent on the rooms with no kneewall anywhere: a wall of
+    fixed_glass, or of fixed_transom, is floor-to-ceiling glazing and gets no
+    sentence at all today.
+
+    Silence is not neutral here -- that is the whole lesson of 47dc11d9, where
+    four correctly-drawn GLASS kneewalls came back as a solid white skirt
+    because the model's prior (a sunroom has a solid band at its base) had
+    nothing to correct it. A room with no kneewall at all faces the same prior
+    with even less in the picture arguing back: there is not even a rail whose
+    material could be read the right way.
+
+    True only when NOTHING solid stands at the floor anywhere in view. A door
+    bay counts -- its glass does reach the floor, which is exactly what
+    _door_floor_contrast already says about it -- but a solid_panel bay does
+    not, and neither does a screen room's structure-wide kneewall skirt.
+    """
+    bays = _visible_bays(wall_data, visible_walls)
+    if not bays:
+        return False
+    if any(b["solid_kneewall"] or "solid" in b["type"] for b in bays):
+        return False
+    # Only a SCREEN wall can carry the screenOptions skirt, so only a screen
+    # room pays for that check -- a glass room never sends screen_options at
+    # all and must not be failed closed by its absence.
+    if any(b["type"].startswith("screen") for b in bays):
+        return not _screen_kneewall_drawn(screen_options, visible_walls)
+    return True
+
+
+def _solid_kneewall_phrase(wall_data: str, visible_walls: list | None = None) -> str:
+    """What the visible solid kneewall band is MADE of, when they all agree.
+
+    The band is drawn with real lap courses (scene.html's lapSkirtMat) and had
+    no textual anchor at all -- the instruction said only "keep the solid
+    kneewall sections exactly the height and position they are drawn", which
+    is about geometry and says nothing about the surface. That is the wing
+    clause's situation exactly before 2026-09-17, and the wing came back
+    SOLID-panel-flat on a real generation whose composite drew it correctly:
+    the model is not missing the pixels, it is overriding them with a prior.
+    The courses are the weaker signal of the two, because the band is seen at
+    a grazing angle and one 8in course maps to a handful of screen pixels (see
+    the LAP_SHADE note in CLAUDE.md, where the band measured DEAD FLAT before
+    the texture was retuned).
+
+    "panel" earns NOTHING, and that exclusion is the point rather than an
+    omission: it is the system's own insulated aluminium, always white
+    (scene.html kneewallHex), with no courses to describe and nothing to match
+    -- this is the rule the deleted siding clause got wrong when it asked the
+    model to pull "the siding" towards the house's colour.
+
+    VISIBLE walls only, and only when every visible solid band agrees. A mixed
+    room would need a wall NAME, which this builder never gives out, so mixed
+    falls back to silence.
+    """
+    styles = {
+        b["kneewall_style"]
+        for b in _visible_bays(wall_data, visible_walls)
+        if b["solid_kneewall"]
+    }
+    if len(styles) != 1:
+        return ""
+    style = styles.pop()
+    if style not in ("vinyl", "hardieboard"):
+        return ""
+    return f"They are {_solid_style_phrase(style)}. "
+
+
+# Which walls carry a gable/wing accent, by roof style. A GABLE puts the
+# triangle on the front wall (B); a STUDIO's shed slope leaves it on the SIDE
+# walls (A and C). Mirrors scene.html's own gating — buildWall takes `isGable`
+# for the front slot and `hasWing` for the side slots, and only those draw one.
+_WING_WALLS = {"gable": ("B",), "studio": ("A", "C")}
+
+
+def _wing_phrase(
+    wall_data: str,
+    visible_walls: list | None,
+    is_screen: bool,
+    roof_style: str,
+) -> str:
+    """ONE affirmative sentence naming what the end accent panel is MADE OF.
+
+    The accent above the wall panels — the gable triangle on a gable roof, the
+    wing under the shed slope on a studio — had no textual anchor at all on a
+    walled room. Only the patio cover's wings and gable were ever described.
+    CLAUDE.md parked adding one deliberately: it was suspected to be collateral
+    damage from the roof clause, and a wing sentence costs characters in a
+    pipeline where the long variant lost a measured A/B.
+
+    It is not collateral damage. A screen room's wings came back SOLID on a real
+    generation (user, 2026-09-17) whose instruction — quoted in full — says
+    nothing about them at any point. The composite draws them correctly:
+    buildWing fills the shape with screenMat, a dark unlit mesh, quite distinct
+    from the lap-coursed panel a solid wing gets. So the model is not missing
+    the pixels, it is overriding them with a prior about what sits under a porch
+    roof. That is the door-width pattern exactly, and the fix there was the same:
+    state the FACT the config knows, and the prior has nothing left to correct.
+
+    Every rule this file already follows:
+
+    - KNOWN VALUE, never perception. The material comes from the config's
+      gableGlass.glassType, not from asking the model to look at anything.
+    - AFFIRMATIVE. It says what the panel IS. "not a solid panel" would put
+      `solid panel` in the sentence, which is how this project painted hinged
+      doors over sliding ones (2026-07-12) and deleted a transom (2026-08-26).
+    - VISIBLE WALLS ONLY. A wing on a wall facing away from the camera has no
+      pixels, and naming what has no pixels is an instruction to invent it —
+      eight straight renders put a door on a hidden wall before _door_styles
+      learned this.
+    - NO SHAPE WORD. Whether it is a triangle or a trapezoid depends on the
+      transom, the composite already carries it, and a noun the model has to map
+      onto the image is one it may decide to draw instead.
+
+    Emitted only when every visible wing AGREES on its material. A mixed room
+    would need either a wall name (forbidden — the visible walls partition the
+    picture and a name is a noun to map) or a clause per side (length, in the
+    highest-cost place to spend it). Mixed falls back to silence, which is
+    exactly today's behaviour and no worse.
+    """
     if not wall_data:
-        return out
+        return ""
+    carriers = _WING_WALLS.get(roof_style or "")
+    if not carriers:
+        return ""
     try:
         walls = json.loads(wall_data) or []
     except Exception:
-        logger.warning("gpt: could not parse wall_data — skipping siding clause")
-        return out
+        logger.warning("gpt: could not parse wall_data - skipping wing clause")
+        return ""
+
+    mats = set()
     for wall in walls:
-        for mat in wall.get("unitMaterials", []) or []:
-            for key in ("kneewallSolidStyle", "transomSolidStyle"):
-                style = str(mat.get(key) or "").lower()
-                if style in ("vinyl", "hardieboard"):
-                    out.add(style)
-        gable = wall.get("gableGlass") or {}
-        if str(gable.get("glassType") or "").lower() == "solid":
-            style = str(gable.get("solidStyle") or "").lower()
-            if style in ("vinyl", "hardieboard"):
-                out.add(style)
-    return out
+        wid = wall.get("id") or wall.get("wall_id")
+        if wid not in carriers:
+            continue
+        if visible_walls is not None and wid is not None and wid not in visible_walls:
+            continue
+        gable = wall.get("gableGlass")
+        if not gable:
+            continue
+        glass_type = (gable.get("glassType") or "uninsulated").lower()
+        if glass_type == "solid":
+            # The solid styles already have measured wording in the long prompt;
+            # reuse it rather than inventing a second vocabulary for the same
+            # material. Panel is the system's own white aluminium.
+            mats.add(_solid_style_phrase(gable.get("solidStyle")) or "solid panel")
+        elif is_screen:
+            # ScreenRoomBuilder calls this control "Gable Screen"/"Wing Screen"
+            # and its non-solid value is mesh, not glazing — the same
+            # distinction _describe_gable_glass makes for the long prompt.
+            mats.add("charcoal insect screen, the same as the walls below it")
+        else:
+            mats.add("glass, the same as the walls below it")
+
+    if len(mats) != 1:
+        return ""
+    return f"The accent panel above the wall panels is {mats.pop()}. "
 
 
 def build_gpt_instruction(
@@ -1109,6 +1442,13 @@ def build_gpt_instruction(
     # [{"wall": "B", "t": 0.09}] from the renderer -- where each visible door
     # sits across the picture. See _door_position_phrase.
     door_spots: list | None = None,
+    # A SCREEN room's structure-wide kneewall / chairrail / handrail. Only the
+    # kneewall is read, and only to answer whether a solid skirt is drawn at
+    # the floor: that band lives here rather than in wallData, so without it a
+    # screened porch that is mesh to the ground is indistinguishable from one
+    # with a knee-high panel across it. None fails CLOSED (see
+    # _screen_kneewall_drawn).
+    screen_options: dict | None = None,
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -1136,9 +1476,18 @@ def build_gpt_instruction(
       panel-only job pays nothing for it. "panel" never gets this clause: it is
       the system's own always-white aluminium panel, not siding.
 
-    SIDING CLAUSE, REVISED 2026-08-23 — it used to say "give it the same colour
-    as the house's siding, unless the house is brick". That was wrong twice over
-    and a real brick job proved it:
+    SIDING CLAUSE, DELETED 2026-08-23 AND NEVER REPLACED IN FULL. The paragraph
+    below describes the wording that was WRITTEN as its replacement; what
+    actually shipped was the deletion, and _siding_materials sat unreferenced
+    for the best part of a month while this docstring claimed otherwise. Two
+    narrow clauses do that job now, each scoped to ONE region and neither
+    mentioning the house: _wing_phrase for the gable/wing accent (2026-09-17)
+    and _solid_kneewall_phrase for the kneewall band (2026-09-19). A transom
+    drawn in vinyl is still unnamed, and that is the remaining hole.
+
+    Why the original was wrong — it said "give it the same colour as the
+    house's siding, unless the house is brick", and a real brick job proved it
+    wrong twice over:
 
       1. It asked the model to PERCEIVE (what is the house made of?), JUDGE (is
          that brick?) and then apply a CONDITIONAL colour change. Perception +
@@ -1153,11 +1502,12 @@ def build_gpt_instruction(
     It also contradicted the product: the real install photos show a brick house
     with the sunroom in Champion's OWN tan lap siding. Nobody matches brick.
 
-    The wording is now a PRESERVE instruction, not a change instruction: name the
-    material (so the boards read as lap siding rather than a flat panel) and pin
-    the colour to what is already drawn. The frame-colour clause above is safe
-    for the opposite reason — it states a KNOWN value from the config instead of
-    asking the model to derive one from the photo.
+    The replacement rule, which the two per-region clauses now follow: it is a
+    PRESERVE instruction, not a change instruction. Name the material, so the
+    boards read as lap siding rather than a flat panel, and say nothing at all
+    about the house. The frame-colour clause above is safe for the same reason
+    — it states a KNOWN value from the config instead of asking the model to
+    derive one from the photo.
 
     If matching the house is wanted for real, the fix is a siding COLOUR in the
     configurator (the rep is standing at the house and can see it), stated here
@@ -1209,9 +1559,32 @@ def build_gpt_instruction(
     kneewall_clause = (
         "Pay very close attention to where there is kneewall: keep the solid kneewall "
         "sections exactly the height and position they are drawn in the "
-        "composite. "
-        if _has_kneewall(wall_data)
-        else ""
+        "composite. " + _solid_kneewall_phrase(wall_data, visible_walls)
+        if _has_solid_kneewall(wall_data, visible_walls)
+        # AFFIRMATIVE, and no shape or material the composite does not draw:
+        # it names the region by position and gives it the one known value.
+        # "not a solid skirt" would put `solid skirt` in the sentence, which is
+        # how this project painted hinged doors over sliding ones.
+        else (
+            "The low panel at the bottom of every bay is glass, the same as "
+            "the glass above it. "
+            if _all_kneewalls_glass(wall_data, visible_walls)
+            # ...and a room with NO kneewall anywhere needs the same sentence
+            # for the same reason, one step more general. A wall of fixed_glass
+            # or of fixed_transom is glazing straight to the floor and said
+            # nothing at all, so the "solid band at the base" prior that beat
+            # the pixels on 47dc11d9's glass kneewalls met even less argument
+            # here -- there is not even a rail whose material could be read the
+            # right way. Same rules: known value, affirmative, the words
+            # "solid" and "skirt" nowhere in it, and every VISIBLE bay has to
+            # carry the claim or it is not made.
+            else (
+                f"The {'insect screen' if wall_system == '2_inch' else 'glass'} "
+                f"runs all the way down to the floor in every bay. "
+                if _reaches_the_floor(wall_data, visible_walls, screen_options)
+                else ""
+            )
+        )
     )
 
     # DOOR CLAUSE (user-requested, 2026-08-25). Same conditional shape as the
@@ -1357,6 +1730,13 @@ def build_gpt_instruction(
                 "underside of the roof, running back to the house. "
             )
 
+    # `wall_system == "2_inch"` is how this builder already decides its noun
+    # (screened porch vs sunroom); the wing material follows the same test,
+    # because a screen room's non-solid wing is mesh and a glass room's is
+    # glazing.
+    wing_clause = _wing_phrase(
+        wall_data, visible_walls, wall_system == "2_inch", roof_style
+    )
     doors = _door_styles(wall_data, visible_walls)
     # AFFIRMATIVE ONLY, and no conditional. A guard was added here on 2026-09-02
     # after eight straight renders put a door on a wall that has none:
@@ -1402,23 +1782,22 @@ def build_gpt_instruction(
     _n_doors = len([
         s for s in (door_spots or []) if isinstance(s, dict) and s.get("t") is not None
     ])
+    # "each is" vs "they are" follows the PHRASES, not the style keys: two
+    # sliding doors that differ only by a transom collapse to one phrase, and
+    # "they are <one description>" does not agree with itself.
+    _phrases = _door_phrases(doors, _threshold_drawn(wall_data, visible_walls))
     _lead = (
         f"Pay very close attention to the {_n_doors} doors: "
-        + ("each is " if len(doors) == 1 else "they are ")
+        + ("each is " if len(_phrases) == 1 else "they are ")
         if _n_doors > 1
         else "Pay very close attention to the door: it is "
     )
     door_clause = (
         _lead
-        + " and ".join(
-            GPT_DOOR_PHRASES[d]
-            if _threshold_drawn(wall_data, visible_walls)
-            else GPT_DOOR_PHRASES[d].replace(_THRESHOLD_CLAUSE, "", 1)
-            for d in doors
-        )
+        + " and ".join(_phrases)
         + ", exactly as drawn in the composite. "
         + _door_floor_contrast(wall_data, visible_walls)
-        + _door_position_phrase(door_spots)
+        + _door_position_phrase(door_spots, noun)
         + _door_width_phrase(door_spots)
         if doors
         else ""
@@ -1468,6 +1847,11 @@ def build_gpt_instruction(
         f"{bay_grid_clause}"
         f"The frames and posts are {colour}. "
         f"{roof_only_clause}"
+        # Before the kneewall clause, never between it and the door:
+        # those two are adjacent on purpose, because the bay where the
+        # kneewall band stops IS the door's bay, and the two facts that
+        # identify it have to agree side by side.
+        f"{wing_clause}"
         f"{kneewall_clause}"
         f"{door_clause}"
         f"Change ONLY the drawn {noun} itself — the house, "

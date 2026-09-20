@@ -30,7 +30,6 @@ process.on("uncaughtException", (e) => {
 });
 
 const { underExistingClipPlane } = require(path.resolve(__dirname, "..", "server.js"));
-const pnp = require(path.resolve(__dirname, "..", "pnp.js"));
 
 const photoW = 1280,
   photoH = 960;
@@ -48,106 +47,133 @@ const cam = {
   solvedHeight: 7.5, // the header, as the solve reports it
 };
 
-// Project through the RENDERER'S OWN projectPoint, so this is a real round trip
-// and not two copies of one piece of maths. It wants a rotation matrix whose
-// COLUMNS are the camera axes in world space (right, up, and -forward — a
-// camera looks down its own -Z).
-const unit = (a) => {
-  const n = Math.hypot(a[0], a[1], a[2]);
-  return [a[0] / n, a[1] / n, a[2] / n];
-};
-const cross = (a, b) => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const eye = [cam.position.x, cam.position.y, cam.position.z];
-const fwd = unit([cam.target.x - eye[0], cam.target.y - eye[1], cam.target.z - eye[2]]);
-const right = unit(cross(fwd, [cam.up.x, cam.up.y, cam.up.z]));
-const camUp = cross(right, fwd);
-const Rc = [0, 1, 2].map((i) => [right[i], camUp[i], -fwd[i]]);
-const clickOn = (p) => {
-  const [u, v] = pnp.projectPoint(eye, Rc, cam.fovY, cam.aspect, photoW, photoH, p);
-  return [u / photoW, v / photoH];
-};
-// Signed distance to the plane. Negative = the half-space THREE.Plane keeps.
+// The projection helpers that used to live here are GONE with the roof-edge
+// round trip: the cut no longer back-projects anything, it reads the one
+// height the walls were built to. Nothing below clicks a point.
+
+// Signed distance to the plane. THREE.Plane clips away the NEGATIVE half-space
+// and keeps the positive one, so the room must score POSITIVE and the sky
+// negative. Probed against r128 (a box y 0..10 clipped by normal (0,1,0)
+// constant -5 keeps its top half) after the plane shipped upside down and the
+// viewer showed one thin line where a sunroom should be.
 const signed = (pl, p) =>
   pl.normal[0] * p[0] + pl.normal[1] * p[1] + pl.normal[2] * p[2] + pl.constant;
 
-// ── The round trip: click a known roof edge, recover the plane through it ────
+// ── THE CUT IS LEVEL, AT THE HEIGHT THE WALLS WERE BUILT TO ─────────────────
+// It used to slope, from the header at the house up to the clicked roof edge at
+// the front. On the roof-edge path the walls are LEVEL at the roof edge, so a
+// plane that drops back to the header takes a wedge off each side wall,
+// widening all the way in -- "the top walls go from taller at the B wall side
+// to shorter going back along the A or C walls" (user, 2026-09-19).
+//
+// Same bug the 2D clip had, same reporter, 2026-09-02, and the rule from that
+// fix is the one reused here: AN EAVE IS LEVEL.
 {
-  const EDGE = 8.6; // the roof's outer edge, a foot above the 7.5ft header
-  const roofPts = [
-    clickOn([2, EDGE, dims.wallW_B]),
-    clickOn([dims.wallW_C - 2, EDGE, dims.wallW_B]),
-  ];
-  const pl = underExistingClipPlane(cam, dims, photoW, photoH, roofPts);
-  assert.ok(pl, "roof-edge clicks must produce a plane");
-  assert.strictEqual(pl.level, false, "two heights at two depths slope the cut");
-  assert.ok(
-    Math.abs(pl.edgeFt - EDGE) < 0.1,
-    `the clicked roof edge must come back: ${pl.edgeFt} vs ${EDGE}`,
-  );
+  // wallsToRoofEdge has run: it stashed the header and RAISED solvedHeight to
+  // the clicked roof edge, which is what makes every wall build taller.
+  const EDGE = 8.6;
+  const raised = { ...cam, headerHeight: cam.solvedHeight, solvedHeight: EDGE };
+  const pl = underExistingClipPlane(raised, dims);
+  assert.ok(pl, "an under-existing scene must get a plane");
+  assert.strictEqual(pl.level, true, "the cut is level -- an eave does not tilt");
+  assert.deepStrictEqual(pl.normal, [0, -1, 0]);
 
-  // The cut passes through the HEADER at the house and the ROOF EDGE at the
-  // front — the two heights the 2D clip already uses for its own endpoints.
-  for (const [x, z, want] of [
-    [0, 0, cam.solvedHeight],
-    [dims.wallW_C, 0, cam.solvedHeight],
-    [0, dims.wallW_B, EDGE],
-    [dims.wallW_C, dims.wallW_B, EDGE],
-    [10, dims.wallW_B / 2, (cam.solvedHeight + EDGE) / 2],
+  // ONE height, everywhere. The house corners and the front corners must all
+  // sit on the cut, which is exactly what the taper broke: the house end came
+  // out a foot lower than the front.
+  for (const [x, z] of [
+    [0, 0],
+    [dims.wallW_C, 0],
+    [0, dims.wallW_B],
+    [dims.wallW_C, dims.wallW_B],
+    [10, dims.wallW_B / 2],
   ])
     assert.ok(
-      Math.abs(signed(pl, [x, want, z])) < 0.05,
-      `the cut must pass through ${want}ft at (x=${x}, z=${z})`,
+      Math.abs(signed(pl, [x, EDGE, z])) < 1e-9,
+      `the cut must be at ${EDGE}ft at (x=${x}, z=${z})`,
     );
 
-  // LEVEL across the width: an eave does not tilt sideways, and the 2D clip
-  // already treats it that way. A plane with any x component would cut one side
-  // wall shorter than the other.
-  assert.strictEqual(pl.normal[0], 0, "the cut must be level across the width");
+  // The failure itself, stated as a measurement rather than as "level": with
+  // the old slope the house end sat at the 7.5ft header while the front sat at
+  // 8.6ft. Nothing may depend on depth.
+  assert.strictEqual(pl.normal[2], 0, "no z component, or the cut tapers with depth");
+  assert.strictEqual(pl.normal[0], 0, "no x component, or one side wall cuts shorter");
+  assert.ok(
+    signed(pl, [10, cam.solvedHeight, 0]) > 0,
+    "the wall top at the HOUSE must survive -- it is built to the roof edge too",
+  );
 
-  // The room survives; the sky above it does not.
-  assert.ok(signed(pl, [10, 0, 6]) < 0, "the floor must survive the cut");
-  assert.ok(signed(pl, [10, 7, 6]) < 0, "a wall below the header survives");
-  assert.ok(signed(pl, [10, 30, 6]) > 0, "geometry up in the sky is cut");
-  // ...and the over-tall build the 2D pass exists to hide IS cut. This is the
-  // whole point: walls are built past the roof, and without this they would
-  // stand up through it from every angle but the solved one.
-  assert.ok(signed(pl, [10, cam.solvedHeight * 2, 6]) > 0, "the over-tall build is cut");
+  // Normal points DOWN, which is what puts the room on the kept side. Probed
+  // against r128 after the plane shipped upside down and the viewer showed one
+  // thin line where a sunroom should be.
+  assert.ok(pl.normal[1] < 0, "the kept half-space is BELOW the cut, not above");
+  assert.ok(signed(pl, [10, 0, 6]) > 0, "the floor must survive the cut");
+  assert.ok(signed(pl, [10, 30, 6]) < 0, "geometry up in the sky is cut");
 }
 
-// ── No roof-edge clicks: level at the header ────────────────────────────────
-// A 2-wall freehand trace has none. A flat cut a little low still reads as a
-// room under a roof; no cut at all reads as walls growing through one.
-for (const none of [null, undefined, [], [[0.1]], "junk"]) {
-  const pl = underExistingClipPlane(cam, dims, photoW, photoH, none);
-  assert.ok(pl, `must still cut with roofPts=${JSON.stringify(none)}`);
-  assert.strictEqual(pl.level, true);
-  assert.deepStrictEqual(pl.normal, [0, 1, 0]);
-  assert.ok(Math.abs(signed(pl, [10, cam.solvedHeight, 6])) < 0.05, "cuts at the header");
-  assert.ok(signed(pl, [10, cam.solvedHeight + 1, 6]) > 0, "above the header is cut");
-}
-
-// ── A mis-clicked roof edge BELOW the header levels off instead of tilting ──
-// A cut sloping backwards into the house would take the top off the wall at the
-// front, where the customer is looking.
+// ── No roof-edge clicks: the walls carry a whole extra storey, and it goes ──
+// scene.html sets UE_FILL on this path, so the walls are built to 2x the
+// header. solvedHeight is still the header, so the cut removes the fill. This
+// is the case the plane exists for.
 {
-  const pl = underExistingClipPlane(cam, dims, photoW, photoH, [
-    clickOn([10, 1.0, dims.wallW_B]),
-  ]);
-  assert.strictEqual(pl.level, true, "a roof edge under the header is a mis-click");
+  const pl = underExistingClipPlane(cam, dims);
+  assert.strictEqual(pl.level, true);
+  assert.ok(Math.abs(signed(pl, [10, cam.solvedHeight, 6])) < 1e-9, "cuts at the header");
+  assert.ok(signed(pl, [10, cam.solvedHeight + 1, 6]) < 0, "above the header is cut");
+  assert.ok(signed(pl, [10, cam.solvedHeight - 1, 6]) > 0, "below the header survives");
+  assert.ok(
+    signed(pl, [10, cam.solvedHeight * 2, 6]) < 0,
+    "the over-tall UE_FILL build is cut -- the whole point of the plane",
+  );
+}
+
+// ── THE CUT FOLLOWS solvedHeight, WHICH IS THE ONE NUMBER THE WALLS USE ─────
+// Not the header, on the raised path. Reading headerHeight here is what
+// produced the taper, and re-deriving the edge from roofPts is what let a
+// mis-click that wallsToRoofEdge had REJECTED (outside its
+// h > solved && h < solved * 1.5 window) still tilt the cut to a height
+// nothing was ever built to. One number, one decision.
+{
+  const raised = { ...cam, headerHeight: 7.5, solvedHeight: 9.2 };
+  assert.strictEqual(underExistingClipPlane(raised, dims).cutFt, 9.2);
+  assert.notStrictEqual(
+    underExistingClipPlane(raised, dims).cutFt,
+    raised.headerHeight,
+  );
+  // ...and it takes no roofPts at all any more, so there is nothing left to
+  // disagree with wallsToRoofEdge about.
+  assert.strictEqual(underExistingClipPlane.length, 2, "signature is (camParams, dims)");
 }
 
 // ── No usable solve: no cut at all, rather than a guessed one ───────────────
 // Showing a room uncut is recoverable. Showing one sliced at a made-up height
 // in front of a customer is not.
 assert.strictEqual(
-  underExistingClipPlane({ ...cam, solvedHeight: 0 }, { ...dims, wallH: 0 }, photoW, photoH, []),
+  underExistingClipPlane({ ...cam, solvedHeight: 0 }, { ...dims, wallH: 0 }),
   null,
 );
-console.log("clip plane: the cut runs header-to-roof-edge, level across, and fails safe");
+
+// STRUCTURAL: the plane may not go back to reading TWO heights. It used to
+// take the header at the house and the roof edge at the front, which is what
+// tapered the side walls, and nothing about a single behavioural check would
+// stop someone re-deriving an edge height in here. There is exactly one number
+// now and it comes from camParams.
+{
+  const src = fs.readFileSync(path.resolve(__dirname, "..", "server.js"), "utf8");
+  const fn = src.slice(
+    src.indexOf("function underExistingClipPlane("),
+    src.indexOf("const r1 = (n) =>"),
+  );
+  assert.ok(fn.length > 50, "could not isolate underExistingClipPlane");
+  for (const leak of ["headerHeight", "heightAtPlaneZ", "roofPts"])
+    assert.ok(
+      !fn.includes(leak),
+      `the cut is one level height now -- it must not read ${leak}`,
+    );
+}
+
+console.log("clip plane: ONE level cut at the built wall height, and it fails safe");
+console.log("clip plane: wallsToRoofEdge raises the wall AND the cut together");
 
 // ── STRUCTURAL: the composite path must not read any of this ────────────────
 // The whole safety argument is that the viewer ADDS a path rather than changing

@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import Button, { IconButton } from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
@@ -20,7 +21,9 @@ import {
   pendingGenerations,
 } from "@/services/offlineQueue";
 import RepFilterSheet, {
+  loadRepScope,
   repLabel,
+  saveRepScope,
   type RepScope,
 } from "@/components/RepFilterSheet";
 import {
@@ -112,6 +115,43 @@ export default function HomeScreen() {
   const [sort, setSort] = useState<"newest" | "price">("newest");
   const [pendingDeleteItem, setPendingDeleteItem] = useState<Session | null>(
     null,
+  );
+
+  // The chosen scope SURVIVES A RELOAD (user, 2026-09-18: "every time I reload
+  // it goes back to my sessions"). An admin reviewing one rep's work was put
+  // back on their own list by every refresh, and a PWA reloads on its own
+  // whenever a deploy lands mid-session.
+  //
+  // Restored rather than seeded, because useState cannot take an async
+  // initialiser: the list fetches once as "mine" and again when this lands. The
+  // cost is one request on a screen that already refetches on every focus, and
+  // `listRequest` makes an out-of-order answer safe. The alternative -- holding
+  // the first fetch until storage answers -- puts a gate in front of the whole
+  // home screen, and CLAUDE.md is explicit about what a gate that fails to
+  // clear does to this app.
+  //
+  // ADMINS ONLY, the same test the picker itself is behind. A non-admin has no
+  // scope but their own, and restoring one would send them at /sessions/all.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    loadRepScope(email).then((saved) => {
+      if (live && saved) setRepScope(saved);
+    });
+    return () => {
+      live = false;
+    };
+  }, [isAdmin, email]);
+
+  // Every change goes through here so the stored value cannot drift from what
+  // is on screen. "mine" is stored too: going back to your own list is a choice
+  // as much as leaving it, and it has to stick the same way.
+  const chooseRepScope = useCallback(
+    (next: RepScope) => {
+      setRepScope(next);
+      saveRepScope(email, next);
+    },
+    [email],
   );
 
   const fetchSessions = useCallback(async (sync = true) => {
@@ -420,9 +460,10 @@ export default function HomeScreen() {
                 <StatusBadge status={item.deal_status} />
               ) : null}
               {item.total_price ? (
-                <Text style={styles.price}>
-                  ${item.total_price.toLocaleString()}
-                </Text>
+                <Money
+                  style={styles.price}
+                  text={`$${item.total_price.toLocaleString()}`}
+                />
               ) : null}
             </View>
           </View>
@@ -715,7 +756,7 @@ export default function HomeScreen() {
         visible={repPickerOpen}
         value={repScope}
         reps={reps}
-        onSelect={setRepScope}
+        onSelect={chooseRepScope}
         onClose={() => setRepPickerOpen(false)}
       />
 

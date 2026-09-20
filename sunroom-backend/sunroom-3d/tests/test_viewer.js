@@ -209,7 +209,10 @@ const structureFraction = (page) =>
           ...tall,
           // A level cut at the header, which is what a trace with no roof-edge
           // clicks produces.
-          clipPlane: { normal: [0, 1, 0], constant: -WALL_FT, level: true },
+          // Normal points DOWN: THREE.Plane keeps the POSITIVE half-space, so
+          // this is the room. Written the other way up it keeps the SKY and
+          // throws the room away, which is what shipped (user, 2026-09-18).
+          clipPlane: { normal: [0, -1, 0], constant: WALL_FT, level: true },
         }),
       );
       const after = await structureFraction(cut);
@@ -218,11 +221,93 @@ const structureFraction = (page) =>
         after < before,
         `the clip plane must remove the over-tall build: ${before.toFixed(3)} -> ${after.toFixed(3)}`,
       );
-      assert(after > 0.02, "it must cut the walls back, not erase the room");
+      // The ROOM must survive, not the sky. An upside-down plane still passes
+      // `after < before` — it removes far more — and leaves a couple of thin
+      // lines where a sunroom should be. That is what shipped, so the bound is
+      // on how much is KEPT, measured at 83.6% -> 62.9% on this scene.
+      assert(
+        after > before * 0.5,
+        `the cut must keep the room, not the sky: ${before.toFixed(3)} -> ${after.toFixed(3)}`,
+      );
       console.log(
         `viewer: under-existing is cut in 3D (${(before * 100).toFixed(1)}% -> ${(after * 100).toFixed(1)}% of frame)`,
       );
     }
+
+    // ── ...and the cut carries a HEAD MEMBER, because the 2D one cannot ──────
+    // The walls run PAST the roofline on purpose, so a head member built with
+    // them is above the line and goes with the excess. applyUnderExisting
+    // strokes one in 2D along the traced line instead -- and the viewer runs no
+    // 2D pass, so the top of the room was raw glass and sliced framing with the
+    // units' own top rail stopping below it. Same "the frames are sagging"
+    // failure the 2D stroke exists for.
+    //
+    // Both a LEVEL and a SLOPED cut, because a level one cannot catch a flipped
+    // rotation: a horizontal bar is the same either way up.
+    for (const [label, plane] of [
+      ["level", { normal: [0, -1, 0], constant: WALL_FT, level: true }],
+      [
+        "sloped",
+        (() => {
+          const m = 1 / DEPTH_FT,
+            len = Math.hypot(1, m);
+          return { normal: [0, -1 / len, m / len], constant: WALL_FT / len, level: false };
+        })(),
+      ],
+    ]) {
+      const page = await open(
+        browser,
+        basePayload({
+          roof: { style: "under_existing", mount_height_in: WALL_FT * 12, colour: "white" },
+          roofline: [[0.1, 0.4], [0.9, 0.4]],
+          clipPlane: plane,
+        }),
+      );
+      const bars = await page.evaluate(() => {
+        const out = [];
+        window.__scene.traverse((o) => {
+          if (!o.userData || !o.userData.isUnderExistingHead) return;
+          o.updateMatrixWorld(true);
+          const p = o.geometry.parameters;
+          // Both ends of the bar's own long axis, in world space.
+          const axis = p.width > p.depth ? "x" : "z";
+          const half = (axis === "x" ? p.width : p.depth) / 2;
+          out.push(
+            [-half, half].map((d) => {
+              const v = new THREE.Vector3(
+                axis === "x" ? d : 0,
+                p.height / 2, // the bar's TOP face, which is what sits on the cut
+                axis === "x" ? 0 : d,
+              ).applyMatrix4(o.matrixWorld);
+              return [v.x, v.y, v.z];
+            }),
+          );
+        });
+        return out;
+      });
+      await page.close();
+
+      assert.strictEqual(bars.length, 3, `${label}: one head member per wall, not the house`);
+      const dist = (p) =>
+        plane.normal[0] * p[0] + plane.normal[1] * p[1] + plane.normal[2] * p[2] + plane.constant;
+      for (const ends of bars)
+        for (const e of ends) {
+          assert(
+            dist(e) > 0 && dist(e) < 0.1,
+            `${label}: a head member's top must lie ON the cut, not ${dist(e).toFixed(2)}ft off it`,
+          );
+          assert(
+            e[0] > -0.3 && e[0] < WIDTH_FT + 0.3 && e[2] > -0.3 && e[2] < DEPTH_FT + 0.3,
+            `${label}: it must follow the room, not overhang to ${JSON.stringify(e.map((n) => +n.toFixed(2)))}`,
+          );
+        }
+      // The three bars are the two side walls and the front -- never the house
+      // side, where the room meets the siding and there is no roofline.
+      const zs = bars.flat().map((e) => e[2]);
+      assert(Math.max(...zs) > DEPTH_FT - 0.3, `${label}: the front wall must carry one`);
+      console.log(`viewer: the ${label} under-existing cut carries a head member on it`);
+    }
+
   } finally {
     await browser.close();
   }

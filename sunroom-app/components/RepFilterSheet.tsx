@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
@@ -27,6 +28,40 @@ import {
  * session is this", living a service away from the two places that answer it.
  */
 export type RepScope = "mine" | "all" | (string & {});
+
+/**
+ * The chosen scope, remembered across reloads.
+ *
+ * KEYED BY ACCOUNT. "whose sessions am I looking at" belongs to the person who
+ * chose it: a shared or re-used device must not open on the previous admin's
+ * view of someone else's work, and a sign-out is not guaranteed to run (a token
+ * can simply expire). Same reason the catalog cache is brand-scoped.
+ *
+ * Reads and writes are wrapped because AsyncStorage is localStorage on web,
+ * which throws outright in a private window with site data blocked. A scope
+ * that cannot be remembered is a scope that stays "mine" -- never a home screen
+ * that will not load.
+ */
+const scopeKey = (email: string | null | undefined) =>
+  `sunroom.repScope.${(email || "anon").toLowerCase()}`;
+
+export async function loadRepScope(
+  email: string | null | undefined,
+): Promise<RepScope | null> {
+  try {
+    const raw = await AsyncStorage.getItem(scopeKey(email));
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRepScope(
+  email: string | null | undefined,
+  scope: RepScope,
+): void {
+  AsyncStorage.setItem(scopeKey(email), scope).catch(() => {});
+}
 
 type Props = {
   visible: boolean;

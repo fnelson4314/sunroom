@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
 import { type Option } from "@/hooks/useConfigureState";
@@ -44,6 +45,22 @@ export default function Step9Summary({ configure, allOptions }: Props) {
         autoCapitalize="none"
       />
 
+      <Text style={styles.fieldLabel}>Phone</Text>
+      <TextInput
+        style={stepStyles.textInput}
+        value={configure.state.customerPhone}
+        onChangeText={configure.setCustomerPhone}
+        placeholder="(555) 555-5555"
+        placeholderTextColor={Colors.text.tertiary}
+        // `tel` over `phone-pad`: on the web app -- which is where the reps
+        // actually are -- phone-pad is a no-op, while a tel input gets the
+        // browser's own autofill and the right soft keyboard on an iPad.
+        keyboardType="phone-pad"
+        inputMode="tel"
+        autoComplete="tel"
+        textContentType="telephoneNumber"
+      />
+
       <Text style={styles.fieldLabel}>Notes</Text>
       <TextInput
         style={[stepStyles.textInput, stepStyles.notesInput]}
@@ -81,15 +98,16 @@ export default function Step9Summary({ configure, allOptions }: Props) {
               </>
             )}
           </Text>
-          <Text style={styles.summaryLineValue}>
-            ${item.amount.toLocaleString()}
-          </Text>
+          <Money
+            style={styles.summaryLineValue}
+            text={`$${item.amount.toLocaleString()}`}
+          />
         </View>
       ))}
 
       <View style={styles.grandTotalRow}>
         <Text style={styles.grandTotalLabel}>Estimated Total</Text>
-        <Text style={styles.grandTotalValue}>${grandTotal.toLocaleString()}</Text>
+        <Money style={styles.grandTotalValue} text={`$${grandTotal.toLocaleString()}`} />
       </View>
 
       <View style={{ height: 100 }} />

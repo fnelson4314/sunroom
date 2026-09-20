@@ -97,14 +97,47 @@ assert.ok(
 // It must read the SCENE's result, not `out` (which lives in the /render route,
 // not in render3D where this is called). That mistake is a ReferenceError at
 // render time and node --check cannot see it.
-const call = src.slice(src.indexOf("roofVisible: roofVisible("));
+const call = src.slice(
+  src.indexOf("roofVisible: roofVisible("),
+  src.indexOf("roofVisible: roofVisible(") + 900,
+);
 assert.ok(
-  !/out\.(roofRise|roofDrawn)/.test(call.slice(0, 300)),
+  !/out\.(roofRise|roofDrawn)/.test(call),
   "roofVisible is reading `out`, which is not in scope in render3D — use `result`",
 );
 assert.ok(
-  /result\.roofRise/.test(call.slice(0, 300)) && /result\.roofDrawn/.test(call.slice(0, 300)),
+  /result\.roofRise/.test(call) && /result\.roofDrawn/.test(call),
   "roofVisible must be fed from the scene result",
 );
+
+// ...and the ROOF STYLE has to be a field that exists. This was `spec.style`
+// for a year. parseConfig returns { walls, roof, ... } with no top-level
+// `style`, so the first argument was `undefined`, the GABLE branch above was
+// DEAD, and every roof was tested with the studio plane. Measured: a gable
+// room with the camera close in off one side came back false where the gable
+// test says true, so the shingle sentence was dropped on a roof in plain view.
+// Every assertion in this file still passed, because they all call roofVisible
+// directly with a style string -- a unit test cannot see its own call site.
+const roofArgs = call
+  .slice(call.indexOf("(") + 1, call.indexOf("));"))
+  .split(/\r?\n/)
+  .filter((l) => !l.trim().startsWith("//"))
+  .join(" ");
+assert.ok(
+  /(^|[^.\w])spec\.roof\.style\s*,/.test(roofArgs),
+  `roofVisible must be passed spec.roof.style - parseConfig has no spec.style. Got: ${roofArgs}`,
+);
+// NOT VACUOUS: the premise is measured rather than recalled. If parseConfig
+// ever grows a top-level `style`, the guard above stops being the point and
+// this is what says so.
+{
+  const { parseConfig } = require("../server.js");
+  const quiet = console.log;
+  console.log = () => {};
+  const spec = parseConfig({ wallData: "[]", roofStyle: "gable", wallSystem: "4_inch" });
+  console.log = quiet;
+  assert.ok(!("style" in spec), "parseConfig grew a top-level `style` - revisit this guard");
+  assert.strictEqual(spec.roof.style, "gable", "the roof style lives on spec.roof");
+}
 
 console.log("roof visibility: deck/two-storey hidden, ground-level shown, fails open");

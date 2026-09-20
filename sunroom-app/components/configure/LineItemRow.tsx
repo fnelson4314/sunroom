@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
@@ -84,11 +85,12 @@ export default function LineItemRow({
             {name}
           </Text>
           <Text style={styles.unitPrice}>
-            ${unitPrice.toLocaleString()} / {formatUnitType(unitType)}
+            <Money text={`$${unitPrice.toLocaleString()}`} /> /{" "}
+            {formatUnitType(unitType)}
           </Text>
         </View>
         {isChecked && quantity !== "" && (
-          <Text style={styles.lineTotal}>${lineTotal.toLocaleString()}</Text>
+          <Money style={styles.lineTotal} text={`$${lineTotal.toLocaleString()}`} />
         )}
       </Pressable>
 

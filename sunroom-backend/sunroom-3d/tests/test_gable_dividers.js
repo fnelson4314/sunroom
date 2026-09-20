@@ -38,3 +38,85 @@ for (const w of [9, 10, 12]) {
 }
 
 console.log("gablePaneDividers: all checks passed");
+
+// ── The king post stands under the RIDGE ────────────────────────────────────
+// It used to be whichever pane divider fell NEAREST the peak, promoted to king
+// width. The mullions sit on the unit dividers (a deliberate alignment), so
+// with an odd unit count none of them lands at centre and the beefy centre post
+// sat visibly off to one side of the apex, with the two rake boards meeting
+// above nothing (user, 2026-09-17). A gable's king post is the member under the
+// ridge — that is what it IS, and aligning it with a post below is not worth
+// putting it in the wrong place.
+//
+// Structural, because the placement lives inside buildGable in scene.html and
+// only exists once a scene renders.
+{
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.resolve(__dirname, "..", "scene.html"), "utf8");
+  const build = src.slice(src.indexOf("function buildGable("));
+  const body = build.slice(0, build.indexOf("\n      function ", 10));
+
+  assert.ok(
+    /mullions\.push\(\{ x: peakX, w: gKingW \}\)/.test(body),
+    "the king post must be placed AT the peak",
+  );
+  // ...and the old behaviour must not come back: no promoting a divider to king
+  // width by proximity.
+  assert.ok(
+    !/Math\.abs\(b - peakX\) < Math\.abs\(a - peakX\)/.test(body),
+    "the king must not be the nearest divider promoted to king width",
+  );
+  // A divider that would collide with the king is dropped, not drawn as a
+  // second post a few inches away from it.
+  assert.ok(
+    /Math\.abs\(x - peakX\) > gKingW/.test(body),
+    "a divider inside the king's own width must be dropped",
+  );
+}
+console.log("gable: the king post stands under the ridge");
+
+// ── The rake boards sit BELOW the roof, not through it ──────────────────────
+// Both boards used to be centred with their midline exactly on the gable slope
+// — which is where the roof surface is — so half of each board's height stood
+// proud of the shingles and read as white framing poking through the roof
+// (user, 2026-09-17). The comment above them always claimed they "sit BELOW the
+// shingles"; the geometry never did it.
+//
+// Offset along the slope's NORMAL rather than straight down, so the board stays
+// parallel to the roof and its top edge lands exactly on the line. A straight-Y
+// drop would leave it crossing the slope at an angle and still clipping through
+// near one end.
+//
+// Measured on a gable composite when it landed: 1285 px changed (0.22% of
+// frame), 87% of them LIGHTER — the board moving off the shingles and onto the
+// top of the gable glass, where a real frieze board belongs.
+{
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(path.resolve(__dirname, "..", "scene.html"), "utf8");
+  const b = src.slice(src.indexOf("function buildGable("));
+  const body = b.slice(0, b.indexOf("\n      function ", 10));
+
+  assert.ok(
+    /rakeNX = \(rakeH \/ 2\) \* Math\.sin\(lAng\)/.test(body) &&
+      /rakeNY = \(rakeH \/ 2\) \* Math\.cos\(lAng\)/.test(body),
+    "the rake offset must follow the slope normal (sin/cos of the slope angle)",
+  );
+  // Both boards drop, and both shift toward the peak — that is what keeps the
+  // mitre at the apex closed.
+  assert.ok(
+    /peakX \/ 2 \+ rakeNX/.test(body) && /peakX \+ peakX \/ 2 - rakeNX/.test(body),
+    "both rake boards must shift toward the peak",
+  );
+  assert.ok(
+    (body.match(/wallH \+ gH \/ 2 - rakeNY/g) || []).length === 2,
+    "both rake boards must drop below the slope line",
+  );
+  // The old centred placement must not come back.
+  assert.ok(
+    !/eMat,\s*peakX \/ 2,\s*wallH \+ gH \/ 2,/.test(body),
+    "a rake board centred ON the slope line puts half its height through the roof",
+  );
+}
+console.log("gable: the rake boards sit below the roof plane, not through it");

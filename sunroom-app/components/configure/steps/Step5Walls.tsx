@@ -104,6 +104,7 @@ export default function Step5Walls({
           onWallDimensionChange={configure.setScreenWallDimension}
           onUnitWidthChange={configure.setScreenUnitWidth}
           onUnitTypeChange={configure.setScreenUnitType}
+          onUnitCountChange={configure.setScreenUnitCount}
           onKneewallChange={configure.setScreenKneewall}
           onKneewallSolidStyle={configure.setScreenKneewallSolidStyle}
           onChairrailChange={configure.setScreenChairrail}
@@ -157,6 +158,7 @@ export default function Step5Walls({
           onUnitDoorStyleChange={(wallId, unitIndex, style) =>
             configure.setUnitDoorStyle(wallId, unitIndex, style, allOptions)
           }
+          onToggleSlideDir={configure.toggleUnitSlideDir}
           onSplitTransomChange={configure.setSplitTransom}
           onSplitKneewallChange={configure.setSplitKneewall}
           onGableGlassChange={(wallId, config) =>

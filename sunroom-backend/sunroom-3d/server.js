@@ -115,6 +115,11 @@ function parseConfig(body) {
     const unitTransomH = rw.unitTransomHeights ?? [];
     const unitKneewallH = rw.unitKneewallHeights ?? [];
     const unitDoorStyles = rw.unitDoorStyles ?? [];
+    // Which SIDE the operable panel sits on. The app resolves travel -> side
+    // (operableSideFor) and sends the side, so this file never owns a second
+    // copy of that inversion. Absent = every wall saved before 2026-09-19, and
+    // "left" is what every one of those was drawn with.
+    const unitSlideSides = rw.unitSlideSides ?? [];
     const n = panelTypes.length;
 
     let unitWidths;
@@ -132,6 +137,7 @@ function parseConfig(body) {
       panel_type: pt,
       width_in: unitWidths[i],
       door_style: unitDoorStyles[i] ?? "sliding",
+      slide_side: unitSlideSides[i] === "right" ? "right" : "left",
       transom_mat: (unitMaterials[i] ?? {}).transom ?? "glass",
       kneewall_mat: (unitMaterials[i] ?? {}).kneewall ?? "glass",
       // Structure-wide solid style per feature (panel/vinyl/hardieboard).
@@ -643,64 +649,63 @@ async function getBrowser() {
  * meaningless for any other, so the 3D viewer would show walls running up past a
  * roof that is not in the scene. The geometry is real; only the cut is missing.
  *
- * THE TRACE ALONE CANNOT GIVE IT. A single image of a line carries no depth —
+ * THE TRACE ALONE CANNOT GIVE IT. A single image of a line carries no depth --
  * every plane that misses the camera centre meets all those rays in exactly one
  * point each, and those points are always coplanar. Least squares over
  * back-projected vertices therefore fits anything you like, which is worse than
  * useless: it looks principled and is unconstrained.
  *
- * What DOES pin it is the pair of heights the renderer already trusts:
+ * SO THE CUT IS LEVEL, AT THE HEIGHT THE WALLS WERE ACTUALLY BUILT TO. That is
+ * `camParams.solvedHeight` in both of the two under-existing paths, by
+ * construction, and it needs nothing re-derived:
  *
- *   at z = 0 (the house):    the header, where the room meets the siding —
- *                            the wall height the camera solve settled on.
- *   at z = wallW_B (front):  the roof EDGE, from the rep's own clicks
- *                            (camera.tsx points 7-8) back-projected onto the
- *                            front wall plane by heightAtPlaneZ. That is the
- *                            same number wallsToRoofEdge builds the walls to,
- *                            measured on test5 at 8.42ft against a 7.50ft
- *                            header, and it is pinned by test_roof_edge_height.
+ *   no usable roof-edge clicks -> solvedHeight is the HEADER, scene.html sets
+ *     UE_FILL and the walls carry a full extra storey above it. The cut at the
+ *     header is what removes that.
+ *   roof-edge clicks accepted  -> wallsToRoofEdge has already RAISED
+ *     solvedHeight to the clicked roof edge and turned UE_FILL off, so the
+ *     walls stop exactly there and the cut has nothing left to take.
  *
- * Two heights at two depths give a plane, LEVEL across the width because an
- * eave is level — the rule CLAUDE.md already states for the 2D clip's
- * endpoints. No fitting, no ray-to-wall guessing, and nothing new to trust.
+ * IT USED TO SLOPE, from the header at the house up to the roof edge at the
+ * front, and that was wrong in the way the user could see (2026-09-19: "the top
+ * walls go from taller at the B wall side to shorter going back along the A or
+ * C walls"). On the roof-edge path the walls are level at the roof edge, so a
+ * plane that drops back to the header cuts a WEDGE off each side wall, widening
+ * all the way to the house.
  *
- * Without roof-edge clicks (a 2-wall freehand trace) it levels off at the
- * header. A flat cut a little low still reads as a room under a roof; no cut
- * at all reads as walls growing through one.
+ * This is the same bug the 2D clip had, and it was reported by the same person
+ * on 2026-09-02 ("top corner of wall C cut off, going diagonal up into the
+ * existing roofline"). The fix there was the rule to reuse here: AN EAVE IS
+ * LEVEL, so the roof edge above a house corner IS the drawn top corner, and the
+ * clip's house-side endpoints are the drawn corner rather than the clicked
+ * header. The 3D plane re-introduced the taper one dimension over.
+ *
+ * Reading solvedHeight also closes a hole the roofPts version had: it
+ * re-derived the edge height from the clicks INDEPENDENTLY of whether
+ * wallsToRoofEdge had accepted them, so a mis-click rejected as "not a roof"
+ * (outside the h > solved && h < solved * 1.5 window) still tilted the cut up
+ * to a height nothing was ever built to. One number, one decision.
+ *
+ * THE SIGN IS THE WHOLE BUG THIS ONCE HAD. THREE.Plane clips away the half-space
+ * where the signed distance is NEGATIVE, so the plane must be written with the
+ * ROOM on its positive side: normal pointing DOWN. Written the other way up it
+ * keeps the sky and throws the room away, which is a viewer showing one thin
+ * line where a sunroom should be (user, 2026-09-18). Probed against r128 rather
+ * than recalled: a box spanning y 0..10 clipped by normal (0,1,0) constant -5
+ * keeps its TOP half.
+ *
+ * A member CENTRED on the cut is half above it, and on the roof-edge path the
+ * cut lands exactly on the wall tops -- so the slim eave beam and the units'
+ * top rail are halved. That is not left showing: startViewer draws real head
+ * members on the plane in the SAME section (dims.headT is the eave beam's own
+ * fw * 0.6) and proud of the glass, so the top of the room reads as a header
+ * beam rather than as a sliced rail. Fixing it by lowering one end of the cut
+ * is what produced the taper above.
  */
-function underExistingClipPlane(camParams, dims, photoW, photoH, roofPts) {
-  const headerH = camParams.solvedHeight || dims.wallH;
-  if (!isFinite(headerH) || headerH <= 0) return null;
-  const depth = dims.wallW_B;
-
-  let edgeH = null;
-  if (Array.isArray(roofPts) && roofPts.length && depth > 0) {
-    const hs = roofPts
-      .filter((q) => Array.isArray(q) && q.length >= 2)
-      .map((q) =>
-        heightAtPlaneZ(camParams, q[0] * photoW, q[1] * photoH, photoW, photoH, depth),
-      )
-      .filter((h) => typeof h === "number" && isFinite(h));
-    // The TALLER click, matching wallsToRoofEdge — the walls are built to it,
-    // so cutting at the shorter one would slice the structure the renderer
-    // deliberately made taller.
-    if (hs.length) edgeH = Math.max(...hs);
-  }
-  // A roof edge below the header is a mis-click, not a roof. Level off rather
-  // than tilt the cut backwards into the house.
-  if (edgeH === null || !isFinite(edgeH) || edgeH <= 0 || edgeH < headerH * 0.5)
-    return { normal: [0, 1, 0], constant: -headerH, level: true, headerFt: r1(headerH), edgeFt: null };
-
-  // y = headerH + m*z, level in x.  ->  0*x + 1*y - m*z - headerH = 0
-  const m = (edgeH - headerH) / depth;
-  const len = Math.hypot(1, m);
-  return {
-    normal: [0, 1 / len, -m / len],
-    constant: -headerH / len,
-    level: false,
-    headerFt: r1(headerH),
-    edgeFt: r1(edgeH),
-  };
+function underExistingClipPlane(camParams, dims) {
+  const cutH = camParams.solvedHeight || dims.wallH;
+  if (!isFinite(cutH) || cutH <= 0) return null;
+  return { normal: [0, -1, 0], constant: cutH, level: true, cutFt: r1(cutH) };
 }
 const r1 = (n) => Math.round(n * 10) / 10;
 
@@ -851,6 +856,38 @@ async function solveScene(body) {
     rescale(frontWall, dims.wallW_C * 12);
   }
 
+  // WALL C IS THE MIRROR OF WALL A, so its panels read the other way round.
+  //
+  // Both side walls are drawn running house -> front in their own local +x
+  // (verified: A is rot.y=-PI/2, C is rot.y=PI/2 WITH scale.x=-1, and the flip
+  // cancels the rotation). So unit 1 sits at the house on BOTH — which is what
+  // the far-side slot was built to do deliberately, on the reasoning that the
+  // two sides should "read in the same direction".
+  //
+  // They should not. The rep configures a wall the way they stand in front of
+  // it, and A and C are approached from opposite sides of the room: facing wall
+  // A from outside, the house is on your LEFT; facing wall C from outside, the
+  // FRONT corner is on your left. Same reason the 2D builder needs no
+  // orientation label — you read each wall the way you walk up to it. Wall A
+  // was always right and nobody noticed C was not, because from the composite's
+  // one viewpoint a side wall is a few degrees off edge-on. The 3D viewer shows
+  // it head-on, which is how this surfaced (user, 2026-09-17: a door plotted at
+  // the far left of wall C came out at the house end).
+  //
+  // Reversed HERE, not in scene.html, because doorSpots() walks the same units
+  // in the same order to project each bay — `along("far", t)` runs t=0 at the
+  // house — so a flip in the page alone would put the door in the picture and
+  // the door in the PROMPT at opposite ends of the same wall. This is the one
+  // point both of them read from, and /render and /scene share it, so the
+  // composite and the viewer cannot disagree either.
+  //
+  // ABC only. In the 2-wall BC pair wall C is the FRONT wall (cSpec), a
+  // different slot with a different transform, and it has always been correct.
+  if (combo === "ABC") {
+    const farSide = spec.walls.find((w) => w.wall_id === "C");
+    if (farSide && Array.isArray(farSide.units)) farSide.units.reverse();
+  }
+
   // ── Under-existing: build the walls to the ROOF EDGE, not to the header ──
   //
   // The six solve points fix the header where the room meets the HOUSE. On an
@@ -898,6 +935,19 @@ async function solveScene(body) {
         `[render] under-existing: walls to the roof edge, ` +
           `${h.toFixed(2)}ft (header solved at ${solved.toFixed(2)}ft)`,
       );
+      // FROM HERE ON `solvedHeight` ANSWERS A DIFFERENT QUESTION: "how tall do
+      // the walls build", not "where does the room meet the house". Raising it
+      // is the whole change downstream -- scene.html stamps it onto every wall
+      // spec and scales the transom and kneewall by the same factor, so the
+      // units simply build taller, and UE_FILL goes off because there is no
+      // longer an overshoot to clip back.
+      //
+      // The header used to be stashed here as `camParams.headerHeight` for the
+      // 3D clip plane, which ran from the header at the house up to this roof
+      // edge at the front. That plane is LEVEL now, at this same value (see
+      // underExistingClipPlane and the 2026-09-19 report the slope caused), so
+      // nothing reads the header any more and keeping it would be write-only
+      // state riding all the way out to the browser in the payload.
       camParams.solvedHeight = h;
       wallsToRoofEdge = true;
     } else if (h) {
@@ -1122,7 +1172,13 @@ async function render3D(body) {
       doorSpots: spots,
       // Whether the prompt is allowed to talk about the roof at all.
       roofVisible: roofVisible(
-        spec.style,
+        // spec.roof.style. parseConfig returns { walls, roof, ... } and has no
+        // top-level `style`, so this read `undefined` for a year: the GABLE
+        // branch was dead and every roof was tested with the studio plane.
+        // Measured on a gable room with the camera close in off one side --
+        // called false where the gable test says true, so the shingle sentence
+        // was dropped on a roof in plain view.
+        spec.roof.style,
         dims,
         camParams,
         result.roofRise,
@@ -1190,14 +1246,12 @@ app.post("/scene", async (req, res) => {
     const { photoDataUrl, ...rest } = payload;
     const clipPlane =
       payload.roof && payload.roof.style === "under_existing"
-        ? underExistingClipPlane(camParams, dims, photoW, photoH, req.body.roofPts)
+        ? underExistingClipPlane(camParams, dims)
         : null;
     if (clipPlane)
       console.log(
-        `[scene] under-existing clip: header ${clipPlane.headerFt}ft` +
-          (clipPlane.level
-            ? " (level — no roof-edge clicks to slope it)"
-            : ` -> roof edge ${clipPlane.edgeFt}ft at the front`),
+        `[scene] under-existing clip: level at ${clipPlane.cutFt}ft, the height ` +
+          `the walls were built to`,
       );
     res.json({ ...rest, viewer: true, clipPlane });
   } catch (e) {
@@ -1299,6 +1353,11 @@ module.exports = {
   parseConfig,
   getPnPDims,
   roofVisible,
+  // Exported so a test can drive the REAL functions instead of a hand copy.
+  // test_visible_walls.js mirrored visibleWalls for a year and could not have
+  // caught the roofVisible call site passing the wrong argument.
+  visibleWalls,
+  doorSpots,
   solveScene,
   underExistingClipPlane,
 };

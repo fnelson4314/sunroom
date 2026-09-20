@@ -1,31 +1,41 @@
 import { router } from "expo-router";
 
 /**
- * Back to the home session list, from anywhere, whether or not there is a
- * navigation stack to pop.
+ * Back to the home session list, from anywhere, whatever the stack looks like.
  *
- * `router.dismissAll()` alone is NOT that. It dispatches POP_TO_TOP, and React
- * Navigation drops that action silently when the stack holds a single route:
- * no error, no warning in production, no navigation. That is exactly the state
- * the app is in whenever the navigator was rebuilt from the URL rather than
- * walked into -- a web reload (iOS Safari discards a backgrounded tab, so
- * "after being away for a while" is the trigger), or an auth blip that
- * unmounts AuthGate's children and remounts them. There is no
+ * ASK WHETHER HOME IS IN THE STACK, not whether the stack is deep. That is the
+ * whole of it, and the two previous versions both asked the wrong question.
+ *
+ * `router.dismissAll()` dispatches POP_TO_TOP, which pops to the BOTTOM of the
+ * stack -- whatever that happens to be. `router.canDismiss()` only reports that
+ * some stack holds more than one route. Neither of them knows anything about
+ * home, so `canDismiss() ? dismissAll() : replace("/")` is right only while
+ * `(tabs)` is the bottom route, and it fails in both directions otherwise:
+ *
+ *   [(tabs), camera, configure]  POP_TO_TOP -> [(tabs)]     correct
+ *   [configure, preview]         POP_TO_TOP -> [configure]  the CONFIG SCREEN
+ *   [editor, quote]              POP_TO_TOP -> [editor]     "it went back a page"
+ *
+ * Both of those are reported symptoms (user, 2026-09-18), and the trigger the
+ * user guessed at is right: a WEB DEPLOY reloads the PWA on whatever URL the
+ * rep is on. The navigator is then rebuilt from that URL, and there is no
  * `unstable_settings.initialRouteName` in app/_layout.tsx, so nothing backfills
- * `(tabs)` under a directly-loaded /configure, /editor or /quote: that route is
- * the whole stack.
+ * `(tabs)` underneath a directly-loaded /configure or /editor -- that route
+ * becomes the bottom of the stack. One `router.push` later (configure -> preview,
+ * editor -> quote) the stack is two deep with the wrong route at the bottom,
+ * `canDismiss()` says true, and Home pops the rep back into their own design.
  *
- * The symptom was the Home button showing its confirm dialog, resolving true,
- * and then doing nothing at all. `confirmLeave` has no catch, but there was
- * nothing to catch either -- the action was handled by no navigator and thrown
- * away. Same for New design on the editor, quote and session screens.
+ * `dismissTo` dispatches POP_TO, which pops back to home when it is in the
+ * stack and REPLACES the current route with it when it is not. That is exactly
+ * the two behaviours this function used to hand-roll, keyed on the right fact,
+ * so it also keeps the nice case: walking the flow normally still pops back to
+ * the home screen that is already mounted instead of remounting it.
  *
- * `replace("/")` is the fallback because it needs no history, and configure.tsx
- * already goes home that way. `dismissAll` is kept for the normal case: it pops
- * back to the home screen that is already mounted, keeping its list state,
- * instead of remounting it.
+ * Verified against the REAL @react-navigation StackRouter in
+ * __test_go_home.mjs, which asserts where the user LANDS rather than which
+ * method was called -- the old test asserted `dismissAll` for the good case,
+ * which is how it passed while the button was broken.
  */
 export function goHome() {
-  if (router.canDismiss()) router.dismissAll();
-  else router.replace("/");
+  router.dismissTo("/");
 }

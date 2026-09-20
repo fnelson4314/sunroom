@@ -25,6 +25,16 @@ type AuthValue = {
   session: Session | null;
   isAdmin: boolean;
   email: string | null;
+  /** The rep's own name, for anything they put in front of a customer. */
+  displayName: string | null;
+  /**
+   * The signed-in account's id — the same value the backend stores as a
+   * session's `salesperson_id`. Exposed so a screen can ask "is this MY
+   * session", which is not the same question as "who am I": the contract
+   * names whoever DID the job, and an admin reviewing a rep's design must not
+   * put their own name on it.
+   */
+  userId: string | null;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -35,6 +45,8 @@ const AuthContext = createContext<AuthValue>({
   session: null,
   isAdmin: false,
   email: null,
+  displayName: null,
+  userId: null,
   signIn: async () => {},
   signOut: async () => {},
 });
@@ -48,6 +60,28 @@ const AuthContext = createContext<AuthValue>({
  * toggle; the backend decides whether to answer, and a forged claim here just
  * earns a 403.
  */
+/**
+ * The rep's display name, off user_metadata.
+ *
+ * user_metadata is writable by the signed-in user, which is exactly why the
+ * ADMIN role above refuses to come from here. It is fine for a name: the worst
+ * a rep can do is write their own name wrong on their own contract, and no
+ * permission hangs off it.
+ *
+ * Falls back through the keys Supabase's own UI writes, then to nothing --
+ * never to the email, because "fnelson4314@gmail.com" printed on the Champion
+ * Rep line of a customer's contract is worse than an empty line the rep fills
+ * in themselves.
+ */
+function nameFromSession(session: Session | null): string | null {
+  const m = (session?.user?.user_metadata ?? {}) as Record<string, unknown>;
+  for (const key of ["display_name", "full_name", "name"]) {
+    const v = m[key];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return null;
+}
+
 function adminFromSession(session: Session | null): boolean {
   const role = (session?.user?.app_metadata as { role?: string } | undefined)?.role;
   return String(role ?? "").toLowerCase() === "admin";
@@ -125,6 +159,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session,
     isAdmin: adminFromSession(session),
     email: session?.user?.email ?? null,
+    displayName: nameFromSession(session),
+    userId: session?.user?.id ?? null,
     signIn: async (email, password) => {
       setSession(await doSignIn(email, password));
     },

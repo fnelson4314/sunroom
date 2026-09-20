@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import SaveDraftModal from "@/components/configure/SaveDraftModal";
 import { renderStatus } from "@/utils/renderStatus";
 import StepIndicator from "@/components/configure/StepIndicator";
@@ -624,9 +625,34 @@ export default function ConfigureScreen() {
     }
   };
 
+  // ONE ROW PER DESIGN, even if two taps land in the same second.
+  //
+  // autoSaveDraft reads `draftId` out of state, so two concurrent calls both
+  // see null and both POST /sessions/draft/save — two identical rows, same
+  // name, same minute. That is what a rep got on an iPad at an appointment
+  // (2026-09-17): the button stays enabled for the whole round trip and says
+  // nothing, so a slow driveway connection reads as a missed tap and invites a
+  // second one. The ref blocks the same tick; the state disables the control
+  // and SHOWS the wait, which is what stops the second tap being made at all.
+  // Same pattern as handleSaveDraft below.
+  const generatingRef = useRef(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+
   // direct=true skips the free 3D preview and spends a generation straight
   // away. Same params either way — preview just forwards them on.
   const handleGenerate = async (direct = false) => {
+    if (generatingRef.current) return;
+    generatingRef.current = true;
+    setIsGenerating(true);
+    try {
+      await runGenerate(direct);
+    } finally {
+      generatingRef.current = false;
+      setIsGenerating(false);
+    }
+  };
+
+  const runGenerate = async (direct: boolean) => {
     if (!configure.canGenerate(wallCorners)) return;
 
     // Only GENERATING may create a row, and only because the render needs one
@@ -841,7 +867,7 @@ export default function ConfigureScreen() {
             re-flow every time an option is ticked. */}
         <View style={styles.footerTotal}>
           <Text style={styles.footerTotalLabel}>Total</Text>
-          <Text style={styles.footerTotalValue}>${total.toLocaleString()}</Text>
+          <Money style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
         </View>
 
         {/* Why Preview/Generate are grey. Only on the last step, where those
@@ -876,7 +902,7 @@ export default function ConfigureScreen() {
                 variant="tinted"
                 size="lg"
                 onPress={() => handleGenerate(false)}
-                disabled={!configure.canGenerate(wallCorners)}
+                disabled={!configure.canGenerate(wallCorners) || isGenerating}
                 style={styles.prevButton}
               />
               {/* "Regenerate" once a render exists: the button no longer
@@ -887,6 +913,7 @@ export default function ConfigureScreen() {
                 iconRight={hasRender ? "refresh-cw" : "arrow-right"}
                 size="lg"
                 onPress={() => handleGenerate(true)}
+                loading={isGenerating}
                 disabled={!configure.canGenerate(wallCorners)}
                 style={styles.nextButton}
               />
@@ -911,6 +938,7 @@ export default function ConfigureScreen() {
             variant="ghost"
             size="sm"
             onPress={() => handleGenerate(false)}
+            disabled={isGenerating}
             fill
           />
         )}

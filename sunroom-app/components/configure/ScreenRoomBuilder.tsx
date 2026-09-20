@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import WallTabs from "@/components/configure/WallTabs";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import FtInInput from "@/components/ui/FtInInput";
@@ -16,6 +17,8 @@ import {
   frameColorsFor,
   handrailLinFt,
   railOnWall,
+  unitCountFor,
+  MAX_UNIT_IN,
   inToCeilFt,
   inToFtLabel,
   screenGableFlatIn,
@@ -576,6 +579,8 @@ interface ScreenRoomBuilderProps {
     unitIndex: number,
     type: ScreenUnitType,
   ) => void;
+  /** How many panels this wall is divided into. "" = back to auto. */
+  onUnitCountChange: (wallId: "A" | "B" | "C", value: string) => void;
   onKneewallChange: (update: { enabled?: boolean; heightIn?: string }) => void;
   onKneewallSolidStyle: (style: SolidMaterial) => void;
   onChairrailChange: (update: { enabled?: boolean; heightIn?: string }) => void;
@@ -612,6 +617,7 @@ export default function ScreenRoomBuilder({
   onWallDimensionChange,
   onUnitWidthChange,
   onUnitTypeChange,
+  onUnitCountChange,
   onKneewallChange,
   onKneewallSolidStyle,
   onChairrailChange,
@@ -730,6 +736,25 @@ export default function ScreenRoomBuilder({
   const DIVIDER_PX = 7;
   const PADDING_PX = 8;
   const unitWidths = activeWall?.unitWidths ?? [];
+  // What the <=48in rule would pick, shown as the placeholder and on the way
+  // back. Same function the layout uses, with the override deliberately left
+  // out, so the two can never drift into disagreeing about "auto".
+  const autoUnitCount = unitCountFor(
+    parseFloat(activeWall?.widthIn || "0") || 0,
+    (activeWall?.unitTypes ?? []).filter((t) => t === "door").length,
+  );
+  // A hand-picked count may put panels over the maximum. That is ALLOWED — it
+  // is the point of the control — but it must be said out loud, because it is
+  // the one thing the rep cannot see by looking at the drawing. Doors are a
+  // fixed 36in leaf and never count.
+  // "0" is not an override — unitCountFor reads it as auto — so it must not
+  // wear the override's highlight or offer a way back to where it already is.
+  const countOverridden = (parseInt(activeWall?.unitCount || "", 10) || 0) > 0;
+  const overWideUnits = unitWidths.filter(
+    (uw, i) =>
+      (activeWall?.unitTypes ?? [])[i] !== "door" &&
+      (parseFloat(uw) || 0) > MAX_UNIT_IN,
+  ).length;
   const totalUnitIn =
     unitWidths.reduce((s, w) => s + (parseFloat(w) || 48), 0) || 1;
   const dividerTotal = Math.max(0, unitWidths.length - 1) * DIVIDER_PX;
@@ -1260,6 +1285,82 @@ export default function ScreenRoomBuilder({
                 </View>
               )}
 
+              {/* HOW MANY PANELS. Auto is ceil(remaining / 48in) and is right
+                  nearly always, but how a porch is divided is also a LOOK —
+                  matching the screen bays to the house's windows, or to the
+                  room next door — and the rep is standing in front of it (user,
+                  2026-09-17). The stepper is the control because the answer is
+                  always a nudge of one or two off the automatic number; the
+                  number itself is typable for the rare big jump. Empty puts it
+                  back on auto, and the button says so rather than making the
+                  rep guess that clearing the box is how. */}
+              {unitWidths.length > 0 && (
+                <View style={{ width: "100%", gap: 4 }}>
+                  <Text style={styles.dimLabel}>Panels across this wall</Text>
+                  <View style={styles.panelCountRow}>
+                    <TouchableOpacity
+                      style={styles.panelCountStep}
+                      onPress={() =>
+                        onUnitCountChange(
+                          activeWall.id,
+                          String(Math.max(1, unitWidths.length - 1)),
+                        )
+                      }
+                      disabled={unitWidths.length <= 1}
+                    >
+                      <Icon
+                        name="minus"
+                        size={14}
+                        color={
+                          unitWidths.length <= 1
+                            ? Colors.text.tertiary
+                            : Colors.text.primary
+                        }
+                      />
+                    </TouchableOpacity>
+                    <TextInput
+                      style={[
+                        styles.unitWidthInput,
+                        countOverridden && styles.unitWidthInputLocked,
+                      ]}
+                      value={activeWall.unitCount ?? ""}
+                      onChangeText={(v) =>
+                        onUnitCountChange(activeWall.id, v.replace(/[^0-9]/g, ""))
+                      }
+                      placeholder={String(autoUnitCount)}
+                      placeholderTextColor={Colors.text.tertiary}
+                      keyboardType="number-pad"
+                    />
+                    <TouchableOpacity
+                      style={styles.panelCountStep}
+                      onPress={() =>
+                        onUnitCountChange(
+                          activeWall.id,
+                          String(unitWidths.length + 1),
+                        )
+                      }
+                    >
+                      <Icon name="plus" size={14} color={Colors.text.primary} />
+                    </TouchableOpacity>
+                    {countOverridden && (
+                      <TouchableOpacity
+                        onPress={() => onUnitCountChange(activeWall.id, "")}
+                      >
+                        <Text style={styles.panelCountAuto}>
+                          Auto ({autoUnitCount})
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  {overWideUnits > 0 && (
+                    <Text style={styles.panelCountWarn}>
+                      {overWideUnits === 1 ? "1 panel is" : `${overWideUnits} panels are`}
+                      {` over the ${MAX_UNIT_IN}in maximum. Add a panel, or keep it if that is what you want built.`}
+                    </Text>
+                  )}
+                </View>
+              )}
+
               {/* Per-unit width adjustments */}
               {unitWidths.length > 1 && (
                 <View style={{ width: "100%", gap: 4 }}>
@@ -1401,8 +1502,9 @@ export default function ScreenRoomBuilder({
                 {handrailOption && totalLinFt > 0 && (
                   <View style={styles.priceNote}>
                     <Text style={styles.priceNoteText}>
-                      ${handrailOption.unit_price.toLocaleString()}/lin ft ×{" "}
-                      {totalLinFt} ft = ${handrailCost.toLocaleString()}
+                      <Money text={`$${handrailOption.unit_price.toLocaleString()}`} />/lin
+                      ft × {totalLinFt} ft ={" "}
+                      <Money text={`$${handrailCost.toLocaleString()}`} />
                     </Text>
                     <Text style={styles.priceNoteText}>
                       selected walls, less 36″ per door
@@ -1452,9 +1554,12 @@ export default function ScreenRoomBuilder({
                 {extraDoorCost > 0 && extraDoorOption && (
                   <View style={[styles.priceNote, { marginTop: 8 }]}>
                     <Text style={styles.priceNoteText}>
-                      Additional doors: $
-                      {extraDoorOption.unit_price.toLocaleString()} ×{" "}
-                      {totalDoors - 1} = ${extraDoorCost.toLocaleString()}
+                      Additional doors:{" "}
+                      <Money
+                        text={`$${extraDoorOption.unit_price.toLocaleString()}`}
+                      />{" "}
+                      × {totalDoors - 1} ={" "}
+                      <Money text={`$${extraDoorCost.toLocaleString()}`} />
                     </Text>
                   </View>
                 )}
@@ -1625,6 +1730,24 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
   },
   unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
+  panelCountRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  panelCountStep: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.background,
+  },
+  panelCountAuto: {
+    fontSize: FontSize.caption,
+    color: Colors.primary,
+    fontWeight: "600",
+    paddingHorizontal: 4,
+  },
+  panelCountWarn: { fontSize: FontSize.caption, color: Colors.status.failed },
   unitWidthInputLocked: {
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,

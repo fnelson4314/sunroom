@@ -36,12 +36,112 @@ export type GableGlassConfig = {
 export type DoorStyle = "sliding" | "entry" | "storm" | "french";
 
 /**
+ * WHICH WAY AN OPERABLE PANEL TRAVELS WHEN IT IS OPENED, as the customer sees
+ * it standing outside and facing that wall (user, 2026-09-19).
+ *
+ * TRAVEL, not "which half is the moving one". The two are equivalent and
+ * OPPOSITE on a two-panel slider -- a sash sitting on the left can only open by
+ * running right -- and picking the wrong one of those to store is exactly the
+ * sort of thing that reads correctly in every review and comes out mirrored on
+ * the glass. Travel is what the rep says out loud ("this one slides left"), it
+ * is what the 3D animation shows, and `operableSideFor` below is the ONE place
+ * it turns into a side.
+ */
+export type SlideDir = "left" | "right";
+
+/**
+ * Every render before 2026-09-19 drew the operable sash on the viewer's LEFT,
+ * with no way to choose. A sash on the left opens by travelling RIGHT, so that
+ * is the default -- an untouched design, and every draft saved before this
+ * existed, draws exactly the composite it always did.
+ */
+export const DEFAULT_SLIDE_DIR: SlideDir = "right";
+
+/**
+ * The side the operable panel SITS on, given the way it travels. The fixed pane
+ * takes the other half, and the panel slides toward it.
+ *
+ * Exported because the renderer needs the same answer and must not re-derive
+ * it: scene.html is a separate file in a separate language, and a second copy
+ * of an inversion is the drift this codebase keeps paying for.
+ */
+export const operableSideFor = (dir: SlideDir): "left" | "right" =>
+  dir === "right" ? "left" : "right";
+
+/** Only these units slide, so only these get the control. */
+export const unitSlides = (panelType: string, doorStyle: DoorStyle): boolean =>
+  panelType.startsWith("oper") ||
+  ((panelType === "door" || panelType === "door_t") && doorStyle === "sliding");
+
+/**
  * Gable/wing glass follows the BASE wall type: a G1-insulated wall gets Comfort
  * G1 gable glass, a single-pane wall gets uninsulated single pane. It is NOT an
  * independent choice — the UI only picks glass vs solid — so it is derived here
  * rather than stored, which also keeps the priced option in step with the price
  * note WallBuilder shows (getGlassOptionName mirrors this test).
  */
+/**
+ * HOW MANY PANES A GABLE OR WING CARRIES, given the wall's unit count.
+ *
+ * A WING (walls A and C, studio roof) is a trapezoid with nothing at its
+ * centre, so any count divides it sensibly and the unit count is taken as-is.
+ *
+ * A GABLE (wall B) is different, and the rule the rep gave — "never less than
+ * two, and always even" (user, 2026-09-20) — is geometry, not taste. The
+ * KING POST stands under the RIDGE, at the wall's centre line, and
+ * `gablePaneDividers` puts a mullion at `wallW / paneCount * i`. An EVEN
+ * count puts one of those exactly at the centre for the king post to continue
+ * into; an ODD count puts a PANE there instead, and the beefy post ends up
+ * beside a sheet of glass with the rake boards meeting above nothing. That is
+ * the bug CLAUDE.md already records under "the king post stands under the
+ * RIDGE" — this closes the other half of it, where the COUNT rather than the
+ * chosen divider was what put it off centre.
+ *
+ * One pane is a single sheet with no mullion at all, so the post has nothing
+ * to continue into either; two is the minimum that reads as a gable.
+ *
+ * Rounds UP, never down: rounding down makes every pane wider than the units
+ * below it, and a gable's glass lining up with the wall's is most of why it
+ * reads as one structure.
+ */
+export function gablePaneCount(raw: number, wallId: string): number {
+  const n = Math.max(1, Math.floor(raw) || 1);
+  if (wallId !== "B") return n; // a wing: no centre member to line up with
+  return Math.max(2, n % 2 === 0 ? n : n + 1);
+}
+
+/** The most panes the form and the drawing handle. */
+export const GABLE_PANE_MAX = 6;
+
+/**
+ * THE +/- BUTTONS, as one rule rather than an arithmetic the caller invents.
+ *
+ * Stepping by 1 and normalising afterwards DOES NOT WORK on a gable, and the
+ * way it fails is worth keeping: `gablePaneCount` rounds UP, so 4 - 1 = 3
+ * rounds straight back to 4 and the minus button can never move. The rep
+ * could climb 2 -> 4 -> 6 and never come back down (user, 2026-09-20).
+ *
+ * So the STEP is part of the rule, not part of the button: 2 on a gable,
+ * where only even counts put a mullion under the king post, and 1 on a wing,
+ * which has no centre member and steps one at a time as it always did.
+ *
+ * The UI also asks this function whether a button should be greyed, by
+ * checking whether it would move at all -- so the limits cannot drift from
+ * the stepping. A button that visibly does nothing reads as a bug, which is
+ * exactly what the rep hit here.
+ */
+export function stepGablePaneCount(
+  count: number,
+  dir: 1 | -1,
+  wallId: string,
+): number {
+  const gable = wallId === "B";
+  const step = gable ? 2 : 1;
+  const min = gable ? 2 : 1;
+  const next = gablePaneCount(count, wallId) + dir * step;
+  return Math.max(min, Math.min(GABLE_PANE_MAX, next));
+}
+
 export function gableGlassTypeForWallType(
   wallTypeName?: string | null,
 ): "uninsulated" | "g1" {
@@ -443,6 +543,56 @@ export function sidingSqFt(state: ConfigureState): number {
     }
   });
 
+  // SCREEN ROOM. Same two rules as a glass room above, against the screen
+  // room's own arrays — it was billing NOTHING, for the same reason the patio
+  // cover was: this function walked `state.walls`, and a screen room keeps its
+  // config in `state.screenRoom.walls` (activeWalls() is the usual guard, and
+  // this is the one priced path that never went through it). Confirmed rather
+  // than assumed: `setScreenGableGlass` writes only to the screen array, and
+  // the screen builder never touches `state.walls[].unitMaterials`, so both
+  // tests above are false for every screen room no matter what the rep picks.
+  //
+  // The Solid Wing Panel line was NOT part of this — gableLineFor already
+  // handles both room types (see its priceGlass note). Only the clad material
+  // under it was missing.
+  if (state.selectedProductLine?.wall_system === "2_inch") {
+    const kn = state.screenRoom.kneewall;
+    // The solid style lives on the FEATURE for a screen room's kneewall
+    // (`screenRoom.kneewall.solidStyle`), not in `state.solidStyles` — the
+    // screen UI never writes that one.
+    if (clad(kn.solidStyle)) {
+      const knIn = parseFloat(kn.heightIn) || 0;
+      state.screenRoom.walls.forEach((wall) => {
+        if (!railOnWall(kn, wall.id)) return;
+        // A DOOR takes its 36in leaf out of the run (user, 2026-09-17), the
+        // same rule handrailLinFt already follows and the same thing the
+        // drawing does — scene.html breaks every horizontal at a door bay, so
+        // there is no skirt across a doorway to bill for.
+        const doors = wall.unitTypes.filter((t) => t === "door").length;
+        const netIn = Math.max(
+          0,
+          (parseFloat(wall.widthIn) || 0) - doors * DOOR_UNIT_IN,
+        );
+        sqft += area(netIn, knIn);
+      });
+    }
+    // Wing / gable: the same wall width x rise x 2/3 a glass room uses. The
+    // clad test reads gableGlass.solidStyle, NOT state.solidStyles.wing —
+    // wallDataForBackend says the same thing for the same reason.
+    state.screenRoom.walls.forEach((wall) => {
+      const g = wall.gableGlass;
+      const wallHIn = parseFloat(wall.heightIn) || 0;
+      if (
+        g?.glassType === "solid" &&
+        clad(g.solidStyle) &&
+        mountIn > wallHIn
+      ) {
+        sqft +=
+          area(parseFloat(wall.widthIn) || 0, mountIn - wallHIn) * (2 / 3);
+      }
+    });
+  }
+
   // Patio cover. Same 2/3-of-the-bounding-box rule as a walled room's gable or
   // wing, against the cover's own rise (mount - post height). It reads from
   // roofOnly* rather than state.walls because a cover has none, which is the
@@ -517,6 +667,11 @@ export type ScreenWallSelection = {
   unitWidths: string[]; // auto-calculated from widthIn, individually adjustable
   unitTypes: ScreenUnitType[];
   unitLocked: boolean[]; // true = user manually set, preserved during redistribution
+  // How many panels this wall is divided into, when the rep wants to say. EMPTY
+  // is auto (the <=48in rule). Same shape as roofOnlyPostCount: a string, so
+  // "not answered" and "answered 0" stay different and the field can be cleared
+  // back to auto. Read only through unitCountFor.
+  unitCount?: string;
   gableGlass: GableGlassConfig | null;
 };
 
@@ -573,6 +728,7 @@ export type WallSelection = {
   unitTransomHeights: string[]; // per-unit override; "" = use global default
   unitKneewallHeights: string[]; // per-unit override; "" = use global default
   unitDoorStyles: DoorStyle[]; // per-unit door style
+  unitSlideDirs: SlideDir[]; // per-unit: which way an operable panel travels
   splitTransom: boolean;
   splitKneewall: boolean;
   solidPanelMaterial: SolidMaterial;
@@ -658,6 +814,14 @@ export type ConfigureState = {
   roofAddOns: Record<string, string>;
   customerName: string;
   customerEmail: string;
+  // Lives in draft_state with the other two customer fields and NOT in its own
+  // column. It has exactly their lifecycle -- typed on the same step, by the
+  // same form the auto-save serializes whole -- and every surface that shows
+  // it (the quote, its PDF, session detail) already loads draft_state to
+  // rebuild the price. A column would be a mirror with nothing to mirror for.
+  // Add one when a surface that does NOT load draft_state needs it: the home
+  // list or the share page.
+  customerPhone: string;
   notes: string;
   screenRoom: ScreenRoomConfig;
 };
@@ -679,6 +843,7 @@ function makeWall(id: "A" | "B" | "C"): WallSelection {
     unitTransomHeights: [""],
     unitKneewallHeights: [""],
     unitDoorStyles: ["sliding"],
+    unitSlideDirs: [DEFAULT_SLIDE_DIR],
     splitTransom: false,
     splitKneewall: false,
     solidPanelMaterial: "panel",
@@ -696,6 +861,7 @@ function makeScreenWall(id: "A" | "B" | "C"): ScreenWallSelection {
     unitWidths: [],
     unitTypes: [],
     unitLocked: [],
+    unitCount: "",
     gableGlass: null,
   };
 }
@@ -716,7 +882,19 @@ export const MAX_UNIT_IN = 48;
  * 96in wall with one door end up as [36, 60]: two units, one of them a foot over
  * the maximum. It has to be [36, 30, 30] (user 2026-08-31).
  */
-export function unitCountFor(totalIn: number, doors: number): number {
+export function unitCountFor(
+  totalIn: number,
+  doors: number,
+  override?: string | number | null,
+): number {
+  // The rep's own number wins. The <=48in rule is what the wall needs at
+  // minimum; how a porch is actually divided is a look, and the one in front of
+  // them is not a rule of thumb (user, 2026-09-17). Same override shape as
+  // roofOnlyPostCountFor, and the same floor: never fewer units than there are
+  // doors, because a door IS a unit, and never zero.
+  const asked = Math.floor(Number(override));
+  if (Number.isFinite(asked) && asked > 0) return Math.max(asked, doors, 1);
+
   const remaining = totalIn - doors * DOOR_UNIT_IN;
   // Doors alone fill (or overfill) the wall: no panels to add, and
   // distributeUnitWidths shares the wall between them rather than leaving a gap.
@@ -741,9 +919,10 @@ export function unitCountFor(totalIn: number, doors: number): number {
 export function relayoutScreenUnits(
   totalIn: number,
   types: ScreenUnitType[],
+  unitCount?: string | number | null,
 ): { unitTypes: ScreenUnitType[]; unitWidths: string[] } {
   const doors = types.filter((t) => t === "door").length;
-  const count = unitCountFor(totalIn, doors);
+  const count = unitCountFor(totalIn, doors, unitCount);
 
   const slots: (ScreenUnitType | null)[] = Array.from(
     { length: count },
@@ -792,6 +971,7 @@ export function relayoutScreenUnits(
 export function recalcScreenUnits(
   widthIn: string,
   existingTypes?: ScreenUnitType[],
+  unitCount?: string | number | null,
 ): {
   unitWidths: string[];
   unitTypes: ScreenUnitType[];
@@ -799,7 +979,11 @@ export function recalcScreenUnits(
 } {
   const w = parseFloat(widthIn) || 0;
   if (w <= 0) return { unitWidths: [], unitTypes: [], unitLocked: [] };
-  const { unitTypes, unitWidths } = relayoutScreenUnits(w, existingTypes ?? []);
+  const { unitTypes, unitWidths } = relayoutScreenUnits(
+    w,
+    existingTypes ?? [],
+    unitCount,
+  );
   const unitLocked: boolean[] = Array.from(
     { length: unitTypes.length },
     () => false,
@@ -990,6 +1174,7 @@ const initialState: ConfigureState = {
   roofAddOns: {},
   customerName: "",
   customerEmail: "",
+  customerPhone: "",
   notes: "",
   screenRoom: {
     walls: [],
@@ -1126,6 +1311,7 @@ function applyScreenDim(
   const { unitWidths, unitTypes, unitLocked } = recalcScreenUnits(
     value,
     w.unitTypes,
+    w.unitCount,
   );
   return {
     ...w,
@@ -1135,7 +1321,7 @@ function applyScreenDim(
     unitLocked,
     // Keep gable glass pane count in sync with unit count
     gableGlass: w.gableGlass
-      ? { ...w.gableGlass, count: unitWidths.length }
+      ? { ...w.gableGlass, count: gablePaneCount(unitWidths.length, w.id) }
       : null,
   };
 }
@@ -1417,6 +1603,48 @@ export function useConfigureState() {
       },
     }));
 
+  /**
+   * How many panels this wall is divided into. "" puts it back on auto.
+   *
+   * Re-lays the wall through the SAME relayoutScreenUnits every other path
+   * uses, so a hand-picked count keeps the door-position rescaling and the
+   * fixed 36in leaves — the rep is choosing how the glass is divided, not
+   * opting out of the door rules. Locks are dropped: they pin widths to unit
+   * INDICES, and changing the count is exactly when those indices stop meaning
+   * what they meant.
+   */
+  const setScreenUnitCount = (wallId: "A" | "B" | "C", value: string) =>
+    setState((prev) => ({
+      ...prev,
+      screenRoom: {
+        ...prev.screenRoom,
+        walls: prev.screenRoom.walls.map((w) => {
+          if (w.id !== wallId) return w;
+          const relaid = relayoutScreenUnits(
+            parseFloat(w.widthIn) || 0,
+            w.unitTypes,
+            value,
+          );
+          return {
+            ...w,
+            unitCount: value,
+            unitTypes: relaid.unitTypes,
+            unitWidths: relaid.unitWidths,
+            unitLocked: relaid.unitTypes.map(() => false),
+            // Same sync applyScreenDim does — the gable's panes follow the
+            // wall's. The PRICE is derived from this at quote time either way
+            // (gableLineFor), so a stale count here would only mislead the eye.
+            gableGlass: w.gableGlass
+              ? {
+                  ...w.gableGlass,
+                  count: gablePaneCount(relaid.unitWidths.length, w.id),
+                }
+              : null,
+          };
+        }),
+      },
+    }));
+
   const setScreenUnitType = (
     wallId: "A" | "B" | "C",
     unitIndex: number,
@@ -1450,7 +1678,7 @@ export function useConfigureState() {
           // Nothing locked, so this is the auto-divide: the UNIT COUNT itself
           // has to move. Adding a 36in door to a 96in wall leaves 60in, which
           // is more than one panel may carry, so the wall becomes three units.
-          const relaid = relayoutScreenUnits(totalIn, newTypes);
+          const relaid = relayoutScreenUnits(totalIn, newTypes, w.unitCount);
           return {
             ...w,
             unitTypes: relaid.unitTypes,
@@ -1582,7 +1810,15 @@ export function useConfigureState() {
   ) =>
     setState((prev) => {
       const walls = prev.screenRoom.walls.map((w) => {
-        if (w.id === wallId) return { ...w, gableGlass: config };
+        if (w.id === wallId)
+          return {
+            ...w,
+            // A screen room's gable is the same shape as a glass one, so it
+            // needs the same even-pane rule -- see gablePaneCount.
+            gableGlass: config
+              ? { ...config, count: gablePaneCount(config.count, wallId) }
+              : null,
+          };
         // The wing MATERIAL is one choice for the whole room — pick solid on
         // A and C follows. Pane count stays per-wall (it tracks that wall's
         // own unit count). Walls with no wing config are left alone, so
@@ -1807,6 +2043,28 @@ export function useConfigureState() {
     }));
 
   // Per-unit door style — also syncs storm/french door add-on quantities
+  /**
+   * Flip which way ONE unit's operable panel slides.
+   *
+   * A toggle rather than a picker: there are exactly two answers, and the rep
+   * is doing this at a kitchen table with a customer watching. It takes no
+   * catalog and changes no width, so unlike the door style it cannot restructure
+   * the wall -- which is why it does not go near relayoutGlassWidths.
+   */
+  const toggleUnitSlideDir = (wallId: "A" | "B" | "C", unitIndex: number) =>
+    setState((prev) => ({
+      ...prev,
+      walls: prev.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const dirs = Array.from(
+          { length: w.units },
+          (_, i) => w.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR,
+        );
+        dirs[unitIndex] = dirs[unitIndex] === "left" ? "right" : "left";
+        return { ...w, unitSlideDirs: dirs };
+      }),
+    }));
+
   const setUnitDoorStyle = (
     wallId: "A" | "B" | "C",
     unitIndex: number,
@@ -1849,6 +2107,7 @@ export function useConfigureState() {
       const resolved: GableGlassConfig | null = config
         ? {
             ...config,
+            count: gablePaneCount(config.count, wallId),
             glassType:
               config.glassType === "solid"
                 ? "solid"
@@ -1916,8 +2175,12 @@ export function useConfigureState() {
           { length: clamped },
           (_, i) => w.unitDoorStyles[i] ?? "sliding",
         );
+        const newSlideDirs = Array.from(
+          { length: clamped },
+          (_, i) => w.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR,
+        );
         const newGable = w.gableGlass
-          ? { ...w.gableGlass, count: clamped }
+          ? { ...w.gableGlass, count: gablePaneCount(clamped, w.id) }
           : null;
         const relaid = {
           ...w,
@@ -1936,6 +2199,7 @@ export function useConfigureState() {
           unitTransomHeights: newTransomHeights,
           unitKneewallHeights: newKneewallHeights,
           unitDoorStyles: newDoorStyles,
+          unitSlideDirs: newSlideDirs,
           gableGlass: newGable,
         };
       }),
@@ -2149,6 +2413,8 @@ export function useConfigureState() {
     setState((prev) => ({ ...prev, customerName: name }));
   const setCustomerEmail = (email: string) =>
     setState((prev) => ({ ...prev, customerEmail: email }));
+  const setCustomerPhone = (phone: string) =>
+    setState((prev) => ({ ...prev, customerPhone: phone }));
   const setNotes = (notes: string) => setState((prev) => ({ ...prev, notes }));
 
   // ─── Pricing ───────────────────────────────────────────────────────────────
@@ -2751,6 +3017,13 @@ export function useConfigureState() {
         kneewallSolidStyle: state.solidStyles.kneewall,
       })),
       unitDoorStyles: wall.unitDoorStyles,
+      // The SIDE, resolved here, because the renderer must not own a second
+      // copy of the travel -> side inversion. A wall saved before this existed
+      // has no array at all, so every unit falls to the default and draws what
+      // it always drew.
+      unitSlideSides: Array.from({ length: wall.units }, (_, i) =>
+        operableSideFor(wall.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR),
+      ),
       // Per-unit width overrides — absolute inches, normalized to sum to the exact
       // wall width so the renderer lays units out without a gap/overflow (mirrors
       // the screen-room path). Omitted before, so the 3D composite ignored every
@@ -2979,13 +3252,19 @@ export function useConfigureState() {
         ceiling: /\btan\b/i.test(state.roofType?.name ?? "") ? "tan" : "white",
         // Drawn only when it is on the quote. A gutter the customer has not
         // bought should not be in the picture they are shown.
-        gutter: Object.entries(state.lineItems).some(
-          ([id, qty]) =>
-            (parseFloat(qty) || 0) > 0 &&
-            (allOptions.find((o) => o.id === id)?.name ?? "").includes(
-              "Gutter and Downspout",
-            ),
-        ),
+        // BOTH maps. The gutter is a ROOF ADD-ON and this looked only in
+        // lineItems, so a gutter the customer had actually bought was never
+        // drawn. That is a DRAWING bug, not a pricing one, and it predates
+        // the automatic-quantity work that was removed on 2026-09-20.
+        gutter: [
+          ...Object.entries(state.lineItems),
+          ...Object.entries(state.roofAddOns),
+        ].some(([id, qty]) => {
+          const name = allOptions.find((o) => o.id === id)?.name ?? "";
+          return (
+            name.includes("Gutter and Downspout") && (parseFloat(qty) || 0) > 0
+          );
+        }),
       }),
       underExistingShape: state.underExistingShape,
       // Which two walls to render (AB → A+B, BC → B+C); all designed walls priced.
@@ -3002,6 +3281,10 @@ export function useConfigureState() {
       projectionDistance: state.projectionDistance,
       customerName: state.customerName,
       customerEmail: state.customerEmail,
+      // NO customerPhone here. It has no column to be written to, and it
+      // already reaches the row inside draft_state, which every path to
+      // createSession carries. A field nothing reads is the kind that later
+      // gets mistaken for load-bearing.
       notes: state.notes,
     };
   };
@@ -3103,6 +3386,7 @@ export function useConfigureState() {
     setWallPanelType,
     setUnitMaterial,
     setUnitDoorStyle,
+    toggleUnitSlideDir,
     toggleWallAddOn,
     setWallAddOnQuantity,
     setRoofType,
@@ -3111,10 +3395,12 @@ export function useConfigureState() {
     setRoofAddOnQuantity,
     setCustomerName,
     setCustomerEmail,
+    setCustomerPhone,
     setNotes,
     setScreenWallDimension,
     setScreenUnitWidth,
     setScreenUnitType,
+    setScreenUnitCount,
     setScreenKneewall,
     setScreenChairrail,
     setScreenHandrail,

@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import LineItemRow from "@/components/configure/LineItemRow";
 import WallTabs from "@/components/configure/WallTabs";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
@@ -11,15 +12,22 @@ import type {
   DoorStyle,
   GableGlassConfig,
   Option,
+  SlideDir,
   SolidMaterial,
   UnitMaterials,
   WallSelection,
 } from "@/hooks/useConfigureState";
 import {
+  DEFAULT_SLIDE_DIR,
   frameColorsFor,
+  GABLE_PANE_MAX,
   gableGlassTypeForWallType,
+  gablePaneCount,
+  stepGablePaneCount,
   groupWallTypes,
   inToFtLabel,
+  operableSideFor,
+  unitSlides,
   wallTypeColorLabel,
 } from "@/hooks/useConfigureState";
 import React, { useEffect, useState } from "react";
@@ -154,6 +162,8 @@ const DIVIDER_WIDTH: Record<string, number> = {
   "6_inch": 11,
 };
 const DOOR_STYLES_WITH_SPLIT: DoorStyle[] = ["sliding", "french"];
+/** Height of the little arrow on a sliding unit, in px. */
+const SLIDE_PILL_H = 22;
 const DOOR_STYLE_LABELS: Record<DoorStyle, string> = {
   sliding: "Sliding",
   entry: "Entry Door",
@@ -379,6 +389,8 @@ function PanelUnit({
   transomSolidStyle = "panel",
   kneewallSolidStyle = "panel",
   onPress,
+  slideDir,
+  onToggleSlide,
 }: {
   panelTypeId: string;
   materials: UnitMaterials;
@@ -396,6 +408,9 @@ function PanelUnit({
   transomSolidStyle?: SolidMaterial;
   kneewallSolidStyle?: SolidMaterial;
   onPress: () => void;
+  /** Set only on a unit that actually slides; absent hides the control. */
+  slideDir?: SlideDir;
+  onToggleSlide?: () => void;
 }) {
   const def = PANEL_TYPES.find((p) => p.id === panelTypeId) ?? PANEL_TYPES[0];
   const unitHasTransom = def.sections.includes("transom");
@@ -426,6 +441,12 @@ function PanelUnit({
   const glassBg = SECTION_BG[glassSec];
   const showGlassDivider =
     isOperational || (isDoor && DOOR_STYLES_WITH_SPLIT.includes(doorStyle));
+  // Which half is the moving one. The pane that does NOT move is dimmed, so
+  // the wall reads at a glance as a row of arrows over the panes that travel --
+  // the arrow says the direction, the dimming says which pane it applies to.
+  const movingSide = slideDir ? operableSideFor(slideDir) : null;
+  // Where the glass band sits inside the unit, for the arrow that floats on it.
+  const glassTop = unitHasTransom ? transomPx + DIVIDER_H : 0;
   const transomBg = materials.transom === "solid" ? SOLID_COLOR : GLASS_BLUE;
   const kneewallBg = materials.kneewall === "solid" ? SOLID_COLOR : GLASS_BLUE;
 
@@ -504,14 +525,42 @@ function PanelUnit({
       )}
       {showGlassDivider ? (
         <View style={[styles.sectionSplit, { height: glassPx, flexShrink: 0 }]}>
-          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]} />
+          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]}>
+            {movingSide === "right" && <View style={styles.fixedPaneDim} />}
+          </View>
           <View style={{ width: frameWidth, backgroundColor: frameColor }} />
-          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]} />
+          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]}>
+            {movingSide === "left" && <View style={styles.fixedPaneDim} />}
+          </View>
         </View>
       ) : (
         <View
           style={{ height: glassPx, flexShrink: 0, backgroundColor: glassBg }}
         />
+      )}
+      {slideDir && onToggleSlide && (
+        // Its own touch target on top of the unit's. Tapping the unit opens the
+        // editor; tapping the arrow flips the direction without leaving the
+        // wall, which is the whole point -- a rep setting six of these does not
+        // want six trips through a modal. hitSlop keeps it usable on a narrow
+        // unit, where the pill itself can be under 30px wide.
+        <TouchableOpacity
+          style={[
+            styles.slidePill,
+            { top: Math.max(2, glassTop + glassPx / 2 - SLIDE_PILL_H / 2) },
+          ]}
+          onPress={onToggleSlide}
+          hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          activeOpacity={0.6}
+          accessibilityRole="button"
+          accessibilityLabel={`Slides ${slideDir}. Tap to flip.`}
+        >
+          <Icon
+            name={slideDir === "left" ? "arrow-left" : "arrow-right"}
+            size={13}
+            color={Colors.white}
+          />
+        </TouchableOpacity>
       )}
       {unitHasKneewall && (
         <>
@@ -668,6 +717,8 @@ function PanelPickerModal({
   onMaterialChange,
   onSolidStyleChange,
   onDoorStyleChange,
+  currentSlideDir,
+  onToggleSlideDir,
   onUnitTransomHeightChange,
   onUnitKneewallHeightChange,
   onClose,
@@ -691,6 +742,8 @@ function PanelPickerModal({
   onMaterialChange: (f: "transom" | "kneewall", m: "glass" | "solid") => void;
   onSolidStyleChange: (f: "transom" | "kneewall", m: SolidMaterial) => void;
   onDoorStyleChange: (s: DoorStyle) => void;
+  currentSlideDir: SlideDir;
+  onToggleSlideDir: (unitIndex: number) => void;
   onUnitTransomHeightChange: (v: string) => void;
   onUnitKneewallHeightChange: (v: string) => void;
   onClose: () => void;
@@ -862,6 +915,48 @@ function PanelPickerModal({
                     )}
                   </TouchableOpacity>
                 ))}
+              </View>
+            </View>
+          )}
+          {unitSlides(currentPanelTypeId, currentDoorStyle) && (
+            <View style={styles.doorStyleBlock}>
+              <Text style={styles.materialsTitle}>Which Way It Slides</Text>
+              <Text style={styles.materialsSub}>
+                As the customer sees it, standing outside
+              </Text>
+              <View style={styles.doorStyleRow}>
+                {(["left", "right"] as SlideDir[]).map((dir) => {
+                  const on = currentSlideDir === dir;
+                  return (
+                    <TouchableOpacity
+                      key={dir}
+                      style={[
+                        styles.doorStyleBtn,
+                        on && styles.doorStyleBtnActive,
+                      ]}
+                      onPress={() => {
+                        // A toggle behind two buttons: pressing the one already
+                        // chosen must do NOTHING, or the pair behaves like a
+                        // flip-flop and the rep cannot tell what they picked.
+                        if (!on) onToggleSlideDir(0);
+                      }}
+                    >
+                      <Icon
+                        name={dir === "left" ? "arrow-left" : "arrow-right"}
+                        size={14}
+                        color={on ? Colors.white : Colors.text.secondary}
+                      />
+                      <Text
+                        style={[
+                          styles.doorStyleBtnText,
+                          on && styles.doorStyleBtnTextActive,
+                        ]}
+                      >
+                        Slides {dir}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
           )}
@@ -1068,6 +1163,8 @@ interface WallBuilderProps {
     unitIndex: number,
     v: string,
   ) => void;
+  /** Flip which way ONE unit's operable panel slides. */
+  onToggleSlideDir: (wallId: "A" | "B" | "C", unitIndex: number) => void;
   onWallUnitsChange: (wallId: "A" | "B" | "C", units: number) => void;
   onWallPanelTypeChange: (
     wallId: "A" | "B" | "C",
@@ -1163,6 +1260,7 @@ export default function WallBuilder({
   onWallPanelTypeChange,
   onUnitMaterialChange,
   onUnitDoorStyleChange,
+  onToggleSlideDir,
   onSplitTransomChange,
   onSplitKneewallChange,
   onGableGlassChange,
@@ -1226,7 +1324,10 @@ export default function WallBuilder({
   const effectiveGableConfig: GableGlassConfig = activeWall?.gableGlass ?? {
     glassType: "uninsulated",
     solidStyle: "panel",
-    count: activeWall?.units ?? 1,
+    // Through the same rule the setters use: a wall that has never had a
+    // gable would otherwise open this stepper on an odd number, and the
+    // first thing the rep does to it would look like a jump of two.
+    count: gablePaneCount(activeWall?.units ?? 1, activeWall?.id ?? ""),
   };
 
   // Every eligible wall, not just the tab being viewed — same fix as
@@ -1353,11 +1454,11 @@ export default function WallBuilder({
   // Gable pane dividers: panes == units → every unit divider (1:1 aligned);
   // otherwise → even symmetric spacing. Same rule as scene.html's
   // gablePaneDividers so the 2D preview and 3D composite match.
-  const gablePaneCount =
+  const previewPaneCount =
     activeWall?.gableGlass?.count ?? unitDivXPositions.length + 1;
   const gableDivXPositions = gableDividerXs(
     unitDivXPositions,
-    gablePaneCount,
+    previewPaneCount,
     CANVAS_PADDING,
     unitsSpanPx,
   );
@@ -1749,45 +1850,64 @@ export default function WallBuilder({
                       color: Colors.text.tertiary,
                     }}
                   >
-                    (auto: {activeWall.units}, max 6)
+                    (auto: {gablePaneCount(activeWall.units, activeWall.id)}
+                    {activeWall.id === "B" ? ", in pairs" : ""}, max{" "}
+                    {GABLE_PANE_MAX})
                   </Text>
                 </Text>
                 <View style={styles.unitsRow}>
                   {/* Grey at the limit rather than silently clamping: a button
-                      that visibly does nothing reads as a bug. Range is 1-6. */}
-                  <TouchableOpacity
-                    style={[
-                      styles.unitsBtn,
-                      effectiveGableConfig.count <= 1 && styles.unitsBtnOff,
-                    ]}
-                    disabled={effectiveGableConfig.count <= 1}
-                    onPress={() =>
-                      onGableGlassChange(activeWall.id, {
-                        ...effectiveGableConfig,
-                        count: Math.max(1, effectiveGableConfig.count - 1),
-                      })
-                    }
-                  >
-                    <Text style={styles.unitsBtnText}>−</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.unitsCount}>
-                    {effectiveGableConfig.count}
-                  </Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.unitsBtn,
-                      effectiveGableConfig.count >= 6 && styles.unitsBtnOff,
-                    ]}
-                    disabled={effectiveGableConfig.count >= 6}
-                    onPress={() =>
-                      onGableGlassChange(activeWall.id, {
-                        ...effectiveGableConfig,
-                        count: Math.min(6, effectiveGableConfig.count + 1),
-                      })
-                    }
-                  >
-                    <Text style={styles.unitsBtnText}>+</Text>
-                  </TouchableOpacity>
+                      that visibly does nothing reads as a bug — which is what
+                      a ±1 step did here, because a gable's count rounds UP to
+                      even and 4−1 landed back on 4. Both the step and the
+                      limit come from stepGablePaneCount now, so the greying
+                      and the stepping cannot disagree: a button is off exactly
+                      when pressing it would not move the number. */}
+                  {(() => {
+                    const down = stepGablePaneCount(
+                      effectiveGableConfig.count,
+                      -1,
+                      activeWall.id,
+                    );
+                    const up = stepGablePaneCount(
+                      effectiveGableConfig.count,
+                      1,
+                      activeWall.id,
+                    );
+                    const atFloor = down === effectiveGableConfig.count;
+                    const atCeiling = up === effectiveGableConfig.count;
+                    return (
+                      <>
+                        <TouchableOpacity
+                          style={[styles.unitsBtn, atFloor && styles.unitsBtnOff]}
+                          disabled={atFloor}
+                          onPress={() =>
+                            onGableGlassChange(activeWall.id, {
+                              ...effectiveGableConfig,
+                              count: down,
+                            })
+                          }
+                        >
+                          <Text style={styles.unitsBtnText}>−</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.unitsCount}>
+                          {effectiveGableConfig.count}
+                        </Text>
+                        <TouchableOpacity
+                          style={[styles.unitsBtn, atCeiling && styles.unitsBtnOff]}
+                          disabled={atCeiling}
+                          onPress={() =>
+                            onGableGlassChange(activeWall.id, {
+                              ...effectiveGableConfig,
+                              count: up,
+                            })
+                          }
+                        >
+                          <Text style={styles.unitsBtnText}>+</Text>
+                        </TouchableOpacity>
+                      </>
+                    );
+                  })()}
                 </View>
               </View>
             </View>
@@ -1813,8 +1933,11 @@ export default function WallBuilder({
                     />
                     <View style={styles.priceNote}>
                       <Text style={styles.priceNoteText}>
-                        Solid: ${opt.unit_price.toLocaleString()} × {solidQty} =
-                        ${(opt.unit_price * solidQty).toLocaleString()}
+                        Solid: <Money text={`$${opt.unit_price.toLocaleString()}`} /> ×{" "}
+                        {solidQty} ={" "}
+                        <Money
+                          text={`$${(opt.unit_price * solidQty).toLocaleString()}`}
+                        />
                       </Text>
                     </View>
                   </View>
@@ -1835,8 +1958,8 @@ export default function WallBuilder({
                     {opt.name.includes("Comfort")
                       ? "G1 Comfort"
                       : "Single Pane"}
-                    : ${opt.unit_price.toLocaleString()} × {count} = $
-                    {(opt.unit_price * count).toLocaleString()}
+                    : <Money text={`$${opt.unit_price.toLocaleString()}`} /> × {count} ={" "}
+                    <Money text={`$${(opt.unit_price * count).toLocaleString()}`} />
                   </Text>
                 </View>
               );
@@ -1926,6 +2049,15 @@ export default function WallBuilder({
                         transomSolidStyle={transomSolidStyle}
                         kneewallSolidStyle={kneewallSolidStyle}
                         onPress={() => setModalUnitIndex(i)}
+                        slideDir={
+                          unitSlides(ptId, doorStyle)
+                            ? (activeWall.unitSlideDirs?.[i] ??
+                              DEFAULT_SLIDE_DIR)
+                            : undefined
+                        }
+                        onToggleSlide={() =>
+                          onToggleSlideDir(activeWall.id, i)
+                        }
                       />
                     </React.Fragment>
                   );
@@ -2131,6 +2263,12 @@ export default function WallBuilder({
           onDoorStyleChange={(style) =>
             onUnitDoorStyleChange(activeWall.id, modalUnitIndex, style)
           }
+          currentSlideDir={
+            activeWall.unitSlideDirs?.[modalUnitIndex] ?? DEFAULT_SLIDE_DIR
+          }
+          onToggleSlideDir={() =>
+            onToggleSlideDir(activeWall.id, modalUnitIndex)
+          }
           onUnitTransomHeightChange={(v) =>
             onUnitTransomHeightChange(activeWall.id, modalUnitIndex, v)
           }
@@ -2330,6 +2468,26 @@ const styles = StyleSheet.create({
   },
   canvasFooter: { gap: 3, alignItems: "center" },
   unitDivider: { flexShrink: 0 },
+  // The arrow that floats on a sliding unit's glass. Absolutely positioned so
+  // it cannot push the panel sections around -- the canvas is a scale drawing
+  // and a control that changed the layout would make the wall lie.
+  slidePill: {
+    position: "absolute",
+    alignSelf: "center",
+    height: SLIDE_PILL_H,
+    minWidth: SLIDE_PILL_H,
+    paddingHorizontal: 4,
+    borderRadius: SLIDE_PILL_H / 2,
+    backgroundColor: "rgba(20,28,38,0.72)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  // The pane that does NOT move. A wash rather than a different colour, so it
+  // works over glass, a tint or a solid without a second palette.
+  fixedPaneDim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(0,0,0,0.10)",
+  },
   unit: {
     borderRadius: 3,
     overflow: "hidden",

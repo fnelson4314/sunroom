@@ -130,7 +130,7 @@ export default function FtInInput({
           ft
         </Text>
       </View>
-      <View style={[styles.box, box]}>
+      <View style={[styles.box, styles.boxIn, box]}>
         <TextInput
           style={[text, styles.num]}
           value={inch}
@@ -165,6 +165,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
+  // INCHES IS NARROWER THAN FEET (user, 2026-09-20: the pair "looks confusing
+  // and ugly"). Two identical boxes read as two equal fields, which is exactly
+  // what this control is not: feet is the number the rep is really entering
+  // and inches is a remainder of 0-11, never more than two digits. Sizing them
+  // the same made the inches box look like it wanted a measurement of its own.
+  //
+  // `flex` and `minWidth` BOTH have to come down. minWidth is what decides
+  // the width in a narrow column (the flex basis never gets a say), and it was
+  // 58 on both, so shrinking the flex alone changed nothing where these
+  // actually sit -- a wall-dimension row on a phone.
+  boxIn: { flex: 0.62, minWidth: 40 },
   // The input FILLS the box: a 36px-wide input inside a full-width grey field is
   // a hitbox you have to aim at, and everywhere it misses is dead. Right-aligned
   // so the number still butts up against its unit and the two read as one token.

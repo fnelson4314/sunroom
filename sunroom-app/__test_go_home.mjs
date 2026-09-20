@@ -1,54 +1,110 @@
 // The Home button and every "New design" button go through goHome().
 //
-// The bug this pins: `router.dismissAll()` alone dispatches POP_TO_TOP, which
-// React Navigation DROPS IN SILENCE when the stack holds one route -- the state
-// after a web reload or an auth remount, since nothing backfills (tabs) under a
-// directly-loaded /configure. The dialog appeared, resolved true, and nothing
-// navigated. Reverting goHome to a bare dismissAll fails the second case here.
+// THIS TEST ASSERTS WHERE THE REP LANDS, not which router method was called.
+// The previous version asserted `dismissAll` for the normal case, which is the
+// same wrong belief the shipped code held, so it passed all the way through the
+// bug: `dismissAll` pops to the BOTTOM of the stack, and the bottom is only
+// home while the rep walked there. After a web deploy reloads the PWA on
+// /configure or /editor, that route IS the bottom, and Home put the rep back
+// into their own design (user, 2026-09-18).
+//
+// So the stack shapes go through the REAL @react-navigation StackRouter that
+// expo-router dispatches into. What goHome calls is its business; what the top
+// route ends up being is not.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import ts from "typescript";
+
+const require = createRequire(import.meta.url);
+const { StackRouter } = require("@react-navigation/routers");
 
 const source = readFileSync(new URL("./utils/goHome.ts", import.meta.url), "utf8");
 const code = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-// `canDismiss` false is the ONLY thing that separates the two cases, so the
-// mock router is the whole test fixture.
-function run(canDismiss) {
-  const calls = [];
-  const router = {
-    canDismiss: () => canDismiss,
-    dismissAll: () => calls.push("dismissAll"),
-    replace: (href) => calls.push(`replace:${href}`),
+const ROUTE_NAMES = [
+  "(tabs)", "camera", "configure", "preview", "generate", "editor", "quote",
+];
+// expo-router resolves an href to a route NAME before dispatching; "/" is the
+// (tabs) group's index. Anything else in a goHome would be a different screen.
+const nameFor = (href) => {
+  assert.equal(href, "/", `goHome must target home, not ${href}`);
+  return "(tabs)";
+};
+
+const stackOf = (names) => ({
+  stale: false,
+  type: "stack",
+  key: "stack-1",
+  index: names.length - 1,
+  routeNames: ROUTE_NAMES,
+  preloadedRoutes: [],
+  routes: names.map((n, i) => ({ key: `${n}-${i}`, name: n })),
+});
+
+/** Run goHome against a stack and return the route the rep ends up looking at. */
+function land(names) {
+  const state = stackOf(names);
+  const router = StackRouter({});
+  const actions = [];
+  // Every imperative call goHome could make, mapped to the action expo-router
+  // dispatches for it. An unmapped one throws rather than passing quietly.
+  const fake = {
+    dismissTo: (href) => actions.push({ type: "POP_TO", payload: { name: nameFor(href) } }),
+    dismissAll: () => actions.push({ type: "POP_TO_TOP" }),
+    replace: (href) => actions.push({ type: "REPLACE", payload: { name: nameFor(href) } }),
+    canDismiss: () => state.routes.length > 1,
+    canGoBack: () => state.routes.length > 1,
+    push: (href) => actions.push({ type: "PUSH", payload: { name: nameFor(href) } }),
+    navigate: (href) => actions.push({ type: "NAVIGATE", payload: { name: nameFor(href) } }),
+    back: () => actions.push({ type: "GO_BACK" }),
   };
   const module = { exports: {} };
   new Function("require", "module", "exports", code)(
     (name) => {
-      if (name === "expo-router") return { router };
+      if (name === "expo-router") return { router: fake };
       throw new Error(`unexpected import ${name}`);
     },
     module,
     module.exports,
   );
   module.exports.goHome();
-  return calls;
+
+  assert.equal(actions.length, 1, "one press, one navigation");
+  const next = router.getStateForAction(state, actions[0], {
+    routeNames: ROUTE_NAMES,
+    routeParamList: {},
+    routeGetIdList: {},
+  });
+  assert.ok(next, "the action must be handled, not dropped in silence");
+  return next.routes[next.routes.length - 1].name;
 }
 
-// Normal flow: there is a stack, so pop back to the already-mounted home
-// screen rather than remounting it.
-assert.deepEqual(run(true), ["dismissAll"], "with history, pop the stack");
+// Walked the flow: home is at the bottom and this is the case that always
+// worked. It must keep popping BACK to that mounted home screen rather than
+// stacking a second one -- the rep's search and filter live on it.
+{
+  const state = stackOf(["(tabs)", "camera", "configure"]);
+  const router = StackRouter({});
+  const next = router.getStateForAction(
+    state,
+    { type: "POP_TO", payload: { name: "(tabs)" } },
+    { routeNames: ROUTE_NAMES, routeParamList: {}, routeGetIdList: {} },
+  );
+  assert.deepEqual(next.routes.map((r) => r.name), ["(tabs)"], "pop, do not stack");
+}
+assert.equal(land(["(tabs)", "camera", "configure"]), "(tabs)");
+assert.equal(land(["(tabs)", "configure", "preview", "generate"]), "(tabs)");
 
-// After a reload / navigator remount: one route, nothing to pop. Must still
-// land on home. This is the assertion the shipped bug failed.
-assert.deepEqual(
-  run(false),
-  ["replace:/"],
-  "with no history, dismissAll is a silent no-op -- goHome must replace instead",
-);
+// Rebuilt from a URL after a deploy reloaded the PWA mid-appointment. `(tabs)`
+// is nowhere in the stack. These are the two the user reported, and both of
+// them land on the route BELOW under dismissAll.
+assert.equal(land(["configure"]), "(tabs)", "reloaded straight onto /configure");
+assert.equal(land(["configure", "preview"]), "(tabs)", "...then pressed Preview");
+assert.equal(land(["editor", "quote"]), "(tabs)", "...or reloaded onto /editor");
+assert.equal(land(["quote"]), "(tabs)");
+assert.equal(land(["session/[id]"].map(() => "editor")), "(tabs)");
 
-// A press must never leave the user where they were.
-for (const canDismiss of [true, false]) assert.equal(run(canDismiss).length, 1);
-
-console.log("go home: PASS");
+console.log("go home: PASS — every stack shape lands on home, walked or reloaded");

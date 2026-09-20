@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import LineItemRow from "@/components/configure/LineItemRow";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
@@ -49,7 +50,7 @@ export default function StepLineItems({ step, configure, allOptions }: Props) {
       <View style={stepStyles.stepTitleRow}>
         <Text style={stepStyles.stepTitle}>{STEP_TITLES[step]}</Text>
         {stepTotal > 0 && (
-          <Text style={stepStyles.stepSubtotal}>${stepTotal.toLocaleString()}</Text>
+          <Money style={stepStyles.stepSubtotal} text={`$${stepTotal.toLocaleString()}`} />
         )}
       </View>
       <Text style={styles.hint}>Check all items that apply and enter quantities</Text>

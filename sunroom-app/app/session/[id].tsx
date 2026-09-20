@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import Card from "@/components/ui/Card";
 import StatusBadge from "@/components/ui/StatusBadge";
 import Button from "@/components/ui/Button";
@@ -193,6 +194,11 @@ export default function SessionDetailScreen() {
     day: "numeric",
   });
 
+  const customerPhone = (
+    (session.draft_state as { customerPhone?: string } | undefined)
+      ?.customerPhone || ""
+  ).trim();
+
   // ─── Main render ─────────────────────────────────────────
 
   return (
@@ -214,6 +220,12 @@ export default function SessionDetailScreen() {
           </View>
           {session.customer_email ? (
             <Text style={styles.customerEmail}>{session.customer_email}</Text>
+          ) : null}
+          {/* The phone rides in draft_state rather than a column of its own —
+              see the note on ConfigureState.customerPhone. This screen already
+              loads the whole row, draft_state included. */}
+          {customerPhone ? (
+            <Text style={styles.customerEmail}>{customerPhone}</Text>
           ) : null}
           <View style={styles.metaRow}>
             <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
@@ -273,9 +285,10 @@ export default function SessionDetailScreen() {
         {session.total_price ? (
           <Card style={styles.priceCard}>
             <Text style={styles.priceLabel}>Estimated total</Text>
-            <Text style={styles.priceValue}>
-              ${Number(session.total_price).toLocaleString()}
-            </Text>
+            <Money
+              style={styles.priceValue}
+              text={`$${Number(session.total_price).toLocaleString()}`}
+            />
           </Card>
         ) : null}
 

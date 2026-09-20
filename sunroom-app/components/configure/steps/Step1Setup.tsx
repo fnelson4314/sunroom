@@ -1,3 +1,4 @@
+import Money from "@/components/ui/Money";
 import FieldLabel from "@/components/ui/FieldLabel";
 import FtInInput from "@/components/ui/FtInInput";
 import OptionChip from "@/components/ui/OptionChip";
@@ -169,9 +170,10 @@ export default function Step1Setup({ configure, productLines }: Props) {
                   <Text style={styles.roofPriceTotalLabel}>
                     {configure.state.roofType?.name ?? "Roof"}
                   </Text>
-                  <Text style={styles.roofPriceTotalValue}>
-                    ${roofOnlyCost.toLocaleString()}
-                  </Text>
+                  <Money
+                    style={styles.roofPriceTotalValue}
+                    text={`$${roofOnlyCost.toLocaleString()}`}
+                  />
                 </View>
               )}
               {roofOnlyCost <= 0 && (

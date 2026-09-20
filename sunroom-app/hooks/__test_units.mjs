@@ -68,15 +68,17 @@ console.log("handrail lin ft: per-wall selection honoured, 36in removed per door
 // rule: only what is LEFT of the wall gets divided. Counting units as
 // ceil(width / 48) before knowing about doors made a 96in wall with one door
 // come out as [36, 60] - two units, one of them a foot over the maximum.
-function unitCountFor(totalIn, doors) {
+function unitCountFor(totalIn, doors, override) {
+  const asked = Math.floor(Number(override));
+  if (Number.isFinite(asked) && asked > 0) return Math.max(asked, doors, 1);
   const remaining = totalIn - doors * DOOR_UNIT_IN;
   if (remaining <= 0) return Math.max(1, doors);
   return doors + Math.max(1, Math.ceil(remaining / MAX_UNIT_IN));
 }
 
-function relayout(totalIn, types) {
+function relayout(totalIn, types, override) {
   const doors = types.filter((t) => t === "door").length;
-  const count = unitCountFor(totalIn, doors);
+  const count = unitCountFor(totalIn, doors, override);
   const slots = Array.from({ length: count }, () => null);
   const n = types.length;
   types.forEach((t, oldIndex) => {
@@ -188,3 +190,76 @@ assert.deepStrictEqual(backToSliding, [48, 48, 48], "sliding must go back to aut
 // A plain resize (no prev) still leaves hand-tuned widths alone.
 assert.deepStrictEqual(relayoutGlass({ ...doorWall(["sliding", "sliding", "sliding"]), unitWidths: [60, 42, 42] }), [60, 42, 42]);
 console.log("door widths: removing the last fixed-width door re-shares the wall");
+
+// ── The rep may pick the panel count themselves (user, 2026-09-17) ───────────
+// Auto is ceil(remaining / 48in) and is right nearly always, but how a porch is
+// divided is also a LOOK. The override is the same shape as the patio cover's
+// post count: a number that wins, with floors, and EMPTY means auto.
+{
+  // Auto is untouched by every value that is not a positive number, so a
+  // half-typed or cleared box can never silently restructure the wall.
+  for (const empty of ["", null, undefined, "abc", "0", "-3", 0, NaN]) {
+    assert.strictEqual(
+      unitCountFor(144, 0, empty),
+      unitCountFor(144, 0),
+      `"${empty}" must fall back to auto`,
+    );
+  }
+
+  // The whole point: FEWER panels than the 48in rule wants, and MORE.
+  assert.strictEqual(unitCountFor(144, 0), 3, "144in auto is 3 panels");
+  assert.strictEqual(unitCountFor(144, 0, "2"), 2, "the rep may ask for 2");
+  assert.strictEqual(unitCountFor(144, 0, "6"), 6, "...or for 6");
+
+  // A door IS a unit, so the count can never drop below the doors already on
+  // the wall — that would delete one the rep placed.
+  assert.strictEqual(unitCountFor(144, 2, "1"), 2, "never fewer units than doors");
+  assert.strictEqual(unitCountFor(144, 0, "1"), 1, "...and never zero");
+
+  // An override still goes through the SAME relayout, so doors keep their fixed
+  // 36in leaf and their position along the wall. Choosing how the glass is
+  // divided is not opting out of the door rules.
+  const { types, widths } = relayout(240, ["door", "screen", "screen"], "5");
+  assert.strictEqual(types.length, 5, `override must set the count: ${types}`);
+  assert.strictEqual(types[0], "door", `an edge door stays on its edge: ${types}`);
+  assert.strictEqual(widths[0], DOOR_UNIT_IN, `the door stays 36in: ${widths}`);
+  assert.ok(
+    Math.abs(widths.reduce((a, b) => a + b, 0) - 240) < 0.5,
+    `the wall is still filled: ${widths}`,
+  );
+
+  // Asking for FEWER than the rule wants really does produce over-wide panels.
+  // That is allowed and is what the builder's notice is for -- if this ever
+  // stops being true the notice is dead code lying to the rep.
+  const wide = relayout(240, ["screen"], "2").widths;
+  assert.ok(
+    wide.some((w) => w > MAX_UNIT_IN),
+    `2 panels across 240in must exceed the ${MAX_UNIT_IN}in max: ${wide}`,
+  );
+}
+console.log("panel count: auto by default, the rep's number wins, doors still fixed");
+
+// The mirror above can drift from the real hook, and the way it drifts is a NEW
+// caller that forgets to pass the override -- silently putting that path back on
+// auto while the rep's number sits in the state doing nothing. Structural, over
+// the real source: every relayout/recalc call must hand the count through.
+{
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("./useConfigureState.ts", import.meta.url), "utf8");
+  const CALL = /(?:relayoutScreenUnits|recalcScreenUnits)\(([\s\S]*?)\);/g;
+  const calls = [...src.matchAll(CALL)]
+    // Skip the declarations themselves - only a call has no type annotations.
+    .filter((m) => m[1].trim() && !m[1].includes(": "));
+  assert.ok(calls.length >= 3, `expected the known call sites, found ${calls.length}`);
+  for (const m of calls) {
+    assert.ok(
+      m[1].split(",").length >= 3,
+      `a layout call must pass the panel-count override: ${m[0].replace(/\s+/g, " ")}`,
+    );
+  }
+  assert.ok(
+    /export function unitCountFor\(\s*totalIn: number,\s*doors: number,\s*override/.test(src),
+    "unitCountFor must still take the override",
+  );
+  console.log(`panel count: all ${calls.length} layout call sites pass the override`);
+}
