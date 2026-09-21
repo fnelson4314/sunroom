@@ -29,6 +29,7 @@ concurrency:
 jobs:
   frontend:
     name: frontend (42 checks + TypeScript)
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,11 +40,34 @@ jobs:
           cache-dependency-path: sunroom-app/package-lock.json
       - run: npm ci
         working-directory: sunroom-app
+      # services/config.ts IS GITIGNORED -- it holds the Supabase url, the anon
+      # key and the api key, and a fresh clone does not have one. Without it
+      # TypeScript cannot resolve `@/services/config` and `expo export` dies on
+      # the same import, which is what this workflow caught on its first real
+      # run.
+      #
+      # The example file is the shape; CI fills it with values that are
+      # deliberately UNROUTABLE, the same reasoning as the backend job. Nothing
+      # here talks to Supabase: the frontend checks are offline by design and
+      # `smoke:web` requires screen modules out of Metro's registry rather than
+      # navigating to them. A real url would only mean a check that CAN reach
+      # production.
+      #
+      # It must still LOOK like a url -- supabase-js throws "supabase_url is
+      # required" at import when it is empty, which would take every screen
+      # down in the bundle job for a reason that has nothing to do with the
+      # code under test.
+      - name: write the gitignored services/config.ts
+        working-directory: sunroom-app
+        run: |
+          sed -e 's|https://your-project-ref.supabase.co|https://ci.invalid|'               -e 's|your-anon-key-here|ci-dummy-anon-key|'               -e 's|your-api-key-here|dev-key-123|'               services/config.example.ts > services/config.ts
+          head -3 services/config.ts
       - run: node scripts/check.mjs
         working-directory: sunroom-app
 
   renderer:
     name: renderer (23 checks)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,12 +76,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: sunroom-backend/sunroom-3d/package-lock.json
-      - run: npm ci
-        working-directory: sunroom-backend/sunroom-3d
       # Several of these render scene.html in a real headless Chrome, which is
       # the whole point of them — a geometry check that never rasterises cannot
       # see a member standing proud of a roof.
-      - run: npx puppeteer browsers install chrome
+      #
+      # `npm ci` is ALL that is needed for that: puppeteer's postinstall
+      # downloads the browser build it expects. There used to be an explicit
+      # `npx puppeteer browsers install chrome` after this and it was removed —
+      # see the bundle job below for what that second download cost.
+      - run: npm ci
         working-directory: sunroom-backend/sunroom-3d
       - name: run every renderer check
         working-directory: sunroom-backend/sunroom-3d
@@ -71,6 +98,7 @@ jobs:
 
   backend:
     name: backend (15 checks)
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     env:
       # database.py builds the Supabase client AT IMPORT, so every test needs
@@ -110,6 +138,7 @@ jobs:
   # module-eval throw before a rep does.
   bundle:
     name: web bundle loads
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -120,12 +149,48 @@ jobs:
           cache-dependency-path: sunroom-app/package-lock.json
       - run: npm ci
         working-directory: sunroom-app
+      # services/config.ts IS GITIGNORED -- it holds the Supabase url, the anon
+      # key and the api key, and a fresh clone does not have one. Without it
+      # TypeScript cannot resolve `@/services/config` and `expo export` dies on
+      # the same import, which is what this workflow caught on its first real
+      # run.
+      #
+      # The example file is the shape; CI fills it with values that are
+      # deliberately UNROUTABLE, the same reasoning as the backend job. Nothing
+      # here talks to Supabase: the frontend checks are offline by design and
+      # `smoke:web` requires screen modules out of Metro's registry rather than
+      # navigating to them. A real url would only mean a check that CAN reach
+      # production.
+      #
+      # It must still LOOK like a url -- supabase-js throws "supabase_url is
+      # required" at import when it is empty, which would take every screen
+      # down in the bundle job for a reason that has nothing to do with the
+      # code under test.
+      - name: write the gitignored services/config.ts
+        working-directory: sunroom-app
+        run: |
+          sed -e 's|https://your-project-ref.supabase.co|https://ci.invalid|'               -e 's|your-anon-key-here|ci-dummy-anon-key|'               -e 's|your-api-key-here|dev-key-123|'               services/config.example.ts > services/config.ts
+          head -3 services/config.ts
+      # THIS STEP HUNG FOR SIX HOURS on 2026-09-21 and is why every job above
+      # now carries a timeout. `npm ci` here printed puppeteer's deprecation
+      # warning and then produced nothing until GitHub's own 6-hour ceiling
+      # killed it — a stalled Chromium download, ~360 of the 2,000 free minutes
+      # in one step. The renderer job ran the identical install in the same run
+      # and passed, so it was TRANSIENT, not a bug in the workflow.
+      #
+      # Two things came out of it. The timeout is the one that matters: an
+      # unbounded job turns a network stall into six hours of billed runner.
+      # And the explicit `npx puppeteer browsers install chrome` that used to
+      # follow is GONE — the postinstall above already provisions the browser
+      # (verified: `npm ci` alone leaves chrome in ~/.cache/puppeteer), so that
+      # was a second download of the same thing and a second chance to stall.
+      # It was also the riskier of the two: with no version pinned it fetches
+      # latest stable, which need not be the build puppeteer 21 expects.
+      #
       # smoke-web.mjs resolves puppeteer from the RENDERER's node_modules
       # rather than adding a second copy to the app, so the renderer's install
       # is what makes this job possible at all.
       - run: npm ci
-        working-directory: sunroom-backend/sunroom-3d
-      - run: npx puppeteer browsers install chrome
         working-directory: sunroom-backend/sunroom-3d
       # smoke-web EXITS 0 WITH A "SKIP" when it cannot resolve puppeteer, which
       # is right on a workstation and would be a check that cannot fail here.
