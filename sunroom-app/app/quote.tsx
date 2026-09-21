@@ -1644,8 +1644,9 @@ ${
       <ContractReview
         visible={contractOpen}
         fill={contractFill}
+        sessionId={sessionId}
         busy={exportingContract}
-        onCancel={() => setContractOpen(false)}
+        onClose={() => setContractOpen(false)}
         onExport={handleContractConfirmed}
       />
     </View>

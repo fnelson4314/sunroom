@@ -1,0 +1,147 @@
+# The free checks, on every push and pull request.
+#
+# WHY THIS EXISTS. Deploying is three hand-run tasks from one workstation, and
+# the only thing standing between a broken bundle and a rep in a driveway is
+# whoever is at the keyboard remembering to run `check.mjs` first. That has
+# worked while there is one developer. It stops working the first time it is
+# somebody else, or the same person in a hurry.
+#
+# WHAT IT IS NOT. It does NOT deploy — see the CD note in CLAUDE.md. The
+# working tree leads the repo here (work is deployed from the workstation and
+# committed afterwards), so anything auto-deploying from `main` would ship a
+# version BEHIND production.
+#
+# Everything here is free: no AI credits, no Supabase, no network except the
+# package installs. `test_gpt_ratio.py` is the one backend check that needs the
+# network and it is excluded by name below.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: frontend (42 checks + TypeScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sunroom-app/package-lock.json
+      - run: npm ci
+        working-directory: sunroom-app
+      - run: node scripts/check.mjs
+        working-directory: sunroom-app
+
+  renderer:
+    name: renderer (23 checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sunroom-backend/sunroom-3d/package-lock.json
+      - run: npm ci
+        working-directory: sunroom-backend/sunroom-3d
+      # Several of these render scene.html in a real headless Chrome, which is
+      # the whole point of them — a geometry check that never rasterises cannot
+      # see a member standing proud of a roof.
+      - run: npx puppeteer browsers install chrome
+        working-directory: sunroom-backend/sunroom-3d
+      - name: run every renderer check
+        working-directory: sunroom-backend/sunroom-3d
+        run: |
+          fail=0
+          for t in tests/*.js; do
+            echo "--- $t"
+            node "$t" || fail=1
+          done
+          exit $fail
+
+  backend:
+    name: backend (15 checks)
+    runs-on: ubuntu-latest
+    env:
+      # database.py builds the Supabase client AT IMPORT, so every test needs
+      # these to exist even though not one of them makes a call. Deliberately
+      # unroutable: a check that can reach the real project is a check that can
+      # write to live customer rows.
+      SUPABASE_URL: https://ci.invalid
+      SUPABASE_SERVICE_KEY: ci-dummy-key
+      AUTH_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: sunroom-backend/requirements.txt
+      - run: pip install -r requirements.txt
+        working-directory: sunroom-backend
+      - name: run every backend check except the one that needs the network
+        working-directory: sunroom-backend
+        run: |
+          fail=0
+          for t in tests/*.py; do
+            case "$t" in
+              *test_gpt_ratio.py) echo "--- $t  SKIPPED (needs the network)"; continue ;;
+            esac
+            echo "--- $t"
+            python "$t" || fail=1
+          done
+          exit $fail
+
+  # THE GATE THAT THE OTHERS CANNOT REPLACE. A clean `expo export`, TypeScript
+  # and all 42 checks were green while the quote screen was a WHITE PAGE in
+  # production — pdf-lib's ESM build threw the moment that route was required.
+  # This builds the real bundle and requires each screen's module out of
+  # Metro's registry in a real browser, which is the only thing that catches a
+  # module-eval throw before a rep does.
+  bundle:
+    name: web bundle loads
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sunroom-app/package-lock.json
+      - run: npm ci
+        working-directory: sunroom-app
+      # smoke-web.mjs resolves puppeteer from the RENDERER's node_modules
+      # rather than adding a second copy to the app, so the renderer's install
+      # is what makes this job possible at all.
+      - run: npm ci
+        working-directory: sunroom-backend/sunroom-3d
+      - run: npx puppeteer browsers install chrome
+        working-directory: sunroom-backend/sunroom-3d
+      # smoke-web EXITS 0 WITH A "SKIP" when it cannot resolve puppeteer, which
+      # is right on a workstation and would be a check that cannot fail here.
+      # Assert it is there before the thing that depends on it runs.
+      - name: puppeteer must be present, or the smoke test silently skips
+        run: node -e "require.resolve('puppeteer', {paths:['sunroom-backend/sunroom-3d']})"
+      - name: export
+        working-directory: sunroom-app
+        # The SAME values the Deploy: WEB task inlines. EXPO_PUBLIC_* are baked
+        # in at BUILD time, and a bundle built without them bakes
+        # http://localhost:8000 — which is how the site went down on
+        # 2026-09-13. Nothing here is a secret: the API url is public and a
+        # Sentry DSN only permits WRITING events and already ships inside the
+        # bundle. This job never deploys what it builds.
+        env:
+          EXPO_PUBLIC_API_URL: https://sunroom-backend-production.up.railway.app
+        run: npm run export:web
+      - run: npm run smoke:web
+        working-directory: sunroom-app

@@ -57,6 +57,13 @@ export const MANUAL_ROWS = new Set([
   "roof.ceilingbead",
   "other.additionaldevices",
   "other.ceilingfan",
+  // Added 2026-09-20 with the rest of the band under the roof block. Neither
+  // is a tidy default: "HOA approval needed" is a fact about the property the
+  // rep asks at the table, and "Was home built prior to 1978?" is the answer
+  // the Lead Safe addendum on page 3 hangs off. A silent NO on either is a
+  // wrong answer on a legal row, which is exactly what this list is for.
+  "terms.hoa",
+  "terms.pre1978",
 ]);
 
 /**
@@ -310,19 +317,67 @@ export function fillContract(input: ContractInput): FillResult {
   // evening appointment.
   const now = input.today ?? new Date();
   const two = (n: number) => String(n).padStart(2, "0");
-  write(
-    "header.estimatedate",
-    `${two(now.getMonth() + 1)}/${two(now.getDate())}/${now.getFullYear()}`,
-  );
+  const today = `${two(now.getMonth() + 1)}/${two(now.getDate())}/${now.getFullYear()}`;
+  write("header.estimatedate", today);
+  // The CONTRACT DATE at the foot of the page is the same day (user,
+  // 2026-09-20). Both are "the day this was written", and a rep who corrects
+  // one on the review screen can correct the other beside it. The two
+  // signature lines either side of it are deliberately left alone: those are
+  // signed by hand at the table.
+  write("signature.contractdate", today);
+
+  // ── The same day, on every other page that asks for it (user, 2026-09-20) ─
+  // Pages 2-4 each carry date blanks that mean "the day this was written",
+  // which is the same day page 1 means. Written here rather than mirrored,
+  // because unlike the money and the address these are not a COPY of anything
+  // the rep types -- the app knows the date outright.
+  write("ack.date1", today);      // beside the first customer signature
+  write("ack.date2", today);      // beside the second
+  write("ack.date3", today);      // beside the company representative's
+  write("lead.date", today);      // the lead acknowledgement's signature row
+  write("cancel.date", today);    // top right of the notice of cancellation
+
+  // THE RECEIPT LINE IS WRITTEN OUT IN WORDS (user): the form prints
+  // "...in duplicate this date ______ , 20 ____", so the blank wants
+  // "October 2nd" and the one after the printed "20" wants two digits.
+  //
+  // Hand-rolled for the same reason the numeric date above is: this runs on
+  // whatever iPad the rep is holding, and toLocaleDateString on a device set
+  // to en-GB would render a US contract in a form nobody here expects.
+  const MONTHS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  const d = now.getDate();
+  // 11th, 12th and 13th are the exception every naive version of this gets
+  // wrong -- they end in 1, 2 and 3 and are not 1st, 2nd and 3rd.
+  const teen = d % 100 >= 11 && d % 100 <= 13;
+  const suffix = teen ? "th" : ["th", "st", "nd", "rd"][d % 10] ?? "th";
+  write("cancel.receiptdate", `${MONTHS[now.getMonth()]} ${d}${suffix}`);
+  write("cancel.receiptyear", String(now.getFullYear()).slice(-2));
 
   // ── Product line ────────────────────────────────────────────────────────
   // The catalog's names match the form's rows word for word: "All-Season Room"
   // is the 6in row, "3-Season Room" the 4in row, "Screen Room" the 2in row.
-  // The form's other row, "Converted Screen Room", is a CONVERSION job the
-  // configurator does not model, so it is never crossed from here.
   const system = input.wallSystem ?? null;
   let productRow: string | null = null;
   if (input.roofStyle === "roof_only") productRow = "product.roofonly";
+  // A CONVERTIBLE SCREEN ROOM IS THE FORM'S "CONVERTED" ROW (user,
+  // 2026-09-21). This file used to say the opposite -- that Converted Screen
+  // Room was a conversion JOB the configurator does not model, so the row was
+  // never crossed -- and that was a guess left standing as a question for two
+  // days. The catalog sells `4" White Convertible Screen Room` and
+  // `4" Tan/Bronze Convertible Screen Room`; both are that row.
+  //
+  // It is checked BEFORE the wall system, and that is the whole point: both
+  // convertible types are 4in, so the plain system mapping would put them on
+  // the 3-Season row. The form's product rows are one question, so crossing
+  // the right one means NOT crossing that one.
+  //
+  // Nothing else needs changing -- the A x B x C block below writes
+  // `productRow + ".a"`, so the dimensions follow the row that got crossed.
+  else if (has(input.wallTypeName, /convertible screen room/i))
+    productRow = "product.convertedscreen";
   else if (system === "6_inch") productRow = "product.allseason6";
   else if (system === "4_inch") productRow = "product.threeseason4";
   else if (system === "2_inch") productRow = "product.screen2";
@@ -376,6 +431,14 @@ export function fillContract(input: ContractInput): FillResult {
   // so the row is genuinely answered. roof_only is left alone - a patio cover
   // carries its own roof and the question does not apply to it.
   answer("walls.underexisting", style === "under_existing");
+
+  // "Wall Height A) B) C)" sits on that same row and is the SAME number the
+  // slope line further down gets -- the form asks for it in both places, so
+  // both are filled. Per wall here, because the form gives each its own blank;
+  // the slope line asks one question and collapses them.
+  for (const w of ["a", "b", "c"] as const) {
+    write(`walls.height.${w}`, feet(input.wallHeightsIn?.[w.toUpperCase()]));
+  }
 
   // ── Wall colour ─────────────────────────────────────────────────────────
   if (input.wallColor === "white") {
@@ -663,16 +726,21 @@ export function fillContract(input: ContractInput): FillResult {
   // first. Anything the rep does want as a YES they change at the table, which
   // is the one thing a wrong default costs them.
   skipped.push(
-    "customer name, address and contact details",
-    "every dimension (A x B x C, wall heights, deck and slab sizes)",
+    "the customer's address, city, state and zip",
+    "deck and slab sizes",
     "any row above that should be YES -- everything not derived defaults to NO",
     "measurements and materials beside the floor rows (lin ft, riser count)",
-    "fixed-glass kneewall and transom LOCATIONS",
     "kneewall skin colour",
-    "door hinge, OSLI, inswing/outswing, colour and style",
+    "door hinge, inswing/outswing, colour and style",
     "how the roof attaches (wall mount / overbuild / soffit cutback)",
-    "pages 2-4: HOA approval, pre-1978, yard sign, partnership programme",
+    "HOA approval, was the home built before 1978, yard sign, partnership",
     "prices, deposit and payment method",
+    // Pages 2-4 fill their DATES from today and repeat page 1's money block,
+    // customer details and address on their own -- see MIRRORS in
+    // contractRows. What is left there is what page 1 does not carry.
+    "page 2: license #, payments by, GreenSky application ID and plan #",
+    "page 3: which lead option applies, and the self-certification block",
+    "page 4: only the customer fills this in, if they ever cancel",
   );
 
   return { checks, texts, skipped };

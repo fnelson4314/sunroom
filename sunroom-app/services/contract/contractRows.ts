@@ -62,6 +62,10 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       text("product.threeseason4.a", "  A)"),
       text("product.threeseason4.b", "  B)"),
       text("product.threeseason4.c", "  C)"),
+      check("product.convertedscreen", 'Converted Screen Room from nominal 4"'),
+      text("product.convertedscreen.a", "  A)"),
+      text("product.convertedscreen.b", "  B)"),
+      text("product.convertedscreen.c", "  C)"),
       check("product.screen2", 'Aluminum Screen Room, nominal 2"'),
       text("product.screen2.a", "  A)"),
       text("product.screen2.b", "  B)"),
@@ -100,8 +104,12 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       yesno("floor.footer.existing", "Footer for existing slab"),
       yesno("floor.insulate", "Insulate under existing wood floor"),
       yesno("floor.newslab.footers", "Pour new concrete slab WITH footers"),
+      text("floor.newslab.footers.w", "  Approx width"),
+      text("floor.newslab.footers.l", "  Approx length"),
       yesno("floor.subfloor", '3/4" sub floor'),
       yesno("floor.newslab.nofooters", "Pour new open slab WITHOUT footers"),
+      text("floor.newslab.nofooters.w", "  Approx width"),
+      text("floor.newslab.nofooters.l", "  Approx length"),
       yesno("floor.landing", "Landing"),
       text("floor.landing.material", "  Material"),
       yesno("floor.roomdeck", "Room deck"),
@@ -118,12 +126,20 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       check("floor.capbottom.capyes", "  Yes"),
       check("floor.capbottom.capno", "  No"),
       check("floor.capbottom.other", "  Other"),
+      text("floor.capbottom.othertext", "  Other — what"),
     ],
   },
   {
     title: "Walls",
     rows: [
       yesno("walls.underexisting", "Under customer's existing roof"),
+      // NOT indented, so NOT gated on the under-existing answer: those three
+      // blanks share a printed line with that row but ask their own question,
+      // and the app fills them from the design either way. Indent them and a
+      // room that is not under an existing roof loses heights it derived.
+      text("walls.height.a", "Wall height A)"),
+      text("walls.height.b", "Wall height B)"),
+      text("walls.height.c", "Wall height C)"),
       yesno("walls.color", "Wall colour"),
       check("walls.color.white", "  White"),
       check("walls.color.tan", "  Tan"),
@@ -163,6 +179,8 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       check("doors.storm.lefthinge", "  Left hinge"),
       check("doors.storm.righthinge", "  Right hinge"),
       check("doors.storm.osli", "  OSLI"),
+      text("doors.storm.color", "  Colour"),
+      text("doors.storm.style", "  Style"),
       check("doors.storm.loc.a", "  Location A"),
       check("doors.storm.loc.b", "  Location B"),
       check("doors.storm.loc.c", "  Location C"),
@@ -172,9 +190,19 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       check("doors.entry.lefthinge", "  Left hinge"),
       check("doors.entry.righthinge", "  Right hinge"),
       check("doors.entry.osli", "  OSLI"),
+      text("doors.entry.color", "  Colour"),
+      text("doors.entry.style", "  Style"),
       check("doors.entry.loc.a", "  Location A"),
       check("doors.entry.loc.b", "  Location B"),
       check("doors.entry.loc.c", "  Location C"),
+    ],
+  },
+  {
+    title: "Drawing",
+    rows: [
+      check("drawing.seeattached", "See attached drawing"),
+      check("drawing.house.useexisting", "House: use existing"),
+      check("drawing.house.modify", "House: modify"),
     ],
   },
   {
@@ -193,7 +221,8 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       yesno("roof.fixedglass", "Fixed glass gable / wing"),
       check("roof.fixedglass.gable", "  Gable"),
       check("roof.fixedglass.wing", "  Wing"),
-      text("roof.fixedglass.pieces", "  Number of pieces"),
+      check("roof.fixedglass.numpieces", "  Number of pieces"),
+      text("roof.fixedglass.pieces", "  Number of pieces — how many"),
       yesno("roof.wingpanel", "Solid wing panel"),
       yesno("roof.tiein", "Gable / studio tie-in"),
       yesno("roof.gutter", "Gutter and downspout"),
@@ -228,7 +257,215 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       text("other.ceilingfan.what", "  Fan details"),
     ],
   },
+  {
+    title: "Approvals",
+    rows: [
+      check("terms.yardsign", "Champion to display a yard sign"),
+      check("terms.partnership", "Customer Partnership Program"),
+      yesno("terms.hoa", "HOA approval needed"),
+      yesno("terms.pre1978", "Was home built prior to 1978?"),
+    ],
+  },
+  {
+    // Two blanks buried in the terms paragraph, below the Approvals band.
+    title: "Timing",
+    rows: [
+      text("installation.start.weeks", "Start installation approximately (weeks)"),
+      text("work.completion.estimate", "Work substantially completed in (days)"),
+    ],
+  },
+  {
+    title: "Payment",
+    rows: [
+      text("payment.total", "Total investment"),
+      text("payment.down", "Down payment (30%)"),
+      text("payment.method", "  Down payment method"),
+      text("payment.onorder", "Upon order of manufactured materials (30%)"),
+      text("payment.beforestart", "Before the start of installation (30%)"),
+      text("payment.final", "At substantial completion (final balance)"),
+      check("payment.finance", "Method: finance plan"),
+      text("payment.financeplan", "  Finance plan #"),
+      check("payment.checkcharge", "Method: check or charge"),
+      text("signature.contractdate", "Contract date"),
+      text("signature.printbuyer1", "Print buyer's name"),
+      text("signature.printbuyer2", "Print buyer's name (second)"),
+    ],
+  },
+  // ══ PAGE 2 — Contract Acknowledgment & Funding Authorization ══
+  {
+    title: "Acknowledgment (page 2)",
+    rows: [
+      text("ack.owner", "Owner"),
+      text("ack.locatedat", "Located at"),
+      text("ack.city", "In the city of"),
+      text("ack.state", "State of"),
+      text("ack.zip", "Zip"),
+      text("ack.phone", "Phone"),
+      text("ack.email", "Customer email address"),
+      text("ack.rep", "Sales representative"),
+      text("ack.license", "License #"),
+      text("ack.paymentsby", "Payments by"),
+      text("ack.greensky.appid", "GreenSky application ID"),
+      text("ack.greensky.plan", "GreenSky plan #"),
+      text("ack.total", "Total contract price"),
+      text("ack.down", "Down payment (30%)"),
+      text("ack.onorder", "Upon order of manufactured material (30%)"),
+      text("ack.beforestart", "Before the start of installation (30%)"),
+      text("ack.final", "At substantial completion (remainder)"),
+      text("ack.date1", "Date beside the first customer signature"),
+      text("ack.date2", "Date beside the second customer signature"),
+      text("ack.date3", "Date beside the company signature"),
+    ],
+  },
+  // ══ PAGE 3 — Lead Acknowledgement ══
+  {
+    title: "Lead acknowledgement (page 3)",
+    rows: [
+      check("lead.pamphletreceipt", "Pamphlet receipt"),
+      check("lead.not1978", "Home was NOT built prior to 1978"),
+      check("lead.built1978", "Home was built prior to 1978"),
+      check("lead.option1", "  Option 1: Champion will test for lead"),
+      check("lead.option2", "  Option 2: buyer assumes lead positive"),
+      text("lead.renovationaddress", "Renovation address"),
+      text("lead.printbuyer", "Print buyer's name"),
+      text("lead.date", "Date"),
+      check("lead.declined", "Self-certification: occupant declined"),
+      check("lead.unavailable", "Self-certification: unavailable for signature"),
+      text("lead.pamphlet.address", "Address where pamphlet was left"),
+      text("lead.pamphlet.how", "How it was left or delivered"),
+      text("lead.pamphlet.printname", "Printed name of person certifying delivery"),
+      text("lead.pamphlet.date", "Attempted delivery date"),
+      text("lead.pamphlet.where", "Where pamphlet is placed"),
+    ],
+  },
+  // ══ PAGE 4 — Notice of Cancellation ══
+  {
+    title: "Notice of cancellation (page 4)",
+    rows: [
+      text("cancel.date", "Date"),
+      text("cancel.notlaterthan", "Not later than midnight of"),
+      text("cancel.canceldate", "I hereby cancel this transaction — date"),
+      text("cancel.printbuyer", "Print buyer's name"),
+      text("cancel.receiptdate", "Receipt of cancellation statement — date"),
+      text("cancel.receiptyear", "Receipt of cancellation statement — year"),
+    ],
+  },
 ];
+
+/**
+ * WHICH MARK SWITCHES A CONTROL ON — child id -> the checkbox that gates it.
+ *
+ * A row answered NO takes its own sub-boxes and blanks off the screen with it
+ * (user, 2026-09-20), and only the product line that is actually CROSSED shows
+ * its A x B x C. Hidden means hidden: not drawn, not counted in "left for you",
+ * and not exported even if something had been typed there before the answer
+ * changed.
+ *
+ * DERIVED FROM THE INDENT ABOVE, not from a second list. A child row is
+ * already written with two leading spaces in its label — that is how this file
+ * has always shown what belongs to what — so the nesting is stated once and
+ * cannot drift from the thing it is supposed to describe. Add an indented row
+ * and it is gated from the next render.
+ *
+ * ONE LEVEL, on purpose. The form never nests further than this, and a
+ * transitive version would need a cycle check for a payoff nothing asks for.
+ *
+ * A child under a plain TEXT row (Down payment -> its Method blank) has no
+ * gating checkbox and always shows: there is nothing there to answer NO to.
+ */
+export const GATED_BY: Record<string, string> = (() => {
+  const out: Record<string, string> = {};
+  for (const s of SECTIONS) {
+    let gate: string | null = null;
+    for (const r of s.rows) {
+      if (!r.label.startsWith("  ")) {
+        gate = r.kind === "yesno" ? r.row + ".yes" : r.kind === "check" ? r.id : null;
+        continue;
+      }
+      if (gate) out[r.kind === "yesno" ? r.row + ".yes" : r.id] = gate;
+    }
+  }
+  return out;
+})();
+
+/** Is this control switched on, given what is currently crossed? */
+export const isVisible = (id: string, checked: (id: string) => boolean) => {
+  const gate = GATED_BY[id];
+  return !gate || checked(gate);
+};
+
+/**
+ * WHERE A BLANK REPEATS A BLANK — target id -> how to build it from the rest.
+ *
+ * The contract asks for the same things twice. Page 2's funding authorization
+ * repeats page 1's money block line for line ("Total Investment" is "Total
+ * Contract Price") and repeats the customer's name, address and contact
+ * details underneath it; page 3's Renovation Address is the same address
+ * again. The rep was typing each of them a second and third time (user,
+ * 2026-09-20).
+ *
+ * THESE ARE LIVE, NOT DERIVED FROM THE DESIGN, which is why they are here and
+ * not in contractFill. Nothing in the app knows the contract price or the
+ * customer's street address — the rep types those on the review screen — so
+ * the copy has to happen as he types, against what is on screen.
+ *
+ * TYPING IN A TARGET WINS. `resolveTexts` only fills a target that is EMPTY,
+ * so page 2's phone can differ from page 1's the moment anyone wants it to,
+ * and clearing it again puts it back to following. There is no "unlinked"
+ * state to get stuck in.
+ *
+ * A source is never itself a target — the test pins that — so this resolves in
+ * one pass with no ordering to get wrong.
+ */
+type Lookup = (id: string) => string;
+const copy = (from: string) => (get: Lookup) => get(from);
+
+/** "123 Main St, Charlotte, NC 28216" from the four boxes page 1 splits it into. */
+const usAddress = (get: Lookup) => {
+  const street = get("header.address");
+  const city = get("header.city");
+  const region = [get("header.state"), get("header.zip")].filter(Boolean).join(" ");
+  return [street, city, region].filter(Boolean).join(", ");
+};
+
+export const MIRRORS: Record<string, (get: Lookup) => string> = {
+  // Page 2's money block IS page 1's, row for row.
+  "ack.total": copy("payment.total"),
+  "ack.down": copy("payment.down"),
+  "ack.onorder": copy("payment.onorder"),
+  "ack.beforestart": copy("payment.beforestart"),
+  "ack.final": copy("payment.final"),
+
+  // ...and the customer block above it. LICENSE # IS DELIBERATELY ABSENT
+  // (user): it is the installer's number, not anything page 1 carries.
+  "ack.owner": copy("header.to"),
+  "ack.locatedat": copy("header.address"),
+  "ack.city": copy("header.city"),
+  "ack.state": copy("header.state"),
+  "ack.zip": copy("header.zip"),
+  "ack.phone": copy("header.homephone"),
+  "ack.email": copy("header.email"),
+  "ack.rep": copy("header.rep"),
+
+  // Page 3 gives the address ONE long rule instead of four boxes, so the four
+  // are put back together rather than the street alone being copied across.
+  "lead.renovationaddress": usAddress,
+};
+
+/**
+ * The values to SHOW and to DRAW: what the rep typed, plus every mirror that
+ * he has left empty. Pure, so the test runs it without a screen.
+ */
+export function resolveTexts(raw: Record<string, string>): Record<string, string> {
+  const get = (id: string) => (raw[id] ?? "").trim();
+  const out = { ...raw };
+  for (const [target, build] of Object.entries(MIRRORS)) {
+    if (get(target)) continue;
+    const v = build(get);
+    if (v) out[target] = v;
+  }
+  return out;
+}
 
 /**
  * Every id this list names. Exported for the test, which compares it against

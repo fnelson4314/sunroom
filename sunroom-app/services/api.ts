@@ -636,6 +636,59 @@ export const photoUploadName = (prefix: string) =>
 
 const STORED_PHOTO_PREFIX = `${SUPABASE_URL}/storage/v1/object/public/renders/`;
 
+/**
+ * WHAT THESE BYTES ACTUALLY ARE, read from the first twelve of them rather
+ * than from whatever the response claimed.
+ *
+ * THE BUG THIS EXISTS FOR (production, found in Sentry 2026-09-21): twenty
+ * `/generate/preview` failures over eight days, all "cannot identify image
+ * file", all from one rep on an iPhone. Four objects in the bucket, named
+ * `.jpg` and served as `image/jpeg`, begin `<!DOCTYPE` — they are THIS WEB
+ * APP'S OWN index.html.
+ *
+ * The SPA rewrite in web-host/vercel.json is what makes it silent:
+ *
+ *     { "src": "/(.*)", "dest": "/index.html" }
+ *
+ * Correct for a single-page app, and it means a path on our own origin NEVER
+ * 404s. So when `photoUri` goes bad — a dead `blob:` after iOS Safari evicts
+ * the tab, an app-origin path after a state round trip — `fetch()` returns
+ * 200 with a web page, `.blob()` hands it over, and the upload below used to
+ * label it `image/jpeg` and store it. Supabase does not validate. It stores,
+ * it serves 200, and the rep finds out two screens later when the renderer
+ * 502s with a message about a BytesIO object.
+ *
+ * A LABEL CANNOT CATCH THIS and neither can a status code: the response was
+ * 200, and `blob.type` is only ever what the server said. Only the bytes know.
+ *
+ * The accepted list is what Pillow can open on the backend, because that is
+ * the thing which has to read it. HEIC is named rather than lumped into
+ * "unknown": iOS shoots it, the image-library picker can hand one over, and
+ * `pillow-heif` is not installed — so it would fail server-side in exactly the
+ * same confusing way, and the rep deserves to know which problem they have.
+ */
+export function sniffImage(head: Uint8Array): { ok: boolean; what: string } {
+  const at = (i: number, ...bytes: number[]) => bytes.every((b, n) => head[i + n] === b);
+  if (at(0, 0xff, 0xd8, 0xff)) return { ok: true, what: "jpeg" };
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return { ok: true, what: "png" };
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return { ok: true, what: "gif" };
+  if (at(0, 0x42, 0x4d)) return { ok: true, what: "bmp" };
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50))
+    return { ok: true, what: "webp" };
+  // An ISO-BMFF box: HEIC, HEIF and friends all carry `ftyp` at offset 4.
+  if (at(4, 0x66, 0x74, 0x79, 0x70)) return { ok: false, what: "heic" };
+  // `<` — a document, which in practice is always our own index.html.
+  if (at(0, 0x3c)) return { ok: false, what: "html" };
+  return { ok: false, what: "unknown" };
+}
+
+/** What to tell the rep, who can only fix this by taking the photo again. */
+const PHOTO_PROBLEM: Record<string, string> = {
+  html: "the app got a web page instead of an image, which usually means the photo was lost when the page reloaded",
+  heic: "it is in Apple's HEIC format, which the renderer cannot read",
+  unknown: "the file does not look like an image",
+};
+
 export const uploadHousePhoto = async (
   localUri: string,
   sessionId: string,
@@ -646,12 +699,50 @@ export const uploadHousePhoto = async (
 
   const filename = `house-photos/${sessionId}.jpg`;
 
+  // UPLOAD AS THE REP, NOT AS THE ANON KEY (2026-09-21).
+  //
+  // This is the ONLY client-side write to storage, and it used to authenticate
+  // with SUPABASE_ANON_KEY -- which ships inside the public web bundle, so the
+  // storage policies had to grant the `anon` role SELECT and INSERT on the
+  // whole bucket to make it work. Measured on the live project: that let
+  // anyone holding the bundle LIST every object, house-photos included, and
+  // the unguessable filenames from photoUploadName() bought nothing against
+  // someone who can simply ask for the list.
+  //
+  // Sending the session token makes the request `authenticated`, which is what
+  // lets those policies be narrowed to real signed-in reps.
+  //
+  // The anon key stays as the FALLBACK, and it is not laziness: `apikey` is the
+  // project identifier and is always required, and with AUTH_ENABLED=false in
+  // local development there is no session at all. A dev build still uploads;
+  // it is production, where auth is on, that gets the tighter identity.
+  // NOTHING THAT IS NOT AN IMAGE GOES INTO THE BUCKET. A bad object poisons
+  // the row permanently — every preview and every generation for that design
+  // fails until the photo is taken again — so this fails HERE, while the rep
+  // is still holding the camera, rather than two screens later inside the
+  // renderer where the message names a BytesIO object.
+  //
+  // Guarded on the methods existing: this is the web app reps actually use,
+  // and a React Native Blob polyfill without `arrayBuffer` should still be
+  // able to upload rather than throw on the check itself.
+  if (typeof blob.slice === "function" && typeof (blob as any).arrayBuffer === "function") {
+    const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+    const seen = sniffImage(head);
+    if (!seen.ok) {
+      throw new Error(
+        `That photo could not be read — ${PHOTO_PROBLEM[seen.what] ?? PHOTO_PROBLEM.unknown}. ` +
+          "Take or choose the photo again.",
+      );
+    }
+  }
+
+  const token = await accessToken();
   const uploadResponse = await fetch(
     `${SUPABASE_URL}/storage/v1/object/renders/${filename}`,
     {
       method: "PUT",
       headers: {
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        Authorization: `Bearer ${token ?? SUPABASE_ANON_KEY}`,
         apikey: SUPABASE_ANON_KEY,
         "Content-Type": "image/jpeg",
         "x-upsert": "true",

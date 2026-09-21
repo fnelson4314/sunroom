@@ -388,6 +388,12 @@ hasNone(
   // Two different wall heights write BOTH rather than picking one.
   const mixed = fillContract({ wallHeightsIn: { A: "96", B: "108" } });
   assert.strictEqual(mixed.texts["roof.slope"], "8 / 9");
+  // ...and the form asks the SAME number again as "Wall Height A) B) C)", one
+  // blank per wall. Both lines are on the page, so both get filled. A wall
+  // that does not exist writes nothing rather than repeating its neighbour.
+  assert.strictEqual(mixed.texts["walls.height.a"], "8");
+  assert.strictEqual(mixed.texts["walls.height.b"], "9");
+  assert.ok(!("walls.height.c" in mixed.texts), "wall C has no height here");
   // Nothing measured yet, nothing written.
   assert.ok(!("roof.slope" in fillContract({}).texts));
   assert.ok(!("roof.mountheight" in fillContract({}).texts));
@@ -604,6 +610,383 @@ hasNone(
   }
 }
 
+// ── THE COORDINATE EDITOR SHOWS WHAT THE REP TAPS ─────────────────────────
+// `npm run contract:edit` renders the page with every target on it so a
+// coordinate can be dragged instead of typed blind. It is only worth anything
+// if its geometry is the REVIEW SCREEN'S geometry: a box centred on its
+// coordinate, and a line's box hanging from a baseline `size * 0.9` above the
+// bottom. Drift either one and the tool quietly places things correctly for
+// itself and wrongly for the rep -- a preview that lies is worse than none.
+//
+// Structural, because the editor is a generated HTML string with no module to
+// import: both files are read as TEXT and required to spell the same four
+// expressions. That is enough to catch the mistake this guards against, which
+// is someone changing one side and not the other.
+{
+  const screen = readFileSync(
+    new URL("./components/ContractReview.tsx", import.meta.url),
+    "utf8",
+  );
+  const editor = readFileSync(
+    new URL("./scripts/contract-editor.mjs", import.meta.url),
+    "utf8",
+  );
+  const same = [
+    ["a box's left edge", /\(\s*(?:b|i)\.x\s*-\s*TA?R?G?E?T?_?W\s*\/\s*2\s*\)/],
+    ["a box's top edge", /PAGE\.h\s*-\s*(?:b|i)\.y\s*-\s*T[A-Z_]*H\s*\/\s*2/],
+    ["a line's top edge", /PAGE\.h\s*-\s*(?:f|i)\.y\s*-\s*(?:size|i\.size)\s*\*\s*0\.9/],
+    ["a line's height", /(?:size|i\.size)\s*\*\s*1\.35/],
+  ];
+  for (const [what, re] of same) {
+    assert.ok(re.test(screen), `ContractReview no longer computes ${what} the known way`);
+    assert.ok(re.test(editor), `contract-editor.mjs does not match the screen on ${what}`);
+  }
+}
+
+// ── PAGE 2 AND 3 REPEAT PAGE 1, SO THEY FILL THEMSELVES (user, 2026-09-20) ─
+// "Whatever is typed there on the first page can be automatically filled into
+// the corresponding boxes on the second page ... Also the owner, located at,
+// city and other stuff. Leave license # blank."
+//
+// These are LIVE, not derived from a design: nothing in the app knows the
+// contract price or the street address, so the copy runs against what is on
+// the review screen. That is why it is tested through resolveTexts and not
+// through fillContract.
+{
+  const rows = load("contractRows.ts", { contractMap });
+  const { MIRRORS, resolveTexts } = rows;
+
+  const typed = {
+    "payment.total": "48,500.00",
+    "payment.down": "14,550.00",
+    "payment.onorder": "14,550.00",
+    "payment.beforestart": "14,550.00",
+    "payment.final": "4,850.00",
+    "header.to": "Dale Cooper",
+    "header.address": "123 Main St",
+    "header.city": "Charlotte",
+    "header.state": "NC",
+    "header.zip": "28216",
+    "header.homephone": "(555) 555-1234",
+    "header.email": "dale@example.com",
+    "header.rep": "Foster Nelson",
+  };
+  const out = resolveTexts(typed);
+
+  // The money block, row for row. A pair that crossed would print the down
+  // payment as the total and still look completely filled in.
+  assert.strictEqual(out["ack.total"], "48,500.00", "Total Investment -> Total Contract Price");
+  assert.strictEqual(out["ack.down"], "14,550.00");
+  assert.strictEqual(out["ack.onorder"], "14,550.00");
+  assert.strictEqual(out["ack.beforestart"], "14,550.00");
+  assert.strictEqual(out["ack.final"], "4,850.00");
+
+  // The customer block.
+  assert.strictEqual(out["ack.owner"], "Dale Cooper");
+  assert.strictEqual(out["ack.locatedat"], "123 Main St");
+  assert.strictEqual(out["ack.city"], "Charlotte");
+  assert.strictEqual(out["ack.state"], "NC");
+  assert.strictEqual(out["ack.zip"], "28216");
+  assert.strictEqual(out["ack.phone"], "(555) 555-1234");
+  assert.strictEqual(out["ack.email"], "dale@example.com");
+  assert.strictEqual(out["ack.rep"], "Foster Nelson");
+  // LICENSE # IS THE ONE THAT STAYS BLANK (user). It is the installer's
+  // number and page 1 carries nothing that could fill it.
+  assert.ok(!("ack.license" in MIRRORS), "license # must not be mirrored");
+  assert.ok(!out["ack.license"], "license # must stay blank");
+
+  // Page 3 gives the address ONE rule, so the four boxes are put back
+  // together -- street, city, then state and zip with a space between them,
+  // which is how a US address is written and not how a naive join emits it.
+  assert.strictEqual(out["lead.renovationaddress"], "123 Main St, Charlotte, NC 28216");
+  // ...and a half-filled address does not leave stray commas behind.
+  assert.strictEqual(
+    resolveTexts({ "header.address": "123 Main St", "header.state": "NC" })[
+      "lead.renovationaddress"
+    ],
+    "123 Main St, NC",
+  );
+  assert.ok(!("lead.renovationaddress" in resolveTexts({})), "nothing typed, nothing copied");
+
+  // TYPING IN A TARGET WINS, and clearing it resumes following. There is no
+  // stuck "unlinked" state -- the rule is just "fill it if it is empty".
+  assert.strictEqual(
+    resolveTexts({ ...typed, "ack.phone": "(555) 555-9999" })["ack.phone"],
+    "(555) 555-9999",
+    "a value typed on page 2 is not overwritten by page 1",
+  );
+  assert.strictEqual(
+    resolveTexts({ ...typed, "ack.phone": "   " })["ack.phone"],
+    "(555) 555-1234",
+    "clearing a target puts it back to following",
+  );
+
+  // ONE PASS, NO ORDERING: a source must never itself be a target, or what a
+  // field shows depends on the order this happens to iterate in.
+  for (const [target, build] of Object.entries(MIRRORS)) {
+    const seen = [];
+    build((id) => {
+      seen.push(id);
+      return "";
+    });
+    for (const src of seen) {
+      assert.ok(!(src in MIRRORS), `${target} reads ${src}, which is itself mirrored`);
+    }
+    assert.ok(
+      target in contractMap.TEXT_FIELDS,
+      `${target} is mirrored but is not a mapped line`,
+    );
+    for (const src of seen) {
+      assert.ok(src in contractMap.TEXT_FIELDS, `${target} reads ${src}, which is not a line`);
+    }
+  }
+  console.log(`   ${Object.keys(MIRRORS).length} blanks repeat one the rep already filled`);
+}
+
+// ── THE CONTRACT KEEPS WHAT THE REP TYPED (user, 2026-09-20) ──────────────
+// "fill out a few fields and hit cancel ... it should save what you've already
+// wrote out and selected in the contract".
+//
+// The thing worth pinning is not that it round-trips -- it is that what gets
+// stored is the OVERRIDE and not the answer, so a design edited between two
+// visits re-derives and only the rep's own corrections come back.
+{
+  const store = {};
+  const fakeStorage = {
+    default: {
+      getItem: async (k) => (k in store ? store[k] : null),
+      setItem: async (k, v) => void (store[k] = v),
+      removeItem: async (k) => void delete store[k],
+    },
+  };
+  const draft = load("contractDraft.ts", {
+    "@react-native-async-storage/async-storage": fakeStorage,
+    contractFill: contractFillMod,
+    contractMap,
+  });
+  const { diffMarks, applyMarks, isEmpty, loadContractDraft, saveContractDraft } = draft;
+
+  const fill = { checks: ["roof.studio.yes", "walls.color.white"], texts: { "header.to": "Dale" } };
+
+  // Nothing touched, nothing stored. A key kept alive for an untouched form
+  // would replay stale defaults over a design that has since changed.
+  assert.ok(isEmpty(diffMarks(fill, new Set(fill.checks), { ...fill.texts })));
+
+  // The three kinds of edit: a box crossed, a derived box cleared, a line
+  // retyped. Plus a line EMPTIED, which is the one that reads as "no change"
+  // if you only diff the keys the rep touched.
+  const checks = new Set(["walls.color.white", "walls.keylock.yes"]);
+  const texts = { "header.to": "Dale Cooper", "header.city": "Charlotte" };
+  const ov = diffMarks(fill, checks, texts);
+  assert.deepStrictEqual(ov.crossed, ["walls.keylock.yes"]);
+  assert.deepStrictEqual(ov.cleared, ["roof.studio.yes"]);
+  assert.deepStrictEqual(ov.texts, { "header.to": "Dale Cooper", "header.city": "Charlotte" });
+  const emptied = diffMarks(fill, new Set(fill.checks), { "header.to": "" });
+  assert.deepStrictEqual(emptied.texts, { "header.to": "" }, "clearing a derived line is an edit");
+
+  // Laid back over the SAME fill, the screen comes back exactly as he left it.
+  const back = applyMarks(fill, ov);
+  assert.deepStrictEqual([...back.checks].sort(), ["walls.color.white", "walls.keylock.yes"]);
+  assert.strictEqual(back.texts["header.to"], "Dale Cooper");
+  assert.strictEqual(back.texts["header.city"], "Charlotte");
+  // An emptied line comes back EMPTY, not back to the derived value.
+  assert.ok(!("header.to" in applyMarks(fill, emptied).texts));
+
+  // ...AND IT SURVIVES THE SECOND OPEN. `applyMarks` DELETES an emptied line,
+  // so on the next diff that id is in the rules' output and NOT in what is on
+  // screen -- which is exactly the pair a diff over "what the rep touched"
+  // cannot see. Miss it and the line quietly refills itself on the third
+  // visit, which is the failure nobody would think to look for.
+  const twice = diffMarks(fill, new Set(fill.checks), applyMarks(fill, emptied).texts);
+  assert.deepStrictEqual(twice.texts, { "header.to": "" }, "an emptied line stays empty");
+
+  // THE WHOLE POINT: the design changed between visits, so the rules now say
+  // something different. The new derived answer survives; his edits ride on
+  // top. A stored SNAPSHOT would have put the old roof back on the contract.
+  const changed = {
+    checks: ["roof.gable.yes", "walls.color.tan"],
+    texts: { "header.to": "Dale", "roof.slope": "9" },
+  };
+  const after = applyMarks(changed, ov);
+  assert.ok(after.checks.has("roof.gable.yes"), "the NEW derived answer is kept");
+  assert.ok(!after.checks.has("roof.studio.yes"), "the old one does not come back");
+  assert.ok(after.checks.has("walls.keylock.yes"), "his own mark survives the re-derive");
+  assert.strictEqual(after.texts["roof.slope"], "9", "a newly derived value is kept");
+  assert.strictEqual(after.texts["header.to"], "Dale Cooper", "his own text still wins");
+  // `cleared` names a box the rules no longer cross, and that is a no-op
+  // rather than an error -- the whole reason it is stored by id.
+  assert.ok(!after.checks.has("roof.studio.yes"));
+
+  // Round trip through storage, and a missing session id is never fatal.
+  await saveContractDraft("s-1", ov);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepStrictEqual(await loadContractDraft("s-1"), ov);
+  assert.strictEqual(await loadContractDraft("nope"), null);
+  assert.strictEqual(await loadContractDraft(null), null, "no session, no draft");
+
+  // An untouched form REMOVES the key rather than storing an empty object,
+  // so clearing every edit is the same as never having made one.
+  await saveContractDraft("s-1", diffMarks(fill, new Set(fill.checks), { ...fill.texts }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(await loadContractDraft("s-1"), null);
+
+  // A half-written blob opens the contract anyway. This is the one input here
+  // that can be truncated by a tab the OS killed mid-write.
+  store["sunroom.contract.draft.bad"] = "{not json";
+  assert.strictEqual(await loadContractDraft("bad"), null);
+  store["sunroom.contract.draft.odd"] = JSON.stringify({ crossed: "nope", texts: 5 });
+  assert.deepStrictEqual(await loadContractDraft("odd"), { crossed: [], cleared: [], texts: {} });
+
+  // STRUCTURAL: the screen has to pass the session id, or every one of these
+  // rules is correct and nothing is ever stored under anything.
+  const screen = readFileSync(new URL("./components/ContractReview.tsx", import.meta.url), "utf8");
+  for (const needle of ["loadContractDraft(sessionId)", "saveContractDraft(sessionId"]) {
+    assert.ok(screen.includes(needle), `ContractReview must call ${needle}`);
+  }
+  // STRUCTURAL, and it is the honest kind: the restore is async, so a rep who
+  // cancels and re-exports before storage answers would get the FIRST open's
+  // edits applied to the SECOND open's fill. Driving that race needs a real
+  // renderer and a controllable promise; what is checkable here is that the
+  // token guard is still in the file at all.
+  assert.ok(
+    /token !== seeded\.current/.test(screen),
+    "ContractReview must drop a restore that a newer open has superseded",
+  );
+  const quote = readFileSync(new URL("./app/quote.tsx", import.meta.url), "utf8");
+  assert.ok(/<ContractReview[\s\S]{0,400}sessionId=\{sessionId\}/.test(quote),
+    "quote.tsx must hand the review screen its session id");
+  console.log("   contract edits survive a cancel, and re-derive when the design changes");
+}
+
+// ── A CONVERTIBLE SCREEN ROOM IS THE "CONVERTED" ROW (user, 2026-09-21) ───
+// This row used to be never crossed, on the reasoning that Converted Screen
+// Room was a conversion JOB the configurator does not model. That was a guess
+// that sat in the by-hand list as an open question for two days; the answer is
+// that the catalog's `Convertible Screen Room` wall types ARE that row.
+{
+  const dims = { A: "144", B: "276", C: "144" };
+  const conv = fillContract({
+    wallSystem: "4_inch",
+    wallTypeName: '4" White Convertible Screen Room',
+    wallWidthsIn: dims,
+  });
+  assert.ok(conv.checks.includes("product.convertedscreen"), "convertible -> converted row");
+  // AND NOT the 3-Season row. Both convertible types are 4in, so the plain
+  // system mapping would land there -- and the form's product rows are one
+  // question, so crossing two is answering it twice.
+  assert.ok(
+    !conv.checks.includes("product.threeseason4"),
+    "the 4in row must not be crossed as well",
+  );
+  // The dimensions follow the row that got crossed, which is what "filled out
+  // with any dimensions" means: they hang off `productRow`, so they cannot
+  // land beside a box nobody ticked.
+  assert.strictEqual(conv.texts["product.convertedscreen.a"], "12");
+  assert.strictEqual(conv.texts["product.convertedscreen.b"], "23");
+  assert.strictEqual(conv.texts["product.convertedscreen.c"], "12");
+  assert.ok(!("product.threeseason4.a" in conv.texts), "no dims beside an unticked row");
+
+  // The other colourway is the same product.
+  assert.ok(
+    fillContract({
+      wallSystem: "4_inch",
+      wallTypeName: '4" Tan/Bronze Convertible Screen Room',
+    }).checks.includes("product.convertedscreen"),
+  );
+
+  // A PLAIN 4in room is untouched -- this must not swallow the 3-Season row.
+  const plain = fillContract({ wallSystem: "4_inch", wallTypeName: '4" White Single Pane' });
+  assert.ok(plain.checks.includes("product.threeseason4"));
+  assert.ok(!plain.checks.includes("product.convertedscreen"));
+
+  // ...and neither is a 2in SCREEN room, whose name also contains those two
+  // words. "Convertible" is the whole distinction and the match must need it.
+  const screen = fillContract({ wallSystem: "2_inch", wallTypeName: '2" White Screen Room' });
+  assert.ok(screen.checks.includes("product.screen2"));
+  assert.ok(!screen.checks.includes("product.convertedscreen"));
+
+  // A patio cover has no wall type at all and keeps its own row.
+  assert.ok(
+    fillContract({ roofStyle: "roof_only", roofOnlySubStyle: "studio" })
+      .checks.includes("product.roofonly"),
+  );
+}
+
+// ── A ROW ANSWERED NO TAKES ITS CONTROLS WITH IT (user, 2026-09-20) ───────
+// "if something is marked no, then if there are any empty input boxes or any
+// other check boxes, then those should go away ... and obviously shouldn't
+// count in the total for marks left". Same rule puts only the CROSSED product
+// line's A x B x C on screen.
+//
+// The nesting is DERIVED from the label indent in contractRows, so this checks
+// the derivation rather than a hand-written list -- the list is the thing that
+// would go stale, and there isn't one.
+{
+  const rows = load("contractRows.ts", { contractMap });
+  const { GATED_BY, isVisible } = rows;
+
+  // The five product rows each gate their own dimension lines, and nothing
+  // else gates them. This is the case the rep reported.
+  for (const p of [
+    "product.allseason6",
+    "product.threeseason4",
+    "product.convertedscreen",
+    "product.screen2",
+  ]) {
+    for (const ab of ["a", "b", "c"]) {
+      assert.strictEqual(
+        GATED_BY[`${p}.${ab}`],
+        p,
+        `${p}.${ab} must only show when ${p} is crossed`,
+      );
+    }
+  }
+  assert.strictEqual(GATED_BY["product.roofonly.width"], "product.roofonly");
+
+  // A yes/no row gates on its YES box, never on the row or the NO.
+  assert.strictEqual(GATED_BY["doors.storm.color"], "doors.storm.yes");
+  assert.strictEqual(GATED_BY["floor.tearout.slab"], "floor.tearout.yes");
+  assert.strictEqual(GATED_BY["roof.skylight.qty"], "roof.skylight.yes");
+
+  // ...and the behaviour that follows: NO hides, YES shows, and a control
+  // with no gate is always on.
+  const crossed = (...ids) => (id) => ids.includes(id);
+  assert.ok(!isVisible("doors.storm.color", crossed("doors.storm.no")));
+  assert.ok(isVisible("doors.storm.color", crossed("doors.storm.yes")));
+  assert.ok(!isVisible("doors.storm.color", crossed()), "unanswered is not YES");
+  assert.ok(isVisible("header.to", crossed()), "an ungated line always shows");
+  assert.ok(isVisible("roof.slope", crossed()), "an ungated line always shows");
+
+  // WALL HEIGHTS ARE NOT GATED, and that is deliberate: those three blanks
+  // share a printed line with the under-existing row but ask their own
+  // question, and the app derives them either way. Gate them and a room that
+  // is not under an existing roof loses heights it had already worked out.
+  for (const w of ["a", "b", "c"]) {
+    assert.ok(
+      !(`walls.height.${w}` in GATED_BY),
+      `walls.height.${w} must not depend on the under-existing answer`,
+    );
+  }
+
+  // A child under a plain TEXT row has nothing to answer NO to, so it is
+  // ungated rather than gated on something that can never be crossed.
+  assert.ok(!("payment.method" in GATED_BY), "Down payment method has no gating box");
+
+  // Every gate must itself be a real coordinate, or a control is switched by
+  // something that does not exist and can never be turned on.
+  for (const [child, gate] of Object.entries(GATED_BY)) {
+    assert.ok(
+      gate in contractMap.CHECKBOXES,
+      `${child} is gated on "${gate}", which is not a mapped checkbox`,
+    );
+    assert.ok(
+      child in contractMap.CHECKBOXES || child in contractMap.TEXT_FIELDS,
+      `${child} is gated but is not a mapped control`,
+    );
+  }
+  console.log(`   ${Object.keys(GATED_BY).length} controls are switched by a parent mark`);
+}
+
 // ── TWO TAP TARGETS MAY NEVER OVERLAP (user, 2026-09-19) ───────────────────
 // The review screen lays a TARGET_W x TARGET_H region over each box on the
 // page image. Two of them overlapping means one box can never be crossed:
@@ -613,7 +996,7 @@ hasNone(
 // trusted -- add one coordinate near an existing one and the constant in
 // contractMap can quietly stop being true.
 {
-  const { CHECKBOXES, TEXT_FIELDS, PAGE, TARGET_W, TARGET_H } = contractMap;
+  const { CHECKBOXES, TEXT_FIELDS, PAGES, TARGET_W, TARGET_H } = contractMap;
   const boxes = Object.entries(CHECKBOXES);
   assert.ok(TARGET_W > 0 && TARGET_H > 0, "tap targets must have a size");
 
@@ -646,8 +1029,13 @@ hasNone(
 
   // Everything has to be ON the page. A coordinate off it draws a mark into
   // the margin on export and puts a control the rep cannot see on the screen.
+  const sized = (id, m) => {
+    const p = PAGES[m.page];
+    assert.ok(p, `${id}: page ${m.page} is not one of the ${PAGES.length} pages`);
+    return p;
+  };
   for (const [id, b] of boxes) {
-    assert.strictEqual(b.page, 0, `${id}: the review screen only shows page 1`);
+    const PAGE = sized(id, b);
     assert.ok(
       b.x - TARGET_W / 2 >= 0 && b.x + TARGET_W / 2 <= PAGE.w,
       `${id}: tap target runs off the page horizontally`,
@@ -658,7 +1046,7 @@ hasNone(
     );
   }
   for (const [id, f] of Object.entries(TEXT_FIELDS)) {
-    assert.strictEqual(f.page, 0, `${id}: the review screen only shows page 1`);
+    const PAGE = sized(id, f);
     // 15pt is the narrowest blank this form actually prints --
     // "Wall switch(es)" gets 20pt of rule and the box sits inside it. A
     // floor is still worth having: a missing or zero width renders a
@@ -725,11 +1113,23 @@ hasNone(
   // Half a box plus a hair: a mark drawn further out than this is not on the
   // box any more, and the X is only 6.2pt across.
   const NEAR = 1.5;
+  // THE ONE BOX THE DETECTOR MISSES, measured off the render instead: a
+  // hollow square with its top edge at y685, bottom at y678.5, left at x32.5
+  // and right at x39.5, so 7pt across against the ~5pt the rest of the form
+  // uses. Named here rather than retuning the detector, which CLAUDE.md is
+  // explicit about: every one of its four rules was measured against pages
+  // with no checkboxes at all, and a change that buys recall by losing
+  // precision looks like progress until you read the page.
+  const MEASURED = new Set(["lead.pamphletreceipt"]);
   let worst = 0;
   for (const [id, m] of Object.entries(contractMap.CHECKBOXES)) {
     const hit = detected.find(
       (b) => b.page === m.page && Math.abs(b.x - m.x) <= NEAR && Math.abs(b.y - m.y) <= NEAR,
     );
+    if (MEASURED.has(id)) {
+      assert.ok(!hit, `${id} is in MEASURED but the detector finds it — drop the exemption`);
+      continue;
+    }
     assert.ok(hit, `${id} at ${m.x},${m.y} is not on any box the detector found`);
     worst = Math.max(worst, Math.abs(hit.x - m.x), Math.abs(hit.y - m.y));
   }
@@ -757,15 +1157,32 @@ hasNone(
     sha("contractPdf.ts", "CONTRACT_SHA"),
     "the page image and the contract are different revisions of the form",
   );
-  // ...and the image really is the page the coordinates describe.
-  const px = /CONTRACT_PAGE_PX = \{ w: (\d+), h: (\d+) \}/.exec(SRC("contractPage.ts"));
-  assert.ok(px, "contractPage.ts: no CONTRACT_PAGE_PX");
-  const ratio = Number(px[1]) / Number(px[2]);
-  const want = contractMap.PAGE.w / contractMap.PAGE.h;
-  assert.ok(
-    Math.abs(ratio - want) < 0.002,
-    `page image is ${px[1]}x${px[2]}, not the shape of a ${contractMap.PAGE.w}x${contractMap.PAGE.h}pt page`,
+  // ...and EVERY page image really is the page the coordinates describe.
+  // contractMap keeps its own copy of the four page sizes so it does not have
+  // to import 300KB of base64 to know how tall a page is; this is what stops
+  // that copy drifting. Pages 1-2 are 1008pt and 3-4 are 792, so a coordinate
+  // read against the wrong one is out by 216pt and still looks reasonable.
+  const pages = [
+    ...SRC("contractPage.ts").matchAll(
+      /\{ pt: \{ w: (\d+), h: (\d+) \}, px: \{ w: (\d+), h: (\d+) \}/g,
+    ),
+  ];
+  assert.strictEqual(
+    pages.length,
+    contractMap.PAGES.length,
+    `contractPage.ts has ${pages.length} page images, contractMap describes ${contractMap.PAGES.length}`,
   );
+  pages.forEach((m, i) => {
+    const want = contractMap.PAGES[i];
+    assert.strictEqual(Number(m[1]), want.w, `page ${i + 1}: width disagrees with contractMap`);
+    assert.strictEqual(Number(m[2]), want.h, `page ${i + 1}: height disagrees with contractMap`);
+    const ratio = Number(m[3]) / Number(m[4]);
+    assert.ok(
+      Math.abs(ratio - want.w / want.h) < 0.002,
+      `page ${i + 1} image is ${m[3]}x${m[4]}, not the shape of a ${want.w}x${want.h}pt page`,
+    );
+  });
+  console.log(`   ${pages.length} page images, each the shape contractMap expects`);
 }
 
 // ── THE CHAMPION REP IS WHO DID THE SESSION ───────────────────────────────
@@ -867,6 +1284,43 @@ hasNone(
   // formatter, which would pass against its own bug.
   const dated = fillContract({ today: new Date(2026, 8, 19) });
   assert.strictEqual(dated.texts["header.estimatedate"], "09/19/2026");
+  // The CONTRACT DATE at the foot of page 1 is the same day (user,
+  // 2026-09-20) -- both mean "the day this was written". The two signature
+  // lines either side of it stay empty: those are signed by hand.
+  assert.strictEqual(dated.texts["signature.contractdate"], "09/19/2026");
+  for (const k of ["signature.printbuyer1", "signature.printbuyer2"]) {
+    assert.ok(!(k in dated.texts), `${k} is signed by hand and must stay blank`);
+  }
+  // EVERY OTHER PAGE'S DATE IS THE SAME DAY (user, 2026-09-20). Written from
+  // `today` rather than mirrored, because unlike the money and the address
+  // these are not a copy of anything the rep types.
+  for (const k of ["ack.date1", "ack.date2", "ack.date3", "lead.date", "cancel.date"]) {
+    assert.strictEqual(dated.texts[k], "09/19/2026", `${k} must carry today's date`);
+  }
+  // The receipt line is the one written in WORDS, because the form prints
+  // "...in duplicate this date ______ , 20 ____" around it.
+  assert.strictEqual(dated.texts["cancel.receiptdate"], "September 19th");
+  assert.strictEqual(dated.texts["cancel.receiptyear"], "26", "the form prints the 20");
+  // The ordinal is the part a naive version gets wrong: 11, 12 and 13 end in
+  // 1, 2 and 3 and are NOT 1st, 2nd and 3rd.
+  const ord = (y, m, d) =>
+    fillContract({ today: new Date(y, m, d) }).texts["cancel.receiptdate"];
+  assert.strictEqual(ord(2026, 9, 1), "October 1st");
+  assert.strictEqual(ord(2026, 9, 2), "October 2nd");
+  assert.strictEqual(ord(2026, 9, 3), "October 3rd");
+  assert.strictEqual(ord(2026, 9, 4), "October 4th");
+  assert.strictEqual(ord(2026, 9, 11), "October 11th");
+  assert.strictEqual(ord(2026, 9, 12), "October 12th");
+  assert.strictEqual(ord(2026, 9, 13), "October 13th");
+  assert.strictEqual(ord(2026, 9, 21), "October 21st");
+  assert.strictEqual(ord(2026, 9, 22), "October 22nd");
+  assert.strictEqual(ord(2026, 9, 23), "October 23rd");
+  assert.strictEqual(ord(2026, 9, 31), "October 31st");
+  assert.strictEqual(ord(2027, 0, 5), "January 5th", "the month name comes from the month");
+  assert.strictEqual(
+    fillContract({ today: new Date(2030, 0, 5) }).texts["cancel.receiptyear"],
+    "30",
+  );
   // Zero-padded, and LOCAL time: toISOString is UTC and an evening
   // appointment would file the contract under tomorrow.
   assert.strictEqual(
@@ -1233,9 +1687,10 @@ assert.strictEqual(roofThicknessOf("4 inch Studio"), "4in");
   // Coordinates are PDF POINTS with a BOTTOM-LEFT origin — the conversion that
   // silently puts every mark upside down.
   for (const [id, c] of coords) {
-    assert.strictEqual(c.page, 0, `${id}: the form is page 0`);
-    assert.ok(c.x > 0 && c.x < 612, `${id}: x ${c.x} is off the page`);
-    assert.ok(c.y > 0 && c.y < 1008, `${id}: y ${c.y} is off the page`);
+    const page = contractMap.PAGES[c.page];
+    assert.ok(page, `${id}: page ${c.page} is not one of the four`);
+    assert.ok(c.x > 0 && c.x < page.w, `${id}: x ${c.x} is off the page`);
+    assert.ok(c.y > 0 && c.y < page.h, `${id}: y ${c.y} is off the page`);
   }
   // The studio row sits ABOVE the gable row on the form, so with a bottom-left
   // origin its y must be LARGER. If those ever swap, every roof on every
@@ -1277,7 +1732,7 @@ assert.strictEqual(roofThicknessOf("4 inch Studio"), "4in");
   for (let i = 1; i < row.length; i++)
     assert.ok(row[i] > row[i - 1], `studio row out of order at ${i}: ${row}`);
   // Same for the product-line block, which runs DOWN the page.
-  const prod = ["allseason6", "threeseason4", "screen2", "roofonly"].map(
+  const prod = ["allseason6", "threeseason4", "convertedscreen", "screen2", "roofonly"].map(
     (k) => coords.get("product." + k).y,
   );
   for (let i = 1; i < prod.length; i++)

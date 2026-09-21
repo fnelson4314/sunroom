@@ -39,22 +39,28 @@ import { FontSize } from "@/constants/Typography";
 import Button, { IconButton } from "@/components/ui/Button";
 import {
   CHECKBOXES,
-  PAGE,
+  PAGES,
   TARGET_H,
   TARGET_W,
   TEXT_FIELDS,
   type CheckboxId,
   type TextFieldId,
 } from "@/services/contract/contractMap";
-import { CONTRACT_PAGE_PNG_BASE64, CONTRACT_PAGE_SHA } from "@/services/contract/contractPage";
+import { CONTRACT_PAGES, CONTRACT_PAGE_SHA } from "@/services/contract/contractPage";
 import { CONTRACT_SHA } from "@/services/contract/contractPdf";
 import {
   MANUAL_GROUPS,
   MANUAL_ROWS,
   type FillResult,
 } from "@/services/contract/contractFill";
-import { SECTIONS } from "@/services/contract/contractRows";
-import { useEffect, useMemo, useState } from "react";
+import { GATED_BY, SECTIONS, resolveTexts } from "@/services/contract/contractRows";
+import {
+  applyMarks,
+  diffMarks,
+  loadContractDraft,
+  saveContractDraft,
+} from "@/services/contract/contractDraft";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   Modal,
@@ -69,7 +75,14 @@ import {
 
 /** The export's ink, so the screen shows the colour the paper will carry. */
 const INK = "#12268C";
-const PAGE_URI = `data:image/png;base64,${CONTRACT_PAGE_PNG_BASE64}`;
+const PAGE_URI = CONTRACT_PAGES.map((p) => `data:image/png;base64,${p.png}`);
+/** What each page IS, for the header and the screen reader. */
+const PAGE_NAME = [
+  "Sunroom contract",
+  "Contract acknowledgment",
+  "Lead Safe addendum",
+  "Notice of cancellation",
+];
 
 /**
  * Tapping YES clears NO and the other way round, because that is what the
@@ -107,16 +120,32 @@ const rowOf = (id: string) => id.replace(/\.(yes|no)$/, "");
 const GROUP_OF: Record<string, readonly string[]> = {};
 for (const group of MANUAL_GROUPS) for (const id of group) GROUP_OF[id] = group;
 
-const BOXES = Object.entries(CHECKBOXES) as [CheckboxId, { x: number; y: number }][];
+const BOXES = Object.entries(CHECKBOXES) as [
+  CheckboxId,
+  { page: number; x: number; y: number },
+][];
 const LINES = Object.entries(TEXT_FIELDS) as [
   TextFieldId,
-  { x: number; y: number; w: number; size?: number },
+  { page: number; x: number; y: number; w: number; size?: number },
 ][];
+
+/** Everything on one page, so the render walks a short list instead of all 236. */
+const byPage = <E extends [unknown, { page: number }]>(all: E[]): E[][] =>
+  PAGES.map((_, i) => all.filter(([, m]) => m.page === i));
+const BOXES_ON = byPage(BOXES);
+const LINES_ON = byPage(LINES);
 
 type Props = {
   visible: boolean;
   fill: FillResult | null;
-  onCancel: () => void;
+  /** Which design's contract this is — the key the rep's edits are kept under. */
+  sessionId?: string | null;
+  /**
+   * Leave the sheet. NOT "cancel" -- since 2026-09-20 the rep's marks are kept
+   * (see contractDraft), so nothing is discarded here and a name that says
+   * otherwise is an invitation for someone to make it true.
+   */
+  onClose: () => void;
   onExport: (marks: {
     checks: CheckboxId[];
     text: Partial<Record<TextFieldId, string>>;
@@ -124,24 +153,70 @@ type Props = {
   busy?: boolean;
 };
 
-export default function ContractReview({ visible, fill, onCancel, onExport, busy }: Props) {
+export default function ContractReview({
+  visible,
+  fill,
+  sessionId,
+  onClose,
+  onExport,
+  busy,
+}: Props) {
   const [checks, setChecks] = useState<Set<string>>(new Set());
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [zoom, setZoom] = useState(1);
+  const [page, setPage] = useState(0);
   const { width } = useWindowDimensions();
 
-  // Re-seed whenever a NEW fill arrives. Keyed on the fill object rather than
-  // on `visible`, so reopening the sheet for the same design keeps whatever
-  // the rep had already corrected instead of throwing it away.
+  /**
+   * RE-SEED FROM THE RULES, THEN LAY THE REP'S OWN EDITS BACK OVER THE TOP.
+   *
+   * Keyed on the fill OBJECT, and every Export press builds a new one, so this
+   * runs on every open. That is what makes the stored overrides worth keeping:
+   * the rules re-derive from the CURRENT design each time and only the rep's
+   * differences are replayed, so editing a wall and coming back shows the new
+   * derived answers with his corrections still on them.
+   *
+   * RESTORED, NOT SEEDED -- `useState` takes no async initialiser, so the
+   * screen paints the derived defaults and the stored edits land a tick later.
+   * The same shape as the session scope, and safe for the same reason: this is
+   * a modal the rep has just opened, not a gate in front of anything.
+   */
+  const seeded = useRef(0);
   useEffect(() => {
     if (!fill) return;
     setChecks(new Set(fill.checks as string[]));
     setTexts({ ...(fill.texts as Record<string, string>) });
-  }, [fill]);
+    setPage(0);
+    // A token, because a rep who cancels and re-exports before storage answers
+    // would otherwise get the FIRST open's edits applied to the second's fill.
+    const token = ++seeded.current;
+    void loadContractDraft(sessionId).then((ov) => {
+      if (!ov || token !== seeded.current) return;
+      const next = applyMarks(fill, ov);
+      setChecks(next.checks);
+      setTexts(next.texts);
+    });
+  }, [fill, sessionId]);
+
+  /**
+   * KEEP WHAT HE CHANGED, a beat after he stops. Debounced because this fires
+   * on every keystroke in a 107-line form; 400ms is under the time it takes to
+   * reach for Cancel, which is the case the rep actually reported.
+   *
+   * There is no save on unmount: React does not guarantee an unmount effect on
+   * a page teardown, and a debounce that has already fired needs no second
+   * chance. Worst case is the last 400ms of typing, not the form.
+   */
+  useEffect(() => {
+    if (!fill || !sessionId) return;
+    const t = setTimeout(() => saveContractDraft(sessionId, diffMarks(fill, checks, texts)), 400);
+    return () => clearTimeout(t);
+  }, [fill, sessionId, checks, texts]);
 
   // Fit the width where there is room, but never below the point where a 14 x
   // 7pt target stops being aimable. Below that the rep zooms; a page squeezed
   // onto a phone is legible and untappable, which is the worse failure.
+  const PAGE = PAGES[page];
   const base = Math.max((width - Space.lg * 2) / PAGE.w, 1.7);
   const s = base * zoom;
   const pageW = PAGE.w * s;
@@ -159,10 +234,48 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
       return next;
     });
 
-  const count = useMemo(
-    () => checks.size + Object.values(texts).filter((v) => v && v.trim()).length,
-    [checks, texts],
-  );
+  /**
+   * IS THIS CONTROL SWITCHED ON RIGHT NOW (user, 2026-09-20)?
+   *
+   * A row answered NO takes its sub-boxes and blanks away with it, and only
+   * the product line actually CROSSED shows its A x B x C. Everything below
+   * asks this first: nothing hidden is drawn, counted as outstanding, or
+   * exported.
+   *
+   * The last one is the part that would be a real bug. A rep who fills a
+   * storm-door colour and then answers NO to the door has a value sitting in
+   * state for a row that is no longer on the contract, and drawing it puts a
+   * colour on the paper beside an unticked box. What is on screen is what gets
+   * exported, which is this screen's whole promise.
+   *
+   * The nesting comes from contractRows, where it is already written as the
+   * label indent -- see GATED_BY. There is no second list here.
+   */
+  const on = (id: string) => {
+    const gate = GATED_BY[id];
+    return !gate || checks.has(gate);
+  };
+
+  /**
+   * WHAT IS ON THE PAGE: what the rep typed, plus every blank that repeats
+   * one he already filled. The contract asks for the money block, the
+   * customer's details and the address a second and third time on pages 2-3,
+   * and MIRRORS fills those from page 1 as he types -- see contractRows.
+   *
+   * Derived, never stored. A mirror kept in state needs an effect to keep it
+   * in step and a rule for what happens when the source changes AFTER the
+   * copy, which is two more things to get wrong; recomputing has neither.
+   */
+  const shown = useMemo(() => resolveTexts(texts), [texts]);
+
+  /** What will actually be drawn: the marks that are switched on. */
+  const live = useMemo(() => {
+    const c = [...checks].filter(on);
+    const t = Object.entries(shown).filter(([id, v]) => v && v.trim() && on(id));
+    return { checks: c, texts: t };
+  }, [checks, shown]);
+
+  const count = live.checks.length + live.texts.length;
 
   /**
    * EVERY MANUAL SPOT IS RED UNTIL IT IS ANSWERED (user, 2026-09-20).
@@ -186,6 +299,7 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
    * blank checkbox, which is often just "no".
    */
   const isBlankManual = (id: string) => {
+    if (!on(id)) return false;
     const group = GROUP_OF[id];
     if (group) return !group.some((g) => checks.has(g));
     const row = rowOf(id);
@@ -195,13 +309,14 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
 
   const openCount = useMemo(() => {
     const rows = new Set<string>();
-    for (const [id] of BOXES) if (isBlankManual(id)) rows.add(GROUP_OF[id] ? "attaches" : rowOf(id));
-    const lines = LINES.filter(([id]) => !(texts[id] ?? "").trim()).length;
+    for (const [id] of BOXES)
+      if (on(id) && isBlankManual(id)) rows.add(GROUP_OF[id] ? "attaches" : rowOf(id));
+    const lines = LINES.filter(([id]) => on(id) && !(shown[id] ?? "").trim()).length;
     return rows.size + lines;
-  }, [checks, texts]);
+  }, [checks, shown]);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.screen}>
         <View style={styles.head}>
           <View style={styles.headText}>
@@ -218,6 +333,21 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
             </Text>
           </View>
           <View style={styles.zoom}>
+            <IconButton
+              name="chevron-left"
+              accessibilityLabel="Previous page"
+              style={page === 0 ? styles.navOff : undefined}
+              onPress={() => setPage((p) => Math.max(0, p - 1))}
+            />
+            <Text style={styles.pageNo} accessibilityLabel={`Page ${page + 1} of ${PAGES.length}`}>
+              {page + 1}/{PAGES.length}
+            </Text>
+            <IconButton
+              name="chevron-right"
+              accessibilityLabel="Next page"
+              style={page === PAGES.length - 1 ? styles.navOff : undefined}
+              onPress={() => setPage((p) => Math.min(PAGES.length - 1, p + 1))}
+            />
             <IconButton
               name="zoom-out"
               accessibilityLabel="Zoom out"
@@ -242,12 +372,12 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
           <ScrollView horizontal keyboardShouldPersistTaps="handled">
             <View style={[styles.page, { width: pageW, height: pageH }]}>
               <Image
-                source={{ uri: PAGE_URI }}
+                source={{ uri: PAGE_URI[page] }}
                 style={{ width: pageW, height: pageH }}
                 // The overlay is positioned from the same page size, so the
                 // image has to fill its box exactly rather than fit inside it.
                 resizeMode="stretch"
-                accessibilityLabel="Page 1 of the Champion contract"
+                accessibilityLabel={`Page ${page + 1} of the Champion contract: ${PAGE_NAME[page]}`}
               />
 
               {/* Lines FIRST, boxes on top. The cap-post colour note is the one
@@ -255,16 +385,17 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
                   row, and its box grazes the Extrusion checkbox above it. A
                   checkbox that cannot be crossed is worse than an input with a
                   small dead spot, and paint order is what decides it. */}
-              {LINES.map(([id, f]) => {
+              {LINES_ON[page].map(([id, f]) => {
+                if (!on(id)) return null;
                 const size = f.size ?? 9;
                 return (
                   <TextInput
                     key={id}
-                    value={texts[id] ?? ""}
+                    value={shown[id] ?? ""}
                     onChangeText={(v) => setTexts((prev) => ({ ...prev, [id]: v }))}
                     style={[
                       styles.line,
-                      !(texts[id] ?? "").trim() && styles.lineOpen,
+                      !(shown[id] ?? "").trim() && styles.lineOpen,
                       {
                         left: f.x * s,
                         top: (PAGE.h - f.y - size * 0.9) * s,
@@ -278,14 +409,15 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
                 );
               })}
 
-              {BOXES.map(([id, b]) => {
-                const on = checks.has(id);
+              {BOXES_ON[page].map(([id, b]) => {
+                if (!on(id)) return null;
+                const crossed = checks.has(id);
                 return (
                   <Pressable
                     key={id}
                     onPress={() => toggle(id)}
                     accessibilityRole="checkbox"
-                    accessibilityState={{ checked: on }}
+                    accessibilityState={{ checked: crossed }}
                     accessibilityLabel={LABELS[id] ?? id}
                     style={[
                       styles.target,
@@ -298,7 +430,7 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
                       },
                     ]}
                   >
-                    {on ? (
+                    {crossed ? (
                       <Text
                         style={[
                           styles.cross,
@@ -317,16 +449,19 @@ export default function ContractReview({ visible, fill, onCancel, onExport, busy
         </ScrollView>
 
         <View style={styles.foot}>
-          <Button label="Cancel" variant="secondary" onPress={onCancel} />
+          <Button label="Back" variant="secondary" onPress={onClose} />
           <Button
             label="Export contract"
             loading={busy}
             onPress={() =>
               onExport({
-                checks: [...checks] as CheckboxId[],
-                text: Object.fromEntries(
-                  Object.entries(texts).filter(([, v]) => v && v.trim()),
-                ) as Partial<Record<TextFieldId, string>>,
+                // WHAT IS ON SCREEN, not what is in state: a value typed on a
+                // row that was later answered NO is switched off and must not
+                // reach the paper. See `on` above.
+                checks: live.checks as CheckboxId[],
+                text: Object.fromEntries(live.texts) as Partial<
+                  Record<TextFieldId, string>
+                >,
               })
             }
             disabled={busy}
@@ -362,7 +497,16 @@ const styles = StyleSheet.create({
   title: { fontSize: FontSize.heading, fontWeight: "700", color: Colors.text.primary },
   sub: { fontSize: FontSize.small, color: Colors.text.secondary, marginTop: 4 },
   subOpen: { color: "#b3261e", fontWeight: "700" },
-  zoom: { flexDirection: "row", gap: Space.xs },
+  zoom: { flexDirection: "row", alignItems: "center", gap: Space.xs },
+  // An end arrow is dimmed rather than disabled: IconButton has no disabled
+  // prop, and the press is already clamped, so this is the honest half of it.
+  navOff: { opacity: 0.3 },
+  pageNo: {
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
+    minWidth: 30,
+    textAlign: "center",
+  },
   body: { flex: 1 },
   page: { position: "relative", margin: Space.lg, backgroundColor: "#fff" },
   // A wash rather than an outline: 149 outlined boxes over a printed form is a

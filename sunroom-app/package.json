@@ -11,6 +11,7 @@
     "demo:export": "node scripts/demo.js export -p web",
     "check": "node scripts/check.mjs",
     "smoke:web": "node scripts/smoke-web.mjs",
+    "contract:edit": "node scripts/contract-editor.mjs",
     "export:web": "expo export -p web --output-dir dist-web && node -e \"const f=require('fs');for(const n of ['vercel.json','_redirects'])f.copyFileSync('web-host/'+n,'dist-web/'+n);const l='dist-web/.vercel';if(!f.existsSync(l)&&f.existsSync('web-host/.vercel')){f.cpSync('web-host/.vercel',l,{recursive:true});console.log('restored dist-web/.vercel link')}const a='dist-web/assets/node_modules',b='dist-web/assets/vendor';if(f.existsSync(a)){f.cpSync(a,b,{recursive:true});console.log('assets mirrored to assets/vendor (Vercel skips node_modules dirs on upload)')}console.log('host config copied into dist-web')\""
   },
   "dependencies": {
