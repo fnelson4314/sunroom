@@ -174,6 +174,36 @@ body = SRC[start : SRC.index("\ndef ", start + 1)]
 assert ".insert(" in body, "the helper stopped inserting"
 assert ".update(" not in body, "the helper must only ever insert"
 
+# -- BEHAVIOURAL: both create paths actually RUN ----------------------------
+# Everything above this line greps create_session() or drives the helper. It
+# never CALLED the route -- so when the refactor that introduced
+# _insert_configuration left a trailing `.execute()` on create_session's call
+# site, every POST /sessions/ wrote its row and then 500'd on
+# "'APIResponse' object has no attribute 'execute'". The rep saw a failure,
+# retried, and each retry left another orphan row: 10 of them in one
+# appointment on 2026-09-21. A helper that already executes can only be
+# checked by calling what calls it.
+me = sessions.Identity(salesperson_id="rep-1", display_name="Kevin Nelson")
+for name, call in (
+    ("save_draft", lambda: sessions.save_draft(
+        sessions.SaveDraftRequest(session_name="x", draft_state={}), me)),
+    ("create_session", lambda: sessions.create_session(
+        sessions.CreateSessionRequest(draft_state={}, selected_options=[]), me)),
+):
+    fake = FakeSupabase(MIGRATED | {"session_name", "customer_name",
+                                    "customer_email", "product_line_id",
+                                    "selected_options", "width_ft", "depth_ft",
+                                    "height_ft", "total_price", "notes",
+                                    "house_photo_url"})
+    real = sessions.supabase
+    sessions.supabase = fake
+    try:
+        out = call()
+    finally:
+        sessions.supabase = real
+    assert out and out.get("id") == "row-1", f"{name}() did not return the row"
+    assert len(fake.log) == 1, f"{name}() wrote {len(fake.log)} rows, expected 1"
+
 print(
     "salesperson_name: stamped from the verified token at CREATE only, "
     "a database without the column still creates the session, "

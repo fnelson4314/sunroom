@@ -10,6 +10,7 @@ from app.observability import note_session
 from app.replicate_service import (
     PermanentUpstreamError,
     prepare_and_mask,
+    prepare_photo,
     run_flux_fill_lora,
     run_flux_control_dev,
     run_flux_kontext,
@@ -107,6 +108,48 @@ NUM_VARIATIONS = max(1, min(8, int(os.environ.get("NUM_VARIATIONS", "1"))))
 # Config-lock (canny) is untouched. Costs ~POOL/NUM_VARIATIONS× more inference.
 OVERGEN_FILTER = os.environ.get("OVERGEN_FILTER", "false").lower() == "true"
 OVERGEN_POOL = max(NUM_VARIATIONS, min(8, int(os.environ.get("OVERGEN_POOL", str(NUM_VARIATIONS + 2)))))
+
+# Step 8: composite the AI output over the ORIGINAL photo through structure u
+# shadow, so the house, sky, neighbours and far yard stay pixel-exact.
+#
+# It is a switch because it is also the one thing making a DECK TEAR-OUT
+# impossible to show. gpt-image-2 removes a deck cleanly and puts the room on
+# grass -- confirmed against the raw `gptout-` output on 2026-09-21 -- and then
+# this step pastes the photograph's deck back over it, because the deck is
+# outside the structure mask. No prompt can reach it; the re-lock runs after
+# the model.
+#
+# PRODUCTION RUNS "generate" (user, 2026-09-21), and that combination is better
+# than either extreme rather than a compromise between them. The first
+# generation re-locks, so the render the rep keeps has the house, fence,
+# neighbours and sky pixel-exact from the photograph. A touch-up then does NOT,
+# and it does not need to: restore_unchanged restores from the PREVIOUS RENDER,
+# which is that re-locked one, so everything the edit did not touch is already
+# photo-exact and only the region the rep asked about comes from the model.
+# Turning the re-lock off everywhere instead ships the model's whole re-render
+# -- on that same session it redrew the fence, moved a window on the
+# NEIGHBOUR'S house and invented a yellow pipe.
+#
+# The cost of "generate" is that the deck survives the first render, so
+# removing it is always a second call: ~100s and one more credit per job.
+#
+# ONE variable, parsed ONCE into the two booleans the call sites read. A string
+# compared at each site is the hand-enumerated mode gate that readsPixels()
+# exists to prevent -- the live pipeline once ran with three passes silently off
+# because `gpt` was added as a mode and nobody revisited the call sites.
+#   all      both paths re-lock (the original behaviour)
+#   generate the first render re-locks, touch-ups do not  <- production
+#   none     neither does
+# "true"/"false" still mean all/none, so the value that was already set in
+# Railway kept meaning what it meant across this change.
+_RELOCK = os.environ.get("BACKGROUND_RELOCK", "all").strip().lower()
+# Written as "not in", so anything unrecognised -- a typo in the Railway
+# dashboard -- degrades to re-locking BOTH, which is the conservative
+# behaviour. The other way round, "genrate" would silently ship the model's
+# whole re-render of a customer's house and nothing on screen would say so.
+# A protection has to be turned off on purpose.
+RELOCK_GENERATE = _RELOCK not in ("none", "false")
+RELOCK_REFINE = _RELOCK not in ("none", "false", "generate")
 
 
 def _photo_dimensions(photo_bytes: bytes) -> tuple[int, int]:
@@ -326,11 +369,7 @@ def render_composite_preview(
     if pts is None:
         raise ValueError("No perspective markers in wall_corners")
 
-    resized_image_url, _ = prepare_and_mask(
-        house_photo_url, box_x1, box_y1, box_x2, box_y2
-    )
-    with httpx.Client(timeout=30) as client:
-        photo_bytes = client.get(resized_image_url).content
+    photo_bytes = prepare_photo(house_photo_url)
 
     payload = _render_payload(
         photo_bytes, pts, single_wall, three_wall, roofline, roof_pts, wall_data, wall_system,
@@ -394,18 +433,10 @@ def render_scene_payload(**kwargs) -> dict:
         raise ValueError("No perspective markers in wall_corners")
 
     # The scene needs the photo's DIMENSIONS (the camera solve is in photo
-    # pixels) but not the photo. Fetching the resized image is the honest way to
-    # get them — it is the same image the composite solves against, so the
-    # viewer's camera matches the render's exactly.
-    resized_image_url, _ = prepare_and_mask(
-        kwargs["house_photo_url"],
-        kwargs.get("box_x1") or 0.0,
-        kwargs.get("box_y1") or 0.0,
-        kwargs.get("box_x2") or 1.0,
-        kwargs.get("box_y2") or 1.0,
-    )
-    with httpx.Client(timeout=30) as client:
-        photo_bytes = client.get(resized_image_url).content
+    # pixels) but not the photo. Resizing it is the honest way to get them — it
+    # is the same image the composite solves against, so the viewer's camera
+    # matches the render's exactly.
+    photo_bytes = prepare_photo(kwargs["house_photo_url"])
 
     payload = _render_payload(
         photo_bytes, pts, single_wall, three_wall, roofline, roof_pts,
@@ -564,10 +595,38 @@ def refine_render(
     if not request_text:
         raise ValueError("no change requested")
 
+    # THE SUFFIX NAMES NOTHING IT WANTS LEFT ALONE (user, 2026-09-21). It used
+    # to read "Change nothing else -- the structure, framing, panel layout,
+    # doors, roof, house, yard and sky all stay exactly as they are", and three
+    # of those nouns are exactly what the model stretched on a real touch-up.
+    # This file's most repeated lesson is that a noun in the instruction is a
+    # noun the model acts on: "not a hinged entry door" painted hinged doors,
+    # and naming a door on a wall the camera could not see painted one eight
+    # generations running. Seven prohibitions is seven things to think about.
+    #
+    # What replaces them is a REASON the picture agrees with, which is the move
+    # that finally placed the far-away door after three rounds of restating the
+    # instruction had failed ("...because it is the farthest from the camera").
+    # Here the reason is that the thing in the photograph already exists.
+    #
+    # NO PRODUCT NOUN, deliberately. The old wording opened "In this photo of a
+    # sunroom", which is wrong for a screened porch and wronger for an open
+    # patio cover -- the same mislabelling the prompt sweep found inside
+    # build_gpt_instruction on 2026-09-19 and fixed by taking the caller's noun.
+    # Moving the reason to the front would have made that worse, so the subject
+    # is described by what is TRUE of all three (it is a real place) rather than
+    # by what it is. Nothing here has to know the product line.
+    #
+    # THE PROMPT CANNOT STOP THE REDRAW and is not expected to. gpt-image
+    # re-renders the whole frame on every call -- restore_unchanged exists
+    # because of that. This only moves how faithfully the untouched parts come
+    # back. The bigger instrument is `input_fidelity`, which gpt-image-1 has and
+    # gpt-image-2 does not; run_gpt_image already takes a model_slug for it.
     prompt = (
-        f"In this photo of a sunroom: {request_text}. "
-        "Change nothing else — the structure, framing, panel layout, doors, "
-        "roof, house, yard and sky all stay exactly as they are."
+        "This is a photograph of a real place, already built. "
+        f"{request_text}. "
+        "Everything else in it is correct already — return the photograph "
+        "unchanged apart from that."
     )
     logger.info(f"[{session_id}] refine: {prompt}")
     out_url = run_gpt_image(src, prompt)
@@ -583,13 +642,7 @@ def refine_render(
         photo_url = row.get("house_photo_url") or meta.get("photoUri")
         pts, single_wall, three_wall, roofline, roof_pts = _parse_capture(meta.get("wall_corners") or "")
         if photo_url and pts:
-            resized_url, _ = prepare_and_mask(
-                photo_url,
-                float(meta.get("box_x1") or 0), float(meta.get("box_y1") or 0),
-                float(meta.get("box_x2") or 1), float(meta.get("box_y2") or 1),
-            )
-            with httpx.Client(timeout=30) as c:
-                photo_bytes = c.get(resized_url).content
+            photo_bytes = prepare_photo(photo_url)
             pl = ds.get("selectedProductLine") or {}
             payload = _render_payload(
                 photo_bytes, pts, single_wall, three_wall, roofline, roof_pts,
@@ -640,7 +693,7 @@ def refine_render(
                     lock = union_masks(smask, shmask)
                 except Exception:
                     pass
-            if lock:
+            if lock and RELOCK_REFINE:
                 # reference="top": keep the REFINED RENDER's resolution. The
                 # default scales top down to the base, and here the base is the
                 # resized house photo - which threw away half of every refined
@@ -789,15 +842,13 @@ def generate_sunroom(
             return {"status": "cancelled"}
 
         # ── Step 2: Resize house photo ────────────────────────────────────────
+        # In memory. prepare_and_mask used to upload the resized JPEG and a
+        # bounding-box mask and hand back URLs, and step 3 downloaded the photo
+        # straight back -- two uploads and a download for bytes already in hand.
+        # The box mask it built is read on ONE fallback branch further down, and
+        # that branch still builds it; nothing else ever used either URL.
         logger.info(f"[{session_id}] Resizing house photo")
-        resized_image_url, _box_mask_url = prepare_and_mask(
-            house_photo_url, box_x1, box_y1, box_x2, box_y2
-        )
-
-        # ── Step 3: Download resized photo bytes ──────────────────────────────
-        logger.info(f"[{session_id}] Downloading resized photo")
-        with httpx.Client(timeout=30) as client:
-            photo_bytes = client.get(resized_image_url).content
+        photo_bytes = prepare_photo(house_photo_url)
 
         photo_w, photo_h = _photo_dimensions(photo_bytes)
         logger.info(f"[{session_id}] Photo dimensions: {photo_w}×{photo_h}")
@@ -1159,7 +1210,7 @@ def generate_sunroom(
                     )
                 except Exception as sc_err:
                     logger.warning(f"[{session_id}] [v{index}] glass score failed: {sc_err}")
-            elif needs_composite and composite_mask_bytes is not None:
+            elif RELOCK_GENERATE and needs_composite and composite_mask_bytes is not None:
                 try:
                     composited_bytes = composite_masked(
                         out_url, photo_bytes, lock_mask_bytes

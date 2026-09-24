@@ -39,3 +39,42 @@ assert re.search(r"cps = checkpoints\.with_appended_render\(\s*\n\s*fresh\.get\(
 assert 'row.get("checkpoints")' not in body, "the stale row must not feed the checkpoint write"
 
 print("refine: source url is scoped to the session, and the append writes from a fresh read")
+
+# -- 3. the instruction ENUMERATES NOTHING it wants left alone ---------------
+# It used to end "Change nothing else -- the structure, framing, panel layout,
+# doors, roof, house, yard and sky all stay exactly as they are", and three of
+# those nouns are what the model stretched on a real touch-up (user,
+# 2026-09-21). A noun in the instruction is a noun the model acts on: this
+# project has "not a hinged entry door" painting hinged doors, and a door named
+# on a wall the camera could not see painted eight generations running.
+#
+# Only the FIXED text is checked. What the rep types is interpolated at runtime
+# and is theirs -- "make the roof darker" has to keep working.
+i = body.index("prompt = (")
+fixed = "".join(re.findall(r'"([^"]*)"', body[i : body.index("logger.info", i)])).lower()
+
+for noun in ("structure", "framing", "panel layout", "doors", "roof",
+             "yard", "sky", "house"):
+    assert noun not in fixed, (
+        f"the refine instruction names {noun!r} among the things it wants "
+        f"unchanged -- that is the enumeration this rule exists to prevent"
+    )
+
+# ...and no PRODUCT noun either. The old wording opened "In this photo of a
+# sunroom", which is wrong for a screened porch and wronger for an open patio
+# cover -- the same mislabelling the prompt sweep found in build_gpt_instruction
+# on 2026-09-19. refine_render has no resolved noun to use, so it describes the
+# subject by what is true of all three instead.
+for noun in ("sunroom", "porch", "patio", "cover", "room"):
+    assert noun not in fixed, (
+        f"the refine instruction calls the subject a {noun!r}; it does not know "
+        f"which of the three it is"
+    )
+
+assert len(fixed) < 400, (
+    f"the refine instruction is {len(fixed)} chars. Short on purpose -- the "
+    f"1900-char Kontext instruction measurably LOST its A/B."
+)
+
+print("refine: the instruction enumerates nothing and names no product type "
+      f"({len(fixed)} chars of fixed text)")

@@ -239,6 +239,47 @@ def run_model_prediction(owner_model: str, input_data: dict):
 # Public API
 # ---------------------------------------------------------------------------
 
+def prepare_photo(image_url: str, max_size: int = MAX_INPAINT_SIZE) -> bytes:
+    """The resized house photo, as BYTES. No uploads, no round trip.
+
+    Every caller that needs the photo needs its PIXELS -- the composite is built
+    from `photo_bytes`. `prepare_and_mask` instead uploaded the resized JPEG to
+    Supabase and handed back a URL, and all four of those callers then
+    immediately downloaded it again:
+
+        resized_url, _ = prepare_and_mask(...)
+        photo_bytes = client.get(resized_url).content
+
+    So each preview, each 3D-viewer solve, each refine and each generate paid an
+    upload plus a download for bytes that were already in memory, and left an
+    `inpaint-<uuid>.jpg` in the bucket that nothing ever reads again. The URL was
+    used for nothing else -- verified across every call site before this existed.
+
+    Byte-identical to what the old path produced: the same `thumbnail` at the
+    same `max_size` and the same `quality=95`, and storage hands back exactly
+    what was uploaded. So the composite, the camera solve and the mask are
+    unchanged; only the two network hops are gone.
+    """
+    with httpx.Client(timeout=30) as client:
+        resp = client.get(image_url)
+        resp.raise_for_status()
+
+    source = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    orig_w, orig_h = source.size
+    if orig_w > max_size or orig_h > max_size:
+        source = source.copy()
+        source.thumbnail((max_size, max_size), Image.LANCZOS)
+        logger.info(
+            f"Source image: {orig_w}x{orig_h} -> {source.size[0]}x{source.size[1]}"
+        )
+    else:
+        logger.info(f"Source image: {orig_w}x{orig_h} (no resize)")
+
+    buf = io.BytesIO()
+    source.save(buf, format="JPEG", quality=95)
+    return buf.getvalue()
+
+
 def prepare_and_mask(
     image_url: str,
     box_x1: float,

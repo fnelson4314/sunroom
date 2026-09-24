@@ -9,6 +9,7 @@
 // configurator, plus a stray new draft row), and the Photo jump hit camera's
 // "no draftId = brand new capture" branch and reset the whole session.
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 
 const FLOW_STEPS = [
   { route: "/camera" },
@@ -184,18 +185,21 @@ const autoSave = ({ draftId, create = false }) => {
   return { kept, wrote: draftId ?? "new-row" };
 };
 
-// Previewing is free and stateless — it must leave the sessions list alone.
-// handleGenerate passes `create: direct`, so only the Generate branch creates.
-const handleGenerate = ({ draftId, direct }) => autoSave({ draftId, create: direct });
-assert.strictEqual(handleGenerate({ draftId: null, direct: false }).wrote, null,
-  "previewing must not create a row");
-assert.strictEqual(handleGenerate({ draftId: null, direct: true }).wrote, "new-row",
+// BOTH free looks are stateless — they must leave the sessions list alone.
+// handleGenerate passes `create: dest === "generate"`, so only that branch
+// creates.
+const handleGenerate = ({ draftId, dest }) =>
+  autoSave({ draftId, create: dest === "generate" });
+for (const dest of ["preview", "scene"])
+  assert.strictEqual(handleGenerate({ draftId: null, dest }).wrote, null,
+    `${dest} is free and must not create a row`);
+assert.strictEqual(handleGenerate({ draftId: null, dest: "generate" }).wrote, "new-row",
   "generating creates the session row");
 // A design that already has a row still gets updated either way.
-assert.strictEqual(handleGenerate({ draftId: "row-1", direct: false }).wrote, "row-1");
-// The work is published to the shared session on BOTH paths, which is what lets
+assert.strictEqual(handleGenerate({ draftId: "row-1", dest: "preview" }).wrote, "row-1");
+// The work is published to the shared session on EVERY path, which is what lets
 // the preview's own Generate button create a row carrying the full config.
-assert.strictEqual(handleGenerate({ draftId: null, direct: false }).kept, true);
+assert.strictEqual(handleGenerate({ draftId: null, dest: "preview" }).kept, true);
 
 // Flow menu on an unsaved design: work kept, nothing written.
 assert.deepStrictEqual(autoSave({ draftId: null }), { kept: true, wrote: null });
@@ -255,29 +259,42 @@ for (const f of ["customerName", "customerEmail", "notes", "lineItems"]) {
 // (the flow menu's Design step), never as a side effect of pressing Generate.
 // Takes the key and the previous render on purpose, and ignores both — that is
 // the invariant. Re-add a branch on either and this sweep fails.
-const destination = (direct, _key, _last) => (direct ? "/generate" : "/preview");
+//
+// Three destinations now (2026-09-22). The two FREE ones are the same screen:
+// `view=3d` is what tells it to open the viewer instead of rendering the
+// composite, so a pathname check alone would grade them as the same button.
+const destination = (dest, _key, _last) => ({
+  pathname: dest === "generate" ? "/generate" : "/preview",
+  view: dest === "scene" ? "3d" : "",
+});
 const last = { key: base, renderUrls: ["u"] };
 const moved = renderKey({ ...roofOnly, roofOnlyDepthIn: "73" });
 for (const key of [base, moved])
   for (const l of [null, last, { key: base, renderUrls: [] }]) {
-    assert.strictEqual(destination(true, key, l), "/generate", "Generate always generates");
-    assert.strictEqual(destination(false, key, l), "/preview", "Preview always draws the composite");
+    assert.deepStrictEqual(destination("generate", key, l),
+      { pathname: "/generate", view: "" }, "Generate always generates");
+    assert.deepStrictEqual(destination("preview", key, l),
+      { pathname: "/preview", view: "" }, "the photo check always draws the composite");
+    assert.deepStrictEqual(destination("scene", key, l),
+      { pathname: "/preview", view: "3d" }, "the 3D look is the preview route, viewer only");
   }
 
 // The key's surviving job: which confirmation the rep sees before spending.
 // Both branches must ASK — the reuse short-circuit used to be what stopped a
 // double-tap costing money, and removing it puts that entirely on the modal.
-const confirmsBeforeSpending = (direct, l) =>
-  !!(direct && l && l.renderUrls.length > 0);
+const confirmsBeforeSpending = (dest, l) =>
+  !!(dest === "generate" && l && l.renderUrls.length > 0);
 const unchanged = (key, l) => !!l && l.key === key;
-assert.strictEqual(confirmsBeforeSpending(true, last), true, "a re-draw must be confirmed");
-assert.strictEqual(confirmsBeforeSpending(false, last), false, "Preview is free, never asks");
+assert.strictEqual(confirmsBeforeSpending("generate", last), true, "a re-draw must be confirmed");
+for (const dest of ["preview", "scene"])
+  assert.strictEqual(confirmsBeforeSpending(dest, last), false,
+    `${dest} spends nothing, so it must never ask`);
 assert.strictEqual(
-  confirmsBeforeSpending(true, null), false,
+  confirmsBeforeSpending("generate", null), false,
   "the first render of a design has nothing to replace, so it must not nag",
 );
 assert.strictEqual(
-  confirmsBeforeSpending(true, { key: base, renderUrls: [] }), false,
+  confirmsBeforeSpending("generate", { key: base, renderUrls: [] }), false,
   "a render that produced no urls is not a render",
 );
 assert.strictEqual(unchanged(base, last), true, "same config → 'nothing has changed' wording");
@@ -287,6 +304,42 @@ assert.strictEqual(unchanged(base, null), false, "no previous render to compare 
 console.log(
   "render key: all four roof-only dims count; nothing reuses a render, the key only picks the confirm",
 );
+
+// ── STRUCTURAL: the three buttons, and the one that must not render ──────────
+// The block above is a MIRROR, so it cannot see the real call sites. What goes
+// wrong here is a button wired to the wrong destination — which looks correct
+// on screen right up until the 3D button spends a credit, or the 3D route sits
+// waiting on a Puppeteer render it was supposed to skip.
+const configureSrc = readFileSync("app/configure.tsx", "utf8");
+for (const dest of ["preview", "scene", "generate"])
+  assert.ok(
+    configureSrc.includes(`handleGenerate("${dest}")`),
+    `configure.tsx must have a button for the ${dest} destination`,
+  );
+assert.ok(
+  !/handleGenerate\((true|false)\)/.test(configureSrc),
+  "the old boolean destination is gone; a stray true would spend credits",
+);
+assert.ok(
+  configureSrc.includes('create: dest === "generate"'),
+  "only the paid destination may create a session row",
+);
+assert.ok(
+  configureSrc.includes('view: dest === "scene" ? "3d" : ""'),
+  "the 3D destination is carried by view=3d and nothing else",
+);
+
+// preview.tsx: on the 3D route the composite must be SKIPPED, not merely
+// hidden. The screen returns before previewComposite is ever called.
+const previewSrc = readFileSync("app/preview.tsx", "utf8");
+const [beforeComposite, ...rest] = previewSrc.split("await previewComposite(");
+assert.ok(rest.length === 1, "preview.tsx must still render exactly one composite");
+assert.strictEqual(
+  (beforeComposite.match(/if \(only3d\)/g) || []).length, 2,
+  "BOTH ways into the composite (cached and fresh) must return early on the 3D route",
+);
+
+console.log("destinations: three buttons, one screen for the two free ones, no composite in 3D");
 
 // ── Re-plotting the points must not wipe the wall config ─────────────────────
 // Mirrors setNumberOfWalls / setWallCombo in hooks/useConfigureState.ts.

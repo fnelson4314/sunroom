@@ -348,7 +348,18 @@ const TAP = `(cam) => {
           payload.camera,
         );
         assert.strictEqual(hits, 3, `${panelType}: every unit must be tappable`);
-        await new Promise((r) => setTimeout(r, 900));
+        // WAIT FOR THE ANIMATION, do not sleep through it. `running` is
+        // spliced when a panel lands EXACTLY on its end state, so this is
+        // the only signal that says "settled". A fixed 900ms against the
+        // 520ms slide looked like plenty and was not: the animation is
+        // driven by requestAnimationFrame, and under software WebGL with
+        // the rest of the suite running, rAF stalls -- this failed
+        // intermittently at 0.0168 of travel, i.e. 98% shut and still
+        // moving, on the UNMODIFIED renderer.
+        await page.waitForFunction(
+          () => typeof window.__slidesRunning === "function" && window.__slidesRunning() === 0,
+          { timeout: 15000, polling: 16 },
+        );
         return page.evaluate(() =>
           window.__slideUnits.map((u) => u.moving.position.x / u.travel),
         );

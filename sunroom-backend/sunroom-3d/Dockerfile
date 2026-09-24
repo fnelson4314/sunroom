@@ -25,7 +25,12 @@ COPY --chown=pptruser:pptruser package.json package-lock.json ./
 # --omit=dev: the tests/ directory is not shipped.
 RUN npm ci --omit=dev
 
-COPY --chown=pptruser:pptruser server.js pnp.js scene.html ./
+# vendor-three.min.js is three.js r128, served to the page from disk instead of
+# cdnjs on every render. This COPY lists files BY NAME, so a new runtime file
+# that is not added here is simply absent in production -- and the renderer
+# fails OPEN back to the CDN, so the only symptom would be that the change
+# silently did nothing. tests/test_render_speed.js pins this line.
+COPY --chown=pptruser:pptruser server.js pnp.js scene.html vendor-three.min.js ./
 
 # scene.html is re-read from disk on EVERY render (setCacheEnabled(false)), so it
 # has to be a real file in the image, not something bundled into server.js.

@@ -545,7 +545,7 @@ def create_session(
             "notes": body.notes,
             "house_photo_url": body.house_photo_url,
             "status": "draft",
-        }).execute()
+        })
         return result.data[0]
     except Exception as e:
         logger.error(f"Error in create_session: {str(e)}")

@@ -1068,6 +1068,23 @@ export function inToFtLabel(inches: string): string {
 }
 
 /**
+ * Inches → "8 ft 6 in", for the ENGINEERING LIMIT messages below.
+ *
+ * Separate from inToFtLabel, which prints a decimal ("8.5") under a dimension
+ * box. A limit is quoted back to the rep in the units he measured in, and
+ * "over the 8.5 ft maximum" is a number he has to convert before he can act
+ * on it. Whole feet drop the inches: "8 ft", never "8 ft 0 in".
+ */
+export function ftInLabel(inches: number): string {
+  const n = Math.round(inches * 100) / 100;
+  if (!(n > 0)) return "0";
+  const ft = Math.floor(n / 12);
+  const rem = Math.round((n - ft * 12) * 100) / 100;
+  if (!ft) return `${rem} in`;
+  return rem ? `${ft} ft ${rem} in` : `${ft} ft`;
+}
+
+/**
  * Recount storm and french door units on a wall and sync their wallAddOns entries.
  * Called from setUnitDoorStyle and setWallPanelType so counts stay accurate when
  * either the panel type or the door style changes.
@@ -1261,6 +1278,33 @@ const fixedDoorFlags = (w: WallSelection): boolean[] =>
  * only resize (applyGlassDim) pass nothing and keep the early return, which is
  * what preserves locked and hand-tuned widths.
  */
+/**
+ * The width each UNLOCKED unit gets: what the wall has left after the ones
+ * the rep pinned, shared evenly. `null` when there is nothing to share --
+ * every unit is locked, or the locks already account for the whole wall.
+ *
+ * ONE definition, three callers: a wall-width edit, a unit-width edit, and
+ * the unlock. The arithmetic was written out three times and the copies had
+ * ALREADY drifted -- two of them leave the unlocked widths alone when the
+ * locks overrun the wall while the third resets them to an even split of the
+ * whole thing. That difference is each caller's to keep, so this owns the
+ * share and nothing else.
+ */
+export function evenUnlockedWidth(
+  totalIn: number,
+  widths: string[],
+  locked: boolean[],
+): string | null {
+  const lockedTotal = widths.reduce(
+    (sum, w, i) => (locked[i] ? sum + (parseFloat(w) || 0) : sum),
+    0,
+  );
+  const free = locked.filter((l) => !l).length;
+  const remaining = totalIn - lockedTotal;
+  if (free <= 0 || remaining <= 0) return null;
+  return String(Math.round((remaining / free) * 10) / 10);
+}
+
 function relayoutGlassWidths(
   w: WallSelection,
   prev?: WallSelection,
@@ -1283,18 +1327,9 @@ function applyGlassDim(
     w.unitLocked.length === w.unitWidths.length
       ? w.unitLocked
       : Array(w.units).fill(false);
-  const lockedTotal = w.unitWidths.reduce(
-    (s, uw, i) => (locked[i] ? s + (parseFloat(uw) || 0) : s),
-    0,
-  );
-  const unlockedCount = locked.filter((l) => !l).length;
-  const remaining = totalIn - lockedTotal;
   const evenWidth =
-    unlockedCount > 0 && remaining > 0
-      ? String(Math.round((remaining / unlockedCount) * 10) / 10)
-      : totalIn > 0
-        ? String(Math.round((totalIn / w.units) * 10) / 10)
-        : "";
+    evenUnlockedWidth(totalIn, w.unitWidths, locked) ??
+    (totalIn > 0 ? String(Math.round((totalIn / w.units) * 10) / 10) : "");
   const newWidths = Array.from({ length: w.units }, (_, i) =>
     locked[i] ? w.unitWidths[i] : evenWidth,
   );
@@ -1563,7 +1598,8 @@ export function useConfigureState() {
   const setScreenUnitWidth = (
     wallId: "A" | "B" | "C",
     unitIndex: number,
-    value: string,
+    /** A typed width, or NULL for "hand this unit back to the share". */
+    value: string | null,
   ) =>
     setState((prev) => ({
       ...prev,
@@ -1577,27 +1613,22 @@ export function useConfigureState() {
               ? w.unitLocked
               : w.unitWidths.map(() => false)),
           ];
-          // Lock the adjusted unit
-          newWidths[unitIndex] = value;
-          newLocked[unitIndex] = true;
-          // Redistribute remaining width evenly across unlocked units
+          // NULL MEANS AUTO, exactly as on a glass wall -- the two
+          // builders draw the identical control, so fixing one and not the
+          // other leaves a screen-room rep with the same dead end.
+          const auto = value === null;
+          newWidths[unitIndex] = value ?? "";
+          newLocked[unitIndex] = !auto;
           const totalWidth = parseFloat(w.widthIn) || 0;
-          const lockedTotal = newWidths.reduce(
-            (s, ww, i) => (newLocked[i] ? s + (parseFloat(ww) || 0) : s),
-            0,
-          );
-          const remaining = totalWidth - lockedTotal;
-          const unlockedIdxs = newLocked
-            .map((l, i) => (!l ? i : -1))
-            .filter((i) => i >= 0);
-          if (unlockedIdxs.length > 0 && remaining > 0) {
-            const even = String(
-              Math.round((remaining / unlockedIdxs.length) * 10) / 10,
-            );
-            unlockedIdxs.forEach((i) => {
-              newWidths[i] = even;
+          const even = evenUnlockedWidth(totalWidth, newWidths, newLocked);
+          if (even !== null)
+            newLocked.forEach((l, i) => {
+              if (!l) newWidths[i] = even;
             });
-          }
+          else if (auto && totalWidth > 0)
+            newWidths[unitIndex] = String(
+              Math.round((totalWidth / newWidths.length) * 10) / 10,
+            );
           return { ...w, unitWidths: newWidths, unitLocked: newLocked };
         }),
       },
@@ -2208,7 +2239,8 @@ export function useConfigureState() {
   const setWallUnitWidth = (
     wallId: "A" | "B" | "C",
     unitIndex: number,
-    value: string,
+    /** A typed width, or NULL for "hand this unit back to the share". */
+    value: string | null,
   ) =>
     setState((prev) => ({
       ...prev,
@@ -2220,25 +2252,33 @@ export function useConfigureState() {
             ? w.unitLocked
             : Array(w.units).fill(false)),
         ];
-        newWidths[unitIndex] = value;
-        newLocked[unitIndex] = true;
+        // NULL MEANS AUTO -- the lock button, and nothing a keyboard can
+        // produce. "" was tried first and it is the wrong sentinel for a
+        // reason worth keeping: "" is ALSO what the box holds halfway
+        // through a delete. Backspacing to empty unlocked the unit, the
+        // share instantly refilled the box with a number, and the next
+        // backspace pinned it again -- so the field could not be cleared
+        // and the lock flickered on every keypress (user, 2026-09-21: "it
+        // only lets me get down to one digit then switches between locked
+        // and unlocked"). An empty box is now just an empty box: still
+        // pinned, still the rep's, waiting for the rest of the number.
+        const auto = value === null;
+        newWidths[unitIndex] = value ?? "";
+        newLocked[unitIndex] = !auto;
         const totalIn = parseFloat(w.widthIn) || 0;
-        const lockedTotal = newWidths.reduce(
-          (s, uw, i) => (newLocked[i] ? s + (parseFloat(uw) || 0) : s),
-          0,
-        );
-        const unlockedIdxs = newLocked
-          .map((l, i) => (!l ? i : -1))
-          .filter((i) => i >= 0);
-        if (unlockedIdxs.length > 0 && totalIn - lockedTotal > 0) {
-          const even = String(
-            Math.round(((totalIn - lockedTotal) / unlockedIdxs.length) * 10) /
-              10,
-          );
-          unlockedIdxs.forEach((i) => {
-            newWidths[i] = even;
+        const even = evenUnlockedWidth(totalIn, newWidths, newLocked);
+        if (even !== null)
+          newLocked.forEach((l, i) => {
+            if (!l) newWidths[i] = even;
           });
-        }
+        else if (auto && totalIn > 0)
+          // The locks already spend the whole wall, so there is no share to
+          // give -- but the box the rep just released must not be left blank.
+          // The even split of the whole wall is what a wall-width edit lands
+          // on in the same situation.
+          newWidths[unitIndex] = String(
+            Math.round((totalIn / w.units) * 10) / 10,
+          );
         return { ...w, unitWidths: newWidths, unitLocked: newLocked };
       }),
     }));
@@ -2802,6 +2842,14 @@ export function useConfigureState() {
     if (needsProductLine) out.push("Step 1: choose a product line");
     if (!state.roofStyle) out.push("Step 1: choose a roof style");
     if (needsProductLine || !state.roofStyle) return out;
+
+    // WHAT ENGINEERING WILL NOT BUILD (user, 2026-09-21). The OVERRIDE flags
+    // are filtered out here on purpose: they were given "with manual
+    // override", so they are red on the field and nothing more. The rest each
+    // name an alternative the rep can take in one tap, which is what makes
+    // refusing them cheaper than a job that comes back after it is sold.
+    for (const f of engineeringFlags(state))
+      if (!f.override) out.push(`Step ${f.step}: ${f.message}`);
 
     // EVERY wall needs dimensions, not just B. Checking only B let a 3-wall room
     // generate with A/C blank (their tabs were never opened), and a blank height
@@ -3422,6 +3470,201 @@ export function useConfigureState() {
     setDimsOnly,
     setWallUnitWidth,
   };
+}
+
+// ─── ENGINEERING LIMITS ───────────────────────────────────────────────────────
+
+/**
+ * The sizes engineering will actually build (user, 2026-09-21).
+ *
+ * A rep can type any number into this configurator, and until now the only
+ * thing between a wall nobody can manufacture and a signed contract was
+ * whether he happened to remember the limit. What that costs is not a bad
+ * render -- it is a sold job coming back from engineering, at a customer's
+ * table, after a price has been agreed.
+ *
+ * TWO KINDS, and the split is the user's rather than a judgement call:
+ *
+ *   OVERRIDE  the mount height, and the wall-height MAXIMUM. Both were given
+ *             "with manual override", so they go red on the field and stop
+ *             nothing. Engineering signs these off often enough that refusing
+ *             them would make the app wrong more often than the rep is.
+ *   HARD      everything else. Each one has a NAMED alternative -- a narrower
+ *             unit, a fixed pane, a storm door -- so refusing costs one tap
+ *             rather than the appointment. They go into generateBlockers,
+ *             which already greys out Generate and prints the reason, so this
+ *             needs no second gate of its own.
+ *
+ * Inches, because that is what the state holds; the messages convert.
+ */
+export const ENGINEERING_LIMITS = {
+  /** Ground to the peak or the wing top. Studio and gable, GLASS AND SCREEN. */
+  mountHeightMaxIn: 156, // 13 ft
+  /**
+   * A, B or C on a NEW roof, by system. Under an existing roof there is no
+   * maximum: the customer's own roof already sets it and the rep cannot
+   * choose otherwise.
+   */
+  wallHeightMaxIn: { "4_inch": 102, "6_inch": 108 }, // 8 ft 6 in / 9 ft
+  /** The floor on a new build. The same for both systems. */
+  wallHeightMinNewIn: 84, // 7 ft
+  /** Under an existing roof the head is lower, and the floor comes down with it. */
+  wallHeightMinUnderIn: { "4_inch": 79, "6_inch": 82 }, // 6 ft 7 in / 6 ft 10 in
+  /** A sliding WINDOW or a sliding DOOR. One limit, both. */
+  slidingMaxIn: 96, // 8 ft
+  /** Narrower than this and it has to be a fixed pane instead. */
+  slidingWindowMinIn: 48, // 4 ft
+  /** Narrower than this and it has to be a storm or entry door instead. */
+  slidingDoorMinIn: 60, // 5 ft
+} as const;
+
+export type EngineeringFlag = {
+  /** Which control goes red. */
+  field: "mountHeight" | "wallHeight" | "wallWidth" | "unitWidth";
+  wallId?: "A" | "B" | "C";
+  unitIndex?: number;
+  /** The step it is on, so the blocker list can say where to go. */
+  step: 1 | 5;
+  /**
+   * ONE string, shown under the field AND in the blocker list, so the two can
+   * never say different things about the same number. It names the wall, the
+   * measurement and the limit, because in the blocker list there is no field
+   * beside it to supply any of that.
+   */
+  message: string;
+  /** Engineering will sign this off, so it warns and never blocks. */
+  override: boolean;
+};
+
+/**
+ * Every limit the current design breaks. Pure, so the test drives it directly.
+ *
+ * SILENT ON A BLANK FIELD. An empty height is already a blocker of its own
+ * ("wall B needs a height"), and calling it 0 ft would add a second, louder
+ * complaint about a box the rep has simply not reached yet.
+ *
+ * A PATIO COVER IS OUT OF SCOPE, deliberately: no rule was given for one, and
+ * inventing a mount-height ceiling for a structure with no walls would be
+ * this file guessing. A SCREEN ROOM gets the mount height and nothing else,
+ * for the same reason -- its own walls are governed by the 48in panel rule
+ * unitCountFor already enforces.
+ */
+export function engineeringFlags(state: ConfigureState): EngineeringFlag[] {
+  const L = ENGINEERING_LIMITS;
+  const out: EngineeringFlag[] = [];
+  const roof = state.roofStyle;
+  const sys = state.selectedProductLine?.wall_system;
+  if (!roof || roof === "roof_only" || !sys) return out;
+  const newRoof = roof === "studio" || roof === "gable";
+
+  const mount = parseFloat(state.mountHeight) || 0;
+  if (newRoof && mount > L.mountHeightMaxIn)
+    out.push({
+      field: "mountHeight",
+      step: 1,
+      override: true,
+      message: `Mount height ${ftInLabel(mount)} is over the ${ftInLabel(L.mountHeightMaxIn)} maximum. Override only with engineering's sign-off.`,
+    });
+
+  // A screen room's walls are the 2in system's own problem and no rule was
+  // given for them. Everything past here is a 4in or 6in glass room.
+  if (sys === "2_inch") return out;
+
+  const season = sys === "4_inch" ? "3-season" : "all-season";
+  const build = newRoof ? "new build" : "room under an existing roof";
+  const hMax = L.wallHeightMaxIn[sys];
+  const hMin = newRoof ? L.wallHeightMinNewIn : L.wallHeightMinUnderIn[sys];
+
+  for (const w of state.walls) {
+    const h = parseFloat(w.heightIn) || 0;
+    if (h > 0) {
+      if (newRoof && h > hMax)
+        out.push({
+          field: "wallHeight",
+          wallId: w.id,
+          step: 5,
+          override: true,
+          message: `Wall ${w.id} at ${ftInLabel(h)} is over the ${ftInLabel(hMax)} maximum for a ${season} ${build}. Override only with engineering's sign-off.`,
+        });
+      else if (h < hMin)
+        out.push({
+          field: "wallHeight",
+          wallId: w.id,
+          step: 5,
+          override: false,
+          message: `Wall ${w.id} at ${ftInLabel(h)} is under the ${ftInLabel(hMin)} minimum for a ${season} ${build}.`,
+        });
+    }
+
+    // The unit rules are about what SLIDES, so they go through unitSlides --
+    // the predicate the slide-direction control and the renderer already
+    // share. A second definition of "is this a slider" is the drift this
+    // codebase keeps paying for, and here it would put a red box on a fixed
+    // pane or miss a door the rep switched back to sliding.
+    const wallW = parseFloat(w.widthIn) || 0;
+    w.panelTypes.forEach((pt, i) => {
+      const style = w.unitDoorStyles[i] ?? "sliding";
+      if (!unitSlides(pt, style)) return;
+      // The SHOWN width: an unset entry is the wall shared evenly, which is
+      // what the box under the drawing displays and what gets built.
+      const uw =
+        parseFloat(w.unitWidths[i] ?? "") ||
+        (w.units > 0 ? wallW / w.units : 0);
+      if (uw <= 0) return;
+      const isDoor = pt === "door" || pt === "door_t";
+      const kind = isDoor ? "door" : "window";
+      // ONE UNIT: the unit's width IS the wall's width -- the same number,
+      // set by the same box (user, 2026-09-21: "when there's only one unit
+      // ... you'd just have to look at the entire wall width"). The rule
+      // always fired on a single-unit wall, because an unset unit width
+      // falls back to the even share and an even share of one is the whole
+      // wall. What it had nowhere to LAND was the red: the per-unit boxes
+      // only appear above one unit, so the flag pointed at a control that
+      // is not on screen and the rep met it at Generate, phrased about a
+      // "unit 1" he could not see.
+      const whole = w.units === 1;
+      const subject = whole
+        ? `Wall ${w.id} is one sliding ${kind} ${ftInLabel(uw)} wide`
+        : `Wall ${w.id} unit ${i + 1} is a sliding ${kind} ${ftInLabel(uw)} wide`;
+      const flag = (message: string) =>
+        out.push({
+          field: whole ? "wallWidth" : "unitWidth",
+          wallId: w.id,
+          unitIndex: whole ? undefined : i,
+          step: 5,
+          override: false,
+          message,
+        });
+      if (uw > L.slidingMaxIn)
+        flag(
+          `${subject}, over the ${ftInLabel(L.slidingMaxIn)} maximum. ${whole ? "Add units, or narrow the wall." : "Add a unit, or narrow this one."}`,
+        );
+      else if (isDoor && uw < L.slidingDoorMinIn)
+        flag(
+          `${subject}, under the ${ftInLabel(L.slidingDoorMinIn)} minimum. Narrower than that, use a storm or entry door.`,
+        );
+      else if (!isDoor && uw < L.slidingWindowMinIn)
+        flag(
+          `${subject}, under the ${ftInLabel(L.slidingWindowMinIn)} minimum. Narrower than that, use a fixed pane of glass.`,
+        );
+    });
+  }
+  return out;
+}
+
+/** The one flag on a given control, for the red treatment. */
+export function flagFor(
+  flags: EngineeringFlag[],
+  field: EngineeringFlag["field"],
+  wallId?: string,
+  unitIndex?: number,
+): EngineeringFlag | undefined {
+  return flags.find(
+    (f) =>
+      f.field === field &&
+      (wallId === undefined || f.wallId === wallId) &&
+      (unitIndex === undefined || f.unitIndex === unitIndex),
+  );
 }
 
 // ─── Exported constants ───────────────────────────────────────────────────────

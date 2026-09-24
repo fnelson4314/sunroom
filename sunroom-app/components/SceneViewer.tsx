@@ -152,12 +152,11 @@ export default function SceneViewer({
               : " "}
           </Text>
           <View style={styles.actions}>
-            <Button
-              label="Inside"
-              variant="secondary"
-              onPress={() => post({ sunroom: "inside" })}
-              disabled={!ready}
-            />
+            {/* NO "Inside" button (user, 2026-09-22: "it's not needed"). The
+                drag already takes the customer round and into the room, and it
+                was a third control on a bar the rep reads mid-sentence.
+                scene.html still answers {sunroom:"inside"}, so this is one
+                Button away if it is ever wanted back. */}
             <Button
               label="Reset view"
               variant="secondary"

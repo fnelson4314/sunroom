@@ -41,6 +41,20 @@ import {
   type FillResult,
 } from "@/services/contract/contractFill";
 import { buildContractPdf } from "@/services/contract/exportContract";
+import ContractWallLayout, { sheetWidthFor } from "@/components/ContractWallLayout";
+import {
+  canvasRoofStyle,
+  DIVIDER_WIDTH,
+  getFrameColor,
+  WallCanvas,
+} from "@/components/configure/WallBuilder";
+import {
+  canHaveGableScreenFor,
+  getDynamicFrame,
+  ScreenWallCanvas,
+} from "@/components/configure/ScreenRoomBuilder";
+
+import { LAYOUT_BOX } from "@/services/contract/contractMap";
 import type {
   CheckboxId as ContractCheckId,
   TextFieldId as ContractTextId,
@@ -193,6 +207,14 @@ export default function QuoteScreen() {
   // The derived marks, held between "Export contract" and the review
   // sheet's own Export. Null until the rules have run once.
   const [contractFill, setContractFill] = useState<FillResult | null>(null);
+  /**
+   * The wall visualizer for the worksheet's box on page 5, as a NODE. The
+   * review screen renders it in the box and rasterizes that node on export,
+   * so the picture is the configurator's own canvas end to end.
+   */
+  const [contractLayout, setContractLayout] = useState<React.ReactNode>(null);
+  /** The box's width over the row's native width — see ContractWallLayout. */
+  const [contractLayoutScale, setContractLayoutScale] = useState(1);
   const [contractOpen, setContractOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
   const outputBusyRef = useRef(false);
@@ -1047,6 +1069,72 @@ ${
         // answers NO to both roof rows.
         roofOnlySubStyle: st.roofOnlySubStyle,
       });
+      // ── THE ROOM, FOR THE WORKSHEET'S BIG BOX (page 5) ────────────────
+      // THE CONFIGURATOR'S OWN CANVAS, not a drawing made for paper (user,
+      // 2026-09-21). `WallCanvas` and `ScreenWallCanvas` are the components
+      // the rep configured against, moved out of their builders rather than
+      // copied; ContractWallLayout only stacks them and shares the width.
+      //
+      // A patio cover has no walls, so it draws nothing and the box is left
+      // for the rep's pen -- which is what he has today.
+      const drawWalls = isScreen ? st.screenRoom.walls : st.walls;
+      const canvasRoof = canvasRoofStyle(
+        st.roofStyle,
+        st.includeGableWings,
+        st.underExistingShape,
+      );
+      setContractLayoutScale(LAYOUT_BOX.w / sheetWidthFor(drawWalls));
+      setContractLayout(
+        !drawWalls.length ? null : (
+          <ContractWallLayout
+            walls={drawWalls}
+            width={LAYOUT_BOX.w}
+            renderWall={(i, maxWidth, maxHeight) =>
+              isScreen ? (
+                <ScreenWallCanvas
+                  wall={st.screenRoom.walls[i]}
+                  screenRoom={st.screenRoom}
+                  roofStyle={canvasRoof}
+                  mountHeight={st.mountHeight}
+                  frameColor={getDynamicFrame(st.wallColor)}
+                  canHaveGableScreen={canHaveGableScreenFor(
+                    st.screenRoom.walls[i].id,
+                    canvasRoof,
+                  )}
+                  maxWidth={maxWidth}
+                  maxHeight={maxHeight}
+                  minWidth={40}
+                />
+              ) : (
+                <WallCanvas
+                  wall={st.walls[i]}
+                  frameWidth={
+                    DIVIDER_WIDTH[st.selectedProductLine?.wall_system ?? "4_inch"] ?? 7
+                  }
+                  frameColor={getFrameColor(st.wallColor)}
+                  // The SAME shape Step5Walls draws above the wall -- one
+                  // helper, so the paper cannot show a different roof than
+                  // the screen.
+                  roofStyle={canvasRoof}
+                  mountHeight={st.mountHeight}
+                  defaultTransomHeightIn={st.defaultTransomHeightIn}
+                  defaultKneewallHeightIn={st.defaultKneewallHeightIn}
+                  transomSolidStyle={st.solidStyles.transom}
+                  kneewallSolidStyle={st.solidStyles.kneewall}
+                  wingSolidStyle={st.solidStyles.wing}
+                  maxWidth={maxWidth}
+                  maxHeight={maxHeight}
+                  // The configurator's 220 floor keeps units TAPPABLE.
+                  // Nothing here is tapped, and honouring it would stretch a
+                  // narrow wall back out to the width of a wide one.
+                  minWidth={40}
+                />
+              )
+            }
+          />
+        ),
+      );
+
       // STOP HERE and show it. The rep gets the last word on every mark
       // before any of it is drawn -- see ContractReview.
       setContractFill(filled);
@@ -1067,6 +1155,7 @@ ${
   const handleContractConfirmed = async (marks: {
     checks: ContractCheckId[];
     text: Partial<Record<ContractTextId, string>>;
+    layout?: string | null;
   }) => {
     if (outputBusyRef.current) return;
     outputBusyRef.current = true;
@@ -1644,6 +1733,8 @@ ${
       <ContractReview
         visible={contractOpen}
         fill={contractFill}
+        layout={contractLayout}
+        layoutScale={contractLayoutScale}
         sessionId={sessionId}
         busy={exportingContract}
         onClose={() => setContractOpen(false)}

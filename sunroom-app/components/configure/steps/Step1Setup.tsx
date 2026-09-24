@@ -1,11 +1,14 @@
 import Money from "@/components/ui/Money";
 import FieldLabel from "@/components/ui/FieldLabel";
 import FtInInput from "@/components/ui/FtInInput";
+import LimitNote, { limitField } from "@/components/ui/LimitNote";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
 import {
+  engineeringFlags,
+  flagFor,
   inToCeilFt,
   roofOnlyBilled,
   roofOnlyPostCountFor,
@@ -27,6 +30,12 @@ export default function Step1Setup({ configure, productLines }: Props) {
     roofStyle === "studio" ||
     (roofStyle === "roof_only" && configure.state.roofOnlySubStyle !== null);
   const isRoofOnly = roofStyle === "roof_only";
+  // ENGINEERING LIMITS. The mount height's is an OVERRIDE one -- it goes red
+  // and says why, and nothing stops the rep proceeding on it.
+  const mountFlag = flagFor(
+    engineeringFlags(configure.state),
+    "mountHeight",
+  );
   // The billed roof, from the ONE definition the quote and the PDF also use.
   // Step 1 shows it because that is where the dimensions are entered, and a rep
   // who has to explain "22 x 13" over a cover the customer measured at 20 x 12
@@ -321,6 +330,7 @@ export default function Step1Setup({ configure, productLines }: Props) {
             style={[
               stepStyles.textInput,
               !configure.state.mountHeight && styles.inputRequired,
+              mountFlag && limitField,
             ]}
             value={configure.state.mountHeight}
             onChangeText={configure.setMountHeight}
@@ -329,6 +339,7 @@ export default function Step1Setup({ configure, productLines }: Props) {
               configure.state.mountHeight ? undefined : Colors.status.failed
             }
           />
+          <LimitNote message={mountFlag?.message} />
         </View>
       )}
 

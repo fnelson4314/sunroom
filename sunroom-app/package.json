@@ -36,6 +36,7 @@
     "expo-splash-screen": "~31.0.13",
     "expo-status-bar": "~3.0.9",
     "expo-web-browser": "~15.0.10",
+    "html-to-image": "^1.11.13",
     "nativewind": "^4.2.3",
     "pdf-lib": "^1.17.1",
     "react": "19.1.0",

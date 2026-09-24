@@ -2429,6 +2429,13 @@
         // Must match buildRoof's studio slope exactly, or the wing and the roof
         // it fills under disagree.
         const rise = ROOF_RISE > 0 ? ROOF_RISE : wallW * 0.08;
+        // ...including the lift that clears the roof off the wall's outer face.
+        // The wing fills up to the roof's UNDERSIDE, so a wing that does not
+        // follow leaves a slit of sky along its whole top edge — the same
+        // amount, and the same eave, as the white line the lift removes.
+        // tan(pAng) is rise/depth and a side wall's own width IS that depth,
+        // which is the equality this function already relies on above.
+        const lift = wallW > 0 ? (CORNER_D * rise) / wallW : 0;
         // Same deal as buildGable: flatH drops the base below the eave (that
         // height came off the wall's units), so the right triangle becomes a
         // right trapezoid instead of growing the structure taller.
@@ -2437,14 +2444,16 @@
         const isGlass = !!gableGlass && glassType !== "solid";
 
         const shape = new THREE.Shape();
+        // The low-end vertex is now unconditional: it used to coincide with the
+        // moveTo corner whenever flatH was 0, and with the lift it never does.
         shape.moveTo(0, baseY);
         shape.lineTo(wallW, baseY);
         if (!houseHigh) {
-          shape.lineTo(wallW, wallH + rise); // high (house) end
-          if (flatH > 0) shape.lineTo(0, wallH); // low (front eave) end
+          shape.lineTo(wallW, wallH + rise + lift); // high (house) end
+          shape.lineTo(0, wallH + lift); // low (front eave) end
         } else {
-          if (flatH > 0) shape.lineTo(wallW, wallH); // low (front eave) end
-          shape.lineTo(0, wallH + rise); // high (house) end
+          shape.lineTo(wallW, wallH + lift); // low (front eave) end
+          shape.lineTo(0, wallH + rise + lift); // high (house) end
         }
         shape.closePath();
         const faceMat = isGlass
@@ -2510,7 +2519,8 @@
         const fmat = frameMat(fc);
         // Wing verticals: 1 pane → none (one continuous wing); otherwise they run
         // continuously up from the unit dividers below (see gablePaneDividers).
-        const slopeY = (x) => wallH + rise * (1 - Math.abs(x - hiX) / wallW);
+        const slopeY = (x) =>
+          wallH + lift + rise * (1 - Math.abs(x - hiX) / wallW);
         // Panes == units → align to the unit dividers; otherwise → even symmetric
         // spacing. Same rule as buildGable (gablePaneDividers).
         const wingMx = gablePaneDividers(dividers, wallW, gableGlass);
@@ -2834,6 +2844,26 @@
             pAng = Math.atan2(slope, depth);
           const pLen = Math.sqrt(depth ** 2 + slope ** 2) + OH;
           const sg = new THREE.Group();
+          // THE ROOF LANDS ON THE WALL'S OUTER FACE, NOT ITS CENTRE PLANE.
+          // A shed crosses y=wallH at z=depth, which is where the wall's
+          // CENTRE is — and every member at the top of that wall is drawn
+          // PROUD of it (the corner posts by CORNER_HALF, the top rail by half
+          // its own depth). So their outer halves stood ABOVE the roof and
+          // z-fought through it as a white line along the eave, in patches
+          // (user, 2026-09-22). Measured on a 20x12ft studio at 2ft of rise:
+          // posts 0.0164ft (0.20in) above the plane, top rail 0.0099ft
+          // (0.12in), and the strip of post top left exposed beyond the
+          // crossing is 0.05ft wide — a hairline in plan, a bright white one
+          // against dark shingle.
+          //
+          // Lifting by CORNER_D * the pitch moves the y=wallH crossing
+          // CORNER_HALF PAST the outer face, so what clears the wall now is
+          // exactly what used to cut into it. At 2:12 that is 0.4in of eave.
+          //
+          // GABLES need none of this and get none: both gable branches put
+          // y=wallH at the OVERHANG TIP, so their roof is already above wallH
+          // everywhere over the wall itself.
+          sg.position.y = CORNER_D * Math.tan(pAng);
           const rm = new THREE.Mesh(
             new THREE.PlaneGeometry(width + OH * 2, pLen),
             shingleMat(shHex, shingleTiles(width + OH * 2), shingleTiles(pLen)),
@@ -4396,6 +4426,14 @@
           running.push(e);
         }
         window.__slideUnits = SLIDE_UNITS;
+        // How many slides are STILL ANIMATING. `running` is spliced the
+        // instant a panel lands exactly on its end state, so a test can wait
+        // on this instead of sleeping: test_slide_dir slept a fixed 900ms
+        // against a 520ms rAF animation, and under software WebGL with the
+        // whole suite running, wall-clock time is not frame time -- it went
+        // red intermittently at ~98% closed. Read-only, and in the same
+        // family as __slideUnits / __playSliderAt / __snap above.
+        window.__slidesRunning = () => running.length;
         window.__playSliderAt = (x, y) => {
           const e = pickSlider(x, y);
           playSlider(e);

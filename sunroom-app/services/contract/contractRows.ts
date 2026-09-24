@@ -350,6 +350,25 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       text("cancel.receiptyear", "Receipt of cancellation statement — year"),
     ],
   },
+  // ══ PAGE 5 — Room layout worksheet ══
+  // Its header asks page 1's questions again, so every line here follows page
+  // 1 through MIRRORS. The big box below them is not in this list because
+  // nothing in it is a control: the layout is DRAWN, from contractLayout.
+  {
+    title: "Room layout worksheet (page 5)",
+    rows: [
+      text("ws.date", "Date"),
+      text("ws.to", "To"),
+      text("ws.email", "E-mail"),
+      text("ws.address", "Address"),
+      text("ws.homephone", "Home phone"),
+      text("ws.cell", "Cell"),
+      text("ws.city", "City"),
+      text("ws.state", "State"),
+      text("ws.zip", "Zip"),
+      text("ws.businessphone", "Business phone"),
+    ],
+  },
 ];
 
 /**
@@ -450,6 +469,22 @@ export const MIRRORS: Record<string, (get: Lookup) => string> = {
   // Page 3 gives the address ONE long rule instead of four boxes, so the four
   // are put back together rather than the street alone being copied across.
   "lead.renovationaddress": usAddress,
+
+  // Page 5's worksheet header is page 1's header, box for box. BUSINESS PHONE
+  // is the one it asks for that page 1 does not: the app holds ONE number and
+  // it is already in Home Phone and Cell, so guessing it is the business one
+  // would be the app claiming to know which kind it is. It stays the rep's.
+  "ws.to": copy("header.to"),
+  "ws.email": copy("header.email"),
+  "ws.address": copy("header.address"),
+  "ws.homephone": copy("header.homephone"),
+  "ws.cell": copy("header.cellphone"),
+  "ws.city": copy("header.city"),
+  "ws.state": copy("header.state"),
+  "ws.zip": copy("header.zip"),
+  // The worksheet is written at the same table on the same day, so its Date
+  // follows the estimate date rather than being a second thing to remember.
+  "ws.date": copy("header.estimatedate"),
 };
 
 /**

@@ -1,7 +1,13 @@
 """
 Bake the blank Champion contract into the web bundle — twice, two ways.
 
-    python tools/embed_contract.py "<Champion Paperwork.pdf>"
+    python tools/embed_contract.py "<Champion Paperwork.pdf>" "<worksheet.pdf>"
+
+Every PDF named is APPENDED in order and the result is treated as one document,
+because the contract Champion sends is four pages and the room-layout worksheet
+is a separate scan. Merging here rather than by hand keeps the embedded bytes
+reproducible from the files they sent; run it with no arguments and it takes
+both out of ~/Downloads.
 
   contractPdf.ts    the whole document, base64. What gets marked and exported.
   contractPage.ts   PAGE 1 as a 1-bit PNG, base64. What the rep TAPS ON.
@@ -36,18 +42,40 @@ import io
 import os
 import sys
 
+import pypdf
 import pypdfium2 as pdfium
 
-src = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
-    "~/Downloads/Champion Paperwork.pdf"
-)
-out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+# EVERY PDF NAMED ON THE COMMAND LINE, IN ORDER, AS ONE DOCUMENT.
+#
+# Champion's contract is four pages and the room-layout WORKSHEET is a separate
+# sheet they scanned (2026-09-21). The merge happens HERE rather than by hand in
+# Acrobat so the embedded document is reproducible from the files Champion sent:
+# hand-merging leaves the next person holding a sha nothing on disk can produce,
+# and every coordinate in contractMap is measured against this exact document.
+#
+# APPENDING NEVER MOVES AN EXISTING PAGE, which is why adding the worksheet cost
+# no re-measuring: pages 0-3 keep their numbers and their coordinates. Inserting
+# one in the MIDDLE would silently renumber everything below it.
+srcs = [a for a in sys.argv[1:] if not a.startswith("--")] or [
+    os.path.expanduser("~/Downloads/Champion Paperwork.pdf"),
+    os.path.expanduser("~/Downloads/Xerox Scan_09212026072736.pdf"),
+]
+out = os.path.join(
     os.path.dirname(__file__), "..", "..", "sunroom-app", "services", "contract",
     "contractPdf.ts",
 )
-raw = open(src, "rb").read()
+
+if len(srcs) == 1:
+    raw = open(srcs[0], "rb").read()
+else:
+    w = pypdf.PdfWriter()
+    for s in srcs:
+        w.append(s)
+    buf = io.BytesIO()
+    w.write(buf)
+    raw = buf.getvalue()
 b64 = base64.b64encode(raw).decode()
-name = os.path.basename(src)
+name = " + ".join(os.path.basename(s) for s in srcs)
 digest = hashlib.sha256(raw).hexdigest()[:16]
 
 with open(out, "w", encoding="utf-8", newline="\n") as f:

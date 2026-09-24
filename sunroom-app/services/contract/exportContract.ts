@@ -33,8 +33,15 @@
 // Types still come from the package, so the API is checked as normal.
 import type * as PdfLib from "pdf-lib";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { PDFDocument, rgb } = require("pdf-lib/dist/pdf-lib.min.js") as typeof PdfLib;
-import { CHECKBOXES, TEXT_FIELDS, type CheckboxId, type TextFieldId } from "./contractMap";
+const { PDFDocument, StandardFonts, rgb } =
+  require("pdf-lib/dist/pdf-lib.min.js") as typeof PdfLib;
+import {
+  CHECKBOXES,
+  LAYOUT_BOX,
+  TEXT_FIELDS,
+  type CheckboxId,
+  type TextFieldId,
+} from "./contractMap";
 import { CONTRACT_PDF_BASE64 } from "./contractPdf";
 
 /** Ink: a dark blue that reads as pen against the black form, so anyone looking
@@ -44,6 +51,28 @@ const INK = rgb(0.07, 0.15, 0.55);
  *  slightly PROUD of them, the way a person crosses a box. */
 const X_ARM = 3.1;
 const X_WEIGHT = 1.1;
+
+/**
+ * WHERE THE INK LANDS ON A RULED LINE, as a multiple of the text's own size,
+ * measured DOWN from the top of the box the review screen draws.
+ *
+ * It is not `y`, and that cost a rep a bad-looking contract (user,
+ * 2026-09-21: "as soon as you export the final document, all inputs shift up
+ * from where they were typed"). THE REVIEW SCREEN IS THE CONTRACT -- the
+ * whole point of that sheet is that what he sees typed is what prints -- and
+ * it hangs a real input from `y + size * 0.9`, `size * 1.35` tall, with the
+ * text centred inside it. Drawing at `y` put every value 0.12 of its own
+ * size HIGH of where he typed it, which on a 9pt line is 1.1pt.
+ *
+ * MEASURED, not recalled, because this is exactly the kind of convention this
+ * project has got backwards from memory before. Arial (and Helvetica, which
+ * is metrically identical and what pdf-lib draws) reports line-height
+ * `normal` at 1.1556em with an ascent of 0.9244em, and an input centres that
+ * line box in its own height: (1.35 - 1.1556) / 2 + 0.9244 = 1.0217. Verified
+ * by ruling the predicted baseline across a 90px-tall input in a real browser
+ * and reading it off the screenshot -- the glyph feet sat on it.
+ */
+const BASELINE_IN_BOX = 1.0217;
 
 function bytesFromBase64(b64: string): Uint8Array {
   // atob on web and in Hermes; Buffer is not available in either.
@@ -60,6 +89,13 @@ function bytesFromBase64(b64: string): Uint8Array {
 export type ContractMarks = {
   checks: CheckboxId[];
   text?: Partial<Record<TextFieldId, string>>;
+  /**
+   * The wall visualizer, as a PNG data URL, for the worksheet's big box on
+   * page 5. It is a RASTER and not a set of drawing instructions on purpose:
+   * the picture is the configurator's own canvas (see ContractWallLayout),
+   * so nothing here re-draws it and the two cannot come to disagree.
+   */
+  layout?: string | null;
 };
 
 /**
@@ -94,15 +130,57 @@ export async function buildContractPdf(marks: ContractMarks): Promise<Uint8Array
     });
   }
 
+  // The standard Helvetica: already in every PDF reader, so nothing is
+  // embedded and the file stays the size of the original. It is taken as an
+  // object rather than left to default because CENTRING needs to measure the
+  // string, and because the review screen asks for the same family so the two
+  // agree on how wide the value is.
+  const font = await doc.embedFont(StandardFonts.Helvetica);
   for (const [id, value] of Object.entries(marks.text ?? {})) {
     if (!value) continue;
-    const at = (TEXT_FIELDS as Record<string, { page: number; x: number; y: number; size?: number }>)[id];
+    const at = (
+      TEXT_FIELDS as Record<
+        string,
+        { page: number; x: number; y: number; w: number; size?: number }
+      >
+    )[id];
     if (!at) throw new Error(`contract: no coordinate for text field "${id}"`);
     const page = pages[at.page];
     if (!page) throw new Error(`contract: page ${at.page} does not exist`);
-    // No custom font: the standard Helvetica is already in every PDF reader, so
-    // nothing has to be embedded and the file stays the size of the original.
-    page.drawText(String(value), { x: at.x, y: at.y, size: at.size ?? 9, color: INK });
+    const size = at.size ?? 9;
+    const text = String(value);
+    // CENTRED IN THE RULE, like the box on the review screen (user,
+    // 2026-09-21). A value longer than its rule falls back to the left end
+    // rather than hanging off both: the rule's LEFT is where the printed form
+    // expects writing to start, so overflowing right is the readable failure.
+    const wide = font.widthOfTextAtSize(text, size);
+    page.drawText(text, {
+      x: wide < at.w ? at.x + (at.w - wide) / 2 : at.x,
+      y: at.y + size * (0.9 - BASELINE_IN_BOX),
+      size,
+      font,
+      color: INK,
+    });
+  }
+
+  // ── THE ROOM, IN THE WORKSHEET'S BIG BOX ────────────────────────────────
+  // The wall visualizer the rep just approved on the review screen, dropped
+  // into Champion's empty box. CONTAINED and centred, never stretched: these
+  // are scale drawings of the walls and a box-filling stretch would make the
+  // paper lie about proportions the customer is signing under.
+  if (marks.layout) {
+    const page = pages[LAYOUT_BOX.page];
+    if (!page) throw new Error(`contract: page ${LAYOUT_BOX.page} does not exist`);
+    const png = await doc.embedPng(marks.layout);
+    const k = Math.min(LAYOUT_BOX.w / png.width, LAYOUT_BOX.h / png.height);
+    const w = png.width * k;
+    const h = png.height * k;
+    page.drawImage(png, {
+      x: LAYOUT_BOX.x + (LAYOUT_BOX.w - w) / 2,
+      y: LAYOUT_BOX.y + (LAYOUT_BOX.h - h) / 2,
+      width: w,
+      height: h,
+    });
   }
 
   return doc.save();

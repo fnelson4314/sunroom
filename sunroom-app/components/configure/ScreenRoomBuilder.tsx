@@ -11,6 +11,7 @@ import type {
   Option,
   ScreenRoomConfig,
   ScreenUnitType,
+  ScreenWallSelection,
   SolidMaterial,
 } from "@/hooks/useConfigureState";
 import {
@@ -51,7 +52,7 @@ const FRAME_COLORS = {
   bronze: { frame: "#3e2810", swatch: "#6b4228", label: "Bronze" },
 } as const;
 
-function getDynamicFrame(wallColor: "white" | "tan" | "bronze" | null): string {
+export function getDynamicFrame(wallColor: "white" | "tan" | "bronze" | null): string {
   if (!wallColor || wallColor === "white") return SCREEN_FRAME;
   return FRAME_COLORS[wallColor].frame;
 }
@@ -555,6 +556,262 @@ function CheckboxRow({
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
+/**
+ * Does this wall carry a gable or wing area at all? Wall B under a GABLE roof,
+ * the side walls under a STUDIO. Exported because the contract's worksheet
+ * draws the same canvas and has to answer it the same way.
+ */
+export function canHaveGableScreenFor(wallId: string, roofStyle: string | null) {
+  return (
+    (wallId === "B" && roofStyle === "gable") ||
+    ((wallId === "A" || wallId === "C") && roofStyle === "studio")
+  );
+}
+
+/**
+ * ONE SCREEN WALL, DRAWN TO SCALE — ScreenRoomBuilder's own canvas, on its own.
+ *
+ * The sibling of WallCanvas in WallBuilder, extracted the same day and for the
+ * same reason: the CONTRACT's worksheet box shows the walls the rep
+ * configured, and a screen room keeps its walls in its own array with its own
+ * builder (user, 2026-09-21). Two product lines drawing the same picture two
+ * different ways is exactly the drift this codebase keeps paying for.
+ *
+ * MOVED, NOT COPIED. ScreenRoomBuilder renders this too, so the rep approves
+ * on paper the picture he configured against.
+ */
+export function ScreenWallCanvas({
+  wall,
+  screenRoom,
+  roofStyle,
+  mountHeight,
+  frameColor,
+  canHaveGableScreen,
+  maxWidth = CANVAS_MAX_W,
+  maxHeight = 420,
+  minWidth = 220,
+  onUnitPress,
+}: {
+  wall: ScreenWallSelection;
+  screenRoom: ScreenRoomConfig;
+  roofStyle: string | null;
+  /** INCHES, like every other measurement in this app. */
+  mountHeight: string;
+  frameColor: string;
+  canHaveGableScreen: boolean;
+  maxWidth?: number;
+  maxHeight?: number;
+  minWidth?: number;
+  onUnitPress?: (i: number) => void;
+}) {
+  const wIn = parseFloat(wall.widthIn || "0") || 0;
+  const hIn = parseFloat(wall.heightIn || "0") || 0;
+  const wFt = wIn / 12;
+  const hFt = hIn / 12;
+  const unitWidths = wall.unitWidths ?? [];
+  const transom = screenRoom.transom ?? { enabled: false, heightIn: "" };
+  // Canvas sizing — fit the wall's TRUE aspect inside a max box.
+  // Previously the width was pinned at CANVAS_MAX_W and only the height flexed,
+  // capped at 420px: a tall wall (84w × 102h) wanted 825px of height, got 420,
+  // and rendered at 680/420 ≈ 1.6:1 instead of its real 0.82:1 — i.e. drawn
+  // wider than tall when it is actually taller than wide. Scale WIDTH down when
+  // the height hits the cap so the proportions stay honest either way.
+  const aspectRatio = wFt > 0 && hFt > 0 ? wFt / hFt : 2.5;
+  const { width: canvasWidth, height: canvasHeight } = fitCanvasToBox(
+    aspectRatio,
+    maxWidth,
+    maxHeight,
+    minWidth,
+  );
+  const canvasInner = canvasHeight - 16;
+
+  // Gable/wing flat base: those inches come OUT of the wall canvas and are drawn
+  // by ScreenGableShape above it, so the total drawn height is unchanged. The
+  // units keep their scale because the canvas and the wall height they're given
+  // shrink by the same amount.
+  const gableFlatIn = wall
+    ? screenGableFlatIn(wall, roofStyle, transom)
+    : 0;
+  const gableFlatPx =
+    hIn > 0 ? Math.round((gableFlatIn / hIn) * canvasInner) : 0;
+  const wallCanvasHeight = canvasHeight - gableFlatPx;
+  const wallCanvasInner = canvasInner - gableFlatPx;
+  const unitWallHeightIn = String(Math.max(1, hIn - gableFlatIn));
+
+  // Unit pixel widths — proportional to their inch widths, accounting for dividers
+  const DIVIDER_PX = 7;
+  const PADDING_PX = 8;
+  // What the <=48in rule would pick, shown as the placeholder and on the way
+  // back. Same function the layout uses, with the override deliberately left
+  // out, so the two can never drift into disagreeing about "auto".
+  // A hand-picked count may put panels over the maximum. That is ALLOWED — it
+  // is the point of the control — but it must be said out loud, because it is
+  // the one thing the rep cannot see by looking at the drawing. Doors are a
+  // fixed 36in leaf and never count.
+  // "0" is not an override — unitCountFor reads it as auto — so it must not
+  // wear the override's highlight or offer a way back to where it already is.
+  const totalUnitIn =
+    unitWidths.reduce((s, w) => s + (parseFloat(w) || 48), 0) || 1;
+  const dividerTotal = Math.max(0, unitWidths.length - 1) * DIVIDER_PX;
+  const availableForUnits = canvasWidth - 2 * PADDING_PX - dividerTotal;
+  const unitPixelWidths = unitWidths.map((uw) =>
+    Math.max(
+      12,
+      Math.round(((parseFloat(uw) || 48) / totalUnitIn) * availableForUnits),
+    ),
+  );
+
+  // Compute gable divider positions aligned with canvas unit dividers
+  const gableDivXPositions: number[] = [];
+  {
+    let cumX = PADDING_PX;
+    for (let i = 0; i < unitPixelWidths.length - 1; i++) {
+      cumX += unitPixelWidths[i];
+      gableDivXPositions.push(Math.round(cumX + DIVIDER_PX / 2));
+      cumX += DIVIDER_PX;
+    }
+  }
+
+  // The frame running up to the gable peak is a beefier king post. Pick the
+  // divider nearest the wall centre; only wall B has a centred gable peak.
+  const kingDivIdx =
+    wall.id === "B" && roofStyle === "gable" && gableDivXPositions.length
+      ? gableDivXPositions.reduce(
+          (best, x, i) =>
+            Math.abs(x - canvasWidth / 2) <
+            Math.abs(gableDivXPositions[best] - canvasWidth / 2)
+              ? i
+              : best,
+          0,
+        )
+      : -1;
+
+
+  return (
+      <View style={{ alignItems: "center" }}>
+        {/* Gable shape + canvas are flush — no gap between them */}
+        <View style={{ alignItems: "center" }}>
+          {canHaveGableScreen && wall.gableGlass && (
+            <ScreenGableShape
+              wallId={wall.id}
+              roofStyle={roofStyle}
+              wallHeightFt={hFt || 8}
+              // mountHeight state is INCHES; this prop is feet
+              mountHeightFt={(parseFloat(mountHeight) || 132) / 12}
+              config={wall.gableGlass}
+              innerWidth={canvasWidth}
+              canvasInnerHeight={canvasInner}
+              wallHeightIn={wall.heightIn}
+              frameColor={frameColor}
+              paneWidth={DIVIDER_PX}
+              dividerXPositions={gableDivXPositions}
+              kingDivIdx={kingDivIdx}
+              transomEnabled={gableFlatIn > 0}
+              transomHeightIn={String(gableFlatIn)}
+            />
+          )}
+
+          <View
+            style={{
+              width: canvasWidth,
+              height: wallCanvasHeight,
+              backgroundColor: frameColor,
+              borderTopLeftRadius:
+                canHaveGableScreen && wall.gableGlass ? 0 : 8,
+              borderTopRightRadius:
+                canHaveGableScreen && wall.gableGlass ? 0 : 8,
+              borderBottomLeftRadius: 8,
+              borderBottomRightRadius: 8,
+              marginTop:
+                canHaveGableScreen && wall.gableGlass ? -1 : 0,
+              overflow: "hidden",
+            }}
+          >
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                flexDirection: "row",
+                padding: PADDING_PX,
+              }}
+            >
+              {unitWidths.length > 0 ? (
+                unitWidths.map((uw, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && (
+                      <View
+                        style={{
+                          width:
+                            i - 1 === kingDivIdx
+                              ? Math.round(DIVIDER_PX * 1.7)
+                              : DIVIDER_PX,
+                          height: wallCanvasInner,
+                          backgroundColor: frameColor,
+                        }}
+                      />
+                    )}
+                    <ScreenUnitCell
+                      type={wall.unitTypes[i] ?? "screen"}
+                      unitWidthPx={unitPixelWidths[i] ?? 80}
+                      canvasHeight={wallCanvasInner}
+                      wallHeightIn={unitWallHeightIn}
+                      kneewallEnabled={railOnWall(screenRoom.kneewall, wall.id)}
+                      kneewallHeightIn={screenRoom.kneewall.heightIn}
+                      kneewallSolidStyle={
+                        screenRoom.kneewall.solidStyle ?? "panel"
+                      }
+                      // Rails are chosen PER WALL — the drawing has to
+                      // agree with what the wall is charged for.
+                      chairrailEnabled={railOnWall(
+                        screenRoom.chairrail,
+                        wall.id,
+                      )}
+                      chairrailHeightIn={screenRoom.chairrail.heightIn}
+                      handrailEnabled={railOnWall(
+                        screenRoom.handrail,
+                        wall.id,
+                      )}
+                      transomEnabled={
+                        // On the gable/wing wall the transom lives in the
+                        // gable shape's flat base — not as an in-cell band.
+                        transom.enabled && gableFlatIn === 0
+                      }
+                      transomHeightIn={transom.heightIn}
+                      frameColor={frameColor}
+                      onPress={() => onUnitPress?.(i)}
+                    />
+                  </React.Fragment>
+                ))
+              ) : (
+                // Empty state
+                <View
+                  style={{
+                    flex: 1,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: SCREEN_FRAME,
+                      fontSize: FontSize.small,
+                    }}
+                  >
+                    Enter wall width to generate units
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+      </View>
+  );
+}
+
+
 interface ScreenRoomBuilderProps {
   screenRoom: ScreenRoomConfig;
   roofStyle: string | null;
@@ -569,10 +826,11 @@ interface ScreenRoomBuilderProps {
     field: "widthIn" | "heightIn",
     value: string,
   ) => void;
+  /** A typed width, or NULL to hand the unit back to the share. */
   onUnitWidthChange: (
     wallId: "A" | "B" | "C",
     unitIndex: number,
-    value: string,
+    value: string | null,
   ) => void;
   onUnitTypeChange: (
     wallId: "A" | "B" | "C",
@@ -641,9 +899,7 @@ export default function ScreenRoomBuilder({
     (o) => o.category === "wall_type" && o.sort_order <= 2,
   );
 
-  const canHaveGableScreen =
-    (activeWallId === "B" && roofStyle === "gable") ||
-    ((activeWallId === "A" || activeWallId === "C") && roofStyle === "studio");
+  const canHaveGableScreen = canHaveGableScreenFor(activeWallId, roofStyle);
   const glassLabel = activeWallId === "B" ? "Gable Screen" : "Wing Screen";
 
   // ONE transom for the whole room (`??` covers drafts saved before it moved off
@@ -698,99 +954,21 @@ export default function ScreenRoomBuilder({
     count: activeWall?.unitWidths.length || 1,
   };
 
-  // Canvas sizing — fit the wall's TRUE aspect inside a max box.
-  // Previously the width was pinned at CANVAS_MAX_W and only the height flexed,
-  // capped at 420px: a tall wall (84w × 102h) wanted 825px of height, got 420,
-  // and rendered at 680/420 ≈ 1.6:1 instead of its real 0.82:1 — i.e. drawn
-  // wider than tall when it is actually taller than wide. Scale WIDTH down when
-  // the height hits the cap so the proportions stay honest either way.
   const wIn = parseFloat(activeWall?.widthIn || "0") || 0;
   const hIn = parseFloat(activeWall?.heightIn || "0") || 0;
   const wFt = wIn / 12;
   const hFt = hIn / 12;
-  const aspectRatio = wFt > 0 && hFt > 0 ? wFt / hFt : 2.5;
-  const CANVAS_MAX_H = 420;
-  const CANVAS_MIN_W = 220; // keeps units tappable on extremely narrow walls
-  const { width: canvasWidth, height: canvasHeight } = fitCanvasToBox(
-    aspectRatio,
-    CANVAS_MAX_W,
-    CANVAS_MAX_H,
-    CANVAS_MIN_W,
-  );
-  const canvasInner = canvasHeight - 16;
-
-  // Gable/wing flat base: those inches come OUT of the wall canvas and are drawn
-  // by ScreenGableShape above it, so the total drawn height is unchanged. The
-  // units keep their scale because the canvas and the wall height they're given
-  // shrink by the same amount.
-  const gableFlatIn = activeWall
-    ? screenGableFlatIn(activeWall, roofStyle, transom)
-    : 0;
-  const gableFlatPx =
-    hIn > 0 ? Math.round((gableFlatIn / hIn) * canvasInner) : 0;
-  const wallCanvasHeight = canvasHeight - gableFlatPx;
-  const wallCanvasInner = canvasInner - gableFlatPx;
-  const unitWallHeightIn = String(Math.max(1, hIn - gableFlatIn));
-
-  // Unit pixel widths — proportional to their inch widths, accounting for dividers
-  const DIVIDER_PX = 7;
-  const PADDING_PX = 8;
   const unitWidths = activeWall?.unitWidths ?? [];
-  // What the <=48in rule would pick, shown as the placeholder and on the way
-  // back. Same function the layout uses, with the override deliberately left
-  // out, so the two can never drift into disagreeing about "auto".
   const autoUnitCount = unitCountFor(
     parseFloat(activeWall?.widthIn || "0") || 0,
     (activeWall?.unitTypes ?? []).filter((t) => t === "door").length,
   );
-  // A hand-picked count may put panels over the maximum. That is ALLOWED — it
-  // is the point of the control — but it must be said out loud, because it is
-  // the one thing the rep cannot see by looking at the drawing. Doors are a
-  // fixed 36in leaf and never count.
-  // "0" is not an override — unitCountFor reads it as auto — so it must not
-  // wear the override's highlight or offer a way back to where it already is.
   const countOverridden = (parseInt(activeWall?.unitCount || "", 10) || 0) > 0;
   const overWideUnits = unitWidths.filter(
     (uw, i) =>
       (activeWall?.unitTypes ?? [])[i] !== "door" &&
       (parseFloat(uw) || 0) > MAX_UNIT_IN,
   ).length;
-  const totalUnitIn =
-    unitWidths.reduce((s, w) => s + (parseFloat(w) || 48), 0) || 1;
-  const dividerTotal = Math.max(0, unitWidths.length - 1) * DIVIDER_PX;
-  const availableForUnits = canvasWidth - 2 * PADDING_PX - dividerTotal;
-  const unitPixelWidths = unitWidths.map((uw) =>
-    Math.max(
-      12,
-      Math.round(((parseFloat(uw) || 48) / totalUnitIn) * availableForUnits),
-    ),
-  );
-
-  // Compute gable divider positions aligned with canvas unit dividers
-  const gableDivXPositions: number[] = [];
-  {
-    let cumX = PADDING_PX;
-    for (let i = 0; i < unitPixelWidths.length - 1; i++) {
-      cumX += unitPixelWidths[i];
-      gableDivXPositions.push(Math.round(cumX + DIVIDER_PX / 2));
-      cumX += DIVIDER_PX;
-    }
-  }
-
-  // The frame running up to the gable peak is a beefier king post. Pick the
-  // divider nearest the wall centre; only wall B has a centred gable peak.
-  const kingDivIdx =
-    activeWall?.id === "B" && roofStyle === "gable" && gableDivXPositions.length
-      ? gableDivXPositions.reduce(
-          (best, x, i) =>
-            Math.abs(x - canvasWidth / 2) <
-            Math.abs(gableDivXPositions[best] - canvasWidth / 2)
-              ? i
-              : best,
-          0,
-        )
-      : -1;
-
   // Pricing
   // Mirrors handrailLinFt in useConfigureState: only the walls the rail is on,
   // and a 36in door leaf comes off each door (no handrail across a doorway).
@@ -1129,133 +1307,18 @@ export default function ScreenRoomBuilder({
 
             {/* Canvas */}
             <View style={{ padding: 14, gap: 8, alignItems: "center" }}>
-              <View style={{ alignItems: "center" }}>
-                {/* Gable shape + canvas are flush — no gap between them */}
-                <View style={{ alignItems: "center" }}>
-                  {canHaveGableScreen && activeWall.gableGlass && (
-                    <ScreenGableShape
-                      wallId={activeWall.id}
-                      roofStyle={roofStyle}
-                      wallHeightFt={hFt || 8}
-                      // mountHeight state is INCHES; this prop is feet
-                      mountHeightFt={(parseFloat(mountHeight) || 132) / 12}
-                      config={activeWall.gableGlass}
-                      innerWidth={canvasWidth}
-                      canvasInnerHeight={canvasInner}
-                      wallHeightIn={activeWall.heightIn}
-                      frameColor={dynamicFrame}
-                      paneWidth={DIVIDER_PX}
-                      dividerXPositions={gableDivXPositions}
-                      kingDivIdx={kingDivIdx}
-                      transomEnabled={gableFlatIn > 0}
-                      transomHeightIn={String(gableFlatIn)}
-                    />
-                  )}
-
-                  <View
-                    style={{
-                      width: canvasWidth,
-                      height: wallCanvasHeight,
-                      backgroundColor: dynamicFrame,
-                      borderTopLeftRadius:
-                        canHaveGableScreen && activeWall.gableGlass ? 0 : 8,
-                      borderTopRightRadius:
-                        canHaveGableScreen && activeWall.gableGlass ? 0 : 8,
-                      borderBottomLeftRadius: 8,
-                      borderBottomRightRadius: 8,
-                      marginTop:
-                        canHaveGableScreen && activeWall.gableGlass ? -1 : 0,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <View
-                      style={{
-                        position: "absolute",
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        flexDirection: "row",
-                        padding: PADDING_PX,
-                      }}
-                    >
-                      {unitWidths.length > 0 ? (
-                        unitWidths.map((uw, i) => (
-                          <React.Fragment key={i}>
-                            {i > 0 && (
-                              <View
-                                style={{
-                                  width:
-                                    i - 1 === kingDivIdx
-                                      ? Math.round(DIVIDER_PX * 1.7)
-                                      : DIVIDER_PX,
-                                  height: wallCanvasInner,
-                                  backgroundColor: dynamicFrame,
-                                }}
-                              />
-                            )}
-                            <ScreenUnitCell
-                              type={activeWall.unitTypes[i] ?? "screen"}
-                              unitWidthPx={unitPixelWidths[i] ?? 80}
-                              canvasHeight={wallCanvasInner}
-                              wallHeightIn={unitWallHeightIn}
-                              kneewallEnabled={railOnWall(screenRoom.kneewall, activeWall.id)}
-                              kneewallHeightIn={screenRoom.kneewall.heightIn}
-                              kneewallSolidStyle={
-                                screenRoom.kneewall.solidStyle ?? "panel"
-                              }
-                              // Rails are chosen PER WALL — the drawing has to
-                              // agree with what the wall is charged for.
-                              chairrailEnabled={railOnWall(
-                                screenRoom.chairrail,
-                                activeWall.id,
-                              )}
-                              chairrailHeightIn={screenRoom.chairrail.heightIn}
-                              handrailEnabled={railOnWall(
-                                screenRoom.handrail,
-                                activeWall.id,
-                              )}
-                              transomEnabled={
-                                // On the gable/wing wall the transom lives in the
-                                // gable shape's flat base — not as an in-cell band.
-                                transom.enabled && gableFlatIn === 0
-                              }
-                              transomHeightIn={transom.heightIn}
-                              frameColor={dynamicFrame}
-                              onPress={() => {
-                                const cur = activeWall.unitTypes[i] ?? "screen";
-                                onUnitTypeChange(
-                                  activeWall.id,
-                                  i,
-                                  cur === "screen" ? "door" : "screen",
-                                );
-                              }}
-                            />
-                          </React.Fragment>
-                        ))
-                      ) : (
-                        // Empty state
-                        <View
-                          style={{
-                            flex: 1,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: SCREEN_FRAME,
-                              fontSize: FontSize.small,
-                            }}
-                          >
-                            Enter wall width to generate units
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                  </View>
-                </View>
-              </View>
+              <ScreenWallCanvas
+                wall={activeWall}
+                screenRoom={screenRoom}
+                roofStyle={roofStyle}
+                mountHeight={mountHeight}
+                frameColor={dynamicFrame}
+                canHaveGableScreen={canHaveGableScreen}
+                onUnitPress={(i) => {
+                  const cur = activeWall.unitTypes[i] ?? "screen";
+                  onUnitTypeChange(activeWall.id, i, cur === "screen" ? "door" : "screen");
+                }}
+              />
               {/* end gable+canvas flush wrapper */}
 
               {unitWidths.length > 0 && (
@@ -1367,22 +1430,52 @@ export default function ScreenRoomBuilder({
                   <Text style={styles.dimLabel}>
                     Adjust individual unit widths (in)
                   </Text>
+                  <Text style={styles.sectionHint}>
+                    A width you type is pinned. Tap its lock to hand it back to
+                    the automatic share.
+                  </Text>
                     <View style={styles.unitWidthsRow}>
                       {unitWidths.map((uw, i) => (
                         <View key={i} style={{ alignItems: "center", gap: 2 }}>
-                          <View style={styles.unitLabelRow}>
+                          {/* Tap the lock to un-pin -- see WallBuilder, which
+                              draws the same control for a glass wall. */}
+                          <Pressable
+                            onPress={
+                              activeWall.unitLocked?.[i]
+                                ? () => onUnitWidthChange(activeWall.id, i, null)
+                                : undefined
+                            }
+                            disabled={!activeWall.unitLocked?.[i]}
+                            // The pill is ~46x22: small on purpose, so it cannot
+                            // push the 52px width boxes out of line. hitSlop is
+                            // what makes it a finger-sized target anyway.
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Unit ${i + 1} width`}
+                            accessibilityHint={
+                              activeWall.unitLocked?.[i]
+                                ? "Locked to what you typed. Activate to go back to the automatic width."
+                                : undefined
+                            }
+                            style={[
+                              styles.unitLabelRow,
+                              activeWall.unitLocked?.[i] &&
+                                styles.unitLabelRowLocked,
+                            ]}
+                          >
                             <Text
-                              style={{
-                                fontSize: FontSize.tiny,
-                                color: Colors.text.tertiary,
-                              }}
+                              style={[
+                                styles.unitLabel,
+                                activeWall.unitLocked?.[i] &&
+                                  styles.unitLabelLocked,
+                              ]}
                             >
                               U{i + 1}
                             </Text>
                             {activeWall.unitLocked?.[i] ? (
-                              <Icon name="lock" size={10} color={Colors.text.tertiary} />
+                              <Icon name="lock" size={13} color={Colors.primary} />
                             ) : null}
-                          </View>
+                          </Pressable>
                           <TextInput
                             style={[
                               styles.unitWidthInput,
@@ -1394,6 +1487,12 @@ export default function ScreenRoomBuilder({
                               onUnitWidthChange(activeWall.id, i, v)
                             }
                             keyboardType="decimal-pad"
+                            // The whole number, selected, so a new one is one
+                            // keystroke and a small correction is one arrow
+                            // key (user, 2026-09-21). These are two or three
+                            // digits in a 52px box: placing a caret inside
+                            // one is a worse aim than the box itself.
+                            selectTextOnFocus
                           />
                         </View>
                       ))}
@@ -1729,7 +1828,19 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
-  unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
+  // See WallBuilder's copy: a pinned unit's label is the BUTTON that
+  // un-pins it, so it wears the same tinted pill.
+  unitLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  unitLabelRowLocked: { backgroundColor: Colors.primaryTint },
+  unitLabel: { fontSize: FontSize.tiny, color: Colors.text.tertiary },
+  unitLabelLocked: { color: Colors.primary, fontWeight: "700" },
   panelCountRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   panelCountStep: {
     width: 34,

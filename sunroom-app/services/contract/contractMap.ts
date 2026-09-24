@@ -2,13 +2,13 @@
  * WHERE EVERY MARK GOES ON THE CHAMPION CONTRACT.
  *
  * The contract is a flat SCAN: `pypdf` reports 0 AcroForm fields and 0
- * extractable characters on all four pages. So there is nothing to "fill in" by
+ * extractable characters on all five pages. So there is nothing to "fill in" by
  * name — every mark is drawn at an absolute coordinate on top of the original
  * page, which is left byte-for-byte intact underneath.
  *
  * COORDINATES ARE PDF POINTS, AND THE ORIGIN IS THE BOTTOM-LEFT of the page.
  * That is the one conversion that silently puts every mark upside down. Page 0
- * and page 1 are 612 x 1008pt; pages 2-3 are 612 x 792pt.
+ * and page 1 are 612 x 1008pt; pages 2-4 are 612 x 792pt.
  *
  * ── How to add a field (this is the part to hand to someone else) ───────────
  *
@@ -31,10 +31,11 @@
  */
 
 /**
- * THE FOUR PAGES, IN POINTS. They are not all the same shape — the contract
- * and the acknowledgment are 1008pt tall, the Lead Safe addendum and the
- * Notice of Cancellation are 792 — and a coordinate read against the wrong
- * height is off by 216pt while looking entirely reasonable.
+ * THE FIVE PAGES, IN POINTS. They are not all the same shape — the contract
+ * and the acknowledgment are 1008pt tall, the Lead Safe addendum, the Notice
+ * of Cancellation and the room-layout worksheet are 792 — and a coordinate
+ * read against the wrong height is off by 216pt while looking entirely
+ * reasonable.
  *
  * Duplicated from what `embed_contract.py` measures rather than imported from
  * contractPage.ts, because this file is the coordinate authority and should
@@ -46,7 +47,21 @@ export const PAGES = [
   { w: 612, h: 1008 },
   { w: 612, h: 792 },
   { w: 612, h: 792 },
+  { w: 612, h: 792 },
 ] as const;
+
+/**
+ * THE BIG EMPTY BOX ON THE WORKSHEET, where the rep draws the room.
+ *
+ * Measured off the page render, not guessed: the box's own borders are at
+ * x 41.5 and 570, its top rule (under the legend strip) at y 429.5 and its
+ * bottom at y 60. The inset is a margin so nothing drawn lands on the
+ * printed border or on the dot grid's outermost dots.
+ *
+ * The dots inside it are a drawing aid for a pen and mean nothing to us; the
+ * layout is placed against this rectangle, not snapped to them.
+ */
+export const LAYOUT_BOX = { page: 4, x: 54, y: 72, w: 504, h: 346 } as const;
 
 /** Page 1, which is where nearly everything is. */
 export const PAGE = PAGES[0];
@@ -450,23 +465,23 @@ export const TEXT_FIELDS = {
   // gets written is the set beside the box that gets crossed. The "Converted
   // Screen Room" row (L61-63) is deliberately absent: that product is never
   // crossed, so its lines can never be filled.
-  "product.allseason6.a": { page: 0, x: 361.0, y: 848.0, size: 8, w: 67 }, // L37
-  "product.allseason6.b": { page: 0, x: 442.5, y: 847.5, size: 8, w: 67 }, // L38
-  "product.allseason6.c": { page: 0, x: 524.5, y: 846.5, size: 8, w: 66.5 }, // L39
-  "product.threeseason4.a": { page: 0, x: 361.0, y: 839.5, size: 8, w: 67 }, // L46
-  "product.threeseason4.b": { page: 0, x: 442.5, y: 839.0, size: 8, w: 67 }, // L47
-  "product.threeseason4.c": { page: 0, x: 524.5, y: 838.5, size: 8, w: 67 }, // L48
-  "product.screen2.a": { page: 0, x: 361.0, y: 823.0, size: 8, w: 66.5 }, // L66
-  "product.screen2.b": { page: 0, x: 442.5, y: 822.0, size: 8, w: 66.5 }, // L67
-  "product.screen2.c": { page: 0, x: 524.0, y: 822.0, size: 8, w: 67 }, // L69
-  "product.roofonly.width": { page: 0, x: 374.0, y: 814.5, size: 8, w: 88.5 }, // L70
+  "product.allseason6.b": { page: 0, x: 464.1, y: 846.3, size: 8, w: 24.2 },
+  "product.allseason6.a": { page: 0, x: 382.2, y: 847.6, size: 8, w: 24.2 },
+  "product.allseason6.c": { page: 0, x: 545.3, y: 845.7, size: 8, w: 24.2 },
+  "product.threeseason4.a": { page: 0, x: 382.6, y: 838.3, size: 8, w: 24.2 },
+  "product.threeseason4.b": { page: 0, x: 464.1, y: 838.2, size: 8, w: 24.2 },
+  "product.threeseason4.c": { page: 0, x: 545.3, y: 837.3, size: 8, w: 24.2 },
+  "product.screen2.a": { page: 0, x: 382.6, y: 821.8, size: 8, w: 24.2 },
+  "product.screen2.b": { page: 0, x: 464.1, y: 820.8, size: 8, w: 24.2 },
+  "product.screen2.c": { page: 0, x: 545.6, y: 820, size: 8, w: 24.2 },
+  "product.roofonly.width": { page: 0, x: 404.8, y: 812.9, size: 8, w: 28.9 },
   "product.roofonly.projection": {
     page: 0,
-    x: 501.5,
-    y: 813.5,
+    x: 531.1,
+    y: 812.7,
     size: 8,
-    w: 89,
-  }, // L71
+    w: 28.2,
+  },
 
   // ── The roof block's own lines ────────────────────────────────────────
   // Every one of these was checked for ink ABOVE the rule before it was
@@ -519,19 +534,25 @@ export const TEXT_FIELDS = {
 
   "product.convertedscreen.a": {
     page: 0,
-    x: 361.0,
-    y: 831.0,
+    x: 464.1,
+    y: 829.8,
     size: 8,
-    w: 66.5,
-  }, // L61
-  "product.convertedscreen.b": { page: 0, x: 442.5, y: 831.0, size: 8, w: 67 }, // L62
+    w: 24.2,
+  },
+  "product.convertedscreen.b": {
+    page: 0,
+    x: 382.6,
+    y: 830.2,
+    size: 8,
+    w: 24.2,
+  },
   "product.convertedscreen.c": {
     page: 0,
-    x: 524.5,
-    y: 830.0,
+    x: 545.3,
+    y: 829.2,
     size: 8,
-    w: 66.5,
-  }, // L63
+    w: 24.2,
+  },
 
   // Both slab rows print "approx. ____ x ____" and neither had a field.
   "floor.newslab.footers.w": { page: 0, x: 191.5, y: 757.0, size: 8, w: 32.5 }, // L84
@@ -633,6 +654,29 @@ export const TEXT_FIELDS = {
   "cancel.printbuyer": { page: 3, x: 22.5, y: 204.9, size: 9, w: 247.5 },
   "cancel.receiptdate": { page: 3, x: 374.5, y: 105.5, size: 9, w: 144 },
   "cancel.receiptyear": { page: 3, x: 543.5, y: 105.5, size: 9, w: 32 },
+
+  // ══ PAGE 5, THE ROOM LAYOUT WORKSHEET (page index 4) ══
+  // Champion's own CW18 worksheet, scanned and appended by embed_contract.py
+  // (2026-09-21). Its header asks the same questions page 1 does, so every one
+  // of these follows page 1 through MIRRORS and the rep types nothing twice.
+  //
+  // THE BLANK UNDER "To" IS THE ADDRESS (user). The form does not label it --
+  // it is a second line for the name to run onto -- but the header has no
+  // address blank anywhere else and the rep writes it there.
+  //
+  // Business Phone is the one line page 1 cannot fill: the app asks for one
+  // number and it is already in Home Phone and Cell. It stays red until he
+  // writes one, which is correct -- it is his to answer.
+  "ws.date": { page: 4, x: 328.5, y: 701, size: 9, w: 241 },
+  "ws.to": { page: 4, x: 57, y: 682.5, size: 9, w: 229.5 },
+  "ws.email": { page: 4, x: 336, y: 682.5, size: 9, w: 233.5 },
+  "ws.address": { page: 4, x: 54.5, y: 661.5, size: 9, w: 231.5 },
+  "ws.homephone": { page: 4, x: 362.5, y: 661, size: 9, w: 105.5 },
+  "ws.cell": { page: 4, x: 492, y: 660.5, size: 9, w: 77.5 },
+  "ws.city": { page: 4, x: 60.5, y: 639.5, size: 9, w: 98 },
+  "ws.state": { page: 4, x: 184.5, y: 639.5, size: 9, w: 38.5 },
+  "ws.zip": { page: 4, x: 244.5, y: 640, size: 9, w: 41.5 },
+  "ws.businessphone": { page: 4, x: 379.5, y: 639.5, size: 9, w: 190 },
 } as const satisfies Record<string, Mark & { size?: number; w: number }>;
 
 export type TextFieldId = keyof typeof TEXT_FIELDS;

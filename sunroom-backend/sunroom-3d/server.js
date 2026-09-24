@@ -616,6 +616,36 @@ function browserConnected(b) {
   return true; // can't tell — assume it's alive
 }
 
+// three.js, served from DISK instead of cdnjs (2026-09-22).
+//
+// scene.html loads r128 from cdnjs, and `setCacheEnabled(false)` below -- which
+// exists so a scene.html edit always takes effect -- takes the CDN asset down
+// with it. So every render re-fetched 589KB over the internet, from a container
+// in a datacenter, before it could draw anything.
+//
+// INTERCEPTED rather than edited into scene.html, and that is the whole point:
+// the same file is served to the 3D VIEWER's iframe through `GET /scene.html`,
+// and that iframe is rendered by `srcDoc`, so it has no URL of its own and a
+// relative path would resolve against the WEB APP's origin. Vercel's SPA
+// rewrite answers any unknown path with index.html, so the viewer would load
+// the web app's HTML as a script and die. Leaving the tag alone means the
+// viewer is byte-for-byte untouched by this.
+//
+// FAILS OPEN: if the vendored file is missing the request goes to the network,
+// which is exactly today's behaviour. Verified r128 by loading it and reading
+// THREE.REVISION -- a different revision here would change every render.
+const THREE_CDN_URL =
+  "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js";
+let THREE_LOCAL = null;
+try {
+  THREE_LOCAL = fs.readFileSync(path.resolve(__dirname, "vendor-three.min.js"));
+  console.log(`[render] three.js served from disk (${THREE_LOCAL.length}b)`);
+} catch (e) {
+  console.warn(
+    `[render] vendor-three.min.js missing (${e.code}) — falling back to the CDN`,
+  );
+}
+
 async function getBrowser() {
   if (!browserConnected(browser)) {
     browser = await puppeteer.launch({
@@ -962,7 +992,24 @@ async function solveScene(body) {
 
   const reproErr = reprojectionError(camParams);
   console.log(`[render] reprojection error: ${reproErr.toFixed(1)}px`);
-  console.log("Camera payload:", JSON.stringify(camParams, null, 2));
+  // The FULL solve used to be dumped here as pretty-printed JSON -- several
+  // hundred lines of coordinate arrays per render, which is what you page
+  // through during an incident to reach the one line you wanted. The summary
+  // carries what is actually read; RENDER_LOG_CAMERA=true restores the dump.
+  if (process.env.RENDER_LOG_CAMERA === "true") {
+    console.log("Camera payload:", JSON.stringify(camParams, null, 2));
+  } else {
+    const p = camParams.position || {};
+    const f = camParams.fittedDims;
+    const n = (v, d = 1) => (typeof v === "number" ? v.toFixed(d) : "?");
+    console.log(
+      `[render] solve: cam=(${n(p.x)}, ${n(p.y)}, ${n(p.z)}) ` +
+        `fovY=${n(camParams.fovY)} height=${n(camParams.solvedHeight, 2)}ft ` +
+        (f ? `fitted=${n(f.wallW_B, 1)}x${n(f.wallW_C, 1)} ` : "") +
+        `plausibility=${camParams.plausibility ?? "?"} ` +
+        `cheirality=${camParams.cheirality ?? "?"}`,
+    );
+  }
 
   // Warn if error is high — result may look skewed. The assumed-K Euclidean PnP
   // floors around ~16px on hand-clicked markers, so only flag clearly bad solves.
@@ -1112,6 +1159,27 @@ async function render3D(body) {
     // render so scene.html edits ALWAYS take effect without a renderer restart.
     await page.setCacheEnabled(false);
 
+    // Serve three.js from disk. Everything else continues untouched -- a
+    // request that is never continued hangs the page load, so the handler
+    // cannot have a path that simply returns.
+    if (THREE_LOCAL) {
+      await page.setRequestInterception(true);
+      page.on("request", (req) => {
+        try {
+          if (req.url() === THREE_CDN_URL) {
+            return req.respond({
+              status: 200,
+              contentType: "application/javascript",
+              body: THREE_LOCAL,
+            });
+          }
+        } catch (e) {
+          /* fall through to continue() */
+        }
+        req.continue().catch(() => {});
+      });
+    }
+
     await page.setViewport({
       width: photoW,
       height: photoH,
@@ -1124,7 +1192,14 @@ async function render3D(body) {
     });
 
     page.on("console", (msg) => console.log("[browser]", msg.text()));
-    await page.goto(sceneURL, { waitUntil: "networkidle0", timeout: 30000 });
+    // domcontentloaded, NOT networkidle0. The real gate is the
+    // waitForFunction below -- the scene sets window.__result when it is
+    // finished -- and networkidle0 additionally waits out a 500ms quiet
+    // window that guards nothing. Measured over 7 loads of the same page:
+    // networkidle0 561ms median, domcontentloaded 18ms, and THREE is defined
+    // at return in BOTH (a classic blocking <script src> has executed by
+    // DOMContentLoaded), so nothing downstream can see the difference.
+    await page.goto(sceneURL, { waitUntil: "domcontentloaded", timeout: 30000 });
 
     // The scene sets window.__result = { composite, mask } when both render
     // passes finish, or window.__error on failure.

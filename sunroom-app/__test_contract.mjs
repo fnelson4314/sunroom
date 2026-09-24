@@ -220,7 +220,10 @@ hasNone(
 );
 hasNone(byOption("Rolled Roofing"), ["roof.rolled.yes", "roof.rolled.no"], "rolled is manual");
 assert.ok(byOption("Cap Existing Posts (underbuilds)").includes("walls.cappost.yes"));
-assert.ok(byOption("Base Electrical Package").includes("other.electrical.yes"));
+assert.ok(
+  of({ roofStyle: "studio", selectedOptionNames: ["Base Electrical Package"] })
+    .includes("other.electrical.yes"),
+);
 hasNone(
   byOption("Additional Ceiling Fan (customer to supply fan)"),
   ["other.ceilingfan.yes", "other.ceilingfan.no"],
@@ -348,27 +351,104 @@ hasNone(
 }
 
 {
-  // A 3-SEASON OR ALL-SEASON ROOM IS ALWAYS WIRED (user), with nothing on the
-  // quote saying so. A screen room still answers off the priced option.
-  for (const sys of ["4_inch", "6_inch"]) {
+  // ── THE ELECTRICAL PACKAGE IS AUTOMATIC ONLY ON A NEW BUILD ─────────────
+  // user, 2026-09-21: "automatically yes for any NEW builds ... but if under
+  // existing or new roof is selected, then it should become manual".
+  //
+  // A new studio or gable 3-season or all-season room is wired to code with
+  // nothing on the quote saying so. Under an existing roof, or on a patio
+  // cover, the rep is working around wiring the app cannot see, so the row
+  // goes BLANK -- neither box -- and the review screen paints it red.
+  for (const roofStyle of ["studio", "gable"]) {
+    for (const sys of ["4_inch", "6_inch"]) {
+      assert.ok(
+        fillContract({ wallSystem: sys, roofStyle }).checks.includes("other.electrical.yes"),
+        `a new ${roofStyle} ${sys} room is always yes`,
+      );
+    }
+    // A screen room keeps answering off the priced option, which is what it
+    // did before and is not what the rep asked to change.
     assert.ok(
-      fillContract({ wallSystem: sys }).checks.includes("other.electrical.yes"),
-      `${sys} is always yes`,
+      fillContract({ wallSystem: "2_inch", roofStyle }).checks.includes("other.electrical.no"),
+      "a screen room with no package is no",
+    );
+    assert.ok(
+      fillContract({
+        wallSystem: "2_inch",
+        roofStyle,
+        selectedOptionNames: ["Base Electrical Package"],
+      }).checks.includes("other.electrical.yes"),
+      "a screen room that buys the package still gets yes",
     );
   }
-  assert.ok(fillContract({ wallSystem: "2_inch" }).checks.includes("other.electrical.no"));
+
+  // BLANK, not NO. A default NO on a code row is the wrong answer the rep has
+  // to notice and undo -- the whole reason MANUAL_ROWS exists -- so this is
+  // asserted on BOTH boxes. Crossing .no here would look completely filled in.
+  for (const roofStyle of ["under_existing", "roof_only", null]) {
+    for (const sys of ["4_inch", "6_inch", "2_inch"]) {
+      const got = fillContract({
+        wallSystem: sys,
+        roofStyle,
+        // ...even when the package IS on the quote. The rep answers it.
+        selectedOptionNames: ["Base Electrical Package"],
+      });
+      hasNone(
+        got.checks,
+        ["other.electrical.yes", "other.electrical.no"],
+        `${roofStyle} ${sys} leaves the electrical row to the rep`,
+      );
+      assert.ok(
+        got.manual.includes("other.electrical"),
+        `${roofStyle} ${sys} must REPORT the electrical row as manual`,
+      );
+    }
+  }
+  // ...and a new build must NOT report it, or the screen paints a row red
+  // that the app has already answered.
   assert.ok(
-    fillContract({
-      wallSystem: "2_inch",
-      selectedOptionNames: ["Base Electrical Package"],
-    }).checks.includes("other.electrical.yes"),
-    "a screen room that buys the package still gets yes",
+    !fillContract({ wallSystem: "4_inch", roofStyle: "studio" })
+      .manual.includes("other.electrical"),
+    "a new build's electrical row is answered, not manual",
   );
-  // The socket and switch counts are the rep's: the catalog prices one
-  // package and never says how many of either it holds.
-  const wired = fillContract({ wallSystem: "4_inch" });
-  assert.ok(!("other.electrical.sockets" in wired.texts));
-  assert.ok(!("other.electrical.switches" in wired.texts));
+
+  // The socket and switch counts are the rep's ON EVERY BUILD: the catalog
+  // prices one package and never says how many of either it holds.
+  for (const roofStyle of ["studio", "under_existing", "roof_only"]) {
+    const f = fillContract({ wallSystem: "4_inch", roofStyle });
+    assert.ok(!("other.electrical.sockets" in f.texts), `${roofStyle} sockets`);
+    assert.ok(!("other.electrical.switches" in f.texts), `${roofStyle} switches`);
+  }
+
+  // EVERY fill reports its manual rows, and the static list is always in it.
+  const f = fillContract({ wallSystem: "4_inch", roofStyle: "studio" });
+  for (const row of contractFillMod.MANUAL_ROWS)
+    assert.ok(f.manual.includes(row), `${row} missing from the reported manual list`);
+
+  // THE REVIEW SCREEN READS THAT LIST, not the static one. Some rows are
+  // manual only for certain designs, and a screen that imports MANUAL_ROWS
+  // directly cannot know which -- it would paint the electrical row answered
+  // on an under-existing job and red on a new build. Read as TEXT because the
+  // alternative is a renderer.
+  {
+    const review = readFileSync(
+      new URL("./components/ContractReview.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.ok(
+      /new Set\(fill\?\.manual \?\? \[\]\)/.test(review),
+      "the review screen must take its manual rows from the fill",
+    );
+    const imported = review
+      .slice(0, review.indexOf("export default"))
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("*") && !l.trimStart().startsWith("//"))
+      .join("\n");
+    assert.ok(
+      !imported.includes("MANUAL_ROWS"),
+      "the review screen must not read the static MANUAL_ROWS any more",
+    );
+  }
 }
 
 {
@@ -557,7 +637,12 @@ hasNone(
   ];
 
   for (const input of INPUTS) {
-    const checks = fillContract(input).checks;
+    const filled = fillContract(input);
+    const checks = filled.checks;
+    // PER DESIGN, not the static list: the electrical row is answered on a
+    // new build and the rep's under an existing roof, so "which rows should
+    // be blank" is a question only the fill can answer.
+    const manual = new Set(filled.manual);
     const label = JSON.stringify(input).slice(0, 60);
     const seen = new Map();
     for (const c of checks) {
@@ -569,7 +654,7 @@ hasNone(
       seen.set(m[1], m[2]);
     }
     for (const row of ROWS) {
-      if (MANUAL.has(row)) {
+      if (manual.has(row)) {
         // Blank means BLANK: neither box. A manual row that falls through to
         // the default NO is the bug this exception exists to prevent.
         assert.ok(!seen.has(row), `${label}: ${row} is manual, must stay blank`);
@@ -641,6 +726,67 @@ hasNone(
     assert.ok(re.test(screen), `ContractReview no longer computes ${what} the known way`);
     assert.ok(re.test(editor), `contract-editor.mjs does not match the screen on ${what}`);
   }
+}
+
+// ── WHAT IS TYPED IS WHAT PRINTS ──────────────────────────────────────────
+// user, 2026-09-21: "as soon as you export the final document, all inputs
+// shift up from where they were typed and it looks poor. Also, can we center
+// every single input in its text input box".
+//
+// The review screen IS the contract, so a value has to print where the rep
+// watched himself type it. The screen hangs an input from `y + size * 0.9`
+// and centres the text in it; the export drew at `y`, which is 0.12 of the
+// text's own size higher -- 1.1pt on a 9pt line, and visible on the paper.
+//
+// Structural, because the two live in different languages: the placement is
+// CSS in a browser on one side and a pdf-lib baseline on the other, and
+// there is no way to assert one from the other. That is the same guard
+// RENDER_TIMEOUT and the door threshold already carry.
+{
+  const exp = SRC("exportContract.ts");
+  const screen = readFileSync(
+    new URL("./components/ContractReview.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // The baseline is derived from the SCREEN's box, never from the bare
+  // coordinate. Reverting to `y: at.y` is the bug this exists to stop.
+  assert.ok(
+    exp.includes("y: at.y + size * (0.9 - BASELINE_IN_BOX)"),
+    "the export must put the baseline where the review screen's box does",
+  );
+  const m = /const BASELINE_IN_BOX = ([0-9.]+);/.exec(exp);
+  assert.ok(m, "BASELINE_IN_BOX must be a named constant with its measurement");
+  // MEASURED in a real browser: Arial/Helvetica reports line-height `normal`
+  // at 1.1556em with a 0.9244em ascent, and an input centres that line box in
+  // its own height. The screen's height is `size * 1.35`.
+  const measured = (1.35 - 1.1556) / 2 + 0.9244;
+  assert.ok(
+    Math.abs(Number(m[1]) - measured) < 0.002,
+    `BASELINE_IN_BOX is ${m[1]}, and the browser puts it at ${measured.toFixed(4)}`,
+  );
+
+  // CENTRED, both sides, in the same font. Arial is metrically identical to
+  // the Helvetica pdf-lib draws, so pinning the family is what makes the two
+  // agree on how wide the value is -- inherit a UI font on the screen and the
+  // same string centres in two different places.
+  assert.ok(
+    exp.includes("x: wide < at.w ? at.x + (at.w - wide) / 2 : at.x"),
+    "a value must be centred in its rule, falling back to the left end",
+  );
+  assert.ok(
+    exp.includes("widthOfTextAtSize(text, size)"),
+    "centring needs the string measured, not guessed from its length",
+  );
+  const lineStyle = screen.slice(screen.indexOf("  line: {"), screen.indexOf("  foot: {"));
+  assert.ok(
+    /textAlign: "center"/.test(lineStyle),
+    "the review screen's inputs must be centred, like the values the export draws",
+  );
+  assert.ok(
+    /fontFamily: "Helvetica, Arial/.test(lineStyle),
+    "the input's font must be the one the export measures, or the two centre differently",
+  );
 }
 
 // ── PAGE 2 AND 3 REPEAT PAGE 1, SO THEY FILL THEMSELVES (user, 2026-09-20) ─
@@ -1069,16 +1215,25 @@ hasNone(
       `MANUAL_ROWS has ${row}, which is not a yes/no pair on the form`,
     );
   }
-  const groups = contractFillMod.MANUAL_GROUPS;
-  assert.ok(Array.isArray(groups) && groups.length, "MANUAL_GROUPS must be exported");
-  for (const group of groups) {
-    assert.ok(group.length >= 2, "a pick-one group needs something to pick between");
-    for (const id of group) {
-      assert.ok(id in contractMap.CHECKBOXES, `MANUAL_GROUPS has unmapped ${id}`);
-      // A GROUP member must not also be half of a yes/no row: it would be
-      // highlighted by two different rules that disagree about what answers it.
-      assert.ok(!/.(yes|no)$/.test(id), `${id} is a yes/no box, not a plain one`);
-    }
+  // MANUAL_GROUPS IS GONE (user, 2026-09-21: the three Attaches-to-house
+  // boxes "can just be left blank ... None of them HAVE to be checked").
+  // It held exactly that one group, so with it unticked-and-fine there is
+  // nothing left to highlight as a pick-one gap. Asserted ABSENT rather than
+  // merely empty, so re-adding it is a failure and not a silent change.
+  assert.ok(
+    !("MANUAL_GROUPS" in contractFillMod),
+    "MANUAL_GROUPS came back -- a plain optional box must not be painted red",
+  );
+  for (const id of [
+    "roof.attaches.wallmount",
+    "roof.attaches.overbuild",
+    "roof.attaches.soffitcutback",
+  ]) {
+    assert.ok(id in contractMap.CHECKBOXES, `${id} must stay mapped and tappable`);
+    assert.ok(
+      !fillContract({ wallSystem: "4_inch", roofStyle: "studio" }).checks.includes(id),
+      `${id} must stay blank -- nothing derives it`,
+    );
   }
   // ...and nothing the rules actually derive may sit in either list, or the
   // screen would paint a row red that the app has already answered.
@@ -1090,9 +1245,6 @@ hasNone(
   for (const row of rows) {
     assert.ok(!derived.has(row + ".yes") && !derived.has(row + ".no"),
       `${row} is in MANUAL_ROWS and still derived`);
-  }
-  for (const group of groups) {
-    for (const id of group) assert.ok(!derived.has(id), `${id} is manual and still derived`);
   }
 }
 
@@ -1746,5 +1898,178 @@ assert.strictEqual(roofThicknessOf("4 inch Studio"), "4in");
   console.log(
     `contract: ${coords.size} boxes mapped, ${emitted.size} reachable, ` +
       "every one has a coordinate and the rows are in form order",
+  );
+}
+
+// ── UNDER AN EXISTING ROOF, THE ROOFING ROWS AND THE MOUNT HEIGHT ─────────
+// user, 2026-09-21: "Shingles ... and Rolled roof will both always be an
+// automatic no. The Approx. mounting height text input can also always be N/A
+// for all under existings."
+//
+// Both roofing rows are MANUAL everywhere else, and that is not an oversight:
+// the catalog options naming shingles are HOUSE-roof work, and deriving the
+// sunroom's row off them was a real bug. Under an existing roof we are not
+// roofing anything at all, so NO is a fact rather than a guess.
+{
+  const ue = fillContract({ wallSystem: "4_inch", roofStyle: "under_existing" });
+  hasAll(
+    ue.checks,
+    ["roof.shingles.no", "roof.rolled.no"],
+    "under-existing answers both roofing rows NO",
+  );
+  for (const row of ["roof.shingles", "roof.rolled"]) {
+    assert.ok(!ue.checks.includes(row + ".yes"), `${row} must be NO, not yes`);
+    assert.ok(
+      !ue.manual.includes(row),
+      `${row} is answered under-existing, so it must not be reported manual`,
+    );
+  }
+  assert.strictEqual(ue.texts["roof.mountheight"], "N/A", "mount height is N/A");
+
+  // ...and they stay the REP'S on every other build, which is the half a
+  // careless fix would take out. A blank line and a blank row are what the
+  // review screen paints red.
+  for (const roofStyle of ["studio", "gable", "roof_only"]) {
+    const f = fillContract({
+      wallSystem: "4_inch",
+      roofStyle,
+      mountHeightIn: "120",
+      // The house-roof option that used to cross the sunroom's row.
+      selectedOptionNames: ["Architectural Shingle for House Roof - Close Match Color"],
+    });
+    hasNone(
+      f.checks,
+      ["roof.shingles.yes", "roof.shingles.no", "roof.rolled.yes", "roof.rolled.no"],
+      `${roofStyle} leaves both roofing rows to the rep`,
+    );
+    for (const row of ["roof.shingles", "roof.rolled"])
+      assert.ok(f.manual.includes(row), `${roofStyle}: ${row} must be reported manual`);
+    assert.strictEqual(
+      f.texts["roof.mountheight"],
+      "10",
+      `${roofStyle} writes the real mount height, not N/A`,
+    );
+  }
+  // A cover has no mount height typed and must not be given one.
+  assert.ok(
+    !fillContract({ roofStyle: "roof_only" }).texts["roof.mountheight"],
+    "no mount height, no value",
+  );
+}
+
+// ── THE ROOM IN THE WORKSHEET'S BIG BOX (page 5) ───────────────────────────
+// user, 2026-09-21: put the wall visualizer the app already draws into that
+// box, rather than inventing a drawing for paper.
+//
+// The picture itself is the CONFIGURATOR'S canvas, so nothing here re-draws
+// it and there is no geometry to assert. What can go wrong is the WIRING,
+// and all three failures are silent: a second copy of the canvas drifting
+// from the real one, the raster stretching to fill a box it should sit
+// inside, and html-to-image reaching a native bundle.
+{
+  const read = (f) => readFileSync(new URL("./" + f, import.meta.url), "utf8");
+
+  // ONE CANVAS PER PRODUCT LINE, TWO CALLERS EACH. Both canvases are
+  // exported from the builder the rep configures in, and the contract renders
+  // those components -- it owns no panel geometry of its own. A copy looks
+  // right on the day it is made and drifts after.
+  const wb = read("components/configure/WallBuilder.tsx");
+  const srb = read("components/configure/ScreenRoomBuilder.tsx");
+  const quote = read("app/quote.tsx");
+  const layout = read("components/ContractWallLayout.tsx");
+  assert.ok(/export function WallCanvas\(/.test(wb), "WallCanvas must be exported");
+  assert.ok(/export function ScreenWallCanvas\(/.test(srb), "ScreenWallCanvas must be exported");
+  // ...rendered by the CONFIGURATOR, so the rep approves the picture he
+  // configured against. Inlining either canvas back into its builder is what
+  // this catches.
+  assert.ok(/<WallCanvas\b/.test(wb), "WallBuilder must render WallCanvas");
+  assert.ok(/<ScreenWallCanvas\b/.test(srb), "ScreenRoomBuilder must render ScreenWallCanvas");
+  // ...and by the CONTRACT, for both product lines. A screen room keeps its
+  // walls in its own array, so missing it leaves that box blank in silence.
+  assert.ok(/<WallCanvas\b/.test(quote), "the contract must draw glass walls with WallCanvas");
+  assert.ok(
+    /<ScreenWallCanvas\b/.test(quote),
+    "the contract must draw screen walls with ScreenWallCanvas",
+  );
+  // The stacker only stacks: no panel geometry, no second canvas.
+  for (const own of ["PanelUnit", "GableGlassShape", "ScreenUnitCell", "fitCanvasToBox"])
+    assert.ok(
+      !new RegExp("\b" + own + "\b").test(layout),
+      own + " in ContractWallLayout: that is a second copy of the canvas",
+    );
+
+  // ONE ROOF SHAPE. Under-existing maps to the EXISTING roof's shape before
+  // the canvas draws it, and two copies of that rule put a different roof on
+  // the paper than on the screen.
+  assert.ok(/export function canvasRoofStyle\(/.test(wb), "canvasRoofStyle must be exported");
+  for (const f of ["components/configure/steps/Step5Walls.tsx", "app/quote.tsx"])
+    assert.ok(
+      /canvasRoofStyle\(/.test(read(f)),
+      f + " must resolve the canvas roof shape through canvasRoofStyle",
+    );
+
+  // CONTAINED, NEVER STRETCHED. These are scale drawings of the walls: a
+  // box-filling stretch makes the paper lie about proportions the customer
+  // is signing under.
+  const exp = SRC("exportContract.ts");
+  assert.ok(
+    /Math\.min\(LAYOUT_BOX\.w \/ png\.width, LAYOUT_BOX\.h \/ png\.height\)/.test(exp),
+    "the worksheet image must be contained in the box, not stretched to it",
+  );
+  assert.ok(/doc\.embedPng\(marks\.layout\)/.test(exp), "the layout must embed as a PNG");
+
+  // THE RASTERIZER IS A PLATFORM TWIN, not a Platform.OS check -- CLAUDE.md
+  // records measuring that a runtime check does not keep a module out of the
+  // bundle, only a platform FILE does.
+  const native = read("services/contract/rasterize.ts");
+  const web = read("services/contract/rasterize.web.ts");
+  const imports = (s) => /from "html-to-image"/.test(s);
+  assert.ok(imports(web), "the web rasterizer must use html-to-image");
+  assert.ok(!imports(native), "html-to-image must not reach the native bundle");
+  assert.ok(
+    !/Platform\.OS\s*[=!]==/.test(native + web),
+    "a Platform.OS check is not what keeps a module out of a bundle -- the twin is",
+  );
+  // ...and it must never throw. A missing drawing is a blank box the rep
+  // draws in; an exception is him losing the whole contract at the table.
+  assert.ok(/catch \{\s*return null;/.test(web), "the rasterizer must swallow its own failures");
+
+  // THE ROW IS LAID OUT AT THE CONFIGURATOR'S SIZE AND SHRUNK BY THE PDF.
+  // Laying it out at the BOX's size instead is what made every frame fat
+  // (user: "why is all the framing so thick") -- a canvas's frames are fixed
+  // pixels chosen against a 680px canvas, so drawing that canvas 150px wide
+  // shrinks the glass and not the frame. Three things hold it together and
+  // all three fail silently.
+  const layoutSrc = read("components/ContractWallLayout.tsx");
+  const review = read("components/ContractReview.tsx");
+  assert.ok(
+    /const CONFIG_CANVAS_W = 680;/.test(layoutSrc),
+    "the row must be laid out at the configurator's own canvas width",
+  );
+  assert.ok(
+    /const usable = \(CONFIG_CANVAS_W \* total\) \/ Math\.max\(\.\.\.widths\);/.test(layoutSrc),
+    "the widest wall must get the full native width, or the frames scale wrong",
+  );
+  // The ref'd node stays at NATIVE size -- the scale sits on the wrapper
+  // ABOVE it -- so what is rasterized is the drawing at the configurator's
+  // proportions and the export does the shrinking.
+  assert.ok(
+    /transform: \[\{ scale: s \* layoutScale \}\][\s\S]{0,200}ref=\{layoutRef\}/.test(review),
+    "the scale must sit ABOVE the ref'd node, not on it",
+  );
+  assert.ok(
+    /await nodeToPng\(layoutRef\.current, 3 \* layoutScale\)/.test(review),
+    "Export must rasterize the node on screen, at the size it will print",
+  );
+  // ...and the screen must ask the layout for that shrink rather than
+  // measuring a mounted node: onLayout does not fire on a cold web load.
+  assert.ok(
+    /LAYOUT_BOX\.w \/ sheetWidthFor\(/.test(read("app/quote.tsx")),
+    "the shrink must be the box width over sheetWidthFor, not a measurement",
+  );
+
+  console.log(
+    "   the worksheet box carries the configurator's OWN wall canvas: " +
+      "one component, contained not stretched, web-only by platform file",
   );
 }

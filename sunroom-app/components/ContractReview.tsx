@@ -39,6 +39,7 @@ import { FontSize } from "@/constants/Typography";
 import Button, { IconButton } from "@/components/ui/Button";
 import {
   CHECKBOXES,
+  LAYOUT_BOX,
   PAGES,
   TARGET_H,
   TARGET_W,
@@ -48,19 +49,16 @@ import {
 } from "@/services/contract/contractMap";
 import { CONTRACT_PAGES, CONTRACT_PAGE_SHA } from "@/services/contract/contractPage";
 import { CONTRACT_SHA } from "@/services/contract/contractPdf";
-import {
-  MANUAL_GROUPS,
-  MANUAL_ROWS,
-  type FillResult,
-} from "@/services/contract/contractFill";
+import { type FillResult } from "@/services/contract/contractFill";
 import { GATED_BY, SECTIONS, resolveTexts } from "@/services/contract/contractRows";
+import { nodeToPng } from "@/services/contract/rasterize";
 import {
   applyMarks,
   diffMarks,
   loadContractDraft,
   saveContractDraft,
 } from "@/services/contract/contractDraft";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Image,
   Modal,
@@ -82,6 +80,7 @@ const PAGE_NAME = [
   "Contract acknowledgment",
   "Lead Safe addendum",
   "Notice of cancellation",
+  "Room layout worksheet",
 ];
 
 /**
@@ -116,10 +115,6 @@ for (const s of SECTIONS) {
  */
 const rowOf = (id: string) => id.replace(/\.(yes|no)$/, "");
 
-/** Every box that is part of a pick-one manual group, to its whole group. */
-const GROUP_OF: Record<string, readonly string[]> = {};
-for (const group of MANUAL_GROUPS) for (const id of group) GROUP_OF[id] = group;
-
 const BOXES = Object.entries(CHECKBOXES) as [
   CheckboxId,
   { page: number; x: number; y: number },
@@ -138,6 +133,31 @@ const LINES_ON = byPage(LINES);
 type Props = {
   visible: boolean;
   fill: FillResult | null;
+  /**
+   * What to put in the worksheet's big box on page 5 — in practice the wall
+   * visualizer (see ContractWallLayout), rendered at LAYOUT_BOX's size in
+   * points-as-pixels.
+   *
+   * A NODE, not a picture: it is rendered here, the rep sees it in the box,
+   * and Export rasterizes THAT NODE. So the drawing keeps the same promise
+   * as every mark on this screen — what is on the page is what prints — with
+   * nothing drawn twice to fall out of step.
+   *
+   * Not editable. A wrong mark has to be correctable because the app is
+   * guessing at it; this is the rep's own configuration read back to him, and
+   * if it is wrong the fix is the configurator, not a second place to draw.
+   */
+  layout?: ReactNode;
+  /**
+   * How much the export will shrink `layout` to fit the box — the box's
+   * width over the row's native width. The row is laid out at the
+   * CONFIGURATOR's size so its frames keep their proportions (see
+   * ContractWallLayout), which makes it wider than the box, so the screen
+   * scales it down to preview it and the raster is taken at native size and
+   * multiplied by this, not by 3, or the PNG is three times bigger than the
+   * paper can show.
+   */
+  layoutScale?: number;
   /** Which design's contract this is — the key the rep's edits are kept under. */
   sessionId?: string | null;
   /**
@@ -149,6 +169,7 @@ type Props = {
   onExport: (marks: {
     checks: CheckboxId[];
     text: Partial<Record<TextFieldId, string>>;
+    layout?: string | null;
   }) => void;
   busy?: boolean;
 };
@@ -156,6 +177,8 @@ type Props = {
 export default function ContractReview({
   visible,
   fill,
+  layout,
+  layoutScale = 1,
   sessionId,
   onClose,
   onExport,
@@ -164,6 +187,8 @@ export default function ContractReview({
   const [checks, setChecks] = useState<Set<string>>(new Set());
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [zoom, setZoom] = useState(1);
+  /** The node Export rasterizes into the worksheet's box. */
+  const layoutRef = useRef<View | null>(null);
   const [page, setPage] = useState(0);
   const { width } = useWindowDimensions();
 
@@ -280,7 +305,7 @@ export default function ContractReview({
   /**
    * EVERY MANUAL SPOT IS RED UNTIL IT IS ANSWERED (user, 2026-09-20).
    *
-   * The rules deliberately leave these blank -- MANUAL_ROWS exists because a
+   * The rules deliberately leave these blank -- that list exists because a
    * default NO on "Pour new concrete slab with footers" is a wrong answer the
    * rep has to notice and undo, not a helpful guess. But "deliberately blank"
    * and "we forgot" look identical on a page of 152 boxes, and the rep is
@@ -288,29 +313,37 @@ export default function ContractReview({
    * not done.
    *
    * It CLEARS on the mark, not on the row being visited, so the screen is a
-   * checklist that empties itself. Three kinds of gap:
+   * checklist that empties itself. Two kinds of gap:
    *
    *   a MANUAL yes/no row with neither box crossed
-   *   a pick-one group (Attaches to house) with none of its boxes crossed
    *   any ruled line with nothing typed on it
+   *
+   * A PLAIN optional box is not a gap. The three Attaches-to-house boxes were
+   * a pick-one group here until 2026-09-21, when the rep said none of them
+   * has to be crossed -- so they are ordinary blue targets and red would be
+   * telling him to answer a question the form does not ask.
    *
    * An EMPTY LINE is red whatever filled the rest, because a blank line on
    * this form is always something somebody still has to write -- unlike a
    * blank checkbox, which is often just "no".
    */
+  // Which rows are the rep's comes from THE FILL, not from a static list:
+  // some of them depend on the design (the electrical package is automatic
+  // on a new build and his under an existing roof). One rule, computed where
+  // the design is -- see manualRowsFor.
+  const manual = useMemo(() => new Set(fill?.manual ?? []), [fill]);
+
   const isBlankManual = (id: string) => {
     if (!on(id)) return false;
-    const group = GROUP_OF[id];
-    if (group) return !group.some((g) => checks.has(g));
     const row = rowOf(id);
-    if (!MANUAL_ROWS.has(row)) return false;
+    if (!manual.has(row)) return false;
     return !checks.has(row + ".yes") && !checks.has(row + ".no");
   };
 
   const openCount = useMemo(() => {
     const rows = new Set<string>();
     for (const [id] of BOXES)
-      if (on(id) && isBlankManual(id)) rows.add(GROUP_OF[id] ? "attaches" : rowOf(id));
+      if (on(id) && isBlankManual(id)) rows.add(rowOf(id));
     const lines = LINES.filter(([id]) => on(id) && !(shown[id] ?? "").trim()).length;
     return rows.size + lines;
   }, [checks, shown]);
@@ -379,6 +412,39 @@ export default function ContractReview({
                 resizeMode="stretch"
                 accessibilityLabel={`Page ${page + 1} of the Champion contract: ${PAGE_NAME[page]}`}
               />
+
+              {/* THE ROOM, in the worksheet's big box. Under the inputs
+                  and the targets because it is not one of them: nothing in
+                  that box is tappable and the header lines above it are.
+                  Rendered at the box's size in POINTS and scaled by the page
+                  zoom, so what Export rasterizes is a fixed-size node and
+                  how far the rep has zoomed cannot change the print. */}
+              {page === LAYOUT_BOX.page && layout ? (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    left: LAYOUT_BOX.x * s,
+                    top: (PAGE.h - LAYOUT_BOX.y - LAYOUT_BOX.h) * s,
+                    width: LAYOUT_BOX.w * s,
+                    height: LAYOUT_BOX.h * s,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    overflow: "hidden",
+                  }}
+                >
+                  {/* Scaled for the SCREEN only. The ref'd node inside stays
+                      at its native size, so what gets rasterized is the
+                      drawing at the configurator's own proportions and the
+                      export does the shrinking -- exactly what the customer
+                      is looking at here. */}
+                  <View style={{ transform: [{ scale: s * layoutScale }] }}>
+                    <View ref={layoutRef} collapsable={false}>
+                      {layout}
+                    </View>
+                  </View>
+                </View>
+              ) : null}
 
               {/* Lines FIRST, boxes on top. The cap-post colour note is the one
                   place they meet: it is written in the blank strip under the
@@ -453,7 +519,7 @@ export default function ContractReview({
           <Button
             label="Export contract"
             loading={busy}
-            onPress={() =>
+            onPress={async () =>
               onExport({
                 // WHAT IS ON SCREEN, not what is in state: a value typed on a
                 // row that was later answered NO is switched off and must not
@@ -462,6 +528,13 @@ export default function ContractReview({
                 text: Object.fromEntries(live.texts) as Partial<
                   Record<TextFieldId, string>
                 >,
+                // The box, as it looks right now. `nodeToPng` never throws
+                // and returns null off the web, so a contract always comes
+                // out -- at worst with the box blank for the rep's pen,
+                // which is what he has today.
+                layout: layout
+                  ? await nodeToPng(layoutRef.current, 3 * layoutScale)
+                  : null,
               })
             }
             disabled={busy}
@@ -531,6 +604,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 1,
     paddingVertical: 0,
     color: INK,
+    // CENTRED IN THE RULE (user, 2026-09-21), and the family is PINNED rather
+    // than inherited: the export measures the string in Helvetica to centre
+    // it, Arial is metrically identical, and a default UI font would be a
+    // different width -- so the two would centre the same value differently.
+    // It is also what makes the baseline constant in exportContract hold.
+    fontFamily: "Helvetica, Arial, sans-serif",
+    textAlign: "center",
     backgroundColor: "rgba(0,110,255,0.10)",
     borderRadius: 2,
   },

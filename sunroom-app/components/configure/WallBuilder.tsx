@@ -4,12 +4,14 @@ import WallTabs from "@/components/configure/WallTabs";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import Collapsible from "@/components/ui/Collapsible";
 import FtInInput from "@/components/ui/FtInInput";
+import LimitNote, { limitField } from "@/components/ui/LimitNote";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
-import { FontSize } from "@/constants/Typography";
+import { FontSize, Numeric } from "@/constants/Typography";
 import type {
   DoorStyle,
+  EngineeringFlag,
   GableGlassConfig,
   Option,
   SlideDir,
@@ -19,6 +21,7 @@ import type {
 } from "@/hooks/useConfigureState";
 import {
   DEFAULT_SLIDE_DIR,
+  flagFor,
   frameColorsFor,
   GABLE_PANE_MAX,
   gableGlassTypeForWallType,
@@ -156,12 +159,34 @@ const SECTION_BG: Record<PanelSection, string> = {
   door: DOOR_BLUE,
   solid: SOLID_COLOR,
 };
-const DIVIDER_WIDTH: Record<string, number> = {
+export const DIVIDER_WIDTH: Record<string, number> = {
   "2_inch": 4,
   "4_inch": 7,
   "6_inch": 11,
 };
 const DOOR_STYLES_WITH_SPLIT: DoorStyle[] = ["sliding", "french"];
+/**
+ * A HINGED door's hardware, so it stops reading as a fixed pane (user,
+ * 2026-09-21: "an entry and storm door just look like a fixed pane rn tbh").
+ *
+ * An entry or storm door draws no split -- it is one leaf -- so with the same
+ * glass tint as every other glazed unit it was pixel for pixel a fixed pane.
+ * Picking "Entry Door" in the unit editor changed nothing on the wall, which
+ * is the worst kind of control: one that answers a question and then shows
+ * you the same picture.
+ *
+ * THE RECIPE IS THE SCREEN BUILDER'S, not a new one. ScreenRoomBuilder has
+ * drawn its door as rails + stiles + a handle at 42% height since it was
+ * written; a glass door that invented its own language would make the two
+ * builders disagree about what a door looks like. Only the handle COLOUR
+ * differs, and it has to: #999 reads on that builder's dark grey mesh and
+ * nearly vanishes on this one's light blue glass.
+ *
+ * SLIDING IS LEFT ALONE. It already splits into two panes and carries the
+ * slide arrow over them, so it does not read as a pane -- and a pull at the
+ * meeting stile would sit under that arrow.
+ */
+const DOOR_HANDLE_COLOR = "#46505c";
 /** Height of the little arrow on a sliding unit, in px. */
 const SLIDE_PILL_H = 22;
 const DOOR_STYLE_LABELS: Record<DoorStyle, string> = {
@@ -447,6 +472,8 @@ function PanelUnit({
   const movingSide = slideDir ? operableSideFor(slideDir) : null;
   // Where the glass band sits inside the unit, for the arrow that floats on it.
   const glassTop = unitHasTransom ? transomPx + DIVIDER_H : 0;
+  // The screen builder's proportion, so the two doors look related.
+  const handleH = Math.max(6, Math.round(glassPx * 0.14));
   const transomBg = materials.transom === "solid" ? SOLID_COLOR : GLASS_BLUE;
   const kneewallBg = materials.kneewall === "solid" ? SOLID_COLOR : GLASS_BLUE;
 
@@ -537,6 +564,35 @@ function PanelUnit({
         <View
           style={{ height: glassPx, flexShrink: 0, backgroundColor: glassBg }}
         />
+      )}
+      {isDoor && doorStyle !== "sliding" && (
+        // Over the glass band, never in the flow: the band's height is
+        // already solved against the transom and the wall height, and a
+        // child in the column would take some of it.
+        <View
+          pointerEvents="none"
+          style={[
+            styles.doorLeaf,
+            {
+              top: glassTop + 2,
+              height: Math.max(0, glassPx - 4),
+              borderColor: frameColor,
+            },
+          ]}
+        >
+          {doorStyle === "french" ? (
+            // Two leaves meeting in the middle, so the handles flank the
+            // divider the split has already drawn.
+            <View style={styles.doorHandlePair}>
+              <View style={[styles.doorHandle, { height: handleH }]} />
+              <View style={[styles.doorHandle, { height: handleH }]} />
+            </View>
+          ) : (
+            <View
+              style={[styles.doorHandle, styles.doorHandleEdge, { height: handleH }]}
+            />
+          )}
+        </View>
       )}
       {slideDir && onToggleSlide && (
         // Its own touch target on top of the unit's. Tapping the unit opens the
@@ -1133,9 +1189,278 @@ function WallAddOnsSection({
   );
 }
 
+/**
+ * WHICH SHAPE THE CANVAS SHOULD DRAW ABOVE THE WALL.
+ *
+ * Under-existing reuses the gable/wing config of the EXISTING roof's shape
+ * (gable -> wall B's gable area, studio -> A/C wings) so the rep can pick
+ * screen/glass/solid and see it. Walls-only suppresses that area by passing
+ * a shape the builders ignore. It lived in Step5Walls until the contract
+ * needed the same answer; a second copy would draw a different roof on the
+ * paper than on the screen.
+ */
+export function canvasRoofStyle(
+  roofStyle: string | null,
+  includeGableWings: boolean,
+  underExistingShape: string | null | undefined,
+): string | null {
+  if (roofStyle !== "under_existing") return roofStyle;
+  return includeGableWings ? (underExistingShape ?? "gable") : "under_existing";
+}
+
+/**
+ * ONE WALL, DRAWN TO SCALE — the configurator's own canvas, on its own.
+ *
+ * It lived inside WallBuilder's body until 2026-09-21, when the CONTRACT
+ * needed the same picture: Champion's worksheet has a big empty box for the
+ * rep to sketch the room in, and the app already knows every fact that
+ * sketch contains (user, 2026-09-21: "grab the wall config 2d visualizer ...
+ * and literally just put them on that box").
+ *
+ * IT IS MOVED, NOT COPIED, and that is the whole point of the extraction. A
+ * second drawing of the same wall is the drift this codebase records over and
+ * over — the stored gable pane count, the two kneewall readers in the prompt,
+ * the three roof-billing guards that disagreed. There is ONE canvas; the
+ * configurator and the contract are two callers of it.
+ *
+ * PURELY PRESENTATIONAL. Selection and the two tap callbacks are optional, so
+ * the contract renders the identical picture with nothing to press.
+ */
+export function WallCanvas({
+  wall,
+  frameWidth,
+  frameColor,
+  roofStyle,
+  mountHeight,
+  defaultTransomHeightIn,
+  defaultKneewallHeightIn,
+  transomSolidStyle,
+  kneewallSolidStyle,
+  wingSolidStyle,
+  maxWidth = 680,
+  maxHeight = 480,
+  minWidth = 220,
+  selectedUnit = null,
+  onUnitPress,
+  onToggleSlide,
+}: {
+  wall: WallSelection;
+  frameWidth: number;
+  frameColor: string;
+  roofStyle: string | null;
+  /** INCHES, like every other measurement in this app. */
+  mountHeight: string;
+  defaultTransomHeightIn: string;
+  defaultKneewallHeightIn: string;
+  transomSolidStyle: SolidMaterial;
+  kneewallSolidStyle: SolidMaterial;
+  wingSolidStyle: SolidMaterial;
+  maxWidth?: number;
+  maxHeight?: number;
+  minWidth?: number;
+  selectedUnit?: number | null;
+  onUnitPress?: (i: number) => void;
+  onToggleSlide?: (i: number) => void;
+}) {
+  const wallWIn = parseFloat(wall.widthIn || "0") || 0;
+  const wallHIn = parseFloat(wall.heightIn || "0") || 0;
+  const wallWFt = wallWIn / 12;
+  const wallHFt = wallHIn / 12;
+  const aspectRatio = wallWFt > 0 && wallHFt > 0 ? wallWFt / wallHFt : 2;
+  // Fit the wall's TRUE aspect inside a max box — same fix as ScreenRoomBuilder.
+  // Pinning the width and only flexing a capped height drew tall walls far wider
+  // than they are (84w × 102h rendered at 680/480 ≈ 1.4:1, not its real 0.82:1).
+  const { width: canvasWidth, height: canvasHeight } = fitCanvasToBox(
+    aspectRatio,
+    maxWidth,
+    maxHeight,
+    minWidth,
+  );
+  const canvasInnerHeight = canvasHeight - 24;
+  const wallHeightFtStr = wallHFt > 0 ? String(wallHFt) : "";
+  const wallHasTransom = wall.panelTypes.some((ptId) =>
+    PANEL_TYPES.find((p) => p.id === ptId)?.sections.includes("transom"),
+  );
+
+  const CANVAS_PADDING = 12;
+  const availableForUnits =
+    canvasWidth - 2 * CANVAS_PADDING - (wall.units - 1) * frameWidth;
+  const rawWidths =
+    wall.unitWidths.length === wall.units
+      ? wall.unitWidths
+      : Array(wall.units).fill(
+          wallWIn > 0 ? String(wallWIn / wall.units) : "1",
+        );
+  const totalUnitIn =
+    rawWidths.reduce(
+      (s, w) => s + (parseFloat(w) || wallWIn / wall.units || 1),
+      0,
+    ) || 1;
+  const unitPixelWidths = Array.from({ length: wall.units }, (_, i) => {
+    const uw = parseFloat(rawWidths[i]) || wallWIn / wall.units || 1;
+    return Math.max(10, Math.round((uw / totalUnitIn) * availableForUnits));
+  });
+
+  // Every between-unit divider x-position on the canvas (one per unit boundary),
+  // plus the total pixel span the units occupy (for even-spacing the gable panes).
+  const unitDivXPositions: number[] = [];
+  let unitsSpanPx = 0;
+  {
+    let cumX = CANVAS_PADDING;
+    for (let i = 0; i < unitPixelWidths.length; i++) {
+      cumX += unitPixelWidths[i];
+      if (i < unitPixelWidths.length - 1) {
+        unitDivXPositions.push(Math.round(cumX + frameWidth / 2));
+        cumX += frameWidth;
+      }
+    }
+    unitsSpanPx = cumX - CANVAS_PADDING;
+  }
+
+  // Gable pane dividers: panes == units → every unit divider (1:1 aligned);
+  // otherwise → even symmetric spacing. Same rule as scene.html's
+  // gablePaneDividers so the 2D preview and 3D composite match.
+  const previewPaneCount =
+    wall.gableGlass?.count ?? unitDivXPositions.length + 1;
+  const gableDivXPositions = gableDividerXs(
+    unitDivXPositions,
+    previewPaneCount,
+    CANVAS_PADDING,
+    unitsSpanPx,
+  );
+
+  // King post = the drawn gable divider nearest centre (only wall B has a centred
+  // peak). Widen the SAME unit divider on the wall below so the thick post and its
+  // gable mullion read as one continuous member even when panes < units.
+  const isBGable = wall.id === "B" && roofStyle === "gable";
+  const nearestCentre = (xs: number[]) =>
+    xs.length
+      ? xs.reduce(
+          (best, x, i) =>
+            Math.abs(x - canvasWidth / 2) < Math.abs(xs[best] - canvasWidth / 2)
+              ? i
+              : best,
+          0,
+        )
+      : -1;
+  const gableKingIdx = isBGable ? nearestCentre(gableDivXPositions) : -1;
+  const kingDivIdx =
+    gableKingIdx >= 0
+      ? unitDivXPositions.indexOf(gableDivXPositions[gableKingIdx])
+      : -1;
+
+  return (
+    <View style={{ alignItems: "center" }}>
+      {wall.gableGlass && (
+        <GableGlassShape
+          wallId={wall.id}
+          roofStyle={roofStyle}
+          wallHeightFt={wallHeightFtStr}
+          // mountHeight state is INCHES; this prop parses as feet
+          mountHeightFt={String((parseFloat(mountHeight) || 0) / 12)}
+          transomHeightIn={
+            wall.unitTransomHeights[0] || defaultTransomHeightIn
+          }
+          wallHasTransom={wallHasTransom}
+          config={{ ...wall.gableGlass, solidStyle: wingSolidStyle }}
+          innerWidth={canvasWidth}
+          frameWidth={frameWidth}
+          frameColor={frameColor}
+          canvasInnerHeight={canvasInnerHeight}
+          dividerXPositions={gableDivXPositions}
+          kingDivIdx={gableKingIdx}
+        />
+      )}
+      <View
+        style={{
+          width: canvasWidth,
+          height: canvasHeight,
+          backgroundColor: frameColor,
+          borderTopLeftRadius: wall.gableGlass ? 0 : 8,
+          borderTopRightRadius: wall.gableGlass ? 0 : 8,
+          borderBottomLeftRadius: 8,
+          borderBottomRightRadius: 8,
+          overflow: "hidden",
+        }}
+      >
+        <View style={styles.canvasInner}>
+          {wall.panelTypes.map((ptId, i) => {
+            const effectiveTransomH =
+              wall.unitTransomHeights[i] || defaultTransomHeightIn;
+            const effectiveKneewallH =
+              wall.unitKneewallHeights[i] ||
+              defaultKneewallHeightIn;
+            const doorStyle: DoorStyle =
+              wall.unitDoorStyles[i] ?? "sliding";
+            return (
+              <React.Fragment key={i}>
+                {i > 0 && (
+                  <View
+                    style={[
+                      styles.unitDivider,
+                      {
+                        width:
+                          i - 1 === kingDivIdx
+                            ? Math.round(frameWidth * 1.7)
+                            : frameWidth,
+                        backgroundColor: frameColor,
+                      },
+                    ]}
+                  />
+                )}
+                <PanelUnit
+                  panelTypeId={ptId}
+                  materials={
+                    wall.unitMaterials[i] ?? {
+                      transom: "glass",
+                      kneewall: "glass",
+                    }
+                  }
+                  isSelected={selectedUnit === i}
+                  splitTransom={wall.splitTransom}
+                  splitKneewall={wall.splitKneewall}
+                  doorStyle={doorStyle}
+                  frameWidth={frameWidth}
+                  frameColor={frameColor}
+                  wallHeightFt={wallHeightFtStr}
+                  transomHeightIn={effectiveTransomH}
+                  kneewallHeightIn={effectiveKneewallH}
+                  canvasInnerHeight={canvasInnerHeight}
+                  unitWidthPx={unitPixelWidths[i]}
+                  transomSolidStyle={transomSolidStyle}
+                  kneewallSolidStyle={kneewallSolidStyle}
+                  onPress={() => onUnitPress?.(i)}
+                  slideDir={
+                    unitSlides(ptId, doorStyle)
+                      ? (wall.unitSlideDirs?.[i] ??
+                        DEFAULT_SLIDE_DIR)
+                      : undefined
+                  }
+                  onToggleSlide={() =>
+                    onToggleSlide?.(i)
+                  }
+                />
+              </React.Fragment>
+            );
+          })}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+
 interface WallBuilderProps {
   walls: WallSelection[];
   wallSystem: "2_inch" | "4_inch" | "6_inch" | null;
+  /**
+   * Limits this design breaks, from engineeringFlags. Passed IN rather than
+   * derived here: `roofStyle` on this component is the CANVAS style, which
+   * maps under_existing onto the existing roof's shape, so the builder cannot
+   * tell a new studio from a room beneath one -- and that is precisely what
+   * picks the wall-height limit. Step 5 reads the real state.
+   */
+  limitFlags?: EngineeringFlag[];
   roofStyle: string | null;
   mountHeight: string;
   allOptions: Option[];
@@ -1212,10 +1537,11 @@ interface WallBuilderProps {
     feature: "transom" | "kneewall" | "wing",
     style: SolidMaterial,
   ) => void;
+  /** A typed width, or NULL to hand the unit back to the share. */
   onWallUnitWidthChange: (
     wallId: "A" | "B" | "C",
     unitIndex: number,
-    value: string,
+    value: string | null,
   ) => void;
 }
 
@@ -1227,7 +1553,7 @@ const FRAME_COLORS = {
   bronze: { frame: "#3e2810", swatch: "#6b4228", label: "Bronze" },
 } as const;
 
-function getFrameColor(wallColor: "white" | "tan" | "bronze" | null): string {
+export function getFrameColor(wallColor: "white" | "tan" | "bronze" | null): string {
   if (!wallColor) return FRAME_COLORS.white.frame;
   return FRAME_COLORS[wallColor].frame;
 }
@@ -1235,6 +1561,7 @@ function getFrameColor(wallColor: "white" | "tan" | "bronze" | null): string {
 export default function WallBuilder({
   walls,
   wallSystem,
+  limitFlags = [],
   roofStyle,
   mountHeight,
   allOptions,
@@ -1388,101 +1715,34 @@ export default function WallBuilder({
       ? (activeWall?.unitKneewallHeights[modalUnitIndex] ?? "")
       : "";
 
-  const CANVAS_MAX_WIDTH = 680;
   const wallWIn = parseFloat(activeWall?.widthIn || "0") || 0;
   const wallHIn = parseFloat(activeWall?.heightIn || "0") || 0;
+
+  // ENGINEERING LIMITS, narrowed to the wall on screen. The flags are for the
+  // WHOLE design, and a rep looking at wall B must not be told wall A is too
+  // short in a note attached to wall B's own box -- the tab strip already
+  // marks a wall that needs attention, and generateBlockers lists every wall
+  // by name.
+  const widthFlag = flagFor(limitFlags, "wallWidth", activeWall?.id);
+  const heightFlag = flagFor(limitFlags, "wallHeight", activeWall?.id);
+  const unitFlags = limitFlags.filter(
+    (f) => f.field === "unitWidth" && f.wallId === activeWall?.id,
+  );
+
   const wallWFt = wallWIn / 12;
   const wallHFt = wallHIn / 12;
-  const aspectRatio = wallWFt > 0 && wallHFt > 0 ? wallWFt / wallHFt : 2;
-  // Fit the wall's TRUE aspect inside a max box — same fix as ScreenRoomBuilder.
-  // Pinning the width and only flexing a capped height drew tall walls far wider
-  // than they are (84w × 102h rendered at 680/480 ≈ 1.4:1, not its real 0.82:1).
-  const CANVAS_MAX_HEIGHT = 480;
-  const CANVAS_MIN_WIDTH = 220; // keeps units tappable on extremely narrow walls
-  const { width: canvasWidth, height: canvasHeight } = fitCanvasToBox(
-    aspectRatio,
-    CANVAS_MAX_WIDTH,
-    CANVAS_MAX_HEIGHT,
-    CANVAS_MIN_WIDTH,
-  );
-  const canvasInnerHeight = canvasHeight - 24;
+  // The canvas SIZES ITSELF -- see WallCanvas. It used to be worked out here
+  // and the numbers left behind after the extraction would have been a second
+  // source of truth for the same drawing.
   const pricingWFt = ceilFt(activeWall?.widthIn || "");
   const pricingHFt = ceilFt(activeWall?.heightIn || "");
   const pricingSqFt = pricingWFt * pricingHFt;
-  const wallHeightFtStr = wallHFt > 0 ? String(wallHFt) : "";
   const unitWidthLabel =
     wallWIn > 0 && activeWall
       ? `${Math.round(wallWIn / activeWall.units)}" per unit`
       : "per unit";
 
   // Proportional unit pixel widths — mirrors ScreenRoomBuilder logic exactly
-  const CANVAS_PADDING = 12;
-  const availableForUnits =
-    canvasWidth - 2 * CANVAS_PADDING - (activeWall.units - 1) * frameWidth;
-  const rawWidths =
-    activeWall.unitWidths.length === activeWall.units
-      ? activeWall.unitWidths
-      : Array(activeWall.units).fill(
-          wallWIn > 0 ? String(wallWIn / activeWall.units) : "1",
-        );
-  const totalUnitIn =
-    rawWidths.reduce(
-      (s, w) => s + (parseFloat(w) || wallWIn / activeWall.units || 1),
-      0,
-    ) || 1;
-  const unitPixelWidths = Array.from({ length: activeWall.units }, (_, i) => {
-    const uw = parseFloat(rawWidths[i]) || wallWIn / activeWall.units || 1;
-    return Math.max(10, Math.round((uw / totalUnitIn) * availableForUnits));
-  });
-
-  // Every between-unit divider x-position on the canvas (one per unit boundary),
-  // plus the total pixel span the units occupy (for even-spacing the gable panes).
-  const unitDivXPositions: number[] = [];
-  let unitsSpanPx = 0;
-  {
-    let cumX = CANVAS_PADDING;
-    for (let i = 0; i < unitPixelWidths.length; i++) {
-      cumX += unitPixelWidths[i];
-      if (i < unitPixelWidths.length - 1) {
-        unitDivXPositions.push(Math.round(cumX + frameWidth / 2));
-        cumX += frameWidth;
-      }
-    }
-    unitsSpanPx = cumX - CANVAS_PADDING;
-  }
-
-  // Gable pane dividers: panes == units → every unit divider (1:1 aligned);
-  // otherwise → even symmetric spacing. Same rule as scene.html's
-  // gablePaneDividers so the 2D preview and 3D composite match.
-  const previewPaneCount =
-    activeWall?.gableGlass?.count ?? unitDivXPositions.length + 1;
-  const gableDivXPositions = gableDividerXs(
-    unitDivXPositions,
-    previewPaneCount,
-    CANVAS_PADDING,
-    unitsSpanPx,
-  );
-
-  // King post = the drawn gable divider nearest centre (only wall B has a centred
-  // peak). Widen the SAME unit divider on the wall below so the thick post and its
-  // gable mullion read as one continuous member even when panes < units.
-  const isBGable = activeWall?.id === "B" && roofStyle === "gable";
-  const nearestCentre = (xs: number[]) =>
-    xs.length
-      ? xs.reduce(
-          (best, x, i) =>
-            Math.abs(x - canvasWidth / 2) < Math.abs(xs[best] - canvasWidth / 2)
-              ? i
-              : best,
-          0,
-        )
-      : -1;
-  const gableKingIdx = isBGable ? nearestCentre(gableDivXPositions) : -1;
-  const kingDivIdx =
-    gableKingIdx >= 0
-      ? unitDivXPositions.indexOf(gableDivXPositions[gableKingIdx])
-      : -1;
-
   const autoAddedKeys = Object.keys(wallAddOns[activeWall?.id ?? ""] ?? {});
 
   if (!activeWall) return null;
@@ -1617,7 +1877,7 @@ export default function WallBuilder({
             <View style={styles.dimField}>
               <Text style={styles.dimLabel}>Width</Text>
               <FtInInput
-                style={styles.dimInput}
+                style={[styles.dimInput, widthFlag && limitField]}
                 value={activeWall.widthIn}
                 onChangeText={(v) =>
                   onDimensionChange(activeWall.id, "widthIn", v)
@@ -1627,7 +1887,7 @@ export default function WallBuilder({
             <View style={styles.dimField}>
               <Text style={styles.dimLabel}>Height</Text>
               <FtInInput
-                style={styles.dimInput}
+                style={[styles.dimInput, heightFlag && limitField]}
                 value={activeWall.heightIn}
                 onChangeText={(v) =>
                   onDimensionChange(activeWall.id, "heightIn", v)
@@ -1673,6 +1933,11 @@ export default function WallBuilder({
               )}
             </View>
           </View>
+          {/* Under the ROW, not inside the height column: these columns are
+              a third of a phone wide and a sentence in one of them wraps to
+              five lines and shoves the units stepper off the screen. */}
+          <LimitNote message={widthFlag?.message} />
+          <LimitNote message={heightFlag?.message} />
         </View>
 
         {/* Transom and kneewall heights.
@@ -1970,100 +2235,21 @@ export default function WallBuilder({
         {hasDims && (
         <View style={styles.canvasBlock}>
           <View style={{ alignItems: "center" }}>
-            {activeWall.gableGlass && (
-              <GableGlassShape
-                wallId={activeWall.id}
-                roofStyle={roofStyle}
-                wallHeightFt={wallHeightFtStr}
-                // mountHeight state is INCHES; this prop parses as feet
-                mountHeightFt={String((parseFloat(mountHeight) || 0) / 12)}
-                transomHeightIn={
-                  activeWall.unitTransomHeights[0] || defaultTransomHeightIn
-                }
-                wallHasTransom={wallHasTransom}
-                config={{ ...activeWall.gableGlass, solidStyle: wingSolidStyle }}
-                innerWidth={canvasWidth}
-                frameWidth={frameWidth}
-                frameColor={dynamicFrameColor}
-                canvasInnerHeight={canvasInnerHeight}
-                dividerXPositions={gableDivXPositions}
-                kingDivIdx={gableKingIdx}
-              />
-            )}
-            <View
-              style={{
-                width: canvasWidth,
-                height: canvasHeight,
-                backgroundColor: dynamicFrameColor,
-                borderTopLeftRadius: activeWall.gableGlass ? 0 : 8,
-                borderTopRightRadius: activeWall.gableGlass ? 0 : 8,
-                borderBottomLeftRadius: 8,
-                borderBottomRightRadius: 8,
-                overflow: "hidden",
-              }}
-            >
-              <View style={styles.canvasInner}>
-                {activeWall.panelTypes.map((ptId, i) => {
-                  const effectiveTransomH =
-                    activeWall.unitTransomHeights[i] || defaultTransomHeightIn;
-                  const effectiveKneewallH =
-                    activeWall.unitKneewallHeights[i] ||
-                    defaultKneewallHeightIn;
-                  const doorStyle: DoorStyle =
-                    activeWall.unitDoorStyles[i] ?? "sliding";
-                  return (
-                    <React.Fragment key={i}>
-                      {i > 0 && (
-                        <View
-                          style={[
-                            styles.unitDivider,
-                            {
-                              width:
-                                i - 1 === kingDivIdx
-                                  ? Math.round(frameWidth * 1.7)
-                                  : frameWidth,
-                              backgroundColor: dynamicFrameColor,
-                            },
-                          ]}
-                        />
-                      )}
-                      <PanelUnit
-                        panelTypeId={ptId}
-                        materials={
-                          activeWall.unitMaterials[i] ?? {
-                            transom: "glass",
-                            kneewall: "glass",
-                          }
-                        }
-                        isSelected={modalUnitIndex === i}
-                        splitTransom={activeWall.splitTransom}
-                        splitKneewall={activeWall.splitKneewall}
-                        doorStyle={doorStyle}
-                        frameWidth={frameWidth}
-                        frameColor={dynamicFrameColor}
-                        wallHeightFt={wallHeightFtStr}
-                        transomHeightIn={effectiveTransomH}
-                        kneewallHeightIn={effectiveKneewallH}
-                        canvasInnerHeight={canvasInnerHeight}
-                        unitWidthPx={unitPixelWidths[i]}
-                        transomSolidStyle={transomSolidStyle}
-                        kneewallSolidStyle={kneewallSolidStyle}
-                        onPress={() => setModalUnitIndex(i)}
-                        slideDir={
-                          unitSlides(ptId, doorStyle)
-                            ? (activeWall.unitSlideDirs?.[i] ??
-                              DEFAULT_SLIDE_DIR)
-                            : undefined
-                        }
-                        onToggleSlide={() =>
-                          onToggleSlideDir(activeWall.id, i)
-                        }
-                      />
-                    </React.Fragment>
-                  );
-                })}
-              </View>
-            </View>
+            <WallCanvas
+              wall={activeWall}
+              frameWidth={frameWidth}
+              frameColor={dynamicFrameColor}
+              roofStyle={roofStyle}
+              mountHeight={mountHeight}
+              defaultTransomHeightIn={defaultTransomHeightIn}
+              defaultKneewallHeightIn={defaultKneewallHeightIn}
+              transomSolidStyle={transomSolidStyle}
+              kneewallSolidStyle={kneewallSolidStyle}
+              wingSolidStyle={wingSolidStyle}
+              selectedUnit={modalUnitIndex}
+              onUnitPress={(i) => setModalUnitIndex(i)}
+              onToggleSlide={(i) => onToggleSlideDir(activeWall.id, i)}
+            />
             <View style={styles.canvasFooter} />
             <Text style={styles.unitWidthLbl}>{unitWidthLabel}</Text>
             <Text style={styles.tapHint}>
@@ -2073,6 +2259,10 @@ export default function WallBuilder({
               <View style={{ width: "100%", gap: 4, marginTop: 4 }}>
                 <Text style={styles.dimLabel}>
                   Adjust individual unit widths (in)
+                </Text>
+                <Text style={styles.sectionHint}>
+                  A width you type is pinned. Tap its lock to hand it back to
+                  the automatic share.
                 </Text>
                   <View style={styles.unitWidthsRow}>
                     {Array.from({ length: activeWall.units }).map((_, i) => {
@@ -2087,34 +2277,79 @@ export default function WallBuilder({
                       const isLocked = activeWall.unitLocked?.[i] ?? false;
                       return (
                         <View key={i} style={{ alignItems: "center", gap: 2 }}>
-                          <View style={styles.unitLabelRow}>
+                          {/* THE LOCK IS THE WAY BACK. A width the rep types
+                              is pinned and the others share what is left, and
+                              before this there was no way to un-pin it (user,
+                              2026-09-21) -- the wall was stuck on whatever he
+                              had typed for the rest of the appointment.
+                              Pressing it sends "" to the same setter, which is
+                              this codebase's existing "auto" convention. */}
+                          <Pressable
+                            onPress={
+                              isLocked
+                                ? () => onWallUnitWidthChange(activeWall.id, i, null)
+                                : undefined
+                            }
+                            disabled={!isLocked}
+                            // The pill is ~46x22: small on purpose, so it cannot
+                            // push the 52px width boxes out of line. hitSlop is
+                            // what makes it a finger-sized target anyway.
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Unit ${i + 1} width`}
+                            accessibilityHint={
+                              isLocked
+                                ? "Locked to what you typed. Activate to go back to the automatic width."
+                                : undefined
+                            }
+                            style={[
+                              styles.unitLabelRow,
+                              isLocked && styles.unitLabelRowLocked,
+                            ]}
+                          >
                             <Text
-                              style={{
-                                fontSize: FontSize.small,
-                                color: Colors.text.tertiary,
-                              }}
+                              style={[
+                                styles.unitLabel,
+                                isLocked && styles.unitLabelLocked,
+                              ]}
                             >
                               U{i + 1}
                             </Text>
                             {isLocked ? (
-                              <Icon name="lock" size={11} color={Colors.text.tertiary} />
+                              <Icon name="lock" size={13} color={Colors.primary} />
                             ) : null}
-                          </View>
+                          </Pressable>
                           <TextInput
                             style={[
                               styles.unitWidthInput,
                               isLocked && styles.unitWidthInputLocked,
+                              unitFlags.some((f) => f.unitIndex === i) &&
+                                limitField,
                             ]}
                             value={uw}
                             onChangeText={(v) =>
                               onWallUnitWidthChange(activeWall.id, i, v)
                             }
                             keyboardType="decimal-pad"
+                            // The whole number, selected, so a new one is one
+                            // keystroke and a small correction is one arrow
+                            // key (user, 2026-09-21). These are two or three
+                            // digits in a 52px box: placing a caret inside
+                            // one is a worse aim than the box itself.
+                            selectTextOnFocus
                           />
                         </View>
                       );
                     })}
                   </View>
+                  {/* One note per offending unit, UNDER the row. Up to twelve
+                      of these boxes sit side by side and each is about two
+                      digits wide, so there is nowhere to put a sentence
+                      except beneath them -- the red box says which, the note
+                      says why. */}
+                  {unitFlags.map((f) => (
+                    <LimitNote key={f.unitIndex} message={f.message} />
+                  ))}
               </View>
             )}
           </View>
@@ -2319,13 +2554,27 @@ const styles = StyleSheet.create({
   },
   // Wraps rather than scrolling: see the note on wallTypeChip.
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
-  // One glass system per block. The gap between blocks is wider than the gap
-  // between the chips inside one, so the grouping reads without a divider.
-  wallTypeGroup: { gap: 6, marginTop: Space.sm },
+  // One glass system per block, and the two gaps are FOUR TIMES apart on
+  // purpose: a heading has to bind to its own chips harder than to the group
+  // above it, or three headings and three rows read as six loose things. At
+  // 8-inside/12-between they were within 4px of each other and the grouping
+  // went soft the moment the family names got bigger.
+  wallTypeGroup: { gap: Space.xs, marginTop: Space.lg },
+  // THE GLASS SYSTEM IS THE HEADING, and it was the quietest thing in the
+  // block (user, 2026-09-21: "the wall names should pop out more since that's
+  // the important part"). It sat at FontSize.small in text.SECONDARY while
+  // each chip's colour word sat at the same size in text.PRIMARY -- so the
+  // VARIANT read louder than the thing the rep is actually choosing between,
+  // which is the hierarchy upside down. Single Pane vs G1 Insulated is the
+  // decision; white vs tan is which one of it.
+  //
+  // Subhead is two steps up the scale, which is what separates it from the
+  // uppercase BASE WALL TYPE above without that label having to change -- it
+  // reads as the category tag it already is once something outranks it.
   wallTypeGroupLabel: {
-    fontSize: FontSize.small,
+    fontSize: FontSize.subhead,
     fontWeight: "700",
-    color: Colors.text.secondary,
+    color: Colors.text.primary,
   },
   // flexBasis + flexGrow rather than a fixed minWidth, so the options fill
   // whatever width is available: four across on a wide iPad, two across on a
@@ -2349,13 +2598,22 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,
   },
+  // The colour drops to SECONDARY so it sits under its own heading rather
+  // than beside it -- and that buys the selected state as well, since the one
+  // chosen chip is then the only primary-coloured word in the group.
   wallTypeChipText: {
     fontSize: FontSize.small,
     fontWeight: "600",
-    color: Colors.text.primary,
+    color: Colors.text.secondary,
   },
   wallTypeChipTextSel: { color: Colors.primary },
-  wallTypeChipPrice: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  // Tabular figures: these prices stack into a column down the chip grid, and
+  // proportional digits make $118 and $99 start at different places.
+  wallTypeChipPrice: {
+    fontSize: FontSize.small,
+    color: Colors.text.tertiary,
+    ...Numeric,
+  },
   colorPickerRow: { flexDirection: "row", gap: 10 },
   colorSwatch: {
     flex: 1,
@@ -2482,6 +2740,30 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  // The leaf, inset inside its opening, which is what an elevation drawing
+  // uses to tell a door from a window before you even find the handle. One
+  // border rather than the screen builder's four bars: same two rails and
+  // two stiles, a quarter of the JSX.
+  doorLeaf: {
+    position: "absolute",
+    left: 2,
+    right: 2,
+    borderWidth: 3,
+    borderRadius: 2,
+    justifyContent: "center",
+  },
+  doorHandlePair: { flexDirection: "row", justifyContent: "center", gap: 9 },
+  doorHandle: {
+    width: 4,
+    borderRadius: 2,
+    backgroundColor: DOOR_HANDLE_COLOR,
+  },
+  // On the LATCH side. Which side that is depends on the hinge, which this
+  // app does not model anywhere (the contract asks for it and leaves it to
+  // the rep), so it is drawn right on every door rather than guessed per
+  // unit -- consistent and obviously a convention, instead of wrong half the
+  // time and looking deliberate.
+  doorHandleEdge: { alignSelf: "flex-end", marginRight: 5 },
   // The pane that does NOT move. A wash rather than a different colour, so it
   // works over glass, a tint or a solid without a second palette.
   fixedPaneDim: {
@@ -2802,7 +3084,22 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
-  unitLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
+  // A BUTTON when the unit is pinned, and it has to read as one from
+  // across a table: the lock used to be an 11pt tertiary glyph, the quietest
+  // mark on the screen, for the only control that can undo a pin. Tinted
+  // pill + the brand colour + the label going bold, which is the same
+  // selected-state recipe the wall-type chips use.
+  unitLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
+  },
+  unitLabelRowLocked: { backgroundColor: Colors.primaryTint },
+  unitLabel: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  unitLabelLocked: { color: Colors.primary, fontWeight: "700" },
   // Wraps instead of scrolling sideways: a per-unit width input that is off
   // screen with no scrollbar is an input nobody fills in.
   unitWidthsRow: {

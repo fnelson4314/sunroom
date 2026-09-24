@@ -1,12 +1,13 @@
 import ScreenRoomBuilder from "@/components/configure/ScreenRoomBuilder";
 import WallBuilder, {
+  canvasRoofStyle,
   FEATURE_OPTION_KEYWORDS,
   PANEL_TYPES,
 } from "@/components/configure/WallBuilder";
 import FieldLabel from "@/components/ui/FieldLabel";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
-import type { Option } from "@/hooks/useConfigureState";
+import { engineeringFlags, type Option } from "@/hooks/useConfigureState";
 import { Text, View } from "react-native";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
@@ -40,12 +41,18 @@ export default function Step5Walls({
   // suppresses the gable UI by passing a shape the builders ignore. Applies to
   // BOTH builders — passing the raw "under_existing" to ScreenRoomBuilder was
   // why an under-existing screen room never showed its gable/wing area.
-  const builderRoofStyle =
-    configure.state.roofStyle === "under_existing"
-      ? configure.state.includeGableWings
-        ? (configure.state.underExistingShape ?? "gable")
-        : "under_existing"
-      : configure.state.roofStyle;
+  // ENGINEERING LIMITS, computed HERE rather than in the builder: the
+  // builder is handed `builderRoofStyle`, which maps under_existing onto the
+  // EXISTING roof's shape, so it cannot tell a new studio from a room under
+  // one -- and that distinction is exactly what decides the wall-height
+  // limits. The rule reads the real state; the builder just paints.
+  const limitFlags = engineeringFlags(configure.state);
+
+  const builderRoofStyle = canvasRoofStyle(
+    configure.state.roofStyle,
+    configure.state.includeGableWings,
+    configure.state.underExistingShape,
+  );
 
   return (
     <View style={stepStyles.stepContent}>
@@ -122,6 +129,7 @@ export default function Step5Walls({
         />
       ) : (
         <WallBuilder
+          limitFlags={limitFlags}
           roofStyle={builderRoofStyle}
           mountHeight={configure.state.mountHeight}
           walls={configure.state.walls}

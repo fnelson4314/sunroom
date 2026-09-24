@@ -30,6 +30,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -638,21 +639,26 @@ export default function ConfigureScreen() {
   const generatingRef = useRef(false);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // direct=true skips the free 3D preview and spends a generation straight
-  // away. Same params either way — preview just forwards them on.
-  const handleGenerate = async (direct = false) => {
+  // THREE ways out of the configurator, one set of params for all of them:
+  //   "preview"  — the free composite drawn onto the house photo.
+  //   "scene"    — the free rotating 3D view. Same screen, viewer only: it
+  //                skips the Puppeteer composite, so it is the quick look.
+  //   "generate" — straight to the AI run, the one tap that spends credits.
+  const handleGenerate = async (
+    dest: "preview" | "scene" | "generate" = "preview",
+  ) => {
     if (generatingRef.current) return;
     generatingRef.current = true;
     setIsGenerating(true);
     try {
-      await runGenerate(direct);
+      await runGenerate(dest);
     } finally {
       generatingRef.current = false;
       setIsGenerating(false);
     }
   };
 
-  const runGenerate = async (direct: boolean) => {
+  const runGenerate = async (dest: "preview" | "scene" | "generate") => {
     if (!configure.canGenerate(wallCorners)) return;
 
     // Only GENERATING may create a row, and only because the render needs one
@@ -661,7 +667,7 @@ export default function ConfigureScreen() {
     // — previewing used to leave an "Untitled Configuration" behind. Either way
     // the work is published to the shared session, so the preview's own
     // Generate button still has the whole configuration behind it.
-    const activeDraftId = await autoSaveDraft({ create: direct });
+    const activeDraftId = await autoSaveDraft({ create: dest === "generate" });
 
     const total = configure.calculateTotal(allOptions);
     const breakdown = configure.buildPriceBreakdown(allOptions);
@@ -700,20 +706,19 @@ export default function ConfigureScreen() {
     const key = renderKey({ ...generateParams, wall_corners: wallCorners });
     const unchanged = !!lastRender && lastRender.key === key;
 
-    // Two ways out of the configurator, same params either way:
-    //   Preview (default) — the free 3D composite, no AI and no credits, so the
-    //     config can be checked on the real house first. Its Back returns here
-    //     with all state intact, and its own Generate button spends the credits.
-    //   Generate (direct)  — skip straight to the AI run for a config you already
-    //     trust; the credit confirmation moves onto this tap instead.
+    // Destinations are described on handleGenerate above. Both free ones are
+    // the SAME screen, because it already owns the photo upload, the param ->
+    // config mapping and the viewer; a second host for the viewer would be a
+    // second answer to "what config is being shown".
     // photoUri is deliberately NOT forwarded — it lives on the shared session
     // (a data: URI would blow up the URL expo-router builds from params).
     const { photoUri: _photo, ...routeParams } = generateParams;
     const go = () =>
       router.push({
-        pathname: direct ? "/generate" : "/preview",
+        pathname: dest === "generate" ? "/generate" : "/preview",
         params: {
           ...routeParams,
+          view: dest === "scene" ? "3d" : "",
           totalPrice: String(Math.round(total)),
           priceBreakdown: JSON.stringify(breakdown),
           draftId: activeDraftId ?? "",
@@ -726,7 +731,7 @@ export default function ConfigureScreen() {
     // carries the confirmation the preview screen would otherwise show. Say
     // which of the two it is: a re-draw of the same design reads as a misfire
     // unless the modal admits nothing changed.
-    if (direct && lastRender && lastRender.renderUrls.length > 0) {
+    if (dest === "generate" && lastRender && lastRender.renderUrls.length > 0) {
       confirmLeave(
         unchanged
           ? "Nothing has changed since your last render. Draw this same design again?"
@@ -895,31 +900,56 @@ export default function ConfigureScreen() {
               style={styles.nextButton}
             />
           ) : (
-            <>
+            /* "Regenerate" once a render exists: the button no longer returns
+               the rep to it, so a label promising a fresh draw is the honest
+               one. */
+            <Button
+              label={hasRender ? "Regenerate" : "Generate"}
+              iconRight={hasRender ? "refresh-cw" : "arrow-right"}
+              size="lg"
+              onPress={() => handleGenerate("generate")}
+              loading={isGenerating}
+              disabled={!configure.canGenerate(wallCorners)}
+              style={styles.nextButton}
+            />
+          )}
+        </View>
+
+        {/* The two FREE checks, in their own row so they read as a choice
+            between each other rather than as two more steps beside Generate.
+            They answer different questions and the rep has to be able to tell
+            which is which at a glance, hence the line above them. The 3D one
+            is web-only, like SceneViewer itself. */}
+        {isLastStep && (
+          <>
+            <Text style={styles.footerHint}>
+              Free to look: on the photo shows it standing on their house — in
+              3D you can spin it, see the back wall and step inside.
+            </Text>
+            <View style={styles.footerButtons}>
               <Button
-                label="Preview (free)"
-                icon="eye"
+                label="See on photo"
+                icon="image"
                 variant="tinted"
                 size="lg"
-                onPress={() => handleGenerate(false)}
+                onPress={() => handleGenerate("preview")}
                 disabled={!configure.canGenerate(wallCorners) || isGenerating}
                 style={styles.prevButton}
               />
-              {/* "Regenerate" once a render exists: the button no longer
-                  returns the rep to it, so a label promising a fresh draw is
-                  the honest one. */}
-              <Button
-                label={hasRender ? "Regenerate" : "Generate"}
-                iconRight={hasRender ? "refresh-cw" : "arrow-right"}
-                size="lg"
-                onPress={() => handleGenerate(true)}
-                loading={isGenerating}
-                disabled={!configure.canGenerate(wallCorners)}
-                style={styles.nextButton}
-              />
-            </>
-          )}
-        </View>
+              {Platform.OS === "web" && (
+                <Button
+                  label="See in 3D"
+                  icon="box"
+                  variant="tinted"
+                  size="lg"
+                  onPress={() => handleGenerate("scene")}
+                  disabled={!configure.canGenerate(wallCorners) || isGenerating}
+                  style={styles.prevButton}
+                />
+              )}
+            </View>
+          </>
+        )}
 
         {/* Minor actions, stacked rather than side by side: at a phone width
             two of these on one row would truncate their labels. */}
@@ -933,11 +963,11 @@ export default function ConfigureScreen() {
         />
         {configure.canGenerate(wallCorners) && !isLastStep && (
           <Button
-            label="Preview design now"
-            icon="eye"
+            label="See it on the photo now"
+            icon="image"
             variant="ghost"
             size="sm"
-            onPress={() => handleGenerate(false)}
+            onPress={() => handleGenerate("preview")}
             disabled={isGenerating}
             fill
           />
@@ -1005,6 +1035,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   footerButtons: { flexDirection: "row", gap: Space.md },
+  footerHint: { fontSize: FontSize.small, color: Colors.text.secondary },
   prevButton: { flex: 1 },
   nextButton: { flex: 2 },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },

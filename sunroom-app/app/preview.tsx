@@ -44,6 +44,13 @@ let photoCache: { uri: string; url: string } | null = null;
  */
 export default function PreviewScreen() {
   const params = useLocalSearchParams<Record<string, string>>();
+  // view=3d: the OTHER free check. Same screen, because it already owns the
+  // photo upload, the param -> config mapping and the viewer — the only
+  // difference is that the Puppeteer composite is never asked for, which is
+  // what makes it the quick look. Closing the viewer goes straight back to the
+  // configurator, so this screen is only ever seen while it loads or if it
+  // fails.
+  const only3d = params.view === "3d";
   const { lastRender, photoUri } = useDesignSession();
   const [compositeUrl, setCompositeUrl] = useState<string | null>(null);
   const [fit, setFit] = useState<PreviewFit | null>(null);
@@ -93,12 +100,16 @@ export default function PreviewScreen() {
       // rendered. "Try again" (attempt > 0) always re-renders.
       if (attempt === 0 && compositeCache?.key === key) {
         setPhotoUrl(compositeCache.photoUrl);
-        setFit(compositeCache.fit);
-        setCompositeUrl(compositeCache.url);
         // The cached branch skips the request, so the viewer's config has to
         // be seeded here too — otherwise coming BACK to a cached preview shows
         // the composite with a Rotate button that opens nothing.
         setViewerConfig({ house_photo_url: compositeCache.photoUrl, ...config });
+        if (only3d) {
+          setViewer(true);
+          return;
+        }
+        setFit(compositeCache.fit);
+        setCompositeUrl(compositeCache.url);
         return;
       }
 
@@ -110,6 +121,16 @@ export default function PreviewScreen() {
         if (!cancelled) setPhotoUrl(url);
 
         const sent = { house_photo_url: url, ...config };
+        // The viewer solves its own scene from this config, so on the 3D route
+        // there is no composite to render and nothing to wait for. The photo is
+        // still needed: the camera solve is in photo pixels.
+        if (only3d) {
+          if (!cancelled) {
+            setViewerConfig(sent);
+            setViewer(true);
+          }
+          return;
+        }
         const composite = await previewComposite(sent);
         if (!cancelled) setViewerConfig(sent);
         compositeCache = {
@@ -240,10 +261,13 @@ export default function PreviewScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>Check the design</Text>
+        <Text style={styles.title}>
+          {only3d ? "3D view" : "Check the design on the photo"}
+        </Text>
         <Text style={styles.hint}>
-          This is the exact structure that will be rendered. Check the walls,
-          panels, doors and roof line against the house.
+          {only3d
+            ? "Spin the structure, see the wall the camera cannot, and step inside. Nothing here is drawn onto the photo."
+            : "This is the exact structure that will be rendered. Check the walls, panels, doors and roof line against the house."}
         </Text>
 
         {!compositeUrl && !error && (
@@ -252,7 +276,9 @@ export default function PreviewScreen() {
                 coming, so the layout does not jump when it lands. */}
             <SkeletonBlock width="100%" height="100%" radius={Radius.md} />
             <View style={styles.placeholderLabel}>
-              <Text style={styles.placeholderText}>Building 3D preview...</Text>
+              <Text style={styles.placeholderText}>
+                {only3d ? "Opening the 3D view..." : "Building 3D preview..."}
+              </Text>
             </View>
           </View>
         )}
@@ -306,7 +332,12 @@ export default function PreviewScreen() {
       <SceneViewer
         visible={viewer}
         config={viewerConfig}
-        onClose={() => setViewer(false)}
+        onClose={() => {
+          setViewer(false);
+          // On the 3D route this screen is just the host, so Done belongs back
+          // in the configurator rather than on an empty preview.
+          if (only3d) router.back();
+        }}
       />
 
       <StickyFooter>
@@ -316,7 +347,7 @@ export default function PreviewScreen() {
             page and easy to scroll past on a phone. */}
         <BlockedNote
           reasons={
-            compositeUrl || offline
+            compositeUrl || offline || only3d
               ? []
               : error
                 ? ["The 3D preview failed - fix the error above, then retry"]
@@ -340,7 +371,7 @@ export default function PreviewScreen() {
             iconRight="arrow-right"
             size="lg"
             onPress={goGenerate}
-            disabled={!compositeUrl && !offline}
+            disabled={!compositeUrl && !offline && !only3d}
             style={styles.generateButton}
           />
         </View>

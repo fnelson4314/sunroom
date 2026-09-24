@@ -36,14 +36,20 @@ check(
 );
 check(
   "configure: the Generate button is disabled while that call is in flight",
-  /onPress=\{\(\) => handleGenerate\(true\)\}\s*loading=\{isGenerating\}/.test(
+  /onPress=\{\(\) => handleGenerate\("generate"\)\}\s*loading=\{isGenerating\}/.test(
     configure,
   ),
 );
+// Both FREE looks (the photo composite and the 3D view) go through the same
+// handler and hang off the same row, so every button that reaches one has to
+// go quiet with it. Counted rather than pinned at a number: a fourth entry
+// added later is covered without anyone remembering to come back here.
+const freeCalls = configure.match(/handleGenerate\("(?:preview|scene)"\)/g) ?? [];
+const freeGuarded =
+  configure.match(/handleGenerate\("(?:preview|scene)"\)\}\s*disabled=\{[^}]*isGenerating/g) ?? [];
 check(
-  "configure: the Preview buttons are disabled too (same handler, same row)",
-  (configure.match(/handleGenerate\(false\)\}\s*disabled=\{[^}]*isGenerating/g) ?? [])
-    .length === 2,
+  "configure: every free-look button is disabled too (same handler, same row)",
+  freeCalls.length > 0 && freeCalls.length === freeGuarded.length,
 );
 
 // preview.tsx — each router.push MOUNTS a generate screen, and that screen

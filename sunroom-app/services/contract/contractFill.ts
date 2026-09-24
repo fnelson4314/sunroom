@@ -67,21 +67,46 @@ export const MANUAL_ROWS = new Set([
 ]);
 
 /**
- * PLAIN boxes the rep must still answer, as PICK-ONE groups.
+ * Rows that are manual for THIS DESIGN ONLY -- the static list above plus
+ * whatever the config makes the rep's problem.
  *
- * MANUAL_ROWS covers yes/no rows, where "unanswered" is obvious: neither box
- * is crossed. These three are one question spread across three boxes with no
- * yes/no pairing, so nothing else in this file can tell "the rep has not
- * decided yet" from "the answer is genuinely none of them".
+ * `other.electrical` is the only one so far (user, 2026-09-21): a new
+ * studio or gable room is wired to code, so that row answers itself, but
+ * UNDER AN EXISTING ROOF or on a ROOF-ONLY cover the rep is working around
+ * wiring that is already there and the app has no idea what it will find.
  *
- * Used only to HIGHLIGHT the gap on the review screen -- nothing here ever
- * crosses one. CLAUDE.md's by-hand question 4 is still open: whether
- * "Over-Build Tie-In" implies Overbuild and "Cut off Overhangs" implies
- * Soffit Cutback. Until the rep answers that, this is his row.
+ * It is computed HERE and returned on the fill, because two places need the
+ * same answer and only one of them has the design: the default-NO pass below,
+ * and the review screen's red highlight. A second copy on the screen would be
+ * a rule that can disagree with the paper.
  */
-export const MANUAL_GROUPS: readonly (readonly string[])[] = [
-  ["roof.attaches.wallmount", "roof.attaches.overbuild", "roof.attaches.soffitcutback"],
-];
+export function manualRowsFor(input: ContractInput): Set<string> {
+  const manual = new Set<string>(MANUAL_ROWS);
+  if (!buildsANewRoof(input.roofStyle)) manual.add("other.electrical");
+  // UNDER AN EXISTING ROOF, THE ROOFING ROWS ANSWER THEMSELVES (user,
+  // 2026-09-21). They are manual everywhere else because the catalog options
+  // that name shingles are HOUSE-roof work and crossing the sunroom's row off
+  // them was a real bug -- but under an existing roof we are not roofing
+  // anything at all, so NO is the fact rather than a guess. Dropping them
+  // from the manual set is all it takes: the default-NO pass at the bottom
+  // picks up every row a rule did not answer.
+  if (input.roofStyle === "under_existing") {
+    manual.delete("roof.shingles");
+    manual.delete("roof.rolled");
+  }
+  return manual;
+}
+
+/**
+ * Is this a NEW build -- a room getting its own new roof?
+ *
+ * Studio and gable only. `under_existing` builds beneath the customer's roof
+ * and `roof_only` is a patio cover; a null style is not known to be either,
+ * and the safe side of this question is the one that leaves a box blank.
+ */
+export function buildsANewRoof(roofStyle: string | null | undefined): boolean {
+  return roofStyle === "studio" || roofStyle === "gable";
+}
 
 /** A door the rep placed, and which wall it is on. */
 export type ContractDoor = { wall: string; style: string };
@@ -202,6 +227,12 @@ export type FillResult = {
    * says this out loud; a silent partial fill is how a box gets missed.
    */
   skipped: string[];
+  /**
+   * Every row the REP must answer on this design: MANUAL_ROWS plus the ones
+   * his config made manual. The review screen paints these red until they
+   * carry a mark -- see manualRowsFor.
+   */
+  manual: string[];
 };
 
 const has = (s: string | null | undefined, re: RegExp) => !!s && re.test(s);
@@ -264,6 +295,10 @@ export function fillContract(input: ContractInput): FillResult {
    * shape in was worth doing rather than letting it fall to NO on both rows.
    */
   const answer = (row: string, yes: boolean) => add(row + (yes ? ".yes" : ".no"));
+
+  // Which rows this design leaves to the rep. Needed BEFORE the rules run,
+  // because the electrical rule asks whether it is one of them.
+  const manual = manualRowsFor(input);
 
   const opts = input.selectedOptionNames ?? [];
   /**
@@ -592,8 +627,15 @@ export function fillContract(input: ContractInput): FillResult {
   const distinct = [...new Set(heights)];
   if (distinct.length) write("roof.slope", distinct.join(" / "));
 
-  // Mount height is stored in INCHES like every other measurement.
-  write("roof.mountheight", feet(input.mountHeightIn));
+  // Mount height is stored in INCHES like every other measurement -- except
+  // UNDER AN EXISTING ROOF, where there is nothing to mount at a height and
+  // the answer is always N/A (user, 2026-09-21). Written rather than left
+  // blank, because a blank ruled line is RED on the review screen and would
+  // send the rep looking for a number that does not exist.
+  write(
+    "roof.mountheight",
+    input.roofStyle === "under_existing" ? "N/A" : feet(input.mountHeightIn),
+  );
 
   // The lead time is the same on every job, and the form already prints the
   // word "days" after this blank -- so the value is the number alone.
@@ -622,13 +664,24 @@ export function fillContract(input: ContractInput): FillResult {
     if (picked(re)) add("floor.tearout." + box);
   }
   answer("other.heatcool", picked(/ptcac/i));
-  // A 3-SEASON OR ALL-SEASON ROOM IS ALWAYS YES (user, 2026-09-19),
-  // whatever is on the quote -- those rooms are wired by code. A screen room
-  // or a patio cover still answers off the priced option. The socket and
-  // switch COUNTS stay the rep's: the catalog prices one package and never
-  // says how many of either it contains.
+  // THE ELECTRICAL PACKAGE IS AUTOMATIC ONLY ON A NEW BUILD (user,
+  // 2026-09-21). A new studio or gable 3-season or all-season room is wired
+  // to code whatever is on the quote, so that row answers itself. UNDER AN
+  // EXISTING ROOF, or on a ROOF-ONLY cover, it is the rep's: he is working
+  // around wiring that is already there and the app cannot see it, and a
+  // default either way on a CODE row is the kind of wrong answer MANUAL_ROWS
+  // exists for.
+  //
+  // A studio or gable SCREEN room keeps answering off the priced option,
+  // which is what it did before and what the rep has not asked to change.
+  //
+  // The socket and switch COUNTS stay his on every build: the catalog prices
+  // one package and never says how many of either it contains, so those two
+  // are TEXT fields and nothing here has ever written them.
   const wiredRoom = system === "4_inch" || system === "6_inch";
-  answer("other.electrical", wiredRoom || picked(/base electrical package/i));
+  if (!manual.has("other.electrical")) {
+    answer("other.electrical", wiredRoom || picked(/base electrical package/i));
+  }
   // roof.ceilingbead, other.additionaldevices and other.ceilingfan are all
   // MANUAL now (user) -- see MANUAL_ROWS. The ceiling-fan row used to be
   // derived from "Additional Ceiling Fan (customer to supply fan)".
@@ -715,7 +768,7 @@ export function fillContract(input: ContractInput): FillResult {
     checks.map((c) => c.replace(/\.(yes|no)$/, "")).filter((r) => r !== ""),
   );
   for (const row of YES_NO_ROWS) {
-    if (!answered.has(row) && !MANUAL_ROWS.has(row)) add(row + ".no");
+    if (!answered.has(row) && !manual.has(row)) add(row + ".no");
   }
 
   // ── Everything this pass still does not attempt ─────────────────────────
@@ -743,7 +796,7 @@ export function fillContract(input: ContractInput): FillResult {
     "page 4: only the customer fills this in, if they ever cancel",
   );
 
-  return { checks, texts, skipped };
+  return { checks, texts, skipped, manual: [...manual] };
 }
 
 /**
