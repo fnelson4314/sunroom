@@ -128,6 +128,10 @@ const W = (id, w, h) => ({
 const full = [W("B", "120", "96")];
 const halfDone = [W("A", "120", "96"), W("B", "", "96"), W("C", "120", "")];
 
+// Every message the rules can put on screen, collected as they are produced,
+// for the jump check at the bottom of this file.
+const EMITTED = new Set();
+
 let cases = 0;
 for (const productLine of [null, "2_inch", "4_inch", "6_inch"])
   for (const roofStyle of [
@@ -149,6 +153,7 @@ for (const productLine of [null, "2_inch", "4_inch", "6_inch"])
               walls,
               screenWalls,
             };
+            blockers(s).forEach((b) => EMITTED.add(b));
             assert.strictEqual(
               blockers(s).length === 0,
               oldCanGenerate(s),
@@ -453,3 +458,165 @@ assert.ok(!captureMismatch({ ...capState([], two), productLine: "2_inch", screen
 assert.ok(!captureMismatch(capState([], three)));
 
 console.log("capture vs wall count: a 2-wall capture cannot generate a 3-wall room, roof only is exempt");
+
+
+// == EVERY BLOCKER IS A JUMP, AND A BLOCKER WITH NOWHERE TO GO IS THE BUG ====
+// The summary screen renders each of these as a BUTTON to the field that is
+// holding up Generate (user, 2026-09-27), which it works out by reading the
+// `Step N:` / `Photo:` prefix back off the message. So the prefix stopped
+// being a writing convention and became an interface: a new blocker without
+// one still renders, as a dead row that says where to go and will not take
+// you. That is a silent failure of exactly the kind this file exists to stop,
+// so `blockerTarget` is LIFTED from the hook and every message swept through
+// it.
+// readFileSync, ts and hookSrc are already in scope from the capture block.
+const mod = { exports: {} };
+new Function(
+  "require",
+  "module",
+  "exports",
+  ts.transpileModule(hookSrc, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.CommonJS,
+    },
+  }).outputText,
+)((name) => (name === "react" ? { useState: () => [] } : {}), mod, mod.exports);
+const { blockerTarget, engineeringFlags } = mod.exports;
+
+// Everything the mirror produced across the 720-state sweep, plus the branches
+// it does not reach (roof-only, and the capture mismatch, which is the one
+// message that is not a step at all).
+for (const extra of [
+  ...roofOnlyBlockers({ roofType: null, roofOnlySubStyle: null }),
+  "Step 5: transom is on but has no height",
+  "Step 5: choose a screen system",
+  "Photo: the photo was plotted for 2 walls but this design has 3 - re-plot the photo, or change the wall count to match",
+])
+  EMITTED.add(extra);
+
+assert.ok(EMITTED.size > 10, `expected the sweep to collect messages, got ${EMITTED.size}`);
+for (const msg of EMITTED) {
+  const t = blockerTarget(msg);
+  assert.ok(t, `no way to fix "${msg}" - every blocker must name its step`);
+  assert.ok(
+    t.photo || (t.step >= 1 && t.step <= 9),
+    `"${msg}" resolved to step ${t.step}`,
+  );
+}
+
+// The step it resolves to is the step it NAMES, and the wall it opens is the
+// FIRST wall named - a row listing two walls is fixed in order.
+assert.deepStrictEqual(blockerTarget("Step 1: choose a product line"), { step: 1 });
+assert.deepStrictEqual(blockerTarget("Step 6: choose a roof type"), { step: 6 });
+assert.deepStrictEqual(
+  blockerTarget("Step 5: wall B needs a width, wall C needs a height"),
+  { step: 5, wallId: "B" },
+);
+assert.deepStrictEqual(
+  blockerTarget("Step 5: set a transom height - wall C unit 1 (or one default for all)"),
+  { step: 5, wallId: "C" },
+);
+// Not a step, and it must not be mistaken for one: this is the camera screen.
+assert.deepStrictEqual(blockerTarget("Photo: the photo was plotted for 2 walls"), {
+  photo: true,
+});
+// Anything that does not name a place renders as plain text rather than as a
+// button that goes nowhere.
+assert.strictEqual(blockerTarget("walls must be dimensioned"), null);
+assert.strictEqual(blockerTarget("Step: choose a product line"), null);
+
+// The ENGINEERING flags arrive as `Step ${f.step}: ${f.message}`, and their
+// messages open with a capital "Wall B is ...", so the wall match has to be
+// case-insensitive or the biggest list of blockers in the app lands on
+// whichever tab was already open.
+const engWall = (over = {}) => ({
+  id: "B",
+  widthIn: "240",
+  heightIn: "96",
+  units: 2,
+  panelTypes: ["fixed_glass", "fixed_glass"],
+  unitDoorStyles: ["sliding", "sliding"],
+  unitWidths: ["120", "120"],
+  ...over,
+});
+const engFlags = (over) =>
+  engineeringFlags({
+    selectedProductLine: { wall_system: "4_inch" },
+    roofStyle: "studio",
+    mountHeight: "132",
+    walls: [engWall()],
+    ...over,
+  });
+const tripped = [
+  ...engFlags({ walls: [engWall({ id: "C", heightIn: "60" })] }), // too short
+  ...engFlags({ mountHeight: "200" }), // over the mount limit
+  ...engFlags({
+    walls: [engWall({ id: "A", units: 1, panelTypes: ["oper_tk"], unitDoorStyles: ["sliding"], unitWidths: [""] })],
+  }), // one slider the width of the whole wall
+];
+assert.ok(tripped.length >= 3, `expected engineering flags, got ${tripped.length}`);
+for (const f of tripped) {
+  const t = blockerTarget(`Step ${f.step}: ${f.message}`);
+  assert.ok(t, `no way to fix the engineering flag "${f.message}"`);
+  assert.strictEqual(t.step, f.step, `"${f.message}" lost its step`);
+  if (f.wallId)
+    assert.strictEqual(
+      t.wallId,
+      f.wallId,
+      `"${f.message}" opens wall ${t.wallId}, not ${f.wallId}`,
+    );
+}
+
+// STRUCTURAL, because the mirror above cannot see a blocker somebody adds
+// tomorrow: every literal pushed into the real generateBlockers' list has to
+// open with a place to go.
+const body = hookSrc.slice(
+  hookSrc.indexOf("const generateBlockers ="),
+  hookSrc.indexOf("const canGenerate ="),
+);
+assert.ok(body.length > 2000, "could not isolate generateBlockers");
+const pushes = [...body.matchAll(/out\.push\(\s*[`"']([^`"'\n]*)/g)];
+assert.ok(pushes.length >= 10, `expected the pushes, found ${pushes.length}`);
+for (const [, text] of pushes)
+  assert.ok(
+    // `Step ${f.step}:` is the engineering row, which interpolates its own.
+    /^(Step (\d+|\$\{[^}]*\}):|Photo:)/.test(text),
+    `blocker "${text}" names no step, so its row is a button that goes nowhere`,
+  );
+
+console.log(
+  `every blocker is a jump: ${EMITTED.size} messages + ${pushes.length} literals all resolve to a step`,
+);
+
+// STRUCTURAL, second half: a perfect rule with no call site is this codebase's
+// most repeated failure, and here it would be invisible - the note renders
+// exactly as it always did, just without the jumps.
+const configureSrc = readFileSync(
+  new URL("./app/configure.tsx", import.meta.url),
+  "utf8",
+);
+assert.ok(
+  /<BlockedNote[\s\S]{0,200}fix=\{fixBlocker\}/.test(configureSrc),
+  "the summary screen's BlockedNote must be given fix={fixBlocker}",
+);
+assert.ok(
+  /blockerTarget\(reason\)/.test(configureSrc),
+  "fixBlocker must resolve the target with the hook's own parser",
+);
+assert.ok(
+  /setActiveWallId\(t\.wallId\)/.test(configureSrc),
+  "a blocker naming a wall must OPEN that wall - step 5 keeps the last tab",
+);
+assert.ok(
+  /getVisibleSteps\(\)\.includes\(t\.step\)/.test(configureSrc),
+  "a step this design does not show must not become a button",
+);
+// The preview screen renders the same component for reasons that are about
+// the renderer, not about a field, so it passes no fix and keeps plain text.
+assert.ok(
+  !/fix=/.test(readFileSync(new URL("./app/preview.tsx", import.meta.url), "utf8")),
+  "the preview screen's blockers are not jumps",
+);
+
+console.log("...and the summary screen is wired to it, wall tab and all");

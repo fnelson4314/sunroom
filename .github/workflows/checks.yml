@@ -84,6 +84,14 @@ jobs:
       # downloads the browser build it expects. There used to be an explicit
       # `npx puppeteer browsers install chrome` after this and it was removed —
       # see the bundle job below for what that second download cost.
+      #
+      # THIS job keeps the download on purpose, and it is the only one that
+      # does. Its checks measure rendered pixels, so the pinned build is part
+      # of what they assert; the bundle job only needs something that can load
+      # a page and uses the runner's own Chrome. The download takes ~5 minutes
+      # here when it works, which is the same stall the bundle job hit — if
+      # this one ever starts timing out too, cache ~/.cache/puppeteer on the
+      # lockfile hash rather than reaching for the runner's browser.
       - run: npm ci
         working-directory: sunroom-backend/sunroom-3d
       - name: run every renderer check
@@ -171,32 +179,53 @@ jobs:
         run: |
           sed -e 's|https://your-project-ref.supabase.co|https://ci.invalid|'               -e 's|your-anon-key-here|ci-dummy-anon-key|'               -e 's|your-api-key-here|dev-key-123|'               services/config.example.ts > services/config.ts
           head -3 services/config.ts
-      # THIS STEP HUNG FOR SIX HOURS on 2026-09-21 and is why every job above
-      # now carries a timeout. `npm ci` here printed puppeteer's deprecation
-      # warning and then produced nothing until GitHub's own 6-hour ceiling
-      # killed it — a stalled Chromium download, ~360 of the 2,000 free minutes
-      # in one step. The renderer job ran the identical install in the same run
-      # and passed, so it was TRANSIENT, not a bug in the workflow.
+      # THIS JOB NEVER FINISHED, AND THE BROWSER DOWNLOAD IS WHY. Not
+      # transient — this note used to say it was, on the strength of the
+      # renderer job passing the same install in the same run. Every single run
+      # that reached this step has been killed by its own timeout: 6h1m before
+      # the timeouts existed, then 30m25s, then 30m21s. The log is identical
+      # each time — puppeteer's deprecation warning, then NOTHING for the whole
+      # budget, and `Terminate orphan process: sh` / `node` at the end, which
+      # is its postinstall still running.
       #
-      # Two things came out of it. The timeout is the one that matters: an
-      # unbounded job turns a network stall into six hours of billed runner.
-      # And the explicit `npx puppeteer browsers install chrome` that used to
-      # follow is GONE — the postinstall above already provisions the browser
-      # (verified: `npm ci` alone leaves chrome in ~/.cache/puppeteer), so that
-      # was a second download of the same thing and a second chance to stall.
-      # It was also the riskier of the two: with no version pinned it fetches
-      # latest stable, which need not be the build puppeteer 21 expects.
+      # What that postinstall does is fetch TWO builds from Google (chrome and
+      # chrome-headless-shell, ~250MB), and the renderer job's copy of the same
+      # install takes FIVE MINUTES when it works at all.
+      #
+      # So this job stops downloading a browser. It needs one only to LOAD A
+      # PAGE, and the runner image already ships Chrome. The renderer job keeps
+      # its own pinned download deliberately: its checks measure rendered
+      # pixels, so the build puppeteer 21 expects is part of what they assert.
+      #
+      # The explicit `npx puppeteer browsers install chrome` that used to
+      # follow this is also GONE, for the same reason it was removed before —
+      # it was a THIRD download, and with no version pinned it fetched latest
+      # stable, which need not be the build puppeteer 21 expects.
       #
       # smoke-web.mjs resolves puppeteer from the RENDERER's node_modules
-      # rather than adding a second copy to the app, so the renderer's install
-      # is what makes this job possible at all.
+      # rather than adding a second copy to the app, so this install is still
+      # what makes the job possible; it is only the browser that is skipped.
       - run: npm ci
         working-directory: sunroom-backend/sunroom-3d
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      # WHICH chrome is asked of the image rather than hardcoded: a path is
+      # exactly the constant that goes stale in silence when a runner image
+      # moves, and an assignment from a failed `which` takes the step down with
+      # the reason on screen. puppeteer reads this variable in
+      # getConfiguration.js, so smoke-web.mjs needs no argument and no change.
+      - name: point puppeteer at the runner's own Chrome
+        run: |
+          chrome="$(which google-chrome || which google-chrome-stable || which chromium-browser)"
+          echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
       # smoke-web EXITS 0 WITH A "SKIP" when it cannot resolve puppeteer, which
       # is right on a workstation and would be a check that cannot fail here.
-      # Assert it is there before the thing that depends on it runs.
-      - name: puppeteer must be present, or the smoke test silently skips
-        run: node -e "require.resolve('puppeteer', {paths:['sunroom-backend/sunroom-3d']})"
+      # The browser is the other half of that now: assert BOTH, and print the
+      # version so the log says which browser actually drove the check.
+      - name: puppeteer and a browser must both be present, or the smoke test cannot fail
+        run: |
+          node -e "require.resolve('puppeteer', {paths:['sunroom-backend/sunroom-3d']})"
+          "$PUPPETEER_EXECUTABLE_PATH" --version
       - name: export
         working-directory: sunroom-app
         # The SAME values the Deploy: WEB task inlines. EXPO_PUBLIC_* are baked

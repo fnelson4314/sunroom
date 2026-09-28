@@ -17,7 +17,7 @@ import FlowNav from "@/components/FlowNav";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
 import type { Option } from "@/hooks/useConfigureState";
-import { useConfigureState } from "@/hooks/useConfigureState";
+import { blockerTarget, useConfigureState } from "@/hooks/useConfigureState";
 import {
   getFullCatalog,
   loadDraft,
@@ -626,6 +626,42 @@ export default function ConfigureScreen() {
     }
   };
 
+  const goToStep = (step: number) => {
+    setCurrentStep(step);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  // EVERY BLOCKER IS A PLACE TO GO, NOT JUST A COMPLAINT (user, 2026-09-27).
+  // The list sits on the LAST step, so "Step 5: wall C needs a height" was an
+  // instruction to go and find step 5, then find the C tab, with Generate grey
+  // the whole way. Each row is a button to exactly that field now.
+  //
+  // The WALL is set before the step so the builder mounts on the right tab
+  // rather than switching under the rep.
+  const fixBlocker = (reason: string) => {
+    const t = blockerTarget(reason);
+    if (!t) return null;
+    // The capture is re-plotted on the CAMERA, so this is the flow menu's own
+    // Photo jump: publish the work, then hand the camera the row it belongs
+    // to. Without that id the camera reads the arrival as a brand-new capture
+    // and calls resetSession, which is the photo and the points the rep just
+    // plotted. `replace`, like FlowNav, so the stack does not grow a second
+    // configurator behind it.
+    if (t.photo)
+      return async () => {
+        const id = (await autoSaveRef.current()) ?? draftId ?? "";
+        router.replace({ pathname: "/camera", params: { draftId: id } });
+      };
+    // A step that is not on screen for this design would be a button that
+    // lands nowhere. getVisibleSteps is the same list the indicator walks.
+    if (!t.step || !getVisibleSteps().includes(t.step)) return null;
+    const step = t.step;
+    return () => {
+      if (t.wallId) setActiveWallId(t.wallId);
+      goToStep(step);
+    };
+  };
+
   // ONE ROW PER DESIGN, even if two taps land in the same second.
   //
   // autoSaveDraft reads `draftId` out of state, so two concurrent calls both
@@ -844,10 +880,7 @@ export default function ConfigureScreen() {
         stepLabels={visibleStepLabels}
         onStepPress={(position) => {
           const step = visibleSteps[position - 1];
-          if (step !== undefined) {
-            setCurrentStep(step);
-            scrollRef.current?.scrollTo({ y: 0, animated: false });
-          }
+          if (step !== undefined) goToStep(step);
         }}
       />
 
@@ -878,7 +911,12 @@ export default function ConfigureScreen() {
         {/* Why Preview/Generate are grey. Only on the last step, where those
             buttons actually appear - listing blockers on step 2 would just be
             noise for a form the rep has not finished filling in yet. */}
-        {isLastStep && <BlockedNote reasons={configure.generateBlockers(wallCorners)} />}
+        {isLastStep && (
+          <BlockedNote
+            reasons={configure.generateBlockers(wallCorners)}
+            fix={fixBlocker}
+          />
+        )}
 
         <View style={styles.footerButtons}>
           {!isFirstStep && (

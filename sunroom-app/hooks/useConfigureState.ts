@@ -2832,6 +2832,11 @@ export function useConfigureState() {
    * Step numbers are in the strings on purpose: the rep is looking at a greyed
    * button on step 9 and needs to know where to go back to.
    */
+  // EVERY MESSAGE IN HERE OPENS WITH `Step N:` OR `Photo:`, AND THAT PREFIX IS
+  // NOW LOAD-BEARING: `blockerTarget` (below the hook) reads it back so the
+  // summary screen can make each line a button that jumps to the field. A new
+  // blocker written without one still renders, as plain text with no jump, and
+  // __test_blockers.mjs fails on it.
   const generateBlockers = (wallCorners?: string | null): string[] => {
     const out: string[] = [];
     // A patio cover has no walls, so it has no wall SYSTEM to choose — the
@@ -3471,6 +3476,57 @@ export function useConfigureState() {
     setWallUnitWidth,
   };
 }
+
+// ─── WHERE A BLOCKER IS FIXED ───────────────────────────────────────────────
+
+/**
+ * The step (and the wall) a blocker names, read back out of its own message.
+ *
+ * Every string `generateBlockers` emits already opens with `Step N:` or
+ * `Photo:` - that convention predates this and is what makes the list readable
+ * at all ("Step 5: wall B needs a height", never "walls must be dimensioned").
+ * Reading it back is what lets the summary screen make each line a BUTTON that
+ * goes there, so a rep who cannot generate is ONE TAP from the field instead
+ * of hunting nine steps for the one that is short a number (user, 2026-09-27).
+ *
+ * PARSING A DISPLAYED STRING IS NORMALLY THE WRONG MOVE, and two things are
+ * what make it safe here rather than a second source of truth:
+ *
+ *   - an unrecognised message returns null and renders as plain text, exactly
+ *     as it does today. This can fail to OFFER a jump; it can never send the
+ *     rep somewhere wrong.
+ *   - `__test_blockers.mjs` sweeps every message the rules can produce through
+ *     this function and fails on a null, so a blocker written WITHOUT the
+ *     prefix is caught here rather than shipping as a dead row.
+ *
+ * The structured alternative - returning objects from generateBlockers - was
+ * not taken because `canGenerate` derives from its LENGTH and every caller
+ * renders the strings, so the shape change reaches four files to buy what one
+ * regex and one test already hold.
+ *
+ * THE WALL MATTERS AS MUCH AS THE STEP. Step 5 opens on whichever tab was last
+ * used, so "wall C needs a height" landing on wall B is the same hunt one
+ * screen smaller. A row naming several walls takes the FIRST: they are fixed
+ * in order, and WallTabs already marks the others.
+ */
+export type BlockerTarget = {
+  /** Re-plot the capture - the camera screen, which is not a step. */
+  photo?: boolean;
+  step?: number;
+  wallId?: "A" | "B" | "C";
+};
+
+export const blockerTarget = (reason: string): BlockerTarget | null => {
+  if (/^Photo:/.test(reason)) return { photo: true };
+  const step = Number(/^Step (\d+):/.exec(reason)?.[1]);
+  if (!step) return null;
+  // "wall B" in the dimension rows, "Wall B is one sliding window ..." at the
+  // start of an engineering message - hence the i.
+  const wall = /\bwall ([ABC])\b/i.exec(reason)?.[1];
+  return wall
+    ? { step, wallId: wall.toUpperCase() as "A" | "B" | "C" }
+    : { step };
+};
 
 // ─── ENGINEERING LIMITS ───────────────────────────────────────────────────────
 
