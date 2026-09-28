@@ -86,14 +86,36 @@ jobs:
       # see the bundle job below for what that second download cost.
       #
       # THIS job keeps the download on purpose, and it is the only one that
-      # does. Its checks measure rendered pixels, so the pinned build is part
-      # of what they assert; the bundle job only needs something that can load
-      # a page and uses the runner's own Chrome. The download takes ~5 minutes
-      # here when it works, which is the same stall the bundle job hit — if
-      # this one ever starts timing out too, cache ~/.cache/puppeteer on the
-      # lockfile hash rather than reaching for the runner's browser.
-      - run: npm ci
+      # does. Its checks measure rendered PIXELS, so the build puppeteer 21
+      # pins is part of what they assert; the bundle job only needs something
+      # that can load a page and uses the runner's own Chrome.
+      #
+      # AND THE DOWNLOAD IS A COIN FLIP. Counted across every run of this
+      # workflow, 4 of 7 attempts hung until the job's ceiling killed it — in
+      # BOTH jobs, and on 2026-09-28 in this one with no other download running
+      # anywhere, which is what rules out the two jobs competing. So it is
+      # cached, and the attempt is bounded and retried.
+      - name: the browser puppeteer pins, kept between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/puppeteer
+          # The lockfile is what decides WHICH build the postinstall wants, so
+          # a puppeteer bump misses this key and re-downloads, which is right.
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('sunroom-backend/sunroom-3d/package-lock.json') }}
+      # On a cache HIT the postinstall finds both builds already there and
+      # returns without a byte of network, which is the normal run. The loop is
+      # for the FILL: `timeout` turns a stall into a 5-minute attempt instead
+      # of the job's whole 30-minute budget, and five of those beat one, at a
+      # ~57% per-attempt failure rate. npm ci itself is 3 SECONDS — all of the
+      # time here is the browser — so a retry costs nothing but the download.
+      - name: install, with the browser download bounded and retried
         working-directory: sunroom-backend/sunroom-3d
+        run: |
+          for i in 1 2 3 4 5; do
+            timeout 300 npm ci && exit 0
+            echo "::warning::attempt $i stalled or failed after 5m; retrying"
+          done
+          exit 1
       - name: run every renderer check
         working-directory: sunroom-backend/sunroom-3d
         run: |
