@@ -98,7 +98,8 @@ export default function InstructionBanner({
       "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +
       "up on a siding course. Then the two ground flags, right then left." +
       (underExisting
-        ? " Last, points 7-8 on the roof's OUTER fascia at each front corner," +
+        ? " Top A and Top C go where the roof's underside meets the house." +
+          " Last, points 7-8 on the roof's OUTER fascia at each front corner," +
           " out past the posts — not the ceiling above the flags."
         : "");
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {

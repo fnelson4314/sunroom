@@ -26,6 +26,8 @@ from app.replicate_service import (
     composite_masked,
     composite_bytes_masked,
     union_masks,
+    paste_keep,
+    subtract_keep,
 )
 from app.config import validate_uuid
 from app.config_gate import (
@@ -202,6 +204,30 @@ def _parse_capture(
     return pts, single_wall, three_wall, roofline, roof_pts
 
 
+def _parse_keep(wall_corners: str) -> list:
+    """The rep's KEEP regions: `_keep` in wall_corners, a list of polygons in
+    0-1 photo space. Each is something in the photo the new room is built
+    AROUND -- a stone column, a chimney -- and it comes back pixel for pixel.
+
+    Its own reader rather than a sixth return from _parse_capture: that tuple
+    is unpacked at four call sites, and none of them but the ones that draw or
+    re-lock have any use for this. A malformed entry is dropped, never fatal.
+    """
+    try:
+        raw = json.loads(wall_corners or "{}").get("_keep") or []
+    except Exception:
+        return []
+    polys = []
+    for poly in raw if isinstance(raw, list) else []:
+        try:
+            pts = [(float(x), float(y)) for x, y in poly]
+        except Exception:
+            continue
+        if len(pts) >= 3:
+            polys.append(pts)
+    return polys
+
+
 def _draft_post_count(ds: dict) -> int:
     """Mirror of roofOnlyPostCountFor in useConfigureState.ts.
 
@@ -280,6 +306,7 @@ def _render_payload(
     roof_only_sub_style: str | None = None,
     roof_only_dims: tuple[str, str, str] = ("", "", ""),
     roof_only_opts: str = "",
+    keep_regions: list | None = None,
 ) -> dict:
     """The /render body for the 3D service. SHARED by the generation task and the
     pre-generation preview so the preview can never show different geometry than
@@ -326,6 +353,10 @@ def _render_payload(
         # so a malformed blob degrades to defaults instead of 500ing a
         # render the rep is waiting on.
         "roofOnlyOpts":      _parse_roof_only_opts(roof_only_opts),
+        # The rep's traced KEEP objects. The renderer draws each EXISTING bay
+        # on its trace (snapExistingToKeep) so the photo pasted back inside it
+        # never covers a neighbouring unit's frame. Drawing only.
+        "keepRegions":       keep_regions or [],
     }
 
 
@@ -378,6 +409,7 @@ def render_composite_preview(
         roof_only_sub_style,
         (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
         roof_only_opts,
+        _parse_keep(wall_corners),
     )
     with httpx.Client(timeout=RENDER_TIMEOUT) as client:
         resp = client.post(
@@ -390,6 +422,10 @@ def render_composite_preview(
         composite_b64 = body["composite"]
 
     data = base64.b64decode(composite_b64)
+    # The rep sees the kept stone in the free preview exactly as the model will.
+    keep = _parse_keep(wall_corners)
+    if keep:
+        data = paste_keep(data, photo_bytes, keep)
     path = f"debug-composites/preview-{uuid.uuid4()}.jpg"
     supabase.storage.from_("renders").upload(
         path, data, {"content-type": "image/jpeg"}
@@ -456,6 +492,7 @@ def render_scene_payload(**kwargs) -> dict:
             kwargs.get("roof_only_wall_height_in") or "",
         ),
         kwargs.get("roof_only_opts") or "",
+        _parse_keep(kwargs.get("wall_corners") or ""),
     )
     with httpx.Client(timeout=30) as client:
         resp = client.post(
@@ -679,6 +716,7 @@ def refine_render(
                         "gutter": False,
                     }
                 ),
+                _parse_keep(meta.get("wall_corners") or ""),
             )
             with httpx.Client(timeout=RENDER_TIMEOUT) as c:
                 rr = c.post(f"{RENDERER_3D_URL}/render", json=payload,
@@ -705,6 +743,16 @@ def refine_render(
         # The edit itself is still valid without the re-lock; ship it rather than
         # failing the whole request.
         logger.warning(f"[{session_id}] refine re-lock skipped ({relock_err})")
+
+    # KEEP regions hold on a touch-up too, re-lock or not: production does not
+    # re-lock refines, and "make it evening" must not repaint the chimney.
+    keep = _parse_keep(meta.get("wall_corners") or "")
+    photo_url = row.get("house_photo_url") or meta.get("photoUri")
+    if keep and photo_url:
+        try:
+            final_bytes = paste_keep(final_bytes, prepare_photo(photo_url), keep)
+        except Exception as keep_err:
+            logger.warning(f"[{session_id}] refine keep-paste skipped ({keep_err})")
 
     # Store whatever we ended up with, in the format it already is — the re-lock
     # emits JPEG, a skipped re-lock leaves restore_unchanged's PNG. Sniffing beats
@@ -861,6 +909,7 @@ def generate_sunroom(
         # capture, the 1-wall "nook fill" 4-corner form, and the under-existing
         # roofline the renderer clips the walls to.
         pts, single_wall, three_wall, roofline, roof_pts = _parse_capture(wall_corners)
+        keep_polys = _parse_keep(wall_corners)
 
         # -- Step 5: 3D render via Node.js service --------------------------------
         # The 3D composite is the ONLY supported render path. No 5-point capture,
@@ -883,6 +932,7 @@ def generate_sunroom(
                 roof_only_sub_style,
                 (roof_only_width_in, roof_only_depth_in, roof_only_wall_height_in),
                 roof_only_opts,
+                keep_polys,
             )
 
             with httpx.Client(timeout=RENDER_TIMEOUT) as client:
@@ -898,6 +948,12 @@ def generate_sunroom(
             # sunroom on black) -- pixel-perfect, immune to the tone-mapping that
             # made diff-based masks flag the whole frame.
             composite_bytes = base64.b64decode(render_data["composite"])
+            # KEEP regions: the photograph goes back over the structure there,
+            # so the model is handed a room built around a stone column it can
+            # SEE, rather than asked in words to preserve one it cannot.
+            if keep_polys:
+                composite_bytes = paste_keep(composite_bytes, photo_bytes, keep_polys)
+                logger.info(f"[{session_id}] keep regions: {len(keep_polys)}")
             _render_mask_b64 = render_data.get("mask")
             render_mask_bytes = (
                 base64.b64decode(_render_mask_b64) if _render_mask_b64 else None
@@ -1109,6 +1165,10 @@ def generate_sunroom(
                 lock_mask_bytes = union_masks(composite_mask_bytes, shadow_mask_bytes)
             except Exception as um_err:
                 logger.warning(f"[{session_id}] shadow-mask union failed ({um_err})")
+        # Cut the KEEP regions out LAST, after the 64px grow and the shadow
+        # union, or either one paints the model's stone back over the photo's.
+        if keep_polys and lock_mask_bytes is not None:
+            lock_mask_bytes = subtract_keep(lock_mask_bytes, keep_polys)
 
         def render_one(index: int, seed: int) -> str:
             """One photoreal variation: AI repaint (Step 7) + background restore
@@ -1222,6 +1282,14 @@ def generate_sunroom(
                         f"[{session_id}] [v{index}] Masked composite failed "
                         f"({comp_err}) — using raw AI output"
                     )
+            elif keep_polys:
+                # No background re-lock, but a KEEP region is a promise to the
+                # rep that the stone ships as photographed, so it holds anyway.
+                with httpx.Client(timeout=60) as _c:
+                    _raw = _c.get(out_url).content
+                out_url = upload_bytes(
+                    paste_keep(_raw, photo_bytes, keep_polys), "jpg", "renders"
+                )
 
             # Finishing polish (hybrid item 6): a LIGHT img2img pass over the
             # ASSEMBLED image (exact structure + AI glass/roof) to unify it into a

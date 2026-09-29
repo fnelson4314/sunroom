@@ -30,6 +30,7 @@ new Function(
       grab("const GABLE_OPTION_NAMES"),
       grab("function gableOptionIds"),
       grab("export function inToCeilFt"),
+      grab("export function billedWallWidthIn"),
       grab("export function isScreenRoomLine"),
       grab("export function wallAddOnLines"),
       grab("export function sidingSqFt"),

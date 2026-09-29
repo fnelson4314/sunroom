@@ -1062,7 +1062,8 @@ def _threshold_drawn(wall_data: str, visible_walls: list | None = None) -> bool:
         panel_types = [str(pt or "") for pt in (wall.get("panelTypes", []) or [])]
         if not any("door" in pt for pt in panel_types):
             continue  # no door on this wall, so it says nothing about thresholds
-        if any("door" not in pt for pt in panel_types):
+        # Mirrors hasNonDoor in scene.html, EXISTING bay included.
+        if any("door" not in pt and pt != "existing" for pt in panel_types):
             return True
     return False
 
@@ -1175,6 +1176,11 @@ def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
         for i, pt in enumerate(wall.get("panelTypes", []) or []):
             pt = str(pt)
             mat = mats[i] if i < len(mats) else {}
+            # An EXISTING bay is the customer's own stone column or chimney,
+            # kept from the photo -- not a panel. "Every bay" claims are about
+            # what we build, and it would make every one of them false.
+            if pt == "existing":
+                continue
             bays.append(
                 {
                     "type": pt,

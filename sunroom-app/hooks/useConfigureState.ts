@@ -336,7 +336,8 @@ export function wallAddOnLines(
   }> = [];
 
   state.walls.forEach((wall) => {
-    const wallSqft = inToCeilFt(wall.widthIn) * inToCeilFt(wall.heightIn);
+    const wallSqft =
+      inToCeilFt(billedWallWidthIn(wall)) * inToCeilFt(wall.heightIn);
     Object.entries(state.wallAddOns[wall.id] || {}).forEach(([optionId, qty]) => {
       if (gableIds.has(optionId) || sidingId === optionId) return;
       const option = allOptions.find((o) => o.id === optionId);
@@ -1048,10 +1049,55 @@ export function captureWallCount(raw?: string | null): 1 | 2 | 3 | null {
   return null;
 }
 
+/** Whether the capture carries any KEEP region (`_keep` in wall_corners): an
+ *  object the rep traced on the camera screen to build around. */
+export function hasKeepRegions(raw?: string | null): boolean {
+  try {
+    const k = JSON.parse(raw || "{}")?._keep;
+    return Array.isArray(k) && k.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function inToCeilFt(inches: string): number {
   const n = parseFloat(inches);
   if (!n || n <= 0) return 0;
   return Math.ceil(n / 12);
+}
+
+/**
+ * The width a glass wall BILLS at, in inches: its width minus every EXISTING
+ * bay -- the customer's stone column or chimney that the room is built around.
+ * Nothing is built there, so it is $0 and comes off the sq ft (user,
+ * 2026-09-29). Unit widths are resolved the way the wall is DRAWN
+ * (wallDataForBackend, sidingSqFt): overrides normalised onto the wall width,
+ * else an even split.
+ *
+ * Takes any wall shape so every sq-ft caller can go through it; a screen wall
+ * has no panelTypes and bills its full width, exactly as before.
+ */
+// One-line parameter type on purpose: the pricing tests lift this function
+// out of the file by matching up to the first closing brace at column 0.
+export function billedWallWidthIn(
+  wall: { widthIn: string; units?: number; unitWidths?: string[]; panelTypes?: string[] },
+): string {
+  const totalIn = parseFloat(wall.widthIn) || 0;
+  const types = wall.panelTypes ?? [];
+  if (!types.includes("existing") || totalIn <= 0) return wall.widthIn;
+  const n = wall.units || types.length;
+  const raw =
+    wall.unitWidths?.length === n
+      ? wall.unitWidths.map((w) => parseFloat(w) || 0)
+      : [];
+  const rawSum = raw.reduce((a, b) => a + b, 0);
+  const widthOf = (i: number) =>
+    rawSum > 0 ? (raw[i] * totalIn) / rawSum : totalIn / n;
+  const existing = types.reduce(
+    (s, pt, i) => (pt === "existing" && i < n ? s + widthOf(i) : s),
+    0,
+  );
+  return String(Math.max(0, totalIn - existing));
 }
 
 /**
@@ -2496,7 +2542,7 @@ export function useConfigureState() {
     );
     if (!option) return null;
     const qty = activeWalls().reduce(
-      (s, w) => s + inToCeilFt(w.widthIn) * inToCeilFt(w.heightIn),
+      (s, w) => s + inToCeilFt(billedWallWidthIn(w)) * inToCeilFt(w.heightIn),
       0,
     );
     if (qty <= 0) return null;
@@ -2558,7 +2604,7 @@ export function useConfigureState() {
       } else {
         // Sunroom
         state.walls.forEach((wall) => {
-          const wFt = inToCeilFt(wall.widthIn);
+          const wFt = inToCeilFt(billedWallWidthIn(wall));
           const hFt = inToCeilFt(wall.heightIn);
           total += state.wallType!.unit_price * wFt * hFt;
         });
@@ -2681,14 +2727,21 @@ export function useConfigureState() {
         }
       } else {
         state.walls.forEach((wall) => {
-          const wFt = inToCeilFt(wall.widthIn);
+          const billedIn = billedWallWidthIn(wall);
+          const wFt = inToCeilFt(billedIn);
           const hFt = inToCeilFt(wall.heightIn);
           const cost = state.wallType!.unit_price * wFt * hFt;
+          // Say so when an EXISTING bay came off, or "144 x 113" over a
+          // 10 ft bill reads as a mistake.
+          const less =
+            billedIn !== wall.widthIn
+              ? ` (less ${Math.round((parseFloat(wall.widthIn) || 0) - (parseFloat(billedIn) || 0))}″ existing)`
+              : "";
           if (cost > 0)
             items.push({
               name: `Wall ${wall.id} — ${state.wallType!.name}`,
               amount: cost,
-              detail: `${wall.widthIn}″ × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
+              detail: `${wall.widthIn}″${less} × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
             });
         });
       }
@@ -3735,4 +3788,6 @@ export const PANEL_TYPE_FEATURE_MAP: Record<string, string[]> = {
   door: ["door_single"],
   door_t: ["door_single", "transom"],
   solid_panel: ["solid"],
+  // A kept stone column / chimney: nothing built, nothing billed.
+  existing: [],
 };

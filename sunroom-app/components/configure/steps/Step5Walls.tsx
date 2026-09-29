@@ -17,6 +17,8 @@ type Props = {
   allOptions: Option[];
   activeWallId: "A" | "B" | "C";
   onActiveWallChange: (id: "A" | "B" | "C") => void;
+  /** The capture has KEEP regions (see hasKeepRegions). */
+  hasKeep?: boolean;
 };
 
 // Step 5 is hidden entirely for roof_only. Branches on wall_system: 2_inch →
@@ -26,6 +28,7 @@ export default function Step5Walls({
   allOptions,
   activeWallId,
   onActiveWallChange,
+  hasKeep = false,
 }: Props) {
   const isScreenRoom = configure.state.selectedProductLine?.wall_system === "2_inch";
 
@@ -130,6 +133,7 @@ export default function Step5Walls({
       ) : (
         <WallBuilder
           limitFlags={limitFlags}
+          allowExisting={hasKeep && configure.state.roofStyle === "under_existing"}
           roofStyle={builderRoofStyle}
           mountHeight={configure.state.mountHeight}
           walls={configure.state.walls}

@@ -17,7 +17,11 @@ import FlowNav from "@/components/FlowNav";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
 import type { Option } from "@/hooks/useConfigureState";
-import { blockerTarget, useConfigureState } from "@/hooks/useConfigureState";
+import {
+  blockerTarget,
+  hasKeepRegions,
+  useConfigureState,
+} from "@/hooks/useConfigureState";
 import {
   getFullCatalog,
   loadDraft,
@@ -850,6 +854,7 @@ export default function ConfigureScreen() {
             allOptions={allOptions}
             activeWallId={activeWallId}
             onActiveWallChange={setActiveWallId}
+            hasKeep={hasKeepRegions(wallCorners)}
           />
         );
 

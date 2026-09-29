@@ -30,7 +30,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.database import supabase
-from app.tasks import _draft_post_count
+from app.tasks import _draft_post_count, _parse_keep
 
 RENDERER = os.getenv("RENDERER_3D_URL", "http://localhost:3001")
 
@@ -129,6 +129,7 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
             else "white",
             "gutter": False,
         },
+        "keepRegions": _parse_keep(meta.get("wall_corners") or ""),
     }
     return payload, row
 

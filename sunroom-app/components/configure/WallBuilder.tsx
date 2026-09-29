@@ -52,7 +52,8 @@ export type PanelSection =
   | "transom"
   | "kneewall"
   | "door"
-  | "solid";
+  | "solid"
+  | "existing";
 export type PanelTypeDef = {
   id: string;
   label: string;
@@ -109,6 +110,16 @@ export const PANEL_TYPES: PanelTypeDef[] = [
     sections: ["transom", "door"],
     addOnFeatures: ["door_single", "transom"],
   },
+  // Something already standing in the wall line -- a stone column, a chimney
+  // -- that the room is built AROUND. Nothing is built or billed in its bay.
+  // Offered only under an existing roof once the rep has traced a KEEP object
+  // on the camera screen, because that trace is what puts it in the picture.
+  {
+    id: "existing",
+    label: "Existing (keep)",
+    sections: ["existing"],
+    addOnFeatures: [],
+  },
 ];
 
 export const FEATURE_OPTION_KEYWORDS: Record<string, string> = {
@@ -150,6 +161,8 @@ const GLASS_BLUE = "#b8d9f0";
 const OPER_BLUE = GLASS_BLUE;
 const DOOR_BLUE = GLASS_BLUE;
 const SOLID_COLOR = "#e8dfd0";
+// Stone grey, so a kept column reads as "not ours" beside the blue glass.
+const EXISTING_COLOR = "#9a958c";
 
 const SECTION_BG: Record<PanelSection, string> = {
   glass: GLASS_BLUE,
@@ -158,6 +171,7 @@ const SECTION_BG: Record<PanelSection, string> = {
   kneewall: GLASS_BLUE,
   door: DOOR_BLUE,
   solid: SOLID_COLOR,
+  existing: EXISTING_COLOR,
 };
 export const DIVIDER_WIDTH: Record<string, number> = {
   "2_inch": 4,
@@ -212,6 +226,7 @@ const SECTION_FLEX: Record<PanelSection, number> = {
   kneewall: 0.2,
   door: 1,
   solid: 1,
+  existing: 1,
 };
 function getSectionFlexes(sections: PanelSection[]): number[] {
   const raw = sections.map((s) => SECTION_FLEX[s]);
@@ -438,6 +453,24 @@ function PanelUnit({
   onToggleSlide?: () => void;
 }) {
   const def = PANEL_TYPES.find((p) => p.id === panelTypeId) ?? PANEL_TYPES[0];
+  if (panelTypeId === "existing") {
+    return (
+      <TouchableOpacity
+        style={[
+          styles.unit,
+          isSelected && styles.unitSelected,
+          unitWidthPx !== undefined ? { flex: undefined, width: unitWidthPx } : {},
+          { backgroundColor: EXISTING_COLOR, alignItems: "center", justifyContent: "center" },
+        ]}
+        onPress={onPress}
+        activeOpacity={0.75}
+      >
+        <Text style={styles.existingLabel} numberOfLines={1}>
+          Existing
+        </Text>
+      </TouchableOpacity>
+    );
+  }
   const unitHasTransom = def.sections.includes("transom");
   const unitHasKneewall = def.sections.includes("kneewall");
   const isOperational = panelTypeId.startsWith("oper");
@@ -778,7 +811,9 @@ function PanelPickerModal({
   onUnitTransomHeightChange,
   onUnitKneewallHeightChange,
   onClose,
+  allowExisting = false,
 }: {
+  allowExisting?: boolean;
   visible: boolean;
   wallId: string;
   unitIndex: number;
@@ -1018,7 +1053,14 @@ function PanelPickerModal({
           )}
           <Text style={styles.gridTitle}>Panel Type</Text>
           <View style={styles.modalGrid}>
-            {PANEL_TYPES.map((pt) => {
+            {PANEL_TYPES.filter(
+              // A unit already set to Existing keeps its option, so the rep
+              // can always see and change what it is.
+              (pt) =>
+                pt.id !== "existing" ||
+                allowExisting ||
+                currentPanelTypeId === "existing",
+            ).map((pt) => {
               const isSelected = pt.id === currentPanelTypeId;
               const flexes = getSectionFlexes(pt.sections);
               const isOper = pt.id.startsWith("oper");
@@ -1461,6 +1503,9 @@ interface WallBuilderProps {
    * picks the wall-height limit. Step 5 reads the real state.
    */
   limitFlags?: EngineeringFlag[];
+  /** Offer the "Existing (keep)" unit: under an existing roof, once a KEEP
+   *  object has been traced on the camera screen. */
+  allowExisting?: boolean;
   roofStyle: string | null;
   mountHeight: string;
   allOptions: Option[];
@@ -1562,6 +1607,7 @@ export default function WallBuilder({
   walls,
   wallSystem,
   limitFlags = [],
+  allowExisting = false,
   roofStyle,
   mountHeight,
   allOptions,
@@ -2473,6 +2519,7 @@ export default function WallBuilder({
           unitIndex={modalUnitIndex}
           unitCount={activeWall.units}
           currentPanelTypeId={currentModalPanelTypeId}
+          allowExisting={allowExisting}
           currentMaterials={currentModalMaterials}
           currentDoorStyle={currentModalDoorStyle}
           currentUnitTransomHeight={currentModalTransomHeight}
@@ -2778,6 +2825,11 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
   },
   unitSelected: { borderColor: "#e8621a" },
+  existingLabel: {
+    fontSize: FontSize.caption,
+    fontWeight: "700",
+    color: Colors.white,
+  },
   sectionDivider: { height: 5, flexShrink: 0 },
   sectionSplit: { flexDirection: "row", overflow: "hidden" },
   sectionHalf: { flex: 1 },

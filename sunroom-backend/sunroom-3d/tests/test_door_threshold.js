@@ -99,7 +99,9 @@ assert.ok(
 // Derived in buildWall, from the WALL, because a panel cannot see its siblings.
 // A per-panel version would be true for every door and the gate would be dead.
 assert.ok(
-  /const hasNonDoor = wall\.units\.some\(\s*\(u\) => !\(u\.panel_type \|\| ""\)\.includes\("door"\),?\s*\);/.test(
+  // An EXISTING bay (a kept stone column) is not a window either, so it may
+  // join the test -- prompt_builder._threshold_drawn mirrors both halves.
+  /const hasNonDoor = wall\.units\.some\(\s*\(u\) =>\s*!\(u\.panel_type \|\| ""\)\.includes\("door"\)(\s*&&\s*u\.panel_type !== "existing")?,?\s*\);/.test(
     src,
   ),
   "hasNonDoor must be derived once per WALL in buildWall",

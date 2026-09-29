@@ -1585,12 +1585,27 @@
         // hasNonDoor in buildPanel. Derived ONCE here rather than per panel: it
         // is a property of the wall, and a panel cannot see its siblings.
         const hasNonDoor = wall.units.some(
-          (u) => !(u.panel_type || "").includes("door"),
+          (u) =>
+            !(u.panel_type || "").includes("door") &&
+            u.panel_type !== "existing",
         );
         const kneeInfo = []; // per unit: solid kneewall + its wall-coord top Y
         for (let ui = 0; ui < wall.units.length; ui++) {
           const unit = wall.units[ui];
           const uw = unit.width_in / 12;
+          // EXISTING: something already standing in the wall line -- a stone
+          // column, a chimney -- that the room is built AROUND. Nothing is
+          // drawn in its bay; the between-unit posts either side are its
+          // jambs, and the rep's KEEP trace puts the real thing back in the
+          // picture. Counted as a span so the kneewall run, the screen
+          // horizontals and the perimeter rails all break across it.
+          if (unit.panel_type === "existing") {
+            unitSpans.push({ x0: curX, x1: curX + uw, isDoor: true, existing: true });
+            kneeInfo.push({ solid: false, top: fw, kH: 0, style: null });
+            curX += uw;
+            dividers.push(curX);
+            continue;
+          }
           const panel = buildPanel(
             unit,
             uw,
@@ -1790,11 +1805,24 @@
         // Wall outer frame — split so the "2in sliver" applies to the BOTTOM
         // perimeter rail (thin fw) while the unit↔gable TOP rail and the two corner
         // mullions keep their structural width (structFw), per the user's keeps.
-        g.add(box(wallW, fw, 0.12, fmat, wallW / 2, fw / 2, 0)); // bottom perimeter — thin
         const topRailW = roofStyle === "under_existing" ? fw : structFw;
-        g.add(
-          box(wallW, topRailW, 0.12, fmat, wallW / 2, unitH - topRailW / 2, 0),
-        ); // top rail
+        // Both rails stop at an EXISTING bay: a sill or a header drawn across
+        // a stone column stands in front of the thing the rep asked to keep.
+        // No existing bay -> one segment spanning the wall, exactly as before.
+        const railSegs = [];
+        let railX0 = 0;
+        for (const s of unitSpans) {
+          if (!s.existing) continue;
+          if (s.x0 > railX0) railSegs.push([railX0, s.x0]);
+          railX0 = s.x1;
+        }
+        if (wallW > railX0) railSegs.push([railX0, wallW]);
+        for (const [a, b] of railSegs) {
+          g.add(box(b - a, fw, 0.12, fmat, (a + b) / 2, fw / 2, 0)); // bottom perimeter — thin
+          g.add(
+            box(b - a, topRailW, 0.12, fmat, (a + b) / 2, unitH - topRailW / 2, 0),
+          ); // top rail
+        }
         // Corner mullions are drawn PROUD of the solid kneewall band (0.20 vs the
         // band's 0.16 depth). At 0.12 the band stood in FRONT of the post, so the
         // band visually ran PAST the corner instead of butting into it — and the
@@ -5608,44 +5636,16 @@
         // Under-existing: clip both passes to the traced existing roofline and add
         // the header beam. No-op for every other roof style.
         //
-        // The traced line mixes two KINDS of point: the roof's OUTER edge, which
-        // the rep clicks (points 7-8), and the house-side tops (points 1-2),
-        // which sit at the header where the ceiling meets the siding. While the
-        // walls were built to the header those agreed. wallsToRoofEdge builds
-        // them to the roof edge instead — a foot higher on this capture — and
-        // the house-side endpoints stayed down at the header, so each SIDE
-        // wall got a wedge sliced off its top that widened all the way to the
-        // house: "the top right corner of the C wall is cut off, going diagonal
-        // up into the existing roofline" (user, 2026-09-02).
-        //
-        // An eave is level, so the roof edge above a house corner is the drawn
-        // wall's own top corner — project it and use that. Only the house-side
-        // endpoints move; the front segment stays the clicked roof edge, which
-        // is the one the clip exists to trim to.
-        let clipLine = roofline;
-        if (clipRoofline && payload.wallsToRoofEdge === true) {
-          const topY = wallH - (payload.dropFt || 0);
-          // clicked[0] is world (0, header, 0) and clicked[1] is
-          // (wallW_C, header, 0) — solveCameraThreeWall's first two worldPts.
-          const lifted = [0, wallW_C].map((x) =>
-            worldToScreen(cam, x, topY, 0, photoW, photoH),
-          );
-          clipLine = roofline.map(([nx, ny]) => {
-            const px = nx * photoW,
-              py = ny * photoH;
-            for (let i = 0; i < 2; i++) {
-              const c = clicked[i];
-              if (!c || Math.abs(px - c[0]) > 3 || Math.abs(py - c[1]) > 3)
-                continue;
-              const [lx, ly] = lifted[i];
-              // A corner behind the camera projects to nonsense; a NaN in the
-              // clip path silently voids the whole polygon.
-              if (!isFinite(lx) || !isFinite(ly)) break;
-              return [lx / photoW, ly / photoH];
-            }
-            return [nx, ny];
-          });
-        }
+        // THE CLIP FOLLOWS THE REP'S CLICKS, house end included (user,
+        // 2026-09-29, session 50ed8f3e). From 2026-09-02 the house-side
+        // endpoints were swapped for the wall's own top corner at roof-edge
+        // height, on the reasoning that an eave is level. That put wall A's
+        // top corner a foot ABOVE the rep's point 1, up in the side soffit,
+        // wherever the solve's header and its roof edge disagree -- which is
+        // a thing the rep cannot see or fix. A line through the points he
+        // plotted is one he can. The 09-02 "wedge" was points 1-2 clicked on
+        // the ceiling line; the camera hint now says where they go instead.
+        const clipLine = roofline;
         if (clipRoofline) {
           const ue = await applyUnderExisting(
             compositeURL,

@@ -647,6 +647,48 @@ def union_masks(a_bytes: bytes, b_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
+def keep_mask(size: tuple[int, int], polys: list, feather_px: float = 1.5) -> "Image.Image":
+    """WHITE everywhere except the rep's traced KEEP regions, which are black.
+
+    `polys` are in 0-1 PHOTO space (the camera's own normalisation), so one
+    trace scales onto the composite, the mask and an upscaled render alike. A
+    small feather softens the cut so a frame ending on the stone does not stop
+    on a stair-stepped edge; it straddles the traced line, and the rep traces
+    the stone's outline, so the half-pixel either side is both.
+    """
+    w, h = size
+    m = Image.new("L", (w, h), 255)
+    d = ImageDraw.Draw(m)
+    for poly in polys:
+        d.polygon([(x * w, y * h) for x, y in poly], fill=0)
+    return m.filter(ImageFilter.GaussianBlur(feather_px)) if feather_px > 0 else m
+
+
+def paste_keep(top_bytes: bytes, photo_bytes: bytes, polys: list) -> bytes:
+    """The photograph back inside every KEEP region, at TOP's resolution.
+
+    Used on the composite BEFORE the model sees it (so it builds around the
+    stone it can see) and on any output that did not go through the re-lock,
+    which is the only other thing that puts photo pixels back."""
+    top = Image.open(io.BytesIO(top_bytes))
+    buf = io.BytesIO()
+    keep_mask(top.size, polys).save(buf, format="PNG")
+    return composite_bytes_masked(top_bytes, photo_bytes, buf.getvalue(), reference="top")
+
+
+def subtract_keep(mask_bytes: bytes, polys: list) -> bytes:
+    """A re-lock mask with the KEEP regions cut OUT of it, so step 8 copies
+    the photograph there.
+
+    Must run AFTER prepare_render_mask and the shadow union, never before:
+    prepare_render_mask grows the structure by 64px, and a region cut first is
+    simply grown back over — the model's repaint of the stone would ship."""
+    m = Image.open(io.BytesIO(mask_bytes)).convert("L")
+    buf = io.BytesIO()
+    ImageChops.darker(m, keep_mask(m.size, polys)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def composite_bytes_masked(
     top_bytes: bytes,
     base_bytes: bytes,

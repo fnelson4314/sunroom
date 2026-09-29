@@ -145,8 +145,12 @@ function getPointLabels(
     // either way — from a yard position every one of them is in front of the
     // camera, so there is no pair to choose between.
     return [
-      "Top A",
-      "Top C",
+      // Under an existing roof these two are where the ROOF'S UNDERSIDE meets
+      // the house, and the walls are cut to a line through them (user,
+      // 2026-09-29). Clicked lower, on the ceiling line, they slice a wedge
+      // off the side walls -- the 2026-09-02 report.
+      isUnderExisting ? "Top A — where the roof's underside meets the house" : "Top A",
+      isUnderExisting ? "Top C — where the roof's underside meets the house" : "Top C",
       "Bottom C",
       "Bottom A",
       "Bottom BC",
@@ -275,6 +279,18 @@ function rooflineForTrace(
 ): number[][] {
   if (!wc || wc._roofpts) return [];
   return wc._roofline ?? [];
+}
+
+// The rep's KEEP regions (under-existing only): polygons in 0-1 photo space
+// around things the new room is built AROUND -- a stone column, a chimney. The
+// backend pastes the photo back inside them on the composite AND cuts them out
+// of the re-lock mask, so they ship as photographed. Stored beside the capture
+// in wall_corners under `_keep`, which nothing else there reads.
+function keepFromWallCorners(
+  wc: Record<string, unknown> | null | undefined,
+): number[][][] {
+  const k = wc?._keep;
+  return Array.isArray(k) ? (k as number[][][]) : [];
 }
 
 function wallCountFromWallCorners(
@@ -499,6 +515,73 @@ function RoofTraceLines({
   );
 }
 
+// ─── Keep regions (under-existing) ─────────────────────────────────────────────
+// Each finished region is a closed cyan outline with its number; the one being
+// traced is an open chain, closing back to its first point once it has three.
+
+const KEEP_COLOR = "#00d4ff";
+
+function Segment({ a, b, faint }: { a: PlacedPoint; b: PlacedPoint; faint?: boolean }) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left: (a.x + b.x) / 2 - len / 2,
+        top: (a.y + b.y) / 2 - 1.5,
+        width: len,
+        height: 3,
+        backgroundColor: KEEP_COLOR,
+        opacity: faint ? 0.45 : 0.95,
+        transform: [{ rotate: `${(Math.atan2(dy, dx) * 180) / Math.PI}deg` }],
+      }}
+    />
+  );
+}
+
+function KeepShapes({
+  regions,
+  draft,
+}: {
+  regions: PlacedPoint[][];
+  draft: PlacedPoint[] | null;
+}) {
+  const shapes = draft ? [...regions, draft] : regions;
+  // pointerEvents="none" throughout, same reason as GuideLines.
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {shapes.map((poly, r) => {
+        const isDraft = draft !== null && r === shapes.length - 1;
+        const cx = poly.reduce((s, p) => s + p.x, 0) / (poly.length || 1);
+        const cy = poly.reduce((s, p) => s + p.y, 0) / (poly.length || 1);
+        return (
+          <View key={`k${r}`} style={StyleSheet.absoluteFill}>
+            {poly.slice(1).map((p, i) => (
+              <Segment key={i} a={poly[i]} b={p} />
+            ))}
+            {poly.length >= 3 && (
+              <Segment a={poly[poly.length - 1]} b={poly[0]} faint={isDraft} />
+            )}
+            {poly.map((p, i) => (
+              <View
+                key={`v${i}`}
+                style={[styles.keepVertex, { left: p.x - 7, top: p.y - 7 }]}
+              />
+            ))}
+            {!isDraft && poly.length > 0 && (
+              <Text style={[styles.keepLabel, { left: cx - 30, top: cy - 10 }]}>
+                Keep {r + 1}
+              </Text>
+            )}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 // ─── Instruction ──────────────────────────────────────────────────────────────
 
 function getInstruction(
@@ -607,6 +690,13 @@ export default function CameraScreen() {
   // `points.slice(0, i)`, throwing that point away along with every one after
   // it, so nudging point 1 meant re-tapping the whole capture.
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  // KEEP regions: finished outlines, the one being traced (null = not tracing
+  // one), and which vertex the finger is moving. r === -1 is the draft.
+  const [keepRegions, setKeepRegions] = useState<PlacedPoint[][]>([]);
+  const [keepDraft, setKeepDraft] = useState<PlacedPoint[] | null>(null);
+  const [dragKeep, setDragKeep] = useState<{ r: number; i: number } | null>(
+    null,
+  );
   /**
    * What the plot looked like BEFORE the current gesture, so a gesture that
    * turns out to be a pinch can be undone whole.
@@ -619,6 +709,8 @@ export default function CameraScreen() {
   const beforeGesture = useRef<{
     points: PlacedPoint[];
     trace: PlacedPoint[];
+    keep: PlacedPoint[][];
+    keepDraft: PlacedPoint[] | null;
   } | null>(null);
   /** Latched for the whole gesture: one pinch must not resume plotting when a
    *  finger lifts and the other keeps moving. */
@@ -630,6 +722,7 @@ export default function CameraScreen() {
   const [savedCapture, setSavedCapture] = useState<{
     pts: number[][];
     roofline: number[][];
+    keep: number[][][];
   } | null>(null);
   // Under-existing only: the shape of the EXISTING roof we're building beneath.
   // Drives the trace guidance (gable = trace up to a peak; studio = one slope)
@@ -661,6 +754,8 @@ export default function CameraScreen() {
     setPoints([]);
     setRoofTrace([]);
     setTraceComplete(false);
+    setKeepRegions([]);
+    setKeepDraft(null);
   };
 
   useEffect(() => {
@@ -720,7 +815,11 @@ export default function CameraScreen() {
         >;
         const pts = pointsFromWallCorners(wc);
         if (pts.length)
-          setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
+          setSavedCapture({
+            pts,
+            roofline: rooflineForTrace(wc),
+            keep: keepFromWallCorners(wc),
+          });
       } catch (e) {
         console.warn("Could not read in-session points:", e);
       }
@@ -751,7 +850,11 @@ export default function CameraScreen() {
             : null;
           const pts = pointsFromWallCorners(wc);
           if (pts.length) {
-            setSavedCapture({ pts, roofline: rooflineForTrace(wc) });
+            setSavedCapture({
+            pts,
+            roofline: rooflineForTrace(wc),
+            keep: keepFromWallCorners(wc),
+          });
             // The capture itself outranks the stored preset — they are two
             // records of the same fact and only one of them can be wrong.
             derivedCount = wallCountFromWallCorners(wc);
@@ -855,6 +958,7 @@ export default function CameraScreen() {
       setRoofTrace(savedCapture.roofline.slice(1, -1).map(place));
       setTraceComplete(true);
     }
+    setKeepRegions(savedCapture.keep.map((poly) => poly.map(place)));
     setSavedCapture(null);
   }, [savedCapture, overlaySize, photoSize]);
 
@@ -892,7 +996,14 @@ export default function CameraScreen() {
   // until the user taps "Done Tracing".
   const inTracePhase = needsRoofTrace && allPlaced && !traceComplete;
   const readyToConfirm = allPlaced && (!needsRoofTrace || traceComplete);
-  const instructionMainLine = inTracePhase
+  // Keep regions are offered once the capture itself is finished, and only
+  // under an existing roof, where the room is built around what is already
+  // standing there.
+  const canKeep = isUnderExisting && readyToConfirm;
+  const inKeepPhase = canKeep && keepDraft !== null;
+  const instructionMainLine = inKeepPhase
+    ? `Tap around the object to keep. ${keepDraft!.length} point${keepDraft!.length === 1 ? "" : "s"} added`
+    : inTracePhase
     ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
     : traceComplete
       ? "Roofline traced. Confirm when ready."
@@ -1027,6 +1138,23 @@ export default function CameraScreen() {
         (p): p is number[] =>
           Array.isArray(p) && p.every((v) => v !== null && !isNaN(v)),
       );
+    // Added AFTER the box above is measured: a keep region is not part of the
+    // structure and must not widen its bounding box. Only under an existing
+    // roof -- switching the build type away takes them off the design.
+    const keepNorm = isUnderExisting
+      ? keepRegions
+          .filter((poly) => poly.length >= 3)
+          .map((poly) =>
+            poly.map((p) => [
+              (p.x - offsetX) / displayedW,
+              (p.y - offsetY) / displayedH,
+            ]),
+          )
+      : [];
+    const cornersJson = JSON.stringify(
+      keepNorm.length ? { ...normalizedCorners, _keep: keepNorm } : normalizedCorners,
+    );
+
     const nxs = allNormPts.map(([x]) => x);
     const nys = allNormPts.map(([, y]) => y);
     const box_x1 = Math.min(...nxs);
@@ -1062,7 +1190,7 @@ export default function CameraScreen() {
     // before any draft row exists to reload them from.
     setSessionPhoto(photoUri);
     setSessionCapture({
-      wallCorners: JSON.stringify(normalizedCorners),
+      wallCorners: cornersJson,
       wallCount,
       wallCombo,
       buildType,
@@ -1074,7 +1202,7 @@ export default function CameraScreen() {
       box_y1: String(box_y1),
       box_x2: String(box_x2),
       box_y2: String(box_y2),
-      wall_corners: JSON.stringify(normalizedCorners),
+      wall_corners: cornersJson,
       preset_wall_count: String(wallCount),
       // No combo for a 1-wall nook — there is no corner to stand at. Forwarded
       // for 2 AND 3 walls so the configurator's own picker shows the answer the
@@ -1300,9 +1428,40 @@ export default function CameraScreen() {
           onResponderGrant={(evt) => {
             // Snapshot BEFORE anything is mutated, so a pinch can be rolled
             // back to exactly what the rep had.
-            beforeGesture.current = { points, trace: roofTrace };
+            beforeGesture.current = {
+              points,
+              trace: roofTrace,
+              keep: keepRegions,
+              keepDraft,
+            };
             pinchedRef.current = false;
             const { locationX, locationY } = evt.nativeEvent;
+            const near = (p: PlacedPoint) =>
+              Math.hypot(p.x - locationX, p.y - locationY) < POINT_RADIUS;
+            // Tracing a keep region: a touch on one of ITS points moves it,
+            // anything else adds a point and hands it to the finger, the same
+            // one-gesture place-and-slide the capture points use.
+            if (inKeepPhase) {
+              const hit = keepDraft!.findIndex(near);
+              if (hit !== -1) {
+                setDragKeep({ r: -1, i: hit });
+                return;
+              }
+              const at = clampToPhoto(locationX, locationY);
+              setKeepDraft((prev) => [...(prev ?? []), at]);
+              setDragKeep({ r: -1, i: keepDraft!.length });
+              return;
+            }
+            // A finished region's points stay adjustable afterwards.
+            if (canKeep) {
+              for (let r = 0; r < keepRegions.length; r++) {
+                const i = keepRegions[r].findIndex(near);
+                if (i !== -1) {
+                  setDragKeep({ r, i });
+                  return;
+                }
+              }
+            }
             // A touch that lands ON a placed marker adjusts it, whatever phase
             // we are in. Checked FIRST so it always beats placing/tracing.
             if (!traceComplete) {
@@ -1343,10 +1502,13 @@ export default function CameraScreen() {
             if (pinchedRef.current || !isPinchGesture(evt)) return;
             pinchedRef.current = true;
             setDragIndex(null);
+            setDragKeep(null);
             const before = beforeGesture.current;
             if (before) {
               setPoints(before.points);
               setRoofTrace(before.trace);
+              setKeepRegions(before.keep);
+              setKeepDraft(before.keepDraft);
             }
           }}
           onResponderMove={(evt) => {
@@ -1354,20 +1516,32 @@ export default function CameraScreen() {
             // extra finger as a move rather than a start, the plot must still
             // not follow the pinch.
             if (pinchedRef.current || isPinchGesture(evt)) return;
-            if (dragIndex === null) return;
             const { locationX, locationY } = evt.nativeEvent;
             const at = clampToPhoto(locationX, locationY);
+            if (dragKeep) {
+              const move = (poly: PlacedPoint[]) =>
+                poly.map((p, i) => (i === dragKeep.i ? at : p));
+              if (dragKeep.r === -1) setKeepDraft((prev) => prev && move(prev));
+              else
+                setKeepRegions((prev) =>
+                  prev.map((poly, r) => (r === dragKeep.r ? move(poly) : poly)),
+                );
+              return;
+            }
+            if (dragIndex === null) return;
             setPoints((prev) =>
               prev.map((p, i) => (i === dragIndex ? at : p)),
             );
           }}
           onResponderRelease={() => {
             setDragIndex(null);
+            setDragKeep(null);
             pinchedRef.current = false;
             beforeGesture.current = null;
           }}
           onResponderTerminate={() => {
             setDragIndex(null);
+            setDragKeep(null);
             pinchedRef.current = false;
             beforeGesture.current = null;
           }}
@@ -1408,6 +1582,18 @@ export default function CameraScreen() {
           {dragIndex !== null && points[dragIndex] && (
             <Crosshair at={points[dragIndex]} />
           )}
+
+          {canKeep && (keepRegions.length > 0 || keepDraft) && (
+            <KeepShapes regions={keepRegions} draft={keepDraft} />
+          )}
+          {dragKeep &&
+            (() => {
+              const at =
+                dragKeep.r === -1
+                  ? keepDraft?.[dragKeep.i]
+                  : keepRegions[dragKeep.r]?.[dragKeep.i];
+              return at ? <Crosshair at={at} /> : null;
+            })()}
 
           {points.map((pt, i) => (
             <View
@@ -1451,7 +1637,66 @@ export default function CameraScreen() {
         cornerTopOpen={allPlaced && points.length < maxPoints}
       />
 
+      {canKeep && !inKeepPhase && (
+        <View style={styles.keepBar}>
+          {keepRegions.map((_, r) => (
+            <Pressable
+              key={r}
+              style={styles.keepChip}
+              onPress={() =>
+                setKeepRegions((prev) => prev.filter((__, i) => i !== r))
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`Remove keep ${r + 1}`}
+            >
+              <Text style={styles.keepChipText}>Keep {r + 1}</Text>
+              <Icon name="x" size={14} color="#fff" />
+            </Pressable>
+          ))}
+          <Pressable
+            style={styles.keepChip}
+            onPress={() => setKeepDraft([])}
+            accessibilityRole="button"
+            accessibilityLabel="Outline something in the photo to keep"
+          >
+            <Icon name="plus" size={14} color="#fff" />
+            <Text style={styles.keepChipText}>Keep object</Text>
+          </Pressable>
+        </View>
+      )}
+
       <View style={styles.reviewFooter}>
+        {inKeepPhase ? (
+          <>
+            <Pressable
+              style={styles.secondaryButton}
+              onPress={() =>
+                keepDraft!.length > 0
+                  ? setKeepDraft((prev) => prev!.slice(0, -1))
+                  : setKeepDraft(null)
+              }
+            >
+              <Text style={styles.secondaryButtonText}>
+                {keepDraft!.length > 0 ? "Undo" : "Cancel"}
+              </Text>
+            </Pressable>
+            <Button
+              label={
+                keepDraft!.length >= 3
+                  ? "Done object"
+                  : `${keepDraft!.length} of 3+ points`
+              }
+              size="lg"
+              disabled={keepDraft!.length < 3}
+              onPress={() => {
+                setKeepRegions((prev) => [...prev, keepDraft!]);
+                setKeepDraft(null);
+              }}
+              style={styles.button}
+            />
+          </>
+        ) : (
+        <>
         <Pressable
           style={styles.secondaryButton}
           onPress={() => {
@@ -1505,6 +1750,8 @@ export default function CameraScreen() {
             disabled={!readyToConfirm}
             style={styles.button}
           />
+        )}
+        </>
         )}
       </View>
     </View>
@@ -1773,6 +2020,48 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.5)",
   },
   button: { flex: 1 },
+  // Sits just above the footer, over the bottom of the photo: the keep chips
+  // are only there once the capture is finished, so nothing is left to tap
+  // underneath them.
+  keepBar: {
+    position: "absolute",
+    bottom: 140,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: Space.sm,
+    paddingHorizontal: Space.lg,
+  },
+  keepChip: {
+    ...overCamera.chip,
+    borderColor: KEEP_COLOR,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
+    borderRadius: Radius.pill,
+  },
+  keepChipText: { ...overCamera.text, fontSize: FontSize.small, fontWeight: "600" },
+  keepVertex: {
+    position: "absolute",
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: KEEP_COLOR,
+    borderWidth: 2,
+    borderColor: "#fff",
+  },
+  keepLabel: {
+    position: "absolute",
+    width: 60,
+    textAlign: "center",
+    ...overCamera.text,
+    fontSize: FontSize.small,
+    fontWeight: "700",
+  },
   buttonDisabled: { opacity: 0.4 },
   secondaryButton: {
     flex: 1,

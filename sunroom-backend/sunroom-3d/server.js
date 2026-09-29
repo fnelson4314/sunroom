@@ -362,6 +362,148 @@ function roofVisible(roofStyle, dims, camParams, roofRise, roofDrawn) {
 // +x happens to be image-right for any camera out in the yard, but the side
 // walls have no such invariant and inventing a second one is how the mirrored
 // -wall bugs kept happening. The camera is right here; use it.
+/**
+ * EXISTING BAYS SIT ON THE TRACE (user, 2026-09-29). The rep types every unit
+ * width -- those stay the price and the configuration -- but the stone he
+ * traced is where the gap has to be DRAWN, or the photo pasted back inside the
+ * trace covers the neighbouring units' posts and the glass runs straight into
+ * the stone with no frame (measured on 50ed8f3e: the trace sat over both jamb
+ * posts of a 36/60/36 wall).
+ *
+ * For each wall with an `existing` unit, every traced polygon is back-projected
+ * through the solved camera onto THAT WALL'S PLANE, which gives its extent
+ * along the wall exactly as the picture sees it -- the frames are drawn in that
+ * plane, so that is the extent they must stay clear of. The existing unit is
+ * then redrawn to span the trace plus one frame width each side (the jamb posts
+ * straddle the divider), and the units between two anchors -- or between an
+ * anchor and the wall's end -- are rescaled to fill what is left, keeping the
+ * proportions the rep typed. DRAWING ONLY: nothing here reaches the price.
+ *
+ * Fails soft, per wall: no match, a trace behind the camera, or a gap that
+ * would leave a neighbour narrower than a foot -> that wall is left exactly as
+ * configured. Mutates `walls`; returns the ids it moved, for the log.
+ */
+function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH) {
+  const moved = [];
+  const p = camParams && camParams.position;
+  if (!p || !camParams.target || !camParams.up || !Array.isArray(keep) || !keep.length)
+    return moved;
+  const eye = [p.x, p.y, p.z];
+  const c = [camParams.target.x, camParams.target.y, camParams.target.z];
+  const up = [camParams.up.x, camParams.up.y, camParams.up.z];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const nrm = (v) => {
+    const n = Math.hypot(v[0], v[1], v[2]);
+    return n < 1e-9 ? [1, 0, 0] : [v[0] / n, v[1] / n, v[2] / n];
+  };
+  const crs = (a, b) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  // The same look-at rebuild doorSpots uses, inverted: pixel -> world ray.
+  const zc = nrm(sub(eye, c));
+  const xc = nrm(crs(up, zc));
+  const yc = crs(zc, xc);
+  const t = Math.tan((camParams.fovY * Math.PI) / 180 / 2);
+  const aspect = photoW / photoH;
+  const ray = ([nx, ny]) => {
+    const cx = (nx * 2 - 1) * t * aspect,
+      cy = (1 - ny * 2) * t;
+    return [0, 1, 2].map((k) => xc[k] * cx + yc[k] * cy - zc[k]);
+  };
+  // Slot -> the wall's plane (axis + value) and which world axis runs along it.
+  const slots =
+    combo === "ABC"
+      ? { A: "side", B: "front", C: "far" }
+      : combo === "AB"
+        ? { A: "side", B: "front" }
+        : combo === "B"
+          ? { B: "front" }
+          : { B: "side", C: "front" };
+  const plane = {
+    side: { axis: 0, at: 0, along: 2 },
+    far: { axis: 0, at: dims.wallW_C, along: 2 },
+    front: { axis: 2, at: dims.wallW_B, along: 0 },
+  };
+
+  for (const wall of walls || []) {
+    const pl = plane[slots[wall.wall_id]];
+    const units = wall.units || [];
+    if (!pl || !units.some((u) => u.panel_type === "existing")) continue;
+    const fwIn = wall.frame_width_in || 0;
+    // Each trace's extent along this wall, in inches from the wall's local 0.
+    const spans = [];
+    for (const poly of keep) {
+      let lo = Infinity,
+        hi = -Infinity;
+      for (const v of poly) {
+        const d = ray(v);
+        if (Math.abs(d[pl.axis]) < 1e-9) continue;
+        const s = (pl.at - eye[pl.axis]) / d[pl.axis];
+        if (!(s > 0)) continue;
+        const a = (eye[pl.along] + s * d[pl.along]) * 12;
+        lo = Math.min(lo, a);
+        hi = Math.max(hi, a);
+      }
+      if (isFinite(lo) && hi > lo && hi > 0 && lo < wall.width_in) spans.push([lo, hi]);
+    }
+    if (!spans.length) continue;
+    // Units are laid from local x = fw, one after another (buildWall).
+    const start = fwIn;
+    const end = fwIn + units.reduce((s, u) => s + (u.width_in || 0), 0);
+    // Anchor each existing unit to the unclaimed trace nearest its configured
+    // centre, in wall order.
+    const anchors = [];
+    let acc = start;
+    const taken = new Set();
+    units.forEach((u, i) => {
+      const mid = acc + (u.width_in || 0) / 2;
+      acc += u.width_in || 0;
+      if (u.panel_type !== "existing") return;
+      let best = -1;
+      spans.forEach(([lo, hi], k) => {
+        if (taken.has(k)) return;
+        if (best < 0 || Math.abs((lo + hi) / 2 - mid) < Math.abs((spans[best][0] + spans[best][1]) / 2 - mid))
+          best = k;
+      });
+      if (best < 0) return;
+      taken.add(best);
+      anchors.push({ i, x0: spans[best][0] - fwIn, x1: spans[best][1] + fwIn });
+    });
+    // Fill between anchors. Anything that does not fit leaves the wall alone.
+    const out = units.map((u) => u.width_in || 0);
+    let cursor = start,
+      from = 0,
+      ok = anchors.length > 0;
+    for (const seg of [...anchors, { i: units.length, x0: end, x1: end }]) {
+      const between = units.slice(from, seg.i);
+      const room = seg.x0 - cursor;
+      const typed = between.reduce((s, u) => s + (u.width_in || 0), 0);
+      if (between.length) {
+        if (room < 12 * between.length || typed <= 0) { ok = false; break; }
+        between.forEach((u, k) => (out[from + k] = ((u.width_in || 0) / typed) * room));
+      } else if (Math.abs(room) > 0.5) {
+        // Nothing between the previous edge and this anchor -- an existing bay
+        // at either END of the wall: stretch the bay to the end rather than
+        // leave a hole in the wall.
+        if (seg.i < units.length) seg.x0 = cursor;
+        else if (from > 0) out[from - 1] += room;
+      }
+      if (seg.i < units.length) {
+        if (seg.x1 - seg.x0 <= 0 || seg.x0 < cursor - 0.5) { ok = false; break; }
+        out[seg.i] = seg.x1 - seg.x0;
+      }
+      cursor = seg.x1;
+      from = seg.i + 1;
+    }
+    if (!ok) continue;
+    units.forEach((u, k) => (u.width_in = out[k]));
+    moved.push(wall.wall_id);
+  }
+  return moved;
+}
+
 function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
   const p = camParams && camParams.position;
   if (!p || !camParams.target || !camParams.up || !Array.isArray(visible)) return [];
@@ -455,6 +597,9 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
         mid = (acc + wIn / 2) / total,
         t1 = (acc + wIn) / total;
       acc += wIn;
+      // An EXISTING bay is the customer's stone column, not a panel: counting
+      // it would put a bay in the instruction's grid that nothing drew.
+      if (u.panel_type === "existing") continue;
       const uPx = px(...along(slot, mid));
       // Project both EDGES too, so each bay has a drawn WIDTH in pixels and not
       // just a position. That width is the thing the model overrides.
@@ -917,6 +1062,13 @@ async function solveScene(body) {
     const farSide = spec.walls.find((w) => w.wall_id === "C");
     if (farSide && Array.isArray(farSide.units)) farSide.units.reverse();
   }
+
+  // After the reversal, so every wall's units are in its own local-x order.
+  const snapped = snapExistingToKeep(
+    spec.walls, combo, dims, camParams, body.keepRegions, photoW, photoH,
+  );
+  if (snapped.length)
+    console.log(`[render] existing bays placed on the keep trace: ${snapped.join(", ")}`);
 
   // ── Under-existing: build the walls to the ROOF EDGE, not to the header ──
   //
@@ -1433,6 +1585,7 @@ module.exports = {
   // caught the roofVisible call site passing the wrong argument.
   visibleWalls,
   doorSpots,
+  snapExistingToKeep,
   solveScene,
   underExistingClipPlane,
 };

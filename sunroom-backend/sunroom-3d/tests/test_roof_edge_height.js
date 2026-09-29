@@ -122,7 +122,12 @@ log("roof edge: build to the TALLER click; the clip trims the other corner");
 // HEADER). Once the walls are built to the roof edge those two disagree by
 // exactly h - header, and the side wall's top gets sliced on a diagonal that
 // widens all the way to the house — the reported "top right corner of wall C
-// cut off". The fix projects the drawn top corner instead. Both directions:
+// cut off". The 09-02 fix projected the drawn top corner instead.
+//
+// REVERSED 2026-09-29 (user, session 50ed8f3e): that put wall A's top corner a
+// foot above the rep's own point 1. The clip now follows the clicks, and the
+// geometry below stays as the record of WHAT that costs when points 1-2 are
+// clicked low -- which is why the camera hint now says where they go.
 const h = 9; // roof edge, above the 8ft header
 const yAt = (a, b, x) => a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
 const px = (p) => shoot(p).slice(0, 2);
@@ -161,3 +166,11 @@ for (const t of [0, 0.25, 0.5, 0.75, 1]) {
   );
 }
 log(`clip line: header click cuts ${cutMid.toFixed(1)}px mid-wall and ${cutHouse.toFixed(1)}px at the house; the drawn top corner cuts 0`);
+
+// STRUCTURAL: the clip line IS the clicked roofline -- no endpoint swapped.
+{
+  const scene = require("fs").readFileSync(require("path").join(__dirname, "..", "scene.html"), "utf8");
+  assert.ok(/const clipLine = roofline;/.test(scene), "scene.html must clip to the rep's clicked roofline");
+  assert.ok(!/worldToScreen\(cam, x, topY, 0, photoW, photoH\)/.test(scene), "the lifted house-side endpoint is back");
+  log("clip line: follows the rep's clicked points 1 and 2 at the house");
+}
