@@ -116,6 +116,12 @@ export default function HomeScreen() {
   const [pendingDeleteItem, setPendingDeleteItem] = useState<Session | null>(
     null,
   );
+  // Delete all: the ARCHIVED rows on screen when the rep confirmed. Snapshot,
+  // not a live filter, so a refresh landing mid-delete cannot widen what goes.
+  const [pendingDeleteAll, setPendingDeleteAll] = useState<Session[] | null>(
+    null,
+  );
+  const [deletingAll, setDeletingAll] = useState(false);
 
   // The chosen scope SURVIVES A RELOAD (user, 2026-09-18: "every time I reload
   // it goes back to my sessions"). An admin reviewing one rep's work was put
@@ -342,6 +348,36 @@ export default function HomeScreen() {
     } finally {
       setDeletingId(null);
     }
+  };
+
+  // DELETE ALL (user, 2026-10-01). Only ever offered on the Archived view, and
+  // only for what that view is SHOWING: the search box and the rep picker both
+  // narrow it, and "all" meaning anything the rep cannot see would be a
+  // permanent delete of rows nobody looked at. One at a time, so one failure
+  // costs one row rather than the batch, and each row leaves the list as soon
+  // as it is really gone.
+  const confirmDeleteAll = async () => {
+    const targets = (pendingDeleteAll ?? []).filter((s) => s.archived);
+    setPendingDeleteAll(null);
+    setDeletingAll(true);
+    let failed = 0;
+    for (const s of targets) {
+      setDeletingId(s.id);
+      try {
+        await deleteSession(s.id);
+        setSessions((prev) => prev.filter((x) => x.id !== s.id));
+      } catch (e) {
+        console.error("Delete failed:", s.id, e);
+        failed++;
+      }
+    }
+    setDeletingId(null);
+    setDeletingAll(false);
+    if (failed)
+      notice(
+        `${failed} of ${targets.length} archived session${targets.length === 1 ? "" : "s"} could not be deleted. They are still in Archived; try again.`,
+        "Delete failed",
+      );
   };
 
   const handleContinueDraft = (item: Session) => {
@@ -722,6 +758,24 @@ export default function HomeScreen() {
         data={visible}
         keyExtractor={(item) => item.id}
         renderItem={renderSession}
+        ListHeaderComponent={
+          filter === "archived" && visible.length > 0 ? (
+            <View style={styles.deleteAllRow}>
+              <Button
+                label={
+                  deletingAll ? "Deleting..." : `Delete all (${visible.length})`
+                }
+                icon="trash-2"
+                variant="ghost"
+                size="sm"
+                loading={deletingAll}
+                disabled={deletingAll}
+                onPress={() => setPendingDeleteAll(visible)}
+                style={styles.deleteBtn}
+              />
+            </View>
+          ) : null
+        }
         ListEmptyComponent={renderEmpty}
         contentContainerStyle={styles.list}
         refreshControl={
@@ -779,6 +833,26 @@ export default function HomeScreen() {
         onConfirm={confirmDelete}
         onCancel={() => setPendingDeleteItem(null)}
       />
+
+      <ConfirmModal
+        visible={!!pendingDeleteAll}
+        title="Delete all archived"
+        body={
+          <Text style={styles.modalBody}>
+            Permanently delete{" "}
+            <Text style={styles.modalBodyStrong}>
+              {pendingDeleteAll?.length ?? 0} archived session
+              {pendingDeleteAll?.length === 1 ? "" : "s"}
+            </Text>
+            {q ? " matching this search" : ""}? Their renders, quotes and saved
+            versions go with them. This cannot be undone.
+          </Text>
+        }
+        confirmLabel="Delete all"
+        destructive
+        onConfirm={confirmDeleteAll}
+        onCancel={() => setPendingDeleteAll(null)}
+      />
     </View>
   );
 }
@@ -829,6 +903,7 @@ const styles = StyleSheet.create({
     paddingTop: Space.sm,
   },
   chipSpacer: { flex: 1, minWidth: Space.md },
+  deleteAllRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: Space.xs },
   searchWrap: {
     width: "100%",
     maxWidth: 820,

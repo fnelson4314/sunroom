@@ -73,7 +73,10 @@ def load_pdf() -> bytes:
 
 def main() -> int:
     doc = pdfium.PdfDocument(load_pdf())
-    assert len(doc) == 4, f"the contract should be 4 pages, got {len(doc)}"
+    # 5 since 2026-09-21: the CW18 worksheet is appended as the last page.
+    # Only the first four are scored -- the worksheet is a dot grid with no
+    # checkboxes, and it is not part of the ground truth below.
+    assert len(doc) == 5, f"the contract should be 5 pages, got {len(doc)}"
     found = {}
     for p in range(4):
         img = doc[p].render(scale=SCALE).to_pil().convert("RGB")

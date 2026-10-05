@@ -7,6 +7,8 @@ import { Colors } from "./Colors";
 export const STATUS_COLORS: Record<string, string> = {
   complete: Colors.status.complete,
   failed: Colors.status.failed,
+  // A stopped generation. Neutral, not red: the rep chose it.
+  cancelled: Colors.text.tertiary,
   generating: Colors.status.generating,
   queued: Colors.status.generating,
   draft: Colors.status.draft,
@@ -21,6 +23,7 @@ export const STATUS_COLORS: Record<string, string> = {
 export const STATUS_LABELS: Record<string, string> = {
   complete: "Complete",
   failed: "Failed",
+  cancelled: "Cancelled",
   generating: "Generating",
   queued: "Queued",
   draft: "Draft",

@@ -1463,6 +1463,48 @@
       const CORNER_D = 0.2;
       const CORNER_HALF = CORNER_D / 2;
 
+      // EXISTING bays on a wall as [x0, x1] in feet along its OWN local x --
+      // the same layout buildWall uses (units from x = fw, one after another),
+      // clamped to the wall. The viewer's head member breaks across these.
+      function existingSpansFt(wall) {
+        if (!wall) return [];
+        const wallW = (wall.width_in || 0) / 12;
+        let x = thinFw((wall.frame_width_in || 0) / 12);
+        const out = [];
+        for (const u of wall.units || []) {
+          const w = (u.width_in || 0) / 12;
+          if (u.panel_type === "existing")
+            out.push([Math.max(0, x), Math.min(wallW, x + w)]);
+          x += w;
+        }
+        // A bay that is the last unit runs to the wall's end: units start at fw,
+        // so the last one otherwise stops fw short of the corner.
+        const last = (wall.units || [])[(wall.units || []).length - 1];
+        if (out.length && last && last.panel_type === "existing")
+          out[out.length - 1][1] = wallW;
+        const first = (wall.units || [])[0];
+        if (out.length && first && first.panel_type === "existing") out[0][0] = 0;
+        return out;
+      }
+      // Is the unit at this end of the wall (0 = local x 0, 1 = the far end) an
+      // EXISTING bay?
+      function endIsExisting(wall, end) {
+        const u = (wall && wall.units) || [];
+        const x = end === 0 ? u[0] : u[u.length - 1];
+        return !!x && x.panel_type === "existing";
+      }
+      // [0, len] with the spans taken out -- the runs a member is drawn along.
+      function runsOutside(len, spans) {
+        const out = [];
+        let a = 0;
+        for (const [s0, s1] of [...spans].sort((p, q) => p[0] - q[0])) {
+          if (s0 > a + 0.01) out.push([a, s0]);
+          a = Math.max(a, s1);
+        }
+        if (len > a + 0.01) out.push([a, len]);
+        return out;
+      }
+
       function buildWall(
         wall,
         fc,
@@ -1546,6 +1588,11 @@
         // structFw, which is what every horizontal terminates against, so the
         // band-butts-the-post rule below is untouched.
         cornerGrow = [0, 0],
+        // [start, end]: this end of the wall meets the neighbouring wall at an
+        // EXISTING PILLAR -- the unit at this end AND the neighbour's touching
+        // unit are both existing bays. The pillar IS the corner there, so no
+        // corner post is drawn (user, 2026-09-29).
+        pillarEnds = [false, false],
       ) {
         const g = new THREE.Group();
         // structFw = the real frame width (from the wall system) — KEPT for the
@@ -1809,14 +1856,10 @@
         // Both rails stop at an EXISTING bay: a sill or a header drawn across
         // a stone column stands in front of the thing the rep asked to keep.
         // No existing bay -> one segment spanning the wall, exactly as before.
-        const railSegs = [];
-        let railX0 = 0;
-        for (const s of unitSpans) {
-          if (!s.existing) continue;
-          if (s.x0 > railX0) railSegs.push([railX0, s.x0]);
-          railX0 = s.x1;
-        }
-        if (wallW > railX0) railSegs.push([railX0, wallW]);
+        // existingSpansFt runs a bay at either END of the wall out to the
+        // corner: units start one fw in, so a split taken from unitSpans left
+        // a 2in stub of rail at the corner of a pillar (user, 2026-09-29).
+        const railSegs = runsOutside(wallW, existingSpansFt(wall));
         for (const [a, b] of railSegs) {
           g.add(box(b - a, fw, 0.12, fmat, (a + b) / 2, fw / 2, 0)); // bottom perimeter — thin
           g.add(
@@ -1839,6 +1882,8 @@
         // (yielder). Clamped so a bad value can never invert the box.
         const cg0 = Math.max(-structFw + 0.02, cornerGrow[0] || 0);
         const cg1 = Math.max(-structFw + 0.02, cornerGrow[1] || 0);
+        // No post where the corner IS an existing pillar -- see pillarEnds.
+        if (!pillarEnds[0])
         g.add(
           box(
             structFw + cg0,
@@ -1850,6 +1895,7 @@
             0,
           ),
         ); // left corner mullion
+        if (!pillarEnds[1])
         g.add(
           box(
             structFw + cg1,
@@ -1919,6 +1965,7 @@
           // Same corner ownership as the posts below them — these ARE those
           // posts, continued up the flat base, so two walls meeting at a corner
           // would cross here exactly as they did there.
+          if (!pillarEnds[0])
           g.add(
             box(
               structFw + cg0,
@@ -1930,6 +1977,7 @@
               0.03,
             ),
           ); // corner post — structural
+          if (!pillarEnds[1])
           g.add(
             box(
               structFw + cg1,
@@ -2128,51 +2176,45 @@
           // the header renders as a glass transom over screen walls and FLUX paints
           // window panes up there.
           const contMat = isScreenWall ? screenMat() : glassMat(0x2b4754, 0.8);
+          // The fill's runs: the wall between its fw insets, broken across
+          // EXISTING bays like every other member -- nothing is built over a
+          // kept stone column, above the header included.
+          const fillSegs = railSegs
+            .map(([a, b]) => [Math.max(a, fw), Math.min(b, wallW - fw)])
+            .filter(([a, b]) => b - a > 0.01);
           if (fillH > 0 && includeGableWings) {
             const gg = wall.gable_glass;
             const isSolid = !!gg && gg.glassType === "solid";
             const fillMat = isSolid
               ? kneewallMat(gg.solidStyle || "panel")
               : contMat;
-            g.add(
-              box(
-                wallW - fw * 2,
-                fillH,
-                Df,
-                fillMat,
-                wallW / 2,
-                wallH + fillH / 2,
-                0,
-              ),
-            );
+            for (const [a, b] of fillSegs)
+              g.add(
+                box(b - a, fillH, Df, fillMat, (a + b) / 2, wallH + fillH / 2, 0),
+              );
             // Lap-siding courses on a solid under-existing infill (clipped to the
             // roofline in post like the fill itself).
             if (isSolid) {
               const style = gg.solidStyle || "panel";
               const sm = seamMat(style);
               for (const y of lapCourseYs(style, wallH, wallH + fillH))
-                g.add(
-                  box(wallW - fw * 2, 0.08, Df + 0.04, sm, wallW / 2, y, 0),
-                );
+                for (const [a, b] of fillSegs)
+                  g.add(box(b - a, 0.08, Df + 0.04, sm, (a + b) / 2, y, 0));
             }
           } else if (fillH > 0) {
             // Walls-only: seamless continuation, no accent above the header.
-            g.add(
-              box(
-                wallW - fw * 2,
-                fillH,
-                Df,
-                contMat,
-                wallW / 2,
-                wallH + fillH / 2,
-                0,
-              ),
-            );
+            for (const [a, b] of fillSegs)
+              g.add(
+                box(b - a, fillH, Df, contMat, (a + b) / 2, wallH + fillH / 2, 0),
+              );
           }
           // Single SLIM header beam at the eave, both flavours (replaces the
           // skipped wall top rail). Was fw*1.4 and stacked on the top rail — a
           // chunky band the user asked to thin (2026-07-21).
-          g.add(box(wallW, fw * 0.6, 0.16, fmat, wallW / 2, wallH, 0));
+          // Broken across EXISTING bays like the rails: it used to run the whole
+          // wall and read as a frame over the stone, right into a pillar corner.
+          for (const [a, b] of railSegs)
+            g.add(box(b - a, fw * 0.6, 0.16, fmat, (a + b) / 2, wallH, 0));
           // Posts continue up through the fill, aligned to the unit dividers.
           // CENTRED on the glass plane (z=0), not pushed to +z: the FRONT wall is
           // mirrored (rotation.y=PI + scale.x=-1 ⇒ local +z faces AWAY from the
@@ -4273,20 +4315,37 @@
               b.userData.isUnderExistingHead = true;
               scene.add(b);
             };
-            // The two side walls follow the slope. Rotating a z-aligned bar by
-            // -atan(m) about X gives it exactly the plane's rise, and the run
-            // stays B because the length is taken along the slope.
-            for (const x of [0, W])
-              put(
-                new THREE.BoxGeometry(D, T, B / Math.cos(a)),
-                x,
-                h0 + (m * B) / 2 - T / 2 - eps,
-                B / 2,
-                -a,
-              );
-            // The front wall is level: the plane has no x component, so the cut
-            // is one height all the way across it.
-            put(new THREE.BoxGeometry(W, T, D), W / 2, h0 + m * B - T / 2 - eps, B);
+            // One bar per wall that EXISTS, broken across its existing bays
+            // (dims.heads). Older callers without it get the three-wall set.
+            const heads = dims.heads || [
+              { run: "z", at: 0, len: B, gaps: [] },
+              { run: "x", at: B, len: W, gaps: [] },
+              { run: "z", at: W, len: B, gaps: [] },
+            ];
+            for (const hd of heads)
+              for (const [r0, r1] of runsOutside(hd.len, hd.gaps || [])) {
+                const mid = (r0 + r1) / 2;
+                if (hd.run === "z")
+                  // A side wall follows the slope. Rotating a z-aligned bar by
+                  // -atan(m) about X gives it exactly the plane's rise, and the
+                  // length is taken along the slope.
+                  put(
+                    new THREE.BoxGeometry(D, T, (r1 - r0) / Math.cos(a)),
+                    hd.at,
+                    h0 + m * mid - T / 2 - eps,
+                    mid,
+                    -a,
+                  );
+                // A wall along x is level: the plane has no x component, so the
+                // cut is one height all the way across it.
+                else
+                  put(
+                    new THREE.BoxGeometry(r1 - r0, T, D),
+                    mid,
+                    h0 + m * hd.at - T / 2 - eps,
+                    hd.at,
+                  );
+              }
           }
         }
 
@@ -5241,6 +5300,14 @@
             ),
           );
         } else {
+          // An EXISTING PILLAR at a corner: both walls' touching units are
+          // existing bays. bSpec's front end (x1) meets the front wall's x0;
+          // dSpec's front end (x1, it runs house -> front too) meets the front
+          // wall's x1. Neither wall draws a corner post there.
+          const pillarLeft =
+            !!bSpec && !!cSpec && endIsExisting(bSpec, 1) && endIsExisting(cSpec, 0);
+          const pillarRight =
+            !!dSpec && !!cSpec && endIsExisting(dSpec, 1) && endIsExisting(cSpec, 1);
           if (bSpec) {
             // Side wall: plain rotation, local +z stays on the camera side.
             const wallB = buildWall(
@@ -5260,6 +5327,7 @@
               // wall, so this post stops at that wall's inner face and butts
               // into it instead of crossing it.
               [0, cSpec ? -CORNER_HALF : 0],
+              [false, pillarLeft],
             );
             wallB.rotation.y = -Math.PI / 2;
             wallB.position.set(0, 0, 0);
@@ -5289,6 +5357,7 @@
               // corner as one member. x1 only exists as a corner in a 3-wall
               // room; in the AB/BC pairs that end is free and must not grow.
               [bSpec ? CORNER_HALF : 0, dSpec ? CORNER_HALF : 0],
+              [pillarLeft, pillarRight],
             );
             wallC.rotation.y = Math.PI;
             wallC.scale.x = -1;
@@ -5337,6 +5406,7 @@
               // front wall. Local +x runs house -> front here too, so it is the
               // x1 end on BOTH side walls.
               [0, -CORNER_HALF],
+              [false, pillarRight],
             );
             wallD.rotation.y = Math.PI / 2;
             wallD.scale.x = -1;
@@ -5441,6 +5511,21 @@
             frameHex: fc,
             headT:
               thinFw(((cSpec || bSpec || {}).frame_width_in || 2) / 12) * 0.6,
+            // Which head bars to draw: ONE PER WALL THAT EXISTS, never the
+            // house side. A two-wall or one-wall room used to get all three,
+            // so a bar ran across the top of a wall nobody configured (user,
+            // 2026-09-29). `run` is the world axis the wall lies along, `at`
+            // its fixed coordinate, and `gaps` its existing bays -- the bar
+            // breaks across each one, because nothing is built over a kept
+            // stone column. Each wall's local x IS its world run coordinate
+            // (bSpec/dSpec: z, cSpec and the single wall: x).
+            heads: singleWall
+              ? [{ run: "x", at: 0, len: wallW_C, gaps: existingSpansFt(bSpec) }]
+              : [
+                  bSpec && { run: "z", at: 0, len: wallW_B, gaps: existingSpansFt(bSpec) },
+                  cSpec && { run: "x", at: wallW_B, len: wallW_C, gaps: existingSpansFt(cSpec) },
+                  dSpec && { run: "z", at: wallW_C, len: wallW_B, gaps: existingSpansFt(dSpec) },
+                ].filter(Boolean),
           });
           return;
         }

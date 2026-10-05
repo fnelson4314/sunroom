@@ -1,0 +1,230 @@
+{
+ "_doc": "THE definition of every gallery tag. The labeling agents, the calibration page and (later) the app filter all read this file, so a tag means one thing everywhere. 'unknown' always means the photo does not show it; filters only match a definite value.",
+ "tags": [
+  {
+   "key": "usable",
+   "values": [
+    "yes",
+    "no"
+   ],
+   "def": "yes = a FINISHED sunroom, screen room or patio cover, and the room itself is CLEARLY visible: you could point at its walls, units and roof. no = before photo, construction in progress, deck or foundation only, not a sunroom, OR the room is obscured: trees/shrubs/structures hide much of it, too distant, dark or dim, blinds or curtains hide most units, seen through doorways, screen mesh too faint to read as screen, or an unusual one-off (indoor pool enclosure). When in doubt, no: a customer only ever sees the best examples."
+  },
+  {
+   "key": "view",
+   "values": [
+    "exterior",
+    "interior"
+   ],
+   "def": "Where the camera is standing."
+  },
+  {
+   "key": "roof_style",
+   "values": [
+    "studio",
+    "gable",
+    "roof_only",
+    "under_existing",
+    "unknown"
+   ],
+   "def": "studio = one flat slope falling away from the house (shed roof). gable = two slopes meeting at a ridge, triangular end facing out. roof_only = an open patio cover on posts with NO walls. under_existing = walls built beneath a roof that was already there (the house's own roof/porch roof continues over it, no new roof structure)."
+  },
+  {
+   "key": "existing_roof_shape",
+   "values": [
+    "studio",
+    "gable",
+    "unknown",
+    "none"
+   ],
+   "def": "UNDER_EXISTING builds only: the shape of the existing roof the room sits under (studio = single slope, gable = triangular end). none for every other roof style."
+  },
+  {
+   "key": "room_type",
+   "values": [
+    "glass",
+    "screen",
+    "none",
+    "unknown"
+   ],
+   "def": "glass = glazed windows/doors. screen = insect-screen mesh panels (dark, matte, see-through, no reflections). none = roof_only cover with no walls."
+  },
+  {
+   "key": "walls",
+   "values": [
+    "1",
+    "2",
+    "3",
+    "unknown"
+   ],
+   "def": "How many walls the ROOM has (not how many are in frame). 1 = fills a recess, one wall across. 2 = an L in a house corner. 3 = projects straight out from a flat house wall. unknown when the photo cannot tell."
+  },
+  {
+   "key": "frame_color",
+   "values": [
+    "white",
+    "tan",
+    "bronze",
+    "unknown"
+   ],
+   "def": "Colour of the aluminium/vinyl frames. Compare against white things in the same photo (house trim, gutters, soffit): tan = clearly beige/almond/sandstone NEXT TO white. Shade, evening sun and warm light make white frames look tan; if there is no white reference or the light is warm, answer white only if it looks white, otherwise unknown. bronze = dark brown."
+  },
+  {
+   "key": "all_doors",
+   "values": [
+    "yes",
+    "no",
+    "unknown"
+   ],
+   "def": "yes = EVERY visible unit on the room is a door (sliding or hinged), i.e. glass to the floor with door hardware, no windows. Look for handles and tracks."
+  },
+  {
+   "key": "doors",
+   "values": [
+    "none",
+    "sliding",
+    "hinged",
+    "both",
+    "unknown"
+   ],
+   "def": "Door types visible. Sliding is by far the most common: two tall glass panels with a meeting stile and a small recessed pull, glass to the floor. Call hinged ONLY with a clear hinged cue: hinges, a knob or lever handle, a storm/screen door with a closer, or french doors with two swinging leaves. If the only cue is glass to the floor, it is sliding."
+  },
+  {
+   "key": "kneewall",
+   "values": [
+    "solid",
+    "glass",
+    "none",
+    "mixed",
+    "unknown"
+   ],
+   "def": "The low section under the windows. solid = opaque panel. glass = a separate low glass panel below a horizontal rail. none = glass/screen runs all the way to the floor everywhere. mixed = some bays solid, some not."
+  },
+  {
+   "key": "kneewall_material",
+   "values": [
+    "panel",
+    "vinyl",
+    "hardieboard",
+    "unknown"
+   ],
+   "def": "Only when a solid kneewall is visible. panel = smooth flat aluminium panel, no courses. vinyl = horizontal lap courses, slight sheen, vinyl trim. hardieboard = horizontal lap courses, matte painted fiber-cement, crisper deeper shadow lines, often wood-grain. If lap courses but you cannot tell vinyl from hardie, say unknown."
+  },
+  {
+   "key": "transom",
+   "values": [
+    "glass",
+    "solid",
+    "none",
+    "unknown"
+   ],
+   "def": "A separate horizontal section ABOVE the windows/doors, on ANY visible wall. CHECK THE SIDE WALLS: on gables the side walls often carry a band between the top of the doors/windows and the eave, even when the front units run straight up to the gable triangle. On a gable front, a band between the units and the triangle is also a transom. glass = glazed, solid = opaque panel (lap siding or aluminium). If walls differ, answer the one that is present (solid if any wall has a solid band and none has glass; glass if any has glass). none only if no visible wall has one."
+  },
+  {
+   "key": "wing",
+   "values": [
+    "glass",
+    "solid",
+    "screen",
+    "none",
+    "unknown"
+   ],
+   "def": "STUDIO roofs (rooms AND roof_only studio covers): the triangle/trapezoid on a SIDE wall between the wall top and the sloped roof. none for gables and for studios without one."
+  },
+  {
+   "key": "gable_end",
+   "values": [
+    "glass",
+    "solid",
+    "screen",
+    "none",
+    "unknown"
+   ],
+   "def": "GABLE only: the triangle under the ridge on the front. none when not a gable."
+  },
+  {
+   "key": "overbuild",
+   "values": [
+    "yes",
+    "no",
+    "unknown"
+   ],
+   "def": "yes = the new sunroom roof is built OVER the house's existing roof (tie-in onto the house roof shingles) rather than mounted on the house wall below the eave. Only answer when the roof/house junction is in frame."
+  },
+  {
+   "key": "second_story",
+   "values": [
+    "yes",
+    "no",
+    "unknown"
+   ],
+   "def": "yes = the SUNROOM itself is built at second-story level: its floor is up at the house's upper floor, on tall posts, a tall deck or a raised foundation. NOT about how many stories the house has. A room a few steps up is 'raised', not second_story."
+  },
+  {
+   "key": "house_siding",
+   "values": [
+    "vinyl",
+    "hardieboard",
+    "brick",
+    "stone",
+    "stucco",
+    "other",
+    "unknown"
+   ],
+   "def": "Main cladding of the HOUSE where it meets the room. vinyl = thin hollow-looking courses, slight sheen, J-channel around windows, visible seams/laps every few feet, often wavy. hardieboard = fiber cement: thicker, very straight flat courses, matte PAINTED finish (often a deeper colour), crisp wide corner and window trim boards, often a subtle wood grain; common on newer homes. If it is lap siding and does NOT show vinyl's cues, it is usually hardieboard. unknown only if the siding is not visible enough."
+  },
+  {
+   "key": "roof_material",
+   "values": [
+    "shingle",
+    "aluminum",
+    "unknown"
+   ],
+   "def": "Top surface of the sunroom roof. aluminum = smooth or ribbed insulated panels, no shingles."
+  },
+  {
+   "key": "skylights",
+   "values": [
+    "yes",
+    "no",
+    "unknown"
+   ],
+   "def": "Skylights in the sunroom roof."
+  },
+  {
+   "key": "raised",
+   "values": [
+    "yes",
+    "no",
+    "unknown"
+   ],
+   "def": "yes = the room stands on a raised deck or tall foundation, floor well above ground (steps up to it)."
+  },
+  {
+   "key": "quality",
+   "values": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5"
+   ],
+   "def": "How good this photo is to show a customer. 5 = sharp, well lit, whole room clearly visible, attractive. 3 = fine. 1 = poor (dark, blurry, cluttered, cropped)."
+  },
+  {
+   "key": "people",
+   "values": [
+    "yes",
+    "no"
+   ],
+   "def": "Any person visible, even partly."
+  },
+  {
+   "key": "house_number",
+   "values": [
+    "yes",
+    "no"
+   ],
+   "def": "A street number, mailbox number or licence plate is readable."
+  }
+ ]
+}

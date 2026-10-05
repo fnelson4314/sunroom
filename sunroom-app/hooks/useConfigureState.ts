@@ -628,6 +628,42 @@ export function sidingSqFt(state: ConfigureState): number {
  * A wing is STUDIO-only and a solid gable is GABLE-only, so a leftover toggle
  * from the other sub-style cannot bill for a panel that is not drawn.
  */
+/**
+ * Every post a patio cover STANDS ON the ground, which is the number of pier
+ * footings under it. A studio draws its count across the front; a gable draws
+ * it down BOTH side runs plus the centre post under the peak (scene.html's
+ * postSpots), so 2n + 1. Change one, change the other.
+ */
+export function roofOnlyTotalPosts(state: ConfigureState): number {
+  if (state.roofStyle !== "roof_only" || !state.roofOnlySubStyle) return 0;
+  const n = roofOnlyPostCountFor(
+    state.roofOnlyWidthIn,
+    state.roofOnlyDepthIn,
+    state.roofOnlySubStyle,
+    state.roofOnlyPostCount,
+  );
+  return state.roofOnlySubStyle === "gable" ? 2 * n + 1 : n;
+}
+
+/**
+ * The pier footings under a patio cover's posts (user, 2026-09-30). Priced off
+ * the deck step's own "Concrete Piers" row, one per post, and DERIVED here at
+ * pricing time rather than written into lineItems, so changing the post count
+ * can never leave a stale quantity behind. That deck row stays where it is and
+ * bills independently when ticked there.
+ */
+export function roofOnlyPierLine(
+  state: ConfigureState,
+  allOptions: Option[],
+): { option: Option; qty: number; amount: number } | null {
+  if (!state.roofOnlyPierFootings) return null;
+  const qty = roofOnlyTotalPosts(state);
+  if (qty <= 0) return null;
+  const option = allOptions.find((o) => /^concrete piers$/i.test(o.name.trim()));
+  if (!option) return null;
+  return { option, qty, amount: option.unit_price * qty };
+}
+
 export function roofOnlySolidPanels(state: ConfigureState): number {
   if (state.roofStyle !== "roof_only") return 0;
   if (state.roofOnlySubStyle === "gable")
@@ -760,6 +796,10 @@ export type ConfigureState = {
   // The rep gets the override because the derived count is a rule of thumb and
   // the cover in front of them is not (user, 2026-09-02).
   roofOnlyPostCount: string;
+  // Pier footings under every post, priced off "Concrete Piers" (see
+  // roofOnlyPierLine). ON for a new design; a draft saved before this existed
+  // hydrates OFF, so reopening an old quote cannot move its price.
+  roofOnlyPierFootings: boolean;
   // Solid infill on a patio cover, and what it is made of. Structure-wide
   // style, the same shape as kneewallSolidStyle — one material for whichever
   // panels are on, because a cover with a vinyl gable and a hardieboard wing is
@@ -1214,6 +1254,7 @@ const initialState: ConfigureState = {
   roofOnlyDepthIn: "",
   roofOnlyWallHeightIn: "",
   roofOnlyPostCount: "",
+  roofOnlyPierFootings: true,
   roofOnlySolidStyle: "panel",
   roofOnlyWingLeft: false,
   roofOnlyWingRight: false,
@@ -1518,6 +1559,9 @@ export function useConfigureState() {
 
   const setRoofOnlyPostCount = (val: string) =>
     setState((prev) => ({ ...prev, roofOnlyPostCount: val }));
+
+  const setRoofOnlyPierFootings = (on: boolean) =>
+    setState((prev) => ({ ...prev, roofOnlyPierFootings: on }));
 
   const setRoofOnlySolidStyle = (style: SolidMaterial) =>
     setState((prev) => ({ ...prev, roofOnlySolidStyle: style }));
@@ -2664,6 +2708,9 @@ export function useConfigureState() {
       total += option.unit_price * (parseFloat(qty) || 0);
     });
 
+    const piers = roofOnlyPierLine(state, allOptions);
+    if (piers) total += piers.amount;
+
     const underbuild = getUnderbuildCharge(allOptions);
     if (underbuild) total += underbuild.amount;
 
@@ -2676,7 +2723,20 @@ export function useConfigureState() {
   const buildPriceBreakdown = (
     allOptions: Option[],
   ): Array<{ name: string; amount: number; detail: string }> => {
-    const items: Array<{ name: string; amount: number; detail: string }> = [];
+    // Every line carries the configurator STEP it was chosen on, and the list
+    // is sorted by it on the way out (user, 2026-09-30): demo, concrete, deck,
+    // walls, roof, electrical, misc -- the order the rep built it in, so the
+    // summary, the quote and the PDF read like the appointment did. The sort
+    // is stable, so lines within a step keep the order they were added in.
+    const items: Array<{
+      step: number;
+      name: string;
+      amount: number;
+      detail: string;
+    }> = [];
+    const stepOfCategory = (c: string) =>
+      ({ demo: 2, concrete: 3, deck: 4, deck_options: 4, electrical: 7 })[c] ??
+      8;
     const getOption = (id: string) => allOptions.find((o) => o.id === id);
     const isScreenRoom = isScreenRoomLine(state);
 
@@ -2688,6 +2748,7 @@ export function useConfigureState() {
           const cost = state.wallType!.unit_price * wFt * hFt;
           if (cost > 0)
             items.push({
+          step: 5,
               name: `Wall ${wall.id} — ${state.wallType!.name}`,
               amount: cost,
               detail: `${wall.widthIn}″ × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
@@ -2702,6 +2763,7 @@ export function useConfigureState() {
             const cost = handrailOpt.unit_price * totalLinFt;
             if (cost > 0)
               items.push({
+          step: 5,
                 name: handrailOpt.name,
                 amount: cost,
                 detail: `${totalLinFt} lin ft`,
@@ -2719,6 +2781,7 @@ export function useConfigureState() {
           if (doorOpt) {
             const extra = totalDoors - 1;
             items.push({
+          step: 5,
               name: doorOpt.name,
               amount: doorOpt.unit_price * extra,
               detail: `${extra} additional door${extra > 1 ? "s" : ""}`,
@@ -2739,6 +2802,7 @@ export function useConfigureState() {
               : "";
           if (cost > 0)
             items.push({
+          step: 5,
               name: `Wall ${wall.id} — ${state.wallType!.name}`,
               amount: cost,
               detail: `${wall.widthIn}″${less} × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
@@ -2752,6 +2816,7 @@ export function useConfigureState() {
       const solidOpt = allOptions.find((o) => o.name.includes("Solid Wing Panel"));
       if (solidOpt)
         items.push({
+          step: 6,
           name: solidOpt.name,
           amount: solidOpt.unit_price * roPanels,
           detail:
@@ -2772,6 +2837,7 @@ export function useConfigureState() {
         const cost = state.roofType.unit_price * sqft;
         if (cost > 0)
           items.push({
+          step: 6,
             name: `Roof — ${state.roofType.name}`,
             amount: cost,
             // Both numbers, because the customer measured the first one and is
@@ -2787,12 +2853,22 @@ export function useConfigureState() {
         const cost = state.roofType.unit_price * sqft;
         if (sqft > 0)
           items.push({
+          step: 6,
             name: `Roof — ${state.roofType.name}`,
             amount: cost,
             detail: `(${width}+2) × (${depth}+1) ft = ${effectiveW} × ${effectiveD} ft (${sqft} sq ft incl. overhangs)`,
           });
       }
     }
+
+    const piers = roofOnlyPierLine(state, allOptions);
+    if (piers)
+      items.push({
+        step: 6,
+        name: piers.option.name,
+        amount: piers.amount,
+        detail: `${piers.qty} each (pier footing under every post)`,
+      });
 
     Object.entries(state.lineItems).forEach(([optionId, qty]) => {
       const option = getOption(optionId);
@@ -2801,6 +2877,7 @@ export function useConfigureState() {
       const cost = option.unit_price * quantity;
       if (cost > 0)
         items.push({
+          step: stepOfCategory(option.category),
           name: option.name,
           amount: cost,
           detail: `${quantity} ${option.unit_type.replace(/_/g, " ")}`,
@@ -2816,6 +2893,7 @@ export function useConfigureState() {
     wallAddOnLines(state, allOptions).forEach((line) => {
       if (line.amount > 0)
         items.push({
+          step: 5,
           name: `Wall ${line.wallId} — ${line.option.name}`,
           amount: line.amount,
           detail: `${line.quantity} ${line.option.unit_type.replace(/_/g, " ")}`,
@@ -2833,6 +2911,7 @@ export function useConfigureState() {
       const cost = line.option.unit_price * line.qty;
       if (cost > 0)
         items.push({
+          step: 5,
           name: `Wall ${wall.id} - ${line.option.name}`,
           amount: cost,
           detail: `${line.qty} ${line.option.unit_type.replace(/_/g, " ")}`,
@@ -2846,6 +2925,7 @@ export function useConfigureState() {
       const cost = option.unit_price * quantity;
       if (cost > 0)
         items.push({
+          step: 6,
           name: option.name,
           amount: cost,
           detail: `${quantity} ${option.unit_type.replace(/_/g, " ")}`,
@@ -2855,6 +2935,7 @@ export function useConfigureState() {
     const underbuild = getUnderbuildCharge(allOptions);
     if (underbuild)
       items.push({
+          step: 5,
         name: underbuild.option.name,
         amount: underbuild.amount,
         detail: `${underbuild.qty} sq ft (width x height of every wall, auto)`,
@@ -2863,12 +2944,15 @@ export function useConfigureState() {
     const siding = getSidingCharge(allOptions);
     if (siding)
       items.push({
+          step: state.roofStyle === "roof_only" ? 6 : 5,
         name: siding.option.name,
         amount: siding.amount,
         detail: `${siding.qty} sq ft (vinyl/hardieboard solid sections, auto)`,
       });
 
-    return items;
+    return items
+      .sort((x, y) => x.step - y.step)
+      .map(({ step: _step, ...line }) => line);
   };
 
   // ─── Validation ────────────────────────────────────────────────────────────
@@ -3038,7 +3122,7 @@ export function useConfigureState() {
         .filter(([v]) => !v)
         .map(([, label]) => label);
       if (missing.length)
-        out.push(`Step 1: the roof needs ${missing.join(", ")}`);
+        out.push(`Step 6: the roof needs ${missing.join(", ")}`);
       return out;
     }
     if (state.roofStyle === "under_existing") {
@@ -3422,6 +3506,9 @@ export function useConfigureState() {
           // Drafts saved before shared solid styles existed have none — keep the
           // default rather than hydrating the whole object away as undefined.
           solidStyles: { ...prev.solidStyles, ...(saved.solidStyles ?? {}) },
+          // Missing = saved before pier footings existed: OFF, so a stored
+          // quote does not gain a line (and a new total) just by being opened.
+          roofOnlyPierFootings: saved.roofOnlyPierFootings ?? false,
         };
         // ── Re-derive the door add-ons instead of trusting the stored copy ──
         //
@@ -3467,6 +3554,7 @@ export function useConfigureState() {
     setRoofOnlyDepthIn,
     setRoofOnlyWallHeightIn,
     setRoofOnlyPostCount,
+    setRoofOnlyPierFootings,
     setRoofOnlySolidStyle,
     setRoofOnlyWing,
     setRoofOnlyGableSolid,
@@ -3567,7 +3655,22 @@ export type BlockerTarget = {
   photo?: boolean;
   step?: number;
   wallId?: "A" | "B" | "C";
+  /**
+   * The nativeID of the field itself. Landing at the TOP of a step is not
+   * enough: step 5 opens on the gable/wing chooser and the wall-type grid, and
+   * on an iPad the transom box is a screen and a half below them. A rep
+   * pressed "set a transom height", saw wall types, and read it as the button
+   * going nowhere (2026-09-30). configure.tsx scrolls this into view.
+   */
+  anchor?: string;
 };
+
+/** Every field a blocker can point INTO, as the nativeID it carries. */
+export const BLOCKER_ANCHORS = {
+  panelHeights: "blocker-panel-heights",
+  wallDims: "blocker-wall-dims",
+  roofOnlyDims: "blocker-roof-only-dims",
+} as const;
 
 export const blockerTarget = (reason: string): BlockerTarget | null => {
   if (/^Photo:/.test(reason)) return { photo: true };
@@ -3576,9 +3679,19 @@ export const blockerTarget = (reason: string): BlockerTarget | null => {
   // "wall B" in the dimension rows, "Wall B is one sliding window ..." at the
   // start of an engineering message - hence the i.
   const wall = /\bwall ([ABC])\b/i.exec(reason)?.[1];
-  return wall
-    ? { step, wallId: wall.toUpperCase() as "A" | "B" | "C" }
-    : { step };
+  const anchor =
+    /set a (transom|kneewall) height|(transom|kneewall|chairrail) is on but/.test(reason)
+      ? BLOCKER_ANCHORS.panelHeights
+      : step === 5 && /needs (a width|a height|width and height)|^Step 5: Wall [ABC] at /.test(reason)
+        ? BLOCKER_ANCHORS.wallDims
+        : /the roof needs/.test(reason)
+          ? BLOCKER_ANCHORS.roofOnlyDims
+          : undefined;
+  return {
+    step,
+    ...(wall && { wallId: wall.toUpperCase() as "A" | "B" | "C" }),
+    ...(anchor && { anchor }),
+  };
 };
 
 // ─── ENGINEERING LIMITS ───────────────────────────────────────────────────────

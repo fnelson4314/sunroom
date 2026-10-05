@@ -308,6 +308,111 @@ const structureFraction = (page) =>
       console.log(`viewer: the ${label} under-existing cut carries a head member on it`);
     }
 
+    // ── Head bars only on walls that EXIST; none over an existing bay; no
+    //    corner post where two existing bays meet (user, 2026-09-29) ─────────
+    // A two-wall under-existing room showed a bar across the top of a third
+    // wall nobody configured. Existing bays (a kept stone column) must be a
+    // straight gap, and a corner where BOTH walls end in one is a pillar.
+    const level = { normal: [0, -1, 0], constant: WALL_FT, level: true };
+    const ue = { style: "under_existing", mount_height_in: WALL_FT * 12, colour: "white" };
+    const probe = (page) =>
+      page.evaluate((DEPTH) => {
+        const bars = [];
+        let cornerPosts = 0;
+        window.__scene.traverse((o) => {
+          if (!o.isMesh || !o.geometry || !o.geometry.parameters) return;
+          o.updateMatrixWorld(true);
+          const p = o.geometry.parameters;
+          if (o.userData && o.userData.isUnderExistingHead) {
+            const axis = p.width > p.depth ? "x" : "z";
+            const half = (axis === "x" ? p.width : p.depth) / 2;
+            bars.push(
+              [-half, half].map((d) => {
+                const v = new THREE.Vector3(axis === "x" ? d : 0, 0, axis === "x" ? 0 : d)
+                  .applyMatrix4(o.matrixWorld);
+                return [v.x, v.z];
+              }),
+            );
+            return;
+          }
+          // ANY framing box that reaches the A/B corner column. Not just a
+          // full-height post: the first version of this check passed while a
+          // 2in stub of sill and top rail, and the eave beam running into the
+          // corner, were all still drawn there (user, 2026-09-29).
+          if (o.geometry.type !== "BoxGeometry") return;
+          const bb = new THREE.Box3().setFromObject(o);
+          if (bb.min.x < 0.3 && bb.max.x > -0.3 && bb.min.z < DEPTH + 0.3 && bb.max.z > DEPTH - 0.3)
+            cornerPosts++;
+        });
+        return { bars, cornerPosts };
+      }, DEPTH_FT);
+
+    {
+      // Two walls, AB: a side wall and the front. No far wall, no far bar.
+      const page = await open(
+        browser,
+        basePayload({
+          walls: [wall("A", DEPTH_FT * 12), wall("B", WIDTH_FT * 12)],
+          wallCombo: "AB",
+          threeWall: false,
+          roof: ue,
+          roofline: [[0.1, 0.4], [0.9, 0.4]],
+          clipPlane: level,
+        }),
+      );
+      const { bars } = await probe(page);
+      await page.close();
+      assert.strictEqual(bars.length, 2, `2-wall: one head bar per wall, got ${bars.length}`);
+      // A bar RUNNING ALONG the far side has both ends there; the front bar
+      // only touches it at one end, which is correct.
+      assert(
+        !bars.some(([[xa], [xb]]) => xa > WIDTH_FT - 0.5 && xb > WIDTH_FT - 0.5),
+        "2-wall: a head bar stands on the far side, where there is no wall",
+      );
+      console.log("viewer: a two-wall room gets two head bars, not three");
+    }
+
+    {
+      // Wall A ends in an existing bay, the front wall starts with one: a
+      // pillar at the A/B corner.
+      const withEnd = (w, end) => {
+        const i = end === 0 ? 0 : w.units.length - 1;
+        w.units[i] = { ...w.units[i], panel_type: "existing" };
+        return w;
+      };
+      const plain = await open(
+        browser,
+        basePayload({ roof: ue, roofline: [[0.1, 0.4], [0.9, 0.4]], clipPlane: level }),
+      );
+      const before = await probe(plain);
+      await plain.close();
+      const page = await open(
+        browser,
+        basePayload({
+          walls: [
+            withEnd(wall("A", DEPTH_FT * 12), 1),
+            withEnd(wall("B", WIDTH_FT * 12), 0),
+            wall("C", DEPTH_FT * 12),
+          ],
+          roof: ue,
+          roofline: [[0.1, 0.4], [0.9, 0.4]],
+          clipPlane: level,
+        }),
+      );
+      const after = await probe(page);
+      await page.close();
+      assert(before.cornerPosts > 0, "premise: a plain corner has a post");
+      assert.strictEqual(after.cornerPosts, 0, "a pillar corner must draw no corner post");
+      // Wall A's last third (8..12ft along z) and the front's first third
+      // (0..6.67ft along x) are gaps: no head bar may run over them.
+      for (const [[x0, z0], [x1, z1]] of after.bars) {
+        if (Math.abs(x0) < 0.3 && Math.abs(x1) < 0.3)
+          assert(Math.max(z0, z1) < DEPTH_FT * (2 / 3) + 0.3, "head bar runs over wall A's existing bay");
+        if (Math.abs(z0 - DEPTH_FT) < 0.3 && Math.abs(z1 - DEPTH_FT) < 0.3)
+          assert(Math.min(x0, x1) > WIDTH_FT / 3 - 0.3, "head bar runs over the front's existing bay");
+      }
+      console.log("viewer: existing bays are a straight gap, and a pillar corner has no post");
+    }
   } finally {
     await browser.close();
   }

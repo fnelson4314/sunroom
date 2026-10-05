@@ -32,6 +32,7 @@ import {
   operableSideFor,
   unitSlides,
   wallTypeColorLabel,
+  BLOCKER_ANCHORS,
 } from "@/hooks/useConfigureState";
 import React, { useEffect, useState } from "react";
 import {
@@ -1914,7 +1915,7 @@ export default function WallBuilder({
         }}
       />
 
-      <View style={styles.sectionCard}>
+      <View style={styles.sectionCard} nativeID={BLOCKER_ANCHORS.wallDims}>
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionLabel}>
             Dimensions, wall {activeWall.id}
@@ -1998,6 +1999,7 @@ export default function WallBuilder({
             widest, and on a phone there is no "beside". */}
         {hasDims && (anyWallHasTransom || anyWallHasKneewall) && (
           <View
+            nativeID={BLOCKER_ANCHORS.panelHeights}
             style={[
               styles.heightsBlock,
               needsHeights && styles.heightsBlockAlert,

@@ -975,7 +975,18 @@ async function solveScene(body) {
           `composite will draw one wall twice.`,
       );
     }
-    camParams = solveCameraThreeWallAutoFit(pts, dims, photoW, photoH);
+    // Under an existing roof the two roof-edge clicks are the front wall's TOP
+    // corners, and they go INTO the fit (see solveCameraThreeWall). Only with
+    // exactly six capture points and both clicks, so the indices are the ones
+    // the solver expects; every other capture sends the same six as before.
+    const roofFit =
+      spec.roof.style === "under_existing" &&
+      pts.length === 6 &&
+      Array.isArray(body.roofPts) &&
+      body.roofPts.length === 2;
+    camParams = solveCameraThreeWallAutoFit(
+      roofFit ? [...pts, ...body.roofPts] : pts, dims, photoW, photoH,
+    );
     if (camParams.fittedDims) {
       dims.wallW_B = camParams.fittedDims.wallW_B;
       dims.wallW_C = camParams.fittedDims.wallW_C;
@@ -1132,7 +1143,10 @@ async function solveScene(body) {
       // state riding all the way out to the browser in the payload.
       camParams.solvedHeight = h;
       wallsToRoofEdge = true;
-    } else if (h) {
+    } else if (h && (h >= solved * 1.5 || h < solved * 0.97)) {
+      // Within 3% UNDER the header is agreement, not a mis-click: the roof-edge
+      // clicks are fitted level with the house-side tops (roofFit above), so
+      // they read back at the header to within the fit's own error.
       console.warn(
         `[render] WARNING: roof-edge points back-project to ${h.toFixed(2)}ft ` +
           `against a ${solved.toFixed(2)}ft header — ignoring them and building ` +

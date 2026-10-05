@@ -620,6 +620,19 @@ function solveCamera(pts, dims, photoW, photoH) {
 function solveCameraThreeWall(pts, dims, photoW, photoH) {
   const { wallW_B: D, wallW_C: Wb, wallH } = dims;
 
+  // Points 7-8, when the caller passes them, are an UNDER-EXISTING capture's
+  // roof-edge clicks: the front wall's two TOP corners, BC then AB (camera.tsx
+  // labels them in that order). They sit at the same height as the house-side
+  // tops because the room's top is level under the existing beam.
+  //
+  // WITHOUT THEM THE SIDE WALLS' TOP EDGE IS UNCONSTRAINED, and auto-fit used
+  // that freedom to buy a lower pixel error with a wrong camera (session
+  // 19ac65d7, 2026-10-05): it stretched an 18ft front to 21.6ft, pinned the lens
+  // at 40deg, and drew wall A's top rising 22px where the photo's beam rises
+  // 57px -- so the 2D clip (the clicks) and the 3D frames disagreed and the
+  // transom came out a wedge. Measured over the 10 real captures that carry
+  // them, the miss between wall A's drawn slope and the clicked roofline fell
+  // from 172px total to 53px.
   const worldPts = [
     [0, wallH, 0],
     [Wb, wallH, 0],
@@ -627,6 +640,8 @@ function solveCameraThreeWall(pts, dims, photoW, photoH) {
     [0, 0, 0],
     [Wb, 0, D],
     [0, 0, D],
+    [Wb, wallH, D],
+    [0, wallH, D],
   ].slice(0, Math.max(4, pts.length));
 
   const imagePts = pts

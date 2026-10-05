@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import warm_jwks
 from app.observability import init_sentry
 from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
-from app.routers import catalog, sessions, generate, share
+from app.routers import catalog, sessions, generate, share, gallery
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ app.include_router(generate.router, prefix="/generate", tags=["Generate"])
 # unguessable token and nothing else. The only unauthenticated router; see
 # app/routers/share.py for the rules it keeps.
 app.include_router(share.router, prefix="/share", tags=["Share"])
+app.include_router(gallery.router, prefix="/gallery", tags=["Gallery"])
 
 @app.get("/")
 def health_check():

@@ -14,6 +14,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
+import { publishExampleDesign } from "@/components/ExamplesSheet";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
 import type { Option } from "@/hooks/useConfigureState";
@@ -131,6 +132,12 @@ export default function ConfigureScreen() {
   // error. The effect fills it in after the first render, which is before any
   // navigation can fire.
   const autoSaveRef = useRef<() => Promise<string | null>>(async () => null);
+  // The Examples button in the header filters by THIS design as it is edited.
+  // Published to a store rather than passed through FlowNav, which is the
+  // header and would freeze the first render's state (see the note above).
+  useEffect(() => {
+    publishExampleDesign(localId, configure.state);
+  }, [localId, configure.state]);
   useEffect(() => {
     autoSaveRef.current = autoSaveDraft;
   });
@@ -663,7 +670,24 @@ export default function ConfigureScreen() {
     return () => {
       if (t.wallId) setActiveWallId(t.wallId);
       goToStep(step);
+      scrollToAnchor(t.anchor);
     };
+  };
+
+  // Bring the FIELD into view, not just its step: the step mounts on the
+  // next render, so this looks for the element for up to ~half a second and
+  // gives up quietly (the rep is then at the top of the right step, which is
+  // where the jump used to leave them). Web only -- nativeID is the DOM id
+  // there, and web is where the reps are.
+  const scrollToAnchor = (id?: string) => {
+    if (!id || Platform.OS !== "web" || typeof document === "undefined") return;
+    let tries = 0;
+    const seek = () => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      else if (++tries < 30) requestAnimationFrame(seek);
+    };
+    requestAnimationFrame(seek);
   };
 
   // ONE ROW PER DESIGN, even if two taps land in the same second.

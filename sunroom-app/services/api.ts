@@ -247,6 +247,52 @@ export const getRepEmails = async (): Promise<Record<string, string>> => {
   return response.data ?? {};
 };
 
+// ── Example photos (past jobs) ───────────────────────────────────────────────
+// The tag INDEX is fetched once per app load and filtered on the device; the
+// photos themselves are past customers' homes in a PRIVATE bucket, so each is
+// reached through a signed link the backend mints for an hour.
+export type GalleryEntry = { id: string; tags: Record<string, string>; reviewed?: boolean };
+
+let galleryIndex: Promise<GalleryEntry[]> | null = null;
+export const getGalleryIndex = (): Promise<GalleryEntry[]> => {
+  if (!galleryIndex) {
+    galleryIndex = api.get("/gallery/index").then((r) => r.data ?? []);
+    // A failed fetch must not be cached, or the screen stays empty until reload.
+    galleryIndex.catch(() => { galleryIndex = null; });
+  }
+  return galleryIndex;
+};
+
+const galleryUrlCache = new Map<string, { url: string; at: number }>();
+const GALLERY_URL_TTL_MS = 50 * 60 * 1000; // links are signed for 60 minutes
+export const getGalleryUrls = async (
+  ids: string[],
+  size: "thumb" | "full",
+): Promise<Record<string, string>> => {
+  const now = Date.now();
+  const out: Record<string, string> = {};
+  const need: string[] = [];
+  for (const id of ids) {
+    const hit = galleryUrlCache.get(`${size}:${id}`);
+    if (hit && now - hit.at < GALLERY_URL_TTL_MS) out[id] = hit.url;
+    else need.push(id);
+  }
+  for (let i = 0; i < need.length; i += 40) {
+    const r = await api.post("/gallery/urls", { ids: need.slice(i, i + 40), size });
+    for (const [id, url] of Object.entries<string>(r.data ?? {})) {
+      galleryUrlCache.set(`${size}:${id}`, { url, at: now });
+      out[id] = url;
+    }
+  }
+  return out;
+};
+
+/** Admin only: pull a photo from every rep's results. */
+export const hideGalleryPhoto = async (id: string): Promise<void> => {
+  await api.patch(`/gallery/${id}`, { hidden: true });
+  galleryIndex = null; // the next open re-reads the list without it
+};
+
 export const getSession = async (sessionId: string) => {
   const response = await api.get(`/sessions/${sessionId}`);
   return response.data;

@@ -93,6 +93,7 @@ for (let i = 0; i < 900; i++) {
     roofOnlyPostCount: pick(["", "2", "3", "5"]),
     roofOnlyWingLeft: rnd() < 0.3, roofOnlyWingRight: rnd() < 0.3,
     roofOnlyGableSolid: rnd() < 0.3,
+    roofOnlyPierFootings: rnd() < 0.6,
     roofOnlySolidStyle: pick(["panel", "vinyl", "hardieboard"]),
     underExistingShape: pick([null, "flat", "sloped"]),
     walls: ids.map(wall), wallCombo: pick(["AB", "BC", "ABC"]),
@@ -131,5 +132,62 @@ for (const state of cases) {
   assert.ok(total >= 0, `negative total ${total}`);
   assert.ok(items.every((i) => i.amount >= 0), "a negative line item");
 }
+// ── PIER FOOTINGS (user, 2026-09-30) ─────────────────────────────────────
+// One Concrete Piers per post the cover STANDS on: a studio's count across the
+// front, a gable's count down both sides plus the centre post (2n + 1).
+const piers = named(/^concrete piers$/i);
+const cover = (sub, extra = {}) => ({
+  roofStyle: "roof_only", roofOnlySubStyle: sub, roofType: null,
+  roofOnlyWidthIn: "240", roofOnlyDepthIn: "144", roofOnlyPostCount: "",
+  roofOnlyWingLeft: false, roofOnlyWingRight: false, roofOnlyGableSolid: false,
+  roofOnlyPierFootings: true, walls: [], lineItems: {}, roofAddOns: {}, wallAddOns: {},
+  ...extra,
+});
+const pierLine = () => api.buildPriceBreakdown(options).find((i) => i.name === piers.name);
+await act(() => api.hydrateFromDraft(cover("studio")));
+// 20 ft wide: ceil(20/8)+1 = 4 posts across the front.
+assert.equal(pierLine()?.amount, piers.unit_price * 4, "studio: one pier per front post");
+await act(() => api.hydrateFromDraft(cover("gable")));
+// 12 ft projection: ceil(12/8)+1 = 3 per side, x2, + the centre post = 7.
+assert.equal(pierLine()?.amount, piers.unit_price * 7, "gable: both side runs plus the centre post");
+await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyPostCount: "6" })));
+assert.equal(pierLine()?.amount, piers.unit_price * 6, "the rep's post count drives the piers");
+await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyPierFootings: false })));
+assert.equal(pierLine(), undefined, "unticked = no pier line");
+// A draft saved BEFORE footings existed must not gain a line (and a new total)
+// just by being reopened -- the quote screen persists a recomputed total.
+const legacy = cover("studio");
+delete legacy.roofOnlyPierFootings;
+await act(() => api.hydrateFromDraft(legacy));
+assert.equal(pierLine(), undefined, "an old draft hydrates with footings OFF");
+
+// ── ORDER: the summary, the quote and the PDF read in STEP order ─────────
+// demo(2) concrete(3) deck(4) walls(5) roof(6) electrical(7) misc(8).
+const byCat = (c) => options.find((o) => o.category === c);
+const stepOf = { demo: 2, concrete: 3, deck: 4, deck_options: 4, electrical: 7, miscellaneous: 8 };
+const li = {};
+for (const c of ["miscellaneous", "electrical", "deck", "concrete", "demo"]) li[byCat(c).id] = "1";
+await act(() => api.hydrateFromDraft({
+  ...cases.find((c) => c.roofStyle === "gable"),
+  selectedProductLine: line("4_inch"),
+  wallType: named(/^4" White Single Pane$/),
+  // The fixture carries no base roof rows; the roof line only needs a price.
+  roofType: { id: "roof", name: "Gable Test Roof", unit_price: 10, unit_type: "sq_ft", category: "roof_type" },
+  roofStyle: "gable",
+  walls: [{ ...wall("A"), widthIn: "120", heightIn: "96" }, { ...wall("B"), widthIn: "144", heightIn: "96" }],
+  lineItems: li, wallAddOns: {}, roofAddOns: {},
+}));
+const names = api.buildPriceBreakdown(options).map((i) => i.name);
+const stepFor = (n) => {
+  const o = options.find((x) => x.name === n);
+  if (o && stepOf[o.category]) return stepOf[o.category];
+  if (/^Roof —/.test(n)) return 6;
+  if (/^Wall /.test(n)) return 5;
+  return null;
+};
+const steps = names.map(stepFor).filter((x) => x !== null);
+assert.deepEqual(steps, [...steps].sort((x, y) => x - y), `breakdown out of step order: ${names.join(" | ")}`);
+assert.ok(steps.includes(2) && steps.includes(5) && steps.includes(6) && steps.includes(8), "the order check saw every kind of line");
+
 await act(() => tree.unmount());
 console.log(`Pricing: total equals the sum of its line items across ${checked} configurations (${seen.size} distinct line kinds exercised).`);

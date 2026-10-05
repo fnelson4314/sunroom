@@ -357,7 +357,7 @@ const roofOnlyBlockers = (st) => {
     [st.roofOnlyWallHeightIn, "a wall height"],
     [st.mountHeight, "a mount height"],
   ].filter(([v]) => !v).map(([, l]) => l);
-  if (missing.length) out.push(`Step 1: the roof needs ${missing.join(", ")}`);
+  if (missing.length) out.push(`Step 6: the roof needs ${missing.join(", ")}`);
   return out;
 };
 
@@ -374,12 +374,12 @@ assert.deepStrictEqual(roofOnlyBlockers(fullRoofOnly), [], "a complete roof-only
 for (const k of ["roofOnlyWidthIn", "roofOnlyDepthIn", "roofOnlyWallHeightIn", "mountHeight"]) {
   const blockers = roofOnlyBlockers({ ...fullRoofOnly, [k]: "" });
   assert.strictEqual(blockers.length, 1, `${k} must block`);
-  assert.ok(blockers[0].startsWith("Step 1: the roof needs"), blockers[0]);
+  assert.ok(blockers[0].startsWith("Step 6: the roof needs"), blockers[0]);
 }
 // All four missing names all four, in one line rather than four.
 assert.deepStrictEqual(
   roofOnlyBlockers({ roofType: { id: "r1" }, roofOnlySubStyle: "gable" }),
-  ["Step 1: the roof needs a post width, a post projection, a wall height, a mount height"],
+  ["Step 6: the roof needs a post width, a post projection, a wall height, a mount height"],
 );
 // The shape is required too: "roof_only" is a product, not a shape, and
 // buildRoof only understands gable/studio.
@@ -511,12 +511,42 @@ assert.deepStrictEqual(blockerTarget("Step 1: choose a product line"), { step: 1
 assert.deepStrictEqual(blockerTarget("Step 6: choose a roof type"), { step: 6 });
 assert.deepStrictEqual(
   blockerTarget("Step 5: wall B needs a width, wall C needs a height"),
-  { step: 5, wallId: "B" },
+  { step: 5, wallId: "B", anchor: "blocker-wall-dims" },
 );
+// THE FIELD, not just the step (2026-09-30): the transom box is a screen and a
+// half below the top of step 5 on an iPad, so a jump that stopped at the top
+// read as going nowhere. Each anchor must be a nativeID something renders.
 assert.deepStrictEqual(
   blockerTarget("Step 5: set a transom height - wall C unit 1 (or one default for all)"),
-  { step: 5, wallId: "C" },
+  { step: 5, wallId: "C", anchor: "blocker-panel-heights" },
 );
+assert.deepStrictEqual(
+  blockerTarget("Step 5: transom is on but has no height"),
+  { step: 5, anchor: "blocker-panel-heights" },
+);
+assert.deepStrictEqual(
+  blockerTarget("Step 6: the roof needs a post width"),
+  { step: 6, anchor: "blocker-roof-only-dims" },
+);
+{
+  const src = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
+  const sites = [
+    ["panelHeights", "./components/configure/WallBuilder.tsx"],
+    ["panelHeights", "./components/configure/ScreenRoomBuilder.tsx"],
+    ["wallDims", "./components/configure/WallBuilder.tsx"],
+    ["wallDims", "./components/configure/ScreenRoomBuilder.tsx"],
+    ["roofOnlyDims", "./components/configure/steps/Step6Roof.tsx"],
+  ];
+  for (const [k, f] of sites)
+    assert.ok(
+      src(f).includes(`nativeID={BLOCKER_ANCHORS.${k}}`),
+      `${f} must carry the ${k} anchor or its blocker jump stops at the top of the step`,
+    );
+  assert.ok(
+    /scrollToAnchor\(t\.anchor\)/.test(src("./app/configure.tsx")),
+    "fixBlocker must scroll to the anchor, not just change step",
+  );
+}
 // Not a step, and it must not be mistaken for one: this is the camera screen.
 assert.deepStrictEqual(blockerTarget("Photo: the photo was plotted for 2 walls"), {
   photo: true,

@@ -1,3 +1,4 @@
+import { ExamplesButton } from "@/components/ExamplesSheet";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
@@ -102,6 +103,8 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
 
   return (
     <>
+      <View style={styles.row}>
+      <ExamplesButton />
       <Pressable
         style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}
         onPress={() => setOpen(true)}
@@ -113,6 +116,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         </Text>
         <Icon name="chevron-down" size="sm" color={Colors.white} />
       </Pressable>
+      </View>
 
       <Modal
         visible={open}
@@ -188,6 +192,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
 }
 
 const styles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center" },
   trigger: {
     flexDirection: "row",
     alignItems: "center",

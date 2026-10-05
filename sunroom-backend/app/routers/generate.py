@@ -95,9 +95,14 @@ async def start_generation(
     load_owned_session(body.session_id, me, "id")
 
     try:
+        # Never knock a RUNNING job back to "queued": the generate screen
+        # re-sends a job that looks lost, and if the original was claimed in the
+        # meantime, resetting it here would let the re-sent copy claim it too
+        # and run a second, paid render. See the claim in generate_sunroom.
         supabase.table("configurations")\
             .update({"status": "queued"})\
             .eq("id", body.session_id)\
+            .neq("status", "generating")\
             .execute()
 
         task = generate_sunroom.delay(
@@ -132,6 +137,7 @@ async def start_generation(
         supabase.table("configurations")\
             .update({"task_id": task.id})\
             .eq("id", body.session_id)\
+            .neq("status", "generating")\
             .execute()
         logger.info(f"Task enqueued: {task.id}")
 

@@ -11,6 +11,7 @@ import { StyleSheet, Text, View } from "react-native";
 const STATUS_ICONS: Record<string, IconName> = {
   complete: "check-circle",
   failed: "alert-circle",
+  cancelled: "slash",
   generating: "loader",
   queued: "clock",
   draft: "edit-3",

@@ -114,8 +114,8 @@ function getPointLabels(
   // each index to a fixed world point.
   if (isRoofOnly) {
     return [
-      "Ledger left",
-      "Ledger right",
+      "Roof attachment point A",
+      "Roof attachment point C",
       "Bottom right",
       "Bottom left",
       "Right post base",

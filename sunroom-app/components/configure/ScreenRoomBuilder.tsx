@@ -23,6 +23,7 @@ import {
   inToCeilFt,
   inToFtLabel,
   screenGableFlatIn,
+  BLOCKER_ANCHORS,
 } from "@/hooks/useConfigureState";
 import React, { useEffect } from "react";
 import {
@@ -1117,7 +1118,7 @@ export default function ScreenRoomBuilder({
           {/* Active wall card */}
           <View style={styles.sectionCard}>
             {/* Dimensions */}
-            <View style={styles.sectionBlock}>
+            <View style={styles.sectionBlock} nativeID={BLOCKER_ANCHORS.wallDims}>
               <Text style={styles.sectionLabel}>
                 Dimensions, wall {activeWall.id}
               </Text>
@@ -1503,7 +1504,7 @@ export default function ScreenRoomBuilder({
           </View>
 
           {/* Wall options */}
-          <View style={styles.sectionCard}>
+          <View style={styles.sectionCard} nativeID={BLOCKER_ANCHORS.panelHeights}>
             <View style={styles.sectionBlock}>
               <Text style={styles.sectionLabel}>Wall options</Text>
               <Text style={styles.sectionHint}>

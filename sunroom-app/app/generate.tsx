@@ -37,6 +37,10 @@ import {
 
 // How often to poll for generation status in ms
 const POLL_INTERVAL = 4000;
+// How long a job may sit at "queued" before it is re-sent, and before the
+// screen gives up on it. See startPolling.
+const QUEUE_RESEND_MS = 45_000;
+const QUEUE_GIVE_UP_MS = 180_000;
 
 type GenerateStatus =
   | "uploading"
@@ -172,6 +176,8 @@ export default function GenerateScreen() {
 
   // Ref to hold poll interval so we can clear it
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The exact startGeneration payload, for the one re-send below.
+  const payloadRef = useRef<Parameters<typeof startGeneration>[0] | null>(null);
 
   const handleCancel = useCallback(async () => {
     if (!sessionId) {
@@ -332,39 +338,7 @@ export default function GenerateScreen() {
 
       // Step 3 — Fire the AI generation
       setStatus("queued");
-      console.log(
-        "startGeneration payload:",
-        JSON.stringify(
-          {
-            session_id: newSessionId,
-            house_photo_url: photoUrl,
-            selected_options: JSON.parse(params.selectedOptions || "[]"),
-            box_x1: parseFloat(params.box_x1),
-            box_y1: parseFloat(params.box_y1),
-            box_x2: parseFloat(params.box_x2),
-            box_y2: parseFloat(params.box_y2),
-            wall_data: params.wallData || "",
-            wall_system: params.wallSystem || "",
-            roof_style: params.roofStyle || "",
-            wall_color: params.wallColor || "white",
-            mount_height: params.mountHeight || "",
-            projection_distance: params.projectionDistance || "",
-            roof_only_sub_style: params.roofOnlySubStyle || null,
-            roof_only_width_in: params.roofOnlyWidthIn || "",
-            roof_only_depth_in: params.roofOnlyDepthIn || "",
-            roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
-            roof_only_opts: (params.roofOnlyOpts as string) || "",
-            under_existing_shape: params.underExistingShape || null,
-            include_gable_wings: params.includeGableWings !== "false",
-            wall_combo: params.wallCombo || null,
-            wall_corners: params.wall_corners || "",
-            screen_options: params.screenOptions || "",
-          },
-          null,
-          2,
-        ),
-      );
-      await startGeneration({
+      const payload = {
         session_id: newSessionId,
         house_photo_url: photoUrl,
         selected_options: JSON.parse(params.selectedOptions || "[]"),
@@ -398,7 +372,11 @@ export default function GenerateScreen() {
         // missing token as "no remote push" rather than an error, so the
         // remote half switches on by itself once `eas init` has been run.
         push_token: (await pushToken()) || undefined,
-      });
+      };
+      // Kept for the one re-send startPolling may make (see QUEUE_RESEND_MS).
+      payloadRef.current = payload;
+      console.log("startGeneration payload:", JSON.stringify(payload, null, 2));
+      await startGeneration(payload);
 
       // Step 4 — Start polling for status
       startPolling(newSessionId);
@@ -495,9 +473,35 @@ export default function GenerateScreen() {
   // ─── Polling ──────────────────────────────────────────────
 
   const startPolling = (id: string) => {
+    const queuedSince = Date.now();
+    let resent = false;
     pollRef.current = setInterval(async () => {
       try {
         const result = await getGenerationStatus(id);
+
+        // A JOB CAN VANISH BETWEEN REDIS AND THE WORKER (2026-09-29, session
+        // 5bb85c0e): a broker blip dropped it in transit, nothing put it back,
+        // and the rep watched "queued" for 7 minutes. The worker picks a job up
+        // in about a second, so a long "queued" means lost. Re-send it ONCE;
+        // the worker's queued->generating claim makes a duplicate harmless.
+        // Past QUEUE_GIVE_UP_MS, say so rather than spin.
+        if (result.status === "queued" && payloadRef.current) {
+          const waited = Date.now() - queuedSince;
+          if (!resent && waited >= QUEUE_RESEND_MS) {
+            resent = true;
+            console.warn("Job still queued; re-sending it once");
+            startGeneration(payloadRef.current).catch((e) =>
+              console.warn("Re-send failed:", e),
+            );
+          } else if (waited >= QUEUE_GIVE_UP_MS) {
+            clearInterval(pollRef.current!);
+            setStatus("failed");
+            setErrorMessage(
+              "The render server never picked up this job. Please try again.",
+            );
+            return;
+          }
+        }
 
         if (result.status === "complete") {
           clearInterval(pollRef.current!);

@@ -187,7 +187,6 @@ const SCREENS = [
   "./components/configure/steps/Step9Summary.tsx",
   "./components/configure/steps/StepLineItems.tsx",
   "./components/configure/steps/Step6Roof.tsx",
-  "./components/configure/steps/Step1Setup.tsx",
   "./components/configure/LineItemRow.tsx",
   "./components/configure/WallBuilder.tsx",
   "./components/configure/ScreenRoomBuilder.tsx",

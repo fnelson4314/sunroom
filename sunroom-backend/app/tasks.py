@@ -857,10 +857,22 @@ def generate_sunroom(
             logger.info(f"[{session_id}] Cancelled before start — aborting")
             return {"status": "cancelled"}
 
-        supabase.table("configurations")\
+        # CLAIM the row: queued -> generating in ONE conditional update. The
+        # generate screen re-sends a job that sits at "queued" too long, because
+        # a broker blip can drop a message between Redis handing it over and
+        # Celery recording it (2026-09-29, session 5bb85c0e: the job vanished
+        # and the rep watched "queued" for 7 minutes). The claim is what makes
+        # that re-send safe: whichever copy gets here second finds "generating"
+        # and leaves without spending a credit. A Celery RETRY is exempt -- the
+        # failure path has already set the row to "failed" by then.
+        claim = supabase.table("configurations")\
             .update({"status": "generating"})\
-            .eq("id", session_id)\
-            .execute()
+            .eq("id", session_id)
+        if self.request.retries == 0:
+            claim = claim.eq("status", "queued")
+        if not claim.execute().data:
+            logger.info(f"[{session_id}] Already claimed by another copy of this job — exiting")
+            return {"status": "duplicate"}
 
         # Screen rooms: structure-wide kneewall / chairrail / handrail. None for
         # every other product line, and both the prompt and the renderer treat
