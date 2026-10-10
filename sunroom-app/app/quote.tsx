@@ -2105,8 +2105,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     backgroundColor: Colors.surfaceAlt,
   },
-  // The rendered result is one of the moments Champion red is spent on.
-  photoLabelAfter: { color: Colors.accent },
+  // Ink, not red: red on this sheet is the brand mark and nothing else.
+  photoLabelAfter: { color: Colors.text.primary },
   photoFallback: {
     backgroundColor: Colors.surfaceAlt,
     alignItems: "center",
