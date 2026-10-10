@@ -5,6 +5,11 @@
  *   node scripts/mock-api.mjs            # listens on :8000, the app's default
  *   EXPO_PUBLIC_API_URL unset, `npm run web`, and every screen has data.
  *
+ * It is also the backend of the design PREVIEW deploy (scripts/preview-build.mjs),
+ * where it runs as one serverless function under /api. That deploy never talks
+ * to the real API: a preview that could read customers' sessions would need the
+ * real API to trust a new origin, and one that writes would be writing rows.
+ *
  * Why it exists: the real API needs Supabase, Redis, Celery and the renderer,
  * and a design pass needs none of that. It needs a list with a dozen sessions
  * in every state, a catalog, and a render to hang the editor and quote on, so
@@ -16,10 +21,14 @@
  */
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const PORT = Number(process.env.MOCK_PORT || 8000);
 const catalog = JSON.parse(
-  readFileSync(new URL("../tests/fixtures/catalog.json", import.meta.url), "utf8"),
+  readFileSync(
+    process.env.MOCK_CATALOG ?? new URL("../tests/fixtures/catalog.json", import.meta.url),
+    "utf8",
+  ),
 );
 
 // The fixture is trimmed to what pricing reads, so it has no display names.
@@ -49,7 +58,9 @@ for (const o of catalog.options) {
   o.sort_order = i >= 0 ? i + 1 : 50;
 }
 
-const HOST = `http://localhost:${PORT}`;
+// Where image links point. Locally the server's own origin; in the preview
+// deploy the function's path, so the links are same-origin.
+const HOST = process.env.MOCK_BASE ?? `http://localhost:${PORT}`;
 const day = 86_400_000;
 const now = Date.now();
 
@@ -107,14 +118,15 @@ function housePhoto(seed, { sunroom = true, frame = "#f4f4f2" } = {}) {
 }
 
 // ── Sessions ────────────────────────────────────────────────────────────────
-// MOCK_DRAFT=<path to a draft_state JSON> gives the finished sessions a real
-// configuration, so the quote and the editor price and describe something.
-// Save one from the configurator against this server and copy it out of
-// GET /sessions/all.
-const sampleDraft =
-  process.env.MOCK_DRAFT && existsSync(process.env.MOCK_DRAFT)
-    ? JSON.parse(readFileSync(process.env.MOCK_DRAFT, "utf8"))
-    : null;
+// The finished sessions carry a real configuration (tests/fixtures/sample-
+// draft.json, a 3-wall studio saved from the configurator against this server)
+// so the quote and the editor price and describe something. MOCK_DRAFT points
+// at another one.
+const draftPath =
+  process.env.MOCK_DRAFT ?? fileURLToPath(new URL("../tests/fixtures/sample-draft.json", import.meta.url));
+const sampleDraft = existsSync(draftPath)
+  ? JSON.parse(readFileSync(draftPath, "utf8"))
+  : null;
 const people = [
   ["Hendersons", 186_420, "complete", 16, 12, "won"],
   ["Maria Delgado", 64_980, "complete", 14, 10, null],
@@ -199,10 +211,12 @@ function readBody(req) {
 const list = () =>
   [...sessions.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 
-http
-  .createServer(async (req, res) => {
-    const url = new URL(req.url, HOST);
-    const p = url.pathname.replace(/\/+$/, "") || "/";
+export async function handle(req, res) {
+    const url = new URL(req.url, "http://mock");
+    // The preview mounts this under /api; strip whatever prefix MOCK_BASE has.
+    const prefix = new URL(HOST, "http://mock").pathname.replace(/\/+$/, "");
+    const path = prefix && url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : url.pathname;
+    const p = path.replace(/\/+$/, "") || "/";
     const m = req.method;
     if (m === "OPTIONS") return send(res, 204, "", "text/plain");
 
@@ -281,5 +295,11 @@ http
     if (p.startsWith("/generate")) return send(res, 200, { ok: true });
 
     send(res, 404, { detail: `mock-api has no ${m} ${p}` });
-  })
-  .listen(PORT, () => console.log(`mock-api listening on ${HOST}`));
+}
+
+// Run directly: a local server. Imported (the preview function): just `handle`.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  http
+    .createServer(handle)
+    .listen(PORT, () => console.log(`mock-api listening on ${HOST}`));
+}

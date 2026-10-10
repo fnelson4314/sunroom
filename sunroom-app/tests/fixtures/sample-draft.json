@@ -1,0 +1,292 @@
+{
+ "selectedProductLine": {
+  "id": "f32d5e7c-3944-428b-a32f-89509871ba91",
+  "product_name": "4\" Three Season",
+  "description": "Single-pane glass, insulated frame",
+  "wall_system": "4_inch"
+ },
+ "roofStyle": "studio",
+ "roofOnlySubStyle": null,
+ "underExistingShape": null,
+ "includeGableWings": true,
+ "roofOnlyWidthIn": "",
+ "roofOnlyDepthIn": "",
+ "roofOnlyWallHeightIn": "",
+ "roofOnlyPostCount": "",
+ "roofOnlyPierFootings": true,
+ "roofOnlySolidStyle": "panel",
+ "roofOnlyWingLeft": false,
+ "roofOnlyWingRight": false,
+ "roofOnlyGableSolid": false,
+ "numberOfWalls": 3,
+ "wallCombo": "BC",
+ "projectionDistance": "",
+ "mountHeight": "132",
+ "wallColor": null,
+ "lineItems": {
+  "1faf3c3a-8a5d-418a-a9ec-79c3676fd0cc": ""
+ },
+ "lineItemDims": {},
+ "wallType": {
+  "id": "b302c1a9-7d04-4a60-b2cf-fa007500ea1b",
+  "name": "4\" White Single Pane",
+  "category": "wall_type",
+  "unit_type": "sq_ft",
+  "unit_price": 12,
+  "base_price": null,
+  "prompt_fragment": null,
+  "sort_order": 5
+ },
+ "wallTypeByLine": {
+  "f32d5e7c-3944-428b-a32f-89509871ba91": {
+   "id": "b302c1a9-7d04-4a60-b2cf-fa007500ea1b",
+   "name": "4\" White Single Pane",
+   "category": "wall_type",
+   "unit_type": "sq_ft",
+   "unit_price": 12,
+   "base_price": null,
+   "prompt_fragment": null,
+   "sort_order": 5
+  }
+ },
+ "walls": [
+  {
+   "id": "A",
+   "widthIn": "144",
+   "heightIn": "96",
+   "units": 1,
+   "panelTypes": [
+    "fixed_glass"
+   ],
+   "unitMaterials": [
+    {
+     "transom": "glass",
+     "kneewall": "glass"
+    }
+   ],
+   "unitTransomHeights": [
+    ""
+   ],
+   "unitKneewallHeights": [
+    ""
+   ],
+   "unitDoorStyles": [
+    "sliding"
+   ],
+   "unitSlideDirs": [
+    "right"
+   ],
+   "splitTransom": false,
+   "splitKneewall": false,
+   "solidPanelMaterial": "panel",
+   "unitWidths": [
+    "144"
+   ],
+   "unitLocked": [],
+   "gableGlass": {
+    "glassType": "uninsulated",
+    "solidStyle": "panel",
+    "count": 1
+   }
+  },
+  {
+   "id": "B",
+   "widthIn": "192",
+   "heightIn": "96",
+   "units": 1,
+   "panelTypes": [
+    "fixed_glass"
+   ],
+   "unitMaterials": [
+    {
+     "transom": "glass",
+     "kneewall": "glass"
+    }
+   ],
+   "unitTransomHeights": [
+    ""
+   ],
+   "unitKneewallHeights": [
+    ""
+   ],
+   "unitDoorStyles": [
+    "sliding"
+   ],
+   "unitSlideDirs": [
+    "right"
+   ],
+   "splitTransom": false,
+   "splitKneewall": false,
+   "solidPanelMaterial": "panel",
+   "unitWidths": [
+    "192"
+   ],
+   "unitLocked": [],
+   "gableGlass": null
+  },
+  {
+   "id": "C",
+   "widthIn": "144",
+   "heightIn": "96",
+   "units": 1,
+   "panelTypes": [
+    "fixed_glass"
+   ],
+   "unitMaterials": [
+    {
+     "transom": "glass",
+     "kneewall": "glass"
+    }
+   ],
+   "unitTransomHeights": [
+    ""
+   ],
+   "unitKneewallHeights": [
+    ""
+   ],
+   "unitDoorStyles": [
+    "sliding"
+   ],
+   "unitSlideDirs": [
+    "right"
+   ],
+   "splitTransom": false,
+   "splitKneewall": false,
+   "solidPanelMaterial": "panel",
+   "unitWidths": [
+    "144"
+   ],
+   "unitLocked": [],
+   "gableGlass": {
+    "glassType": "uninsulated",
+    "solidStyle": "panel",
+    "count": 1
+   }
+  }
+ ],
+ "wallAddOns": {
+  "A": {},
+  "C": {}
+ },
+ "defaultTransomHeightIn": "",
+ "defaultKneewallHeightIn": "",
+ "solidStyles": {
+  "transom": "panel",
+  "kneewall": "panel",
+  "wing": "panel"
+ },
+ "roofType": null,
+ "roofColorNote": "",
+ "roofAddOns": {
+  "ec8ac07e-de86-4871-8234-f0b894426eed": ""
+ },
+ "customerName": "Maria Delgado",
+ "customerEmail": "maria.delgado@example.com",
+ "customerPhone": "",
+ "notes": "",
+ "screenRoom": {
+  "walls": [
+   {
+    "id": "A",
+    "widthIn": "144",
+    "heightIn": "96",
+    "unitWidths": [
+     "48",
+     "48",
+     "48"
+    ],
+    "unitTypes": [
+     "screen",
+     "screen",
+     "screen"
+    ],
+    "unitLocked": [
+     false,
+     false,
+     false
+    ],
+    "unitCount": "",
+    "gableGlass": null
+   },
+   {
+    "id": "B",
+    "widthIn": "192",
+    "heightIn": "96",
+    "unitWidths": [
+     "48",
+     "48",
+     "48",
+     "48"
+    ],
+    "unitTypes": [
+     "screen",
+     "screen",
+     "screen",
+     "screen"
+    ],
+    "unitLocked": [
+     false,
+     false,
+     false,
+     false
+    ],
+    "unitCount": "",
+    "gableGlass": null
+   },
+   {
+    "id": "C",
+    "widthIn": "144",
+    "heightIn": "96",
+    "unitWidths": [
+     "48",
+     "48",
+     "48"
+    ],
+    "unitTypes": [
+     "screen",
+     "screen",
+     "screen"
+    ],
+    "unitLocked": [
+     false,
+     false,
+     false
+    ],
+    "unitCount": "",
+    "gableGlass": null
+   }
+  ],
+  "kneewall": {
+   "enabled": false,
+   "heightIn": "",
+   "solidStyle": "panel",
+   "walls": []
+  },
+  "chairrail": {
+   "enabled": false,
+   "heightIn": "",
+   "walls": []
+  },
+  "handrail": {
+   "enabled": false,
+   "walls": []
+  },
+  "transom": {
+   "enabled": false,
+   "heightIn": ""
+  }
+ },
+ "_meta": {
+  "photoUri": "",
+  "box_x1": "0",
+  "box_y1": "0",
+  "box_x2": "1",
+  "box_y2": "1",
+  "wall_corners": "",
+  "preset_wall_count": "3",
+  "preset_wall_combo": "BC",
+  "preset_roof_style": "",
+  "preset_existing_roof": "",
+  "step": "9"
+ }
+}
