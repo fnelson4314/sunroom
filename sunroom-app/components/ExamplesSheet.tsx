@@ -420,7 +420,7 @@ const styles = StyleSheet.create({
     paddingTop: Space.xl,
     paddingBottom: Space.md,
   },
-  title: { fontSize: FontSize.sectionTitle, fontWeight: "800", color: Colors.text.primary },
+  title: { fontSize: FontSize.sectionTitle, fontWeight: "700", color: Colors.text.primary, letterSpacing: -0.4 },
   sub: { fontSize: FontSize.callout, fontWeight: "600", color: Colors.text.primary, marginTop: Space.xs },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, marginBottom: Space.lg },
   chip: {
@@ -430,7 +430,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.lg,
     paddingVertical: Space.sm + 2,
     minHeight: 44,
-    borderRadius: Radius.pill,
+    // Square-ish like every other control (2026-10 redesign); a full pill
+    // made a dozen filters read as a row of tags rather than as menus.
+    borderRadius: Radius.md,
     borderWidth: 1.5,
   },
   chipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
@@ -440,7 +442,7 @@ const styles = StyleSheet.create({
   // The CATEGORY is the bold one, the value is regular (user, 2026-10-05:
   // "the labels are more important to see"). A rep scans for which control is
   // Frame colour or Transom; the value is read once he has found it.
-  chipKey: { fontSize: FontSize.callout, fontWeight: "800", color: Colors.text.primary },
+  chipKey: { fontSize: FontSize.callout, fontWeight: "700", color: Colors.text.primary },
   chipKeyOn: { color: Colors.text.onPrimary },
   chipText: { fontSize: FontSize.callout, fontWeight: "500", color: Colors.text.secondary },
   chipTextOn: { color: Colors.text.onPrimary, opacity: 0.9 },
@@ -474,7 +476,7 @@ const styles = StyleSheet.create({
   },
   menuTitle: {
     fontSize: FontSize.heading,
-    fontWeight: "800",
+    fontWeight: "700",
     color: Colors.text.primary,
     paddingHorizontal: Space.lg,
     paddingVertical: Space.md,
@@ -488,7 +490,7 @@ const styles = StyleSheet.create({
   },
   menuRowOn: { backgroundColor: Colors.primaryTint },
   menuText: { fontSize: FontSize.label, fontWeight: "500", color: Colors.text.primary },
-  menuTextOn: { color: Colors.primary, fontWeight: "800" },
+  menuTextOn: { color: Colors.primary, fontWeight: "700" },
   menuTag: {
     fontSize: FontSize.small,
     fontWeight: "700",
@@ -498,7 +500,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     paddingHorizontal: Space.sm,
     paddingVertical: 3,
-    borderRadius: Radius.pill,
+    borderRadius: Radius.sm - 2,
     overflow: "hidden",
   },
   // A message, so it is set apart as one: tinted box, primary text.
@@ -540,7 +542,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.6)",
     paddingHorizontal: Space.md,
     paddingVertical: Space.xs + 2,
-    borderRadius: Radius.pill,
+    borderRadius: Radius.sm,
     overflow: "hidden",
     userSelect: "none",
   } as any,

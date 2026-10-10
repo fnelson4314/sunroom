@@ -1,16 +1,15 @@
-import Card from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column } from "@/components/ui/Layout";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
-import { FontSize, Numeric, Overline } from "@/constants/Typography";
+import { FontSize, Numeric } from "@/constants/Typography";
 import { useAuth } from "@/contexts/Auth";
 import { getAllSessions, getRepEmails } from "@/services/api";
 import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
 type Row = {
   salesperson_id?: string | null;
@@ -80,6 +79,8 @@ const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 /** Sessions per rep, average quote, win rate. Admin only. */
 export default function AdminScreen() {
   const { isAdmin } = useAuth();
+  const { width } = useWindowDimensions();
+  const wide = width >= 640;
   const [stats, setStats] = useState<RepStat[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -158,73 +159,109 @@ export default function AdminScreen() {
       ? "Unassigned"
       : emails[id] || `Rep ${id.slice(0, 8).toUpperCase()}`;
 
+  // 2026-10 redesign: a REPORT, not a stack of cards. The team's totals are
+  // one strip of four figures, and the reps are rows of one table ranked by
+  // what they have won, so "who is closing" reads down a single column instead
+  // of across a card per person with a bordered box around every number.
+  const ranked = [...stats].sort((a, b) => b.wonValue - a.wonValue || b.sessions - a.sessions);
+  const rate = (won: number, lost: number) =>
+    won + lost > 0 ? `${Math.round((won / (won + lost)) * 100)}%` : "-";
+
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <Column style={styles.column}>
-          <Card>
-            <Text style={styles.label}>ALL REPS</Text>
-            <View style={styles.tiles}>
-              <Tile value={String(all.sessions)} label="Designs" />
-              <Tile value={money(all.quotedValue)} label="Quoted" />
-              <Tile value={money(all.wonValue)} label="Won" />
-              <Tile
-                value={decided > 0 ? `${Math.round((all.won / decided) * 100)}%` : "-"}
-                label="Win rate"
-              />
-            </View>
-            {decided === 0 ? (
-              <Text style={styles.hint}>
-                Win rate appears once designs are marked Won or Lost on the
-                session screen.
-              </Text>
-            ) : null}
-          </Card>
+          <View>
+            <Text style={styles.pageTitle}>Team</Text>
+            <Text style={styles.pageSub}>Every rep's designs, quotes and closed deals</Text>
+          </View>
 
-          {stats.map((s) => (
-            <Card key={s.id}>
-              <Text style={styles.repName} numberOfLines={1}>
-                {nameOf(s.id)}
-              </Text>
-              <View style={styles.tiles}>
-                <Tile value={String(s.sessions)} label="Designs" />
-                <Tile
-                  value={money(s.sessions ? s.quotedValue / s.sessions : 0)}
-                  label="Avg quote"
-                />
-                <Tile value={money(s.wonValue)} label="Won" />
-                <Tile
-                  value={
-                    s.winRate === null ? "-" : `${Math.round(s.winRate * 100)}%`
-                  }
-                  label={`Win rate (${s.won}/${s.won + s.lost})`}
-                />
-              </View>
-            </Card>
-          ))}
-
-          {stats.length === 0 ? (
-            <Text style={styles.hint}>No sessions yet.</Text>
+          <View style={styles.strip}>
+            <Figure value={String(all.sessions)} label="Designs" rule={wide} />
+            <Figure value={money(all.quotedValue)} label="Quoted" rule={wide} />
+            <Figure value={money(all.wonValue)} label="Won" rule={wide} />
+            <Figure value={rate(all.won, all.lost)} label="Win rate" />
+          </View>
+          {decided === 0 ? (
+            <Text style={styles.hint}>
+              Win rate appears once designs are marked Won or Lost on the
+              session screen.
+            </Text>
           ) : null}
+
+          {ranked.length > 0 ? (
+            <View style={styles.table}>
+              {wide ? (
+                <View style={[styles.row, styles.headRow]}>
+                  <Text style={[styles.head, styles.cName]}>Rep</Text>
+                  <Text style={[styles.head, styles.cNum]}>Designs</Text>
+                  <Text style={[styles.head, styles.cNum]}>Avg quote</Text>
+                  <Text style={[styles.head, styles.cNum]}>Won</Text>
+                  <Text style={[styles.head, styles.cNum]}>Win rate</Text>
+                </View>
+              ) : null}
+              {ranked.map((s) =>
+                wide ? (
+                  <View key={s.id} style={styles.row}>
+                    <Text style={[styles.repName, styles.cName]} numberOfLines={1}>
+                      {nameOf(s.id)}
+                    </Text>
+                    <Text style={[styles.cell, styles.cNum]}>{s.sessions}</Text>
+                    <Text style={[styles.cell, styles.cNum]}>
+                      {money(s.sessions ? s.quotedValue / s.sessions : 0)}
+                    </Text>
+                    <Text style={[styles.cell, styles.cellStrong, styles.cNum]}>{money(s.wonValue)}</Text>
+                    <Text style={[styles.cell, styles.cNum]}>
+                      {rate(s.won, s.lost)}
+                      <Text style={styles.cellSub}>{`  ${s.won}/${s.won + s.lost}`}</Text>
+                    </Text>
+                  </View>
+                ) : (
+                  <View key={s.id} style={styles.rowStacked}>
+                    <Text style={styles.repName} numberOfLines={1}>
+                      {nameOf(s.id)}
+                    </Text>
+                    <View style={styles.miniFigures}>
+                      <Mini value={String(s.sessions)} label="Designs" />
+                      <Mini value={money(s.sessions ? s.quotedValue / s.sessions : 0)} label="Avg quote" />
+                      <Mini value={money(s.wonValue)} label="Won" />
+                      <Mini value={rate(s.won, s.lost)} label={`Win rate ${s.won}/${s.won + s.lost}`} />
+                    </View>
+                  </View>
+                ),
+              )}
+            </View>
+          ) : (
+            <Text style={styles.hint}>No sessions yet.</Text>
+          )}
         </Column>
       </ScrollView>
     </View>
   );
 }
 
-function Tile({ value, label }: { value: string; label: string }) {
+function Figure({ value, label, rule }: { value: string; label: string; rule?: boolean }) {
   return (
-    <View style={styles.tile}>
-      <Text style={styles.tileValue}>{value}</Text>
-      <Text style={styles.tileLabel}>{label}</Text>
+    <View style={[styles.figure, rule && styles.figureRule]}>
+      <Text style={styles.figureValue}>{value}</Text>
+      <Text style={styles.figureLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function Mini({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={styles.mini}>
+      <Text style={styles.miniValue}>{value}</Text>
+      <Text style={styles.figureLabel}>{label}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  scroll: { padding: Space.lg, gap: Space.md },
-  column: { gap: Space.md },
+  scroll: { padding: Space.lg, paddingTop: Space.xl, gap: Space.md },
+  column: { gap: Space.lg },
   centered: {
     flex: 1,
     alignItems: "center",
@@ -234,32 +271,72 @@ const styles = StyleSheet.create({
     gap: Space.md,
   },
   errorText: { fontSize: FontSize.callout, color: Colors.text.secondary },
-  label: { ...Overline, color: Colors.text.tertiary },
-  repName: {
-    fontSize: FontSize.subhead,
+  pageTitle: {
+    fontSize: FontSize.title,
     fontWeight: "700",
     color: Colors.text.primary,
+    letterSpacing: -0.3,
   },
-  tiles: {
+  pageSub: { fontSize: FontSize.small, color: Colors.text.secondary, marginTop: 2 },
+  strip: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: Space.md,
-    marginTop: Space.sm,
-  },
-  tile: {
-    minWidth: 96,
-    flexGrow: 1,
-    paddingVertical: Space.sm,
-    paddingHorizontal: Space.md,
-    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
     borderWidth: Hairline.base,
     borderColor: Colors.border,
+    paddingVertical: Space.lg,
   },
-  tileValue: { ...Numeric, fontSize: FontSize.subhead, fontWeight: "700", color: Colors.text.primary },
-  tileLabel: { fontSize: FontSize.tiny, color: Colors.text.tertiary },
+  figure: { flexGrow: 1, minWidth: 140, flexBasis: 140, paddingHorizontal: Space.lg, paddingVertical: Space.xs, gap: 2 },
+  figureRule: { borderRightWidth: Hairline.base, borderRightColor: Colors.border },
+  figureValue: {
+    ...Numeric,
+    fontSize: FontSize.sectionTitle,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    letterSpacing: -0.4,
+  },
+  figureLabel: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  table: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    overflow: "hidden",
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  headRow: { backgroundColor: Colors.surfaceAlt, paddingVertical: Space.sm },
+  head: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.tertiary },
+  cName: { flex: 2 },
+  cNum: { flex: 1, textAlign: "right" },
+  repName: {
+    fontSize: FontSize.callout,
+    fontWeight: "600",
+    color: Colors.text.primary,
+  },
+  cell: { ...Numeric, fontSize: FontSize.callout, color: Colors.text.primary },
+  cellStrong: { fontWeight: "600" },
+  cellSub: { fontSize: FontSize.caption, color: Colors.text.tertiary },
+  rowStacked: {
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.md,
+    gap: Space.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
+  },
+  miniFigures: { flexDirection: "row", flexWrap: "wrap", rowGap: Space.sm },
+  mini: { width: "50%", gap: 1 },
+  miniValue: { ...Numeric, fontSize: FontSize.label, fontWeight: "600", color: Colors.text.primary },
   hint: {
-    fontSize: FontSize.tiny,
+    fontSize: FontSize.small,
     color: Colors.text.tertiary,
-    marginTop: Space.sm,
   },
 });
