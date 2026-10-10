@@ -536,12 +536,15 @@ export default function HomeScreen() {
             />
           </>
         ) : (
+          // Icon-only on a phone: with two tags and "Link live" beside it, the
+          // word pushed the button onto a line of its own under the row.
           <Button
-            label="Archive"
+            label={wideList ? "Archive" : ""}
             icon="archive"
             variant="ghost"
             size="sm"
             onPress={() => handleArchive(item, true)}
+            accessibilityLabel="Archive"
             style={styles.quietBtn}
           />
         )}
