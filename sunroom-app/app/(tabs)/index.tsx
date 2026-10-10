@@ -1,9 +1,9 @@
 import Money from "@/components/ui/Money";
 import Button, { IconButton } from "@/components/ui/Button";
-import Card from "@/components/ui/Card";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import Icon from "@/components/ui/Icon";
 import { Column, StickyFooter } from "@/components/ui/Layout";
+import Segmented from "@/components/ui/Segmented";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { Colors } from "@/constants/Colors";
@@ -37,8 +37,8 @@ import {
 import { useAuth } from "@/contexts/Auth";
 import { notice } from "@/utils/confirm";
 import { promptDemoToggle } from "@/utils/demoMode";
-import { router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { router, useFocusEffect, useNavigation } from "expo-router";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -48,6 +48,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -62,6 +63,8 @@ type Session = {
   depth_ft: number | null;
   created_at: string;
   render_url: string | null;
+  // The house photo a draft was captured on. Shown in place of a render.
+  house_photo_url?: string | null;
   archived?: boolean | null;
   deal_status?: string | null;
   // Only present on /sessions/all (admin). The rep picker filters on it; a
@@ -74,6 +77,8 @@ type Session = {
   shared?: boolean | null;
 };
 
+const GRID_PAD = "__grid_pad__";
+
 const FILTERS = [
   { key: "all", label: "All" },
   { key: "drafts", label: "Drafts" },
@@ -84,6 +89,12 @@ const FILTERS = [
 export default function HomeScreen() {
   const { enterSavedSession, resetSession } = useDesignSession();
   const { required: authRequired, isAdmin, email, signOut } = useAuth();
+  const navigation = useNavigation();
+  const { width: screenW } = useWindowDimensions();
+  // Two columns of pictures from a portrait iPad up; a list below that.
+  const grid = screenW >= 760;
+  const wideList = screenW >= 560;
+  const listMax = grid ? 1180 : 820;
   // Admins can widen the list to everyone. OFF by default and per-session only:
   // an admin whose normal list quietly contained everybody's work would break
   // the separation between the two accounts for exactly one of them.
@@ -160,6 +171,27 @@ export default function HomeScreen() {
     },
     [email],
   );
+
+  // The bar carries the brand and, when there are accounts, who is signed in.
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerBrand: true,
+      headerTitle: () => null,
+      headerRight: authRequired
+        ? () => (
+            <AccountControls
+              email={email}
+              isAdmin={isAdmin}
+              repScope={repScope}
+              reps={reps}
+              onPickRep={() => setRepPickerOpen(true)}
+              signOut={signOut}
+              compact={screenW < 640}
+            />
+          )
+        : undefined,
+    } as any);
+  }, [navigation, authRequired, email, isAdmin, repScope, reps, signOut, screenW]);
 
   const fetchSessions = useCallback(async (sync = true) => {
     const request = ++listRequest.current;
@@ -401,101 +433,138 @@ export default function HomeScreen() {
     });
   };
 
+  // What "New design" does, from either of the two places it lives (the page
+  // header on a tablet, the bottom bar on a phone).
+  const startNewDesign = () => {
+    // "New design" is the ONE place that means "forget the design in
+    // flight", so it is the place that says so. The camera cannot infer
+    // it any more: after a draft save the session still holds that
+    // design's row id, photo and points on purpose — that is what lets
+    // the flow menu walk back to Photo without losing the capture — so
+    // from there a fresh capture and a re-entry look identical, and the
+    // previous house photo and its points came up under a new design.
+    resetSession(null);
+    router.push("/camera");
+  };
+
+  const openSession = (item: Session) => {
+    if (deletingId === item.id) return;
+    if (item.status === "saved_draft") {
+      handleContinueDraft(item);
+    } else {
+      router.push({
+        pathname: "/session/[id]",
+        params: { id: item.id },
+      });
+    }
+  };
+
+  // Photo-first (2026-10 redesign). The render is the most recognisable thing
+  // about a session, so on a tablet the list becomes a grid of pictures with
+  // the facts underneath; on a phone it is a list with a real thumbnail rather
+  // than a 64px icon tile. A draft with no render shows the house PHOTO when
+  // the row has one: a picture of the customer's house identifies a draft
+  // far faster than its name does.
   const renderSession = ({ item }: { item: Session }) => {
+    // The filler that keeps an odd last card at the width of the rest.
+    if (item.id === GRID_PAD) return <View style={styles.cardCell} />;
     const isDeleting = deletingId === item.id;
     const isSavedDraft = item.status === "saved_draft";
     const displayName = isSavedDraft
       ? item.session_name || "Untitled Draft"
       : item.customer_name || "Unnamed Customer";
-    // The finished render is the most recognisable thing about a session, and
-    // it is already on the row. Showing it turns a list of near-identical text
-    // cards into a list a rep can pick from at a glance.
-    const thumb = item.render_url && !thumbFailed[item.id] ? item.render_url : null;
+    const picture = item.render_url || item.house_photo_url || null;
+    const thumb = picture && !thumbFailed[item.id] ? picture : null;
+    const when = new Date(item.created_at).toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
+    const media = thumb ? (
+      <Image
+        source={{ uri: thumb }}
+        style={[grid ? styles.cardMedia : styles.rowThumb, !item.render_url && styles.photoOnly]}
+        resizeMode="cover"
+        onError={() => setThumbFailed((prev) => ({ ...prev, [item.id]: true }))}
+      />
+    ) : (
+      <View style={[grid ? styles.cardMedia : styles.rowThumb, styles.mediaEmpty]}>
+        <Icon
+          name={isSavedDraft ? "edit-3" : "home"}
+          size={grid ? "xl" : "lg"}
+          color={Colors.text.tertiary}
+        />
+      </View>
+    );
+
+    const actions = (
+      <View style={styles.cardActions}>
+        {isSavedDraft && !item.archived && (
+          <Button
+            label="Continue"
+            iconRight="arrow-right"
+            variant="ghost"
+            size="sm"
+            onPress={() => handleContinueDraft(item)}
+          />
+        )}
+        {isDeleting ? (
+          <ActivityIndicator size="small" color={Colors.status.failed} />
+        ) : item.archived ? (
+          <>
+            <Button
+              label="Restore"
+              icon="rotate-ccw"
+              variant="ghost"
+              size="sm"
+              onPress={() => handleArchive(item, false)}
+            />
+            {/* Destroy lives ONLY here, behind archiving. Two sessions have
+                already been lost to a bad write in this app; a one-tap
+                permanent delete on a five-figure quote is not worth the
+                convenience. */}
+            <Button
+              label="Delete"
+              icon="trash-2"
+              variant="ghost"
+              size="sm"
+              onPress={() => handleDelete(item)}
+              style={styles.deleteBtn}
+            />
+          </>
+        ) : (
+          <Button
+            label="Archive"
+            icon="archive"
+            variant="ghost"
+            size="sm"
+            onPress={() => handleArchive(item, true)}
+            style={styles.quietBtn}
+          />
+        )}
+      </View>
+    );
 
     return (
-      <Card active={isSavedDraft} style={isDeleting && styles.cardDeleting}>
+      <View style={[grid ? styles.cardCell : null, isDeleting && styles.cardDeleting]}>
         <Pressable
-          onPress={() => {
-            if (isDeleting) return;
-            if (isSavedDraft) {
-              handleContinueDraft(item);
-            } else {
-              router.push({
-                pathname: "/session/[id]",
-                params: { id: item.id },
-              });
-            }
-          }}
+          onPress={() => openSession(item)}
           accessibilityRole="button"
           accessibilityLabel={displayName}
+          style={({ hovered }: any) => [
+            grid ? styles.card : styles.row,
+            hovered && styles.cardHover,
+          ]}
         >
-          <View style={styles.cardTop}>
-            {thumb ? (
-              <Image
-                source={{ uri: thumb }}
-                style={styles.thumb}
-                resizeMode="cover"
-                onError={() =>
-                  setThumbFailed((prev) => ({ ...prev, [item.id]: true }))
-                }
-              />
-            ) : (
-              <View style={[styles.thumb, styles.thumbEmpty]}>
-                <Icon
-                  name={isSavedDraft ? "edit-3" : "home"}
-                  size="lg"
-                  color={Colors.text.tertiary}
-                />
-              </View>
-            )}
-
-            <View style={styles.cardLeft}>
+          {media}
+          <View style={grid ? styles.cardBody : styles.rowBody}>
+            <View style={styles.titleLine}>
               <Text style={styles.customerName} numberOfLines={1}>
                 {displayName}
               </Text>
-              {/* Coerce to real booleans: a bare `item.customer_name && …` leaks
-                  the empty string "" (and `width_ft && …` leaks 0) as a text-node
-                  child of this View, which RN rejects. On web it spams
-                  "text node cannot be a child of a <View>" and on native it throws. */}
-              {/* Only when it ADDS something. A completed session's title is
-                  already customer_name, so this printed every named session's
-                  name twice — 58 of 77 rows on this account. It earns its line
-                  on a saved draft, where the title is the draft's own name. */}
-              {!!item.customer_name && item.customer_name !== displayName && (
-                <Text style={styles.productName} numberOfLines={1}>
-                  {item.customer_name}
-                </Text>
-              )}
-              {!!item.width_ft && !!item.depth_ft && (
-                <View style={styles.metaRow}>
-                  <Icon name="maximize-2" size="xs" color={Colors.text.tertiary} />
-                  <Text style={styles.dimensions}>
-                    {item.width_ft} x {item.depth_ft} ft
-                  </Text>
-                </View>
-              )}
-              {/* A live customer link. Deliberately shown on EVERY card, not
-                  only archived ones: archiving does not revoke a link, and a
-                  lost deal quietly serving a public price is the case worth
-                  seeing. Revoking stays a manual, explicit act on the quote
-                  screen — a link the rep already sent must never disappear as
-                  a side effect of tidying the list. */}
-              {!!item.shared && (
-                <View style={styles.metaRow}>
-                  <Icon name="link" size="xs" color={Colors.text.tertiary} />
-                  <Text style={styles.dimensions}>Customer link live</Text>
-                </View>
-              )}
-            </View>
-
-            <View style={styles.cardRight}>
-              {/* Two pills, two different facts: how the render went, and where
-                  the deal stands. Same badge component — the deal keys live in
-                  the same status vocabulary. */}
-              <StatusBadge status={item.status} />
-              {item.deal_status ? (
-                <StatusBadge status={item.deal_status} />
-              ) : null}
               {item.total_price ? (
                 <Money
                   style={styles.price}
@@ -503,84 +572,57 @@ export default function HomeScreen() {
                 />
               ) : null}
             </View>
+            {/* Coerce to real booleans: a bare `item.customer_name && …` leaks
+                the empty string "" (and `width_ft && …` leaks 0) as a text-node
+                child of this View, which RN rejects. On web it spams
+                "text node cannot be a child of a <View>" and on native it throws. */}
+            {/* The customer line only when it ADDS something. A completed
+                session's title is already customer_name, so this printed every
+                named session's name twice. It earns its line on a saved draft,
+                where the title is the draft's own name. */}
+            {!!item.customer_name && item.customer_name !== displayName && (
+              <Text style={styles.subName} numberOfLines={1}>
+                {item.customer_name}
+              </Text>
+            )}
+            {/* Time as well as date. One appointment can produce several
+                sessions minutes apart, and the clock was the only thing
+                telling them apart. */}
+            <Text style={styles.meta} numberOfLines={1}>
+              {!!item.width_ft && !!item.depth_ft ? (
+                <Text style={Numeric}>
+                  {`${item.width_ft} × ${item.depth_ft} ft  ·  `}
+                </Text>
+              ) : null}
+              {when}
+            </Text>
+            <View style={styles.tagLine}>
+              {/* Two tags, two different facts: how the render went, and
+                  where the deal stands. */}
+              <StatusBadge status={item.status} />
+              {item.deal_status ? <StatusBadge status={item.deal_status} /> : null}
+              {/* A live customer link. Shown on EVERY card, not only archived
+                  ones: archiving does not revoke a link, and a lost deal
+                  quietly serving a public price is the case worth seeing. */}
+              {!!item.shared && (
+                <View style={styles.linkLive}>
+                  <Icon name="link" size="xs" color={Colors.text.tertiary} />
+                  <Text style={styles.linkLiveText}>Link live</Text>
+                </View>
+              )}
+              <View style={styles.flexSpacer} />
+              {actions}
+            </View>
           </View>
         </Pressable>
-
-        <View style={styles.cardBottom}>
-          <View style={styles.metaRow}>
-            <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
-            {/* Time as well as date. One appointment can produce several
-                sessions minutes apart — this account has five for one customer
-                on one afternoon, four of them identical in name, size, status
-                AND price. The clock was the only thing telling them apart and
-                the card did not show it, so the list offered four
-                indistinguishable rows. (Alternatives within one appointment now
-                live on ONE row as checkpoints; those five predate that.) */}
-            <Text style={styles.date}>
-              {new Date(item.created_at).toLocaleString("en-US", {
-                month: "short",
-                day: "numeric",
-                year: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </Text>
-          </View>
-          <View style={styles.cardActions}>
-            {isSavedDraft && (
-              <Button
-                label="Continue"
-                iconRight="arrow-right"
-                variant="tinted"
-                size="sm"
-                onPress={() => handleContinueDraft(item)}
-              />
-            )}
-            {isDeleting ? (
-              <ActivityIndicator size="small" color={Colors.status.failed} />
-            ) : item.archived ? (
-              <>
-                <Button
-                  label="Restore"
-                  icon="rotate-ccw"
-                  variant="ghost"
-                  size="sm"
-                  onPress={() => handleArchive(item, false)}
-                />
-                {/* Destroy lives ONLY here, behind archiving. Two sessions have
-                    already been lost to a bad write in this app; a one-tap
-                    permanent delete on a five-figure quote is not worth the
-                    convenience. */}
-                <Button
-                  label="Delete"
-                  icon="trash-2"
-                  variant="ghost"
-                  size="sm"
-                  onPress={() => handleDelete(item)}
-                  style={styles.deleteBtn}
-                />
-              </>
-            ) : (
-              <Button
-                label="Archive"
-                icon="archive"
-                variant="ghost"
-                size="sm"
-                onPress={() => handleArchive(item, true)}
-              />
-            )}
-          </View>
-        </View>
-      </Card>
+      </View>
     );
   };
 
   const renderEmpty = () =>
     filtered ? (
       <View style={styles.emptyContainer}>
-        <View style={styles.emptyBadge}>
-          <Icon name="search" size="xl" color={Colors.text.tertiary} />
-        </View>
+        <Icon name="search" size="xl" color={Colors.text.tertiary} />
         <Text style={styles.emptyTitle}>No matches</Text>
         <Text style={styles.emptySubtitle}>
           {q
@@ -590,13 +632,11 @@ export default function HomeScreen() {
       </View>
     ) : (
     <View style={styles.emptyContainer}>
-      <View style={styles.emptyBadge}>
-        <Icon name="camera" size="xl" color={Colors.primary} />
-      </View>
+      <Icon name="camera" size="xl" color={Colors.primary} />
       <Text style={styles.emptyTitle}>No designs yet</Text>
       <Text style={styles.emptySubtitle}>
-        Tap New design below to photograph the customer's house, configure the
-        sunroom, and price it before you leave.
+        Start with New design: photograph the house, configure the room, and
+        price it before you leave.
       </Text>
     </View>
     );
@@ -604,7 +644,7 @@ export default function HomeScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <Column>
+        <Column style={styles.loadingCol}>
           <SkeletonList />
         </Column>
       </View>
@@ -614,15 +654,20 @@ export default function HomeScreen() {
   if (error && (sessions.length === 0 || loadedScope.current !== repScope)) {
     return (
       <View style={styles.centered}>
-        <View style={styles.errorBadge}>
-          <Icon name="wifi-off" size="xl" color={Colors.status.failed} />
-        </View>
+        <Icon name="wifi-off" size="xl" color={Colors.status.failed} />
         <Text style={styles.errorTitle}>Can't reach the server</Text>
         <Text style={styles.errorText}>{error}</Text>
         <Button label="Try again" icon="refresh-cw" onPress={() => { setLoading(true); fetchSessions(); }} />
       </View>
     );
   }
+
+  const counts = {
+    all: sessions.filter((s) => !s.archived).length,
+    drafts: sessions.filter((s) => !s.archived && (s.status === "saved_draft" || s.status === "draft")).length,
+    complete: sessions.filter((s) => !s.archived && s.status === "complete").length,
+    archived: sessions.filter((s) => !!s.archived).length,
+  };
 
   return (
     <View style={styles.container}>
@@ -633,61 +678,6 @@ export default function HomeScreen() {
             Could not refresh designs. Showing the previously loaded list; recent changes may be missing.
           </Text>
           <Button label="Retry" variant="secondary" size="sm" onPress={() => fetchSessions()} />
-        </View>
-      ) : null}
-      {authRequired ? (
-        <View style={styles.accountBar}>
-          {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
-          <Pressable
-            style={[styles.accountWho, { userSelect: "none" } as any]}
-            onLongPress={promptDemoToggle}
-            delayLongPress={1500}
-          >
-            <Icon name="user" size="xs" color={Colors.text.tertiary} />
-            <Text style={styles.accountEmail} numberOfLines={1}>
-              {email ?? "Signed in"}
-            </Text>
-          </Pressable>
-          <View style={styles.accountActions}>
-            {isAdmin ? (
-              <Button
-                label="Stats"
-                icon="bar-chart-2"
-                variant="ghost"
-                size="sm"
-                onPress={() => router.push("/admin")}
-              />
-            ) : null}
-            {isAdmin ? (
-              <Button
-                // Reads as STATE, not as the action. Labelling it with the
-                // destination ("All sessions" while showing only yours) made
-                // people believe they were already looking at everyone's work.
-                // The chip names whose sessions are on screen; the tint marks
-                // any view wider than your own.
-                //
-                // It OPENS A PICKER rather than toggling. A two-state switch
-                // could only ever say "mine" or "everyone", so getting to one
-                // person's work meant reading every row — and it changed the
-                // list the instant it was pressed, which is the wrong thing for
-                // a control an admin uses to go looking.
-                label={repLabel(repScope, reps)}
-                icon={repScope === "mine" ? "user" : "users"}
-                iconRight="chevron-down"
-                variant={repScope === "mine" ? "ghost" : "tinted"}
-                accessibilityLabel={`Showing ${repLabel(repScope, reps)}. Choose whose sessions to view.`}
-                size="sm"
-                onPress={() => setRepPickerOpen(true)}
-              />
-            ) : null}
-            <Button
-              label="Sign out"
-              icon="log-out"
-              variant="ghost"
-              size="sm"
-              onPress={signOut}
-            />
-          </View>
         </View>
       ) : null}
 
@@ -705,65 +695,84 @@ export default function HomeScreen() {
         </View>
       ) : null}
 
-      {sessions.length > 0 ? (
-        <View style={styles.searchWrap}>
-          <View style={styles.searchBox}>
-            <Icon name="search" size="sm" color={Colors.text.tertiary} />
-            <TextInput
-              style={styles.searchInput}
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search designs"
-              placeholderTextColor={Colors.text.tertiary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-              clearButtonMode="while-editing"
-              accessibilityLabel="Search designs"
-            />
-            {query ? (
-              <IconButton
-                name="x"
-                size="sm"
-                onPress={() => setQuery("")}
-                accessibilityLabel="Clear search"
-              />
-            ) : null}
+      <View style={[styles.toolbar, { maxWidth: listMax }]}>
+        <View style={styles.titleRow}>
+          <View style={styles.titleBlock}>
+            <Text style={styles.pageTitle}>
+              {repScope === "mine" ? "Your designs" : repLabel(repScope, reps)}
+            </Text>
+            <Text style={styles.pageSub}>
+              {counts.all} active{counts.drafts ? `, ${counts.drafts} in draft` : ""}
+            </Text>
           </View>
-
-          {/* Chips, not a picker: three states worth one tap each. Selected is
-              the same tinted/ghost pair the admin toggle above already uses. */}
-          <View style={styles.chipRow}>
-            {FILTERS.map((f) => (
-              <Button
-                key={f.key}
-                label={f.label}
-                variant={filter === f.key ? "tinted" : "ghost"}
-                size="sm"
-                onPress={() => setFilter(f.key)}
-              />
-            ))}
-            <View style={styles.chipSpacer} />
-            <Button
-              label={sort === "price" ? "Price" : "Newest"}
-              icon={sort === "price" ? "dollar-sign" : "clock"}
-              variant="ghost"
-              size="sm"
-              onPress={() => setSort((v) => (v === "price" ? "newest" : "price"))}
-              accessibilityLabel={
-                sort === "price"
-                  ? "Sorted by price. Switch to newest first"
-                  : "Sorted newest first. Switch to price"
-              }
-            />
-          </View>
+          {wideList ? (
+            <Button label="New design" icon="plus" size="lg" onPress={startNewDesign} />
+          ) : null}
         </View>
-      ) : null}
+
+        {sessions.length > 0 ? (
+          <View style={styles.searchRow}>
+            <View style={styles.searchBox}>
+              <Icon name="search" size="sm" color={Colors.text.tertiary} />
+              <TextInput
+                style={styles.searchInput}
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search by customer or draft name"
+                placeholderTextColor={Colors.text.tertiary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                clearButtonMode="while-editing"
+                accessibilityLabel="Search designs"
+              />
+              {query ? (
+                <IconButton
+                  name="x"
+                  size="sm"
+                  onPress={() => setQuery("")}
+                  accessibilityLabel="Clear search"
+                />
+              ) : null}
+            </View>
+
+            <View style={styles.filterLine}>
+              {/* One switch with four positions, not four buttons. */}
+              <Segmented
+                options={FILTERS.map((f) => ({ ...f, count: counts[f.key] }))}
+                value={filter}
+                onChange={setFilter}
+                accessibilityLabel="Which designs to show"
+              />
+              <View style={styles.flexSpacer} />
+              <Button
+                label={sort === "price" ? "Price" : "Newest"}
+                icon={sort === "price" ? "dollar-sign" : "clock"}
+                variant="ghost"
+                size="sm"
+                onPress={() => setSort((v) => (v === "price" ? "newest" : "price"))}
+                accessibilityLabel={
+                  sort === "price"
+                    ? "Sorted by price. Switch to newest first"
+                    : "Sorted newest first. Switch to price"
+                }
+              />
+            </View>
+          </View>
+        ) : null}
+      </View>
 
       <FlatList
-        data={visible}
+        key={grid ? "grid" : "list"}
+        data={
+          grid && visible.length % 2 === 1
+            ? [...visible, { id: GRID_PAD } as Session]
+            : visible
+        }
         keyExtractor={(item) => item.id}
         renderItem={renderSession}
+        numColumns={grid ? 2 : 1}
+        columnWrapperStyle={grid ? styles.gridRow : undefined}
         ListHeaderComponent={
           filter === "archived" && visible.length > 0 ? (
             <View style={styles.deleteAllRow}>
@@ -783,7 +792,7 @@ export default function HomeScreen() {
           ) : null
         }
         ListEmptyComponent={renderEmpty}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { maxWidth: listMax }, !grid && styles.listRows]}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -792,25 +801,17 @@ export default function HomeScreen() {
           />
         }
       />
-      <StickyFooter>
-        <Button
-          label="New design"
-          icon="plus"
-          size="lg"
-          onPress={() => {
-            // "New design" is the ONE place that means "forget the design in
-            // flight", so it is the place that says so. The camera cannot infer
-            // it any more: after a draft save the session still holds that
-            // design's row id, photo and points on purpose — that is what lets
-            // the flow menu walk back to Photo without losing the capture — so
-            // from there a fresh capture and a re-entry look identical, and the
-            // previous house photo and its points came up under a new design.
-            resetSession(null);
-            router.push("/camera");
-          }}
-          fill
-        />
-      </StickyFooter>
+      {!wideList ? (
+        <StickyFooter>
+          <Button
+            label="New design"
+            icon="plus"
+            size="lg"
+            onPress={startNewDesign}
+            fill
+          />
+        </StickyFooter>
+      ) : null}
 
       <RepFilterSheet
         visible={repPickerOpen}
@@ -863,32 +864,94 @@ export default function HomeScreen() {
   );
 }
 
+/**
+ * The account controls, on the app bar (2026-10 redesign). They used to be a
+ * white strip across the top of the list, a second header under the first.
+ * Only rendered when the server asks for a login: with auth off there is no
+ * account to show and nothing to sign out of.
+ */
+function AccountControls({
+  email,
+  isAdmin,
+  repScope,
+  reps,
+  onPickRep,
+  signOut,
+  compact,
+}: {
+  email: string | null;
+  isAdmin: boolean;
+  repScope: RepScope;
+  reps: Record<string, string>;
+  onPickRep: () => void;
+  signOut: () => void;
+  compact: boolean;
+}) {
+  return (
+    <View style={styles.account}>
+      {isAdmin ? (
+        <Button
+          label={compact ? "" : "Stats"}
+          icon="bar-chart-2"
+          variant="ghost"
+          size="sm"
+          onDark
+          onPress={() => router.push("/admin")}
+          accessibilityLabel="Team stats"
+        />
+      ) : null}
+      {isAdmin ? (
+        <Button
+          // Reads as STATE, not as the action: the label names whose sessions
+          // are on screen. It OPENS A PICKER rather than toggling, because a
+          // two-state switch could only ever say "mine" or "everyone".
+          label={repLabel(repScope, reps)}
+          icon={repScope === "mine" ? "user" : "users"}
+          iconRight="chevron-down"
+          variant="secondary"
+          size="sm"
+          onDark
+          accessibilityLabel={`Showing ${repLabel(repScope, reps)}. Choose whose sessions to view.`}
+          onPress={onPickRep}
+        />
+      ) : null}
+      {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
+      {!compact ? (
+        <Pressable
+          style={[styles.accountWho, { userSelect: "none" } as any]}
+          onLongPress={promptDemoToggle}
+          delayLongPress={1500}
+        >
+          <Text style={styles.accountEmail} numberOfLines={1}>
+            {email ?? "Signed in"}
+          </Text>
+        </Pressable>
+      ) : null}
+      <Button
+        label={compact ? "" : "Sign out"}
+        icon="log-out"
+        variant="ghost"
+        size="sm"
+        onDark
+        onPress={signOut}
+        accessibilityLabel="Sign out"
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  // Only rendered when the server asks for a login — with auth off there is no
-  // account to show and nothing to sign out of.
-  accountBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: Space.md,
-    paddingHorizontal: Space.lg,
-    paddingVertical: Space.sm,
-    backgroundColor: Colors.surface,
-    borderBottomWidth: Hairline.base,
-    borderBottomColor: Colors.border,
-  },
+  account: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   accountWho: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
     flexShrink: 1,
+    paddingHorizontal: Space.sm,
+    maxWidth: 220,
   },
   accountEmail: {
     flexShrink: 1,
-    fontSize: FontSize.tiny,
-    color: Colors.text.secondary,
+    fontSize: FontSize.small,
+    color: Colors.chromeText,
   },
-  accountActions: { flexDirection: "row", alignItems: "center", gap: Space.xs },
 
   syncBar: {
     flexDirection: "row",
@@ -901,42 +964,9 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.border,
   },
   syncText: { flex: 1, fontSize: FontSize.tiny, color: Colors.text.secondary },
-  chipRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: Space.xs,
-    paddingTop: Space.sm,
-  },
-  chipSpacer: { flex: 1, minWidth: Space.md },
-  deleteAllRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: Space.xs },
-  searchWrap: {
-    width: "100%",
-    maxWidth: 820,
-    alignSelf: "center",
-    paddingHorizontal: Space.lg,
-    paddingTop: Space.lg,
-  },
-  searchBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Space.sm,
-    borderWidth: Hairline.thick,
-    borderColor: Colors.border,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.surface,
-    paddingHorizontal: Space.md,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: Space.md,
-    fontSize: FontSize.callout,
-    color: Colors.text.primary,
-    // RNW draws a focus ring on the wrapper we already border.
-    outlineStyle: "none" as any,
-  },
 
   container: { flex: 1, backgroundColor: Colors.background },
+  loadingCol: { padding: Space.lg },
   centered: {
     flex: 1,
     alignItems: "center",
@@ -945,59 +975,143 @@ const styles = StyleSheet.create({
     padding: Space.xl,
     gap: Space.md,
   },
+
+  toolbar: {
+    width: "100%",
+    alignSelf: "center",
+    paddingHorizontal: Space.lg,
+    paddingTop: Space.xl,
+    gap: Space.lg,
+  },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: Space.lg,
+  },
+  titleBlock: { flexShrink: 1, gap: 2 },
+  pageTitle: {
+    fontSize: FontSize.title,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    letterSpacing: -0.3,
+  },
+  pageSub: { fontSize: FontSize.small, color: Colors.text.secondary },
+  searchRow: { gap: Space.md },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.sm,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surface,
+    paddingHorizontal: Space.md,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 11,
+    fontSize: FontSize.callout,
+    color: Colors.text.primary,
+    // RNW draws a focus ring on the wrapper we already border.
+    outlineStyle: "none" as any,
+  },
+  filterLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: Space.sm,
+  },
+  flexSpacer: { flex: 1 },
+  deleteAllRow: { flexDirection: "row", justifyContent: "flex-end", marginBottom: Space.xs },
+
   list: {
     padding: Space.lg,
-    gap: Space.md,
+    paddingBottom: Space.xxxl,
+    gap: Space.lg,
     flexGrow: 1,
     width: "100%",
-    maxWidth: 820,
     alignSelf: "center",
   },
-  cardDeleting: { opacity: 0.5 },
-  cardTop: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: Space.md,
+  listRows: { gap: 0 },
+  gridRow: { gap: Space.lg },
+
+  // ── grid card ──
+  cardCell: { flex: 1 },
+  card: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    overflow: "hidden",
   },
-  thumb: {
-    width: 64,
-    height: 64,
+  cardHover: { borderColor: Colors.borderStrong },
+  cardMedia: {
+    width: "100%",
+    aspectRatio: 16 / 10,
+    backgroundColor: Colors.surfaceAlt,
+  },
+  // No render yet (a draft, a render in progress, a failed one): the house as
+  // photographed, BEFORE anything is built. Muted so a grid of those and of
+  // finished designs can be told apart at a glance.
+  photoOnly: { opacity: 0.7 },
+  mediaEmpty: { alignItems: "center", justifyContent: "center" },
+  cardBody: { paddingHorizontal: Space.lg, paddingTop: 14, paddingBottom: Space.md, gap: 4 },
+  cardDeleting: { opacity: 0.5 },
+
+  // ── phone row ──
+  row: {
+    flexDirection: "row",
+    gap: Space.md,
+    paddingVertical: Space.md,
+    borderBottomWidth: Hairline.base,
+    borderBottomColor: Colors.border,
+  },
+  rowThumb: {
+    width: 92,
+    height: 69,
     borderRadius: Radius.sm,
     backgroundColor: Colors.surfaceAlt,
   },
-  thumbEmpty: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: Hairline.thin,
-    borderColor: Colors.border,
-  },
-  cardBottom: {
+  rowBody: { flex: 1, gap: 3, minWidth: 0 },
+
+  titleLine: {
     flexDirection: "row",
+    alignItems: "baseline",
     justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: Space.xs,
+    gap: Space.md,
   },
-  cardLeft: { flex: 1, gap: Space.xs },
-  cardRight: { alignItems: "flex-end", gap: Space.sm, minWidth: 88 },
-  cardActions: { flexDirection: "row", alignItems: "center", gap: Space.sm },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
   customerName: {
-    fontSize: FontSize.subhead,
-    fontWeight: "700",
+    flexShrink: 1,
+    fontSize: FontSize.label,
+    fontWeight: "600",
     color: Colors.text.primary,
   },
-  productName: { fontSize: FontSize.small, color: Colors.text.secondary },
-  dimensions: { ...Numeric, fontSize: FontSize.small, color: Colors.text.tertiary },
+  subName: { fontSize: FontSize.small, color: Colors.text.secondary },
   price: {
     ...Numeric,
-    fontSize: FontSize.subhead,
-    fontWeight: "700",
+    fontSize: FontSize.label,
+    fontWeight: "600",
     color: Colors.text.primary,
   },
-  date: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  meta: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  tagLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 4,
+    marginRight: -Space.sm,
+    minHeight: 36,
+  },
+  linkLive: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: 2 },
+  linkLiveText: { fontSize: FontSize.caption, color: Colors.text.tertiary },
+  cardActions: { flexDirection: "row", alignItems: "center", gap: 2 },
+  quietBtn: { opacity: 0.85 },
   // Destructive, but secondary: it reads as an accent only once pressed, which
   // keeps the Reserved Red rule intact on a screen full of rows.
   deleteBtn: { opacity: 0.8 },
+
   emptyContainer: {
     flex: 1,
     alignItems: "center",
@@ -1005,17 +1119,8 @@ const styles = StyleSheet.create({
     paddingVertical: Space.xxxl,
     gap: Space.md,
   },
-  emptyBadge: {
-    width: 72,
-    height: 72,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.primaryTint,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: Space.xs,
-  },
   emptyTitle: {
-    fontSize: FontSize.title,
+    fontSize: FontSize.heading,
     fontWeight: "700",
     color: Colors.text.primary,
   },
@@ -1023,16 +1128,8 @@ const styles = StyleSheet.create({
     fontSize: FontSize.callout,
     color: Colors.text.secondary,
     textAlign: "center",
-    maxWidth: 320,
+    maxWidth: 360,
     lineHeight: leading(FontSize.callout, LineHeight.body),
-  },
-  errorBadge: {
-    width: 72,
-    height: 72,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.accentTint,
-    alignItems: "center",
-    justifyContent: "center",
   },
   errorTitle: {
     fontSize: FontSize.subhead,

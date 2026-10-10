@@ -1,15 +1,14 @@
 import Money from "@/components/ui/Money";
-import Card from "@/components/ui/Card";
 import StatusBadge from "@/components/ui/StatusBadge";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column, StickyFooter } from "@/components/ui/Layout";
+import Segmented from "@/components/ui/Segmented";
 import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
-import { goHome } from "@/utils/goHome";
-import { Radius, Space } from "@/constants/Theme";
+import { Hairline, Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { FontSize, Numeric, Overline } from "@/constants/Typography";
+import { FontSize, Numeric } from "@/constants/Typography";
 import { DEAL_STATUSES } from "@/constants/Status";
 import { createCheckpoint, getSession, updateSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
@@ -22,6 +21,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -83,6 +83,9 @@ export default function SessionDetailScreen() {
   const { enterSavedSession } = useDesignSession();
 
   const [session, setSession] = useState<any>(null);
+  const [view, setView] = useState<"after" | "before">("after");
+  const { width: screenW } = useWindowDimensions();
+  const wide = screenW >= 980;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -200,260 +203,230 @@ export default function SessionDetailScreen() {
   ).trim();
 
   // ─── Main render ─────────────────────────────────────────
+  //
+  // 2026-10 redesign. The page was a stack of five white cards (photos, price,
+  // deal, dimensions, notes) under the name, plus four full-width buttons in
+  // the footer, two of which (Back, New design) the app bar already offers. It
+  // is now ONE picture, as large as the screen allows, with Before/After as a
+  // switch over it, and ONE panel of facts beside it on a tablet in landscape
+  // or under it on anything narrower. The order inside the panel is the order
+  // a rep asks in: who, how much, did we win it, what was it.
+
+  const hasPair = !!session.render_url && !!session.house_photo_url;
+  const shown =
+    hasPair && view === "before" ? session.house_photo_url : session.render_url || session.house_photo_url;
+  const renderPending = session.status === "generating" || session.status === "queued";
+
+  const openQuote = () => {
+    enterSavedSession(session);
+    router.push({
+      pathname: "/quote",
+      params: {
+        sessionId: session.id,
+        renderUrl: session.render_url,
+      },
+    });
+  };
+
+  // Reopen the full configuration in the wizard. The session row carries the
+  // whole draft_state (config + before-photo/box), so hydrateFromDraft restores
+  // every selection. enterSavedSession seeds the shared design session: the
+  // persistent Supabase photo URL (so the photo survives a stale local file),
+  // the draft row id and the existing render — without which the flow menu on
+  // the configurator locks Design and Quote and strands the user there.
+  const editConfig = () => {
+    enterSavedSession(session);
+    router.push({
+      pathname: "/configure",
+      params: {
+        draftId: session.id,
+        box_x1: "0",
+        box_y1: "0",
+        box_x2: "1",
+        box_y2: "1",
+      },
+    });
+  };
+
+  const actions = (
+    <View style={[styles.actions, wide && styles.actionsWide]}>
+      {/* Only show quote button if complete */}
+      {session.status === "complete" && (
+        <Button label="View quote" iconRight="arrow-right" size="lg" fill onPress={openQuote} />
+      )}
+      {/* Show retry if failed */}
+      {session.status === "failed" && (
+        <Button
+          label="Go back to reconfigure"
+          icon="refresh-cw"
+          variant="tinted"
+          size="lg"
+          onPress={() => router.back()}
+          fill
+        />
+      )}
+      {session.draft_state && (
+        <Button
+          label="Edit configuration"
+          icon="sliders"
+          variant="secondary"
+          size="lg"
+          fill
+          onPress={editConfig}
+        />
+      )}
+    </View>
+  );
+
+  const visual = (
+    <View style={styles.visual}>
+      {hasPair ? (
+        <Segmented
+          options={[
+            { key: "after", label: "With the sunroom" },
+            { key: "before", label: "Before" },
+          ]}
+          value={view}
+          onChange={setView}
+          accessibilityLabel="Show the design or the original photo"
+        />
+      ) : null}
+      {shown ? (
+        <View style={styles.photoContainer}>
+          <RatioImage uri={shown} style={styles.renderImage} />
+          {!session.render_url ? (
+            <View style={styles.noRenderBanner}>
+              <Text style={styles.noRenderBannerText}>
+                {renderPending ? "Rendering. This updates when it finishes." : "No render yet"}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <View style={styles.noImagePlaceholder}>
+          <Icon name="image" size="xl" color={Colors.text.tertiary} />
+          <Text style={styles.noImageText}>No image available</Text>
+        </View>
+      )}
+    </View>
+  );
+
+  const area =
+    session.width_ft && session.depth_ft
+      ? (session.width_ft * session.depth_ft).toFixed(0)
+      : null;
+
+  const panel = (
+    <View style={[styles.panel, wide && styles.panelWide]}>
+      {/* WHO, first. Opening a saved session, the very first question is
+          "is this the right customer". */}
+      <View style={styles.section}>
+        <View style={styles.tagRow}>
+          <StatusBadge status={session.status} />
+          <Text style={styles.dateText}>{createdAt}</Text>
+        </View>
+        <Text style={styles.customerName}>
+          {session.customer_name || "Unnamed Customer"}
+        </Text>
+        {session.customer_email ? (
+          <Text style={styles.customerEmail}>{session.customer_email}</Text>
+        ) : null}
+        {/* The phone rides in draft_state rather than a column of its own —
+            see the note on ConfigureState.customerPhone. This screen already
+            loads the whole row, draft_state included. */}
+        {customerPhone ? (
+          <Text style={styles.customerEmail}>{customerPhone}</Text>
+        ) : null}
+      </View>
+
+      {/* THE NUMBER. Above the specs: it is what the rep is looking for. */}
+      {session.total_price ? (
+        <View style={[styles.section, styles.sectionRule]}>
+          <Text style={styles.label}>Estimated total</Text>
+          <Money
+            style={styles.priceValue}
+            text={`$${Number(session.total_price).toLocaleString()}`}
+          />
+        </View>
+      ) : null}
+
+      {/* Specs */}
+      {(session.width_ft || session.depth_ft) && (
+        <View style={[styles.section, styles.sectionRule, styles.specRow]}>
+          {session.width_ft ? <Spec label="Width" value={`${session.width_ft} ft`} /> : null}
+          {session.depth_ft ? <Spec label="Depth" value={`${session.depth_ft} ft`} /> : null}
+          {session.height_ft ? <Spec label="Height" value={`${session.height_ft} ft`} /> : null}
+          {area ? <Spec label="Area" value={`${area} sq ft`} /> : null}
+        </View>
+      )}
+
+      {/* WHERE THE DEAL STANDS. After "who" and "how much", the next question
+          a rep opens a session to answer is "did we win it". Tapping the
+          current one clears it. */}
+      <View style={[styles.section, styles.sectionRule]}>
+        <Text style={styles.label}>Deal</Text>
+        <Segmented
+          options={DEAL_STATUSES}
+          value={(dealStatus ?? "") as any}
+          onChange={(k) => chooseDeal(k)}
+          accessibilityLabel="Where the deal stands"
+        />
+        <TextInput
+          style={styles.dealNote}
+          value={dealNote}
+          onChangeText={setDealNote}
+          placeholder="Follow-up note (only you see this)"
+          placeholderTextColor={Colors.text.tertiary}
+          multiline
+        />
+      </View>
+
+      {/* Notes */}
+      {session.notes ? (
+        <View style={[styles.section, styles.sectionRule]}>
+          <Text style={styles.label}>Notes on the quote</Text>
+          <Text style={styles.notesText}>{session.notes}</Text>
+        </View>
+      ) : null}
+
+      {wide ? actions : null}
+
+      {/* Reference, last and quiet. */}
+      <Text style={styles.sessionId}>
+        Session {session.id.slice(0, 8).toUpperCase()}
+      </Text>
+    </View>
+  );
 
   return (
     <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, wide && styles.scrollContentWide]}
       >
-        <Column style={styles.column}>
-        {/* WHO, first. Opening a saved session, the very first question is
-            "is this the right customer" — that used to be answered by a card
-            halfway down the page, under a render and a status row. */}
-        <View style={styles.header}>
-          <View style={styles.headerTop}>
-            <Text style={styles.customerName}>
-              {session.customer_name || "Unnamed Customer"}
-            </Text>
-            <StatusBadge status={session.status} />
-          </View>
-          {session.customer_email ? (
-            <Text style={styles.customerEmail}>{session.customer_email}</Text>
-          ) : null}
-          {/* The phone rides in draft_state rather than a column of its own —
-              see the note on ConfigureState.customerPhone. This screen already
-              loads the whole row, draft_state included. */}
-          {customerPhone ? (
-            <Text style={styles.customerEmail}>{customerPhone}</Text>
-          ) : null}
-          <View style={styles.metaRow}>
-            <Icon name="calendar" size="xs" color={Colors.text.tertiary} />
-            <Text style={styles.dateText}>{createdAt}</Text>
-          </View>
-        </View>
-
-        {/* THE VISUAL. Before and after sit side by side, the same way the
-            quote does it, instead of the render at the top and the "before"
-            card buried below the dimensions. */}
-        {session.render_url && session.house_photo_url ? (
-          <View style={styles.photoRow}>
-            <View style={styles.photoCard}>
-              <Text style={styles.photoLabel}>Before</Text>
-              <RatioImage uri={session.house_photo_url} style={styles.pairImage} />
-            </View>
-            <View style={styles.photoCard}>
-              <Text style={[styles.photoLabel, styles.photoLabelAfter]}>
-                After
-              </Text>
-              <View style={styles.photoContainer}>
-                <RatioImage uri={session.render_url} style={styles.pairImage} />
-                <View style={styles.renderBadge}>
-                  <Icon name="zap" size="xs" color={Colors.white} />
-                  <Text style={styles.renderBadgeText}>AI render</Text>
-                </View>
-              </View>
-            </View>
-          </View>
-        ) : session.render_url ? (
-          <View style={styles.photoContainer}>
-            <RatioImage uri={session.render_url} style={styles.renderImage} />
-            <View style={styles.renderBadge}>
-              <Icon name="zap" size="xs" color={Colors.white} />
-              <Text style={styles.renderBadgeText}>AI render</Text>
-            </View>
-          </View>
-        ) : session.house_photo_url ? (
-          <View style={styles.photoContainer}>
-            <RatioImage uri={session.house_photo_url} style={styles.renderImage} />
-            <View style={styles.noRenderBanner}>
-              <Text style={styles.noRenderBannerText}>
-                {session.status === "generating" || session.status === "queued"
-                  ? "Generation in progress..."
-                  : "No render available"}
-              </Text>
-            </View>
+        {wide ? (
+          <View style={styles.split}>
+            <View style={styles.splitMain}>{visual}</View>
+            {panel}
           </View>
         ) : (
-          <View style={styles.noImagePlaceholder}>
-            <Icon name="image" size="xl" color={Colors.text.tertiary} />
-            <Text style={styles.noImageText}>No image available</Text>
-          </View>
+          <Column style={styles.column}>
+            {visual}
+            {panel}
+          </Column>
         )}
-
-        {/* THE NUMBER. Above the specs: it is what the rep is looking for. */}
-        {session.total_price ? (
-          <Card style={styles.priceCard}>
-            <Text style={styles.priceLabel}>Estimated total</Text>
-            <Money
-              style={styles.priceValue}
-              text={`$${Number(session.total_price).toLocaleString()}`}
-            />
-          </Card>
-        ) : null}
-
-        {/* WHERE THE DEAL STANDS. Under the number, above the specs: after
-            "who" and "how much", the next question a rep opens a session to
-            answer is "did we win it". */}
-        <Card>
-          <Text style={styles.cardLabel}>Deal</Text>
-          <View style={styles.dealRow}>
-            {DEAL_STATUSES.map((d) => (
-              <Button
-                key={d.key}
-                label={d.label}
-                variant={dealStatus === d.key ? "tinted" : "ghost"}
-                size="sm"
-                onPress={() => chooseDeal(d.key)}
-              />
-            ))}
-          </View>
-          <TextInput
-            style={styles.dealNote}
-            value={dealNote}
-            onChangeText={setDealNote}
-            placeholder="Follow-up note (only you see this)"
-            placeholderTextColor={Colors.text.tertiary}
-            multiline
-          />
-        </Card>
-
-        {/* Specs */}
-        {(session.width_ft || session.depth_ft) && (
-          <Card>
-            <Text style={styles.cardLabel}>Dimensions</Text>
-            <View style={styles.dimensionRow}>
-              {session.width_ft && (
-                <View style={styles.dimensionItem}>
-                  <Text style={styles.dimensionValue}>
-                    {session.width_ft} ft
-                  </Text>
-                  <Text style={styles.dimensionLabel}>Width</Text>
-                </View>
-              )}
-              {session.depth_ft && (
-                <View style={styles.dimensionItem}>
-                  <Text style={styles.dimensionValue}>
-                    {session.depth_ft} ft
-                  </Text>
-                  <Text style={styles.dimensionLabel}>Depth</Text>
-                </View>
-              )}
-              {session.height_ft && (
-                <View style={styles.dimensionItem}>
-                  <Text style={styles.dimensionValue}>
-                    {session.height_ft} ft
-                  </Text>
-                  <Text style={styles.dimensionLabel}>Height</Text>
-                </View>
-              )}
-              {session.width_ft && session.depth_ft && (
-                <View style={styles.dimensionItem}>
-                  <Text style={styles.dimensionValue}>
-                    {(session.width_ft * session.depth_ft).toFixed(0)} sq ft
-                  </Text>
-                  <Text style={styles.dimensionLabel}>Area</Text>
-                </View>
-              )}
-            </View>
-          </Card>
-        )}
-
-        {/* Notes */}
-        {session.notes && (
-          <Card>
-            <Text style={styles.cardLabel}>Notes</Text>
-            <Text style={styles.notesText}>{session.notes}</Text>
-          </Card>
-        )}
-
-        {/* Reference, last and quiet. */}
-        <Text style={styles.sessionId}>
-          Session ID: {session.id.slice(0, 8).toUpperCase()}
-        </Text>
-        </Column>
       </ScrollView>
 
-      {/* Footer actions */}
-      <StickyFooter>
-        {/* Only show quote button if complete */}
-        {session.status === "complete" && (
-          <Button
-            label="View quote"
-            iconRight="arrow-right"
-            size="lg"
-            fill
-            onPress={() => {
-              enterSavedSession(session);
-              router.push({
-                pathname: "/quote",
-                params: {
-                  sessionId: session.id,
-                  renderUrl: session.render_url,
-                },
-              });
-            }}
-          />
-        )}
+      {!wide ? <StickyFooter>{actions}</StickyFooter> : null}
+    </View>
+  );
+}
 
-        {/* Show retry if failed */}
-        {session.status === "failed" && (
-          <Button
-            label="Go back to reconfigure"
-            icon="refresh-cw"
-            variant="tinted"
-            onPress={() => router.back()}
-            fill
-          />
-        )}
-
-        {/* Reopen the full configuration in the wizard. The session row carries
-            the whole draft_state (config + before-photo/box), so hydrateFromDraft
-            restores every selection. Pass the persistent house_photo_url so the
-            photo survives even if the original local file is gone. */}
-        {session.draft_state && (
-          <Button
-            label="Edit configuration"
-            icon="sliders"
-            variant="tinted"
-            fill
-            onPress={() => {
-              // Seeds the shared design session: the persistent Supabase photo
-              // URL (so the photo survives a stale local file), the draft row id
-              // and the existing render — without which the flow menu on the
-              // configurator locks Design and Quote and strands the user there.
-              enterSavedSession(session);
-              router.push({
-                pathname: "/configure",
-                params: {
-                  draftId: session.id,
-                  box_x1: "0",
-                  box_y1: "0",
-                  box_x2: "1",
-                  box_y2: "1",
-                },
-              });
-            }}
-          />
-        )}
-
-        <View style={styles.secondaryButtons}>
-          <Button
-            label="Back"
-            icon="arrow-left"
-            variant="secondary"
-            onPress={() => router.back()}
-            fill
-          />
-          <Button
-            label="New design"
-            icon="plus"
-            variant="secondary"
-            onPress={goHome}
-            fill
-          />
-        </View>
-      </StickyFooter>
+function Spec({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.spec}>
+      <Text style={styles.specValue}>{value}</Text>
+      <Text style={styles.specLabel}>{label}</Text>
     </View>
   );
 }
@@ -481,91 +454,43 @@ const styles = StyleSheet.create({
     color: Colors.status.failed,
     textAlign: "center",
   },
-  scroll: {
-    flex: 1,
-  },
+  scroll: { flex: 1 },
   scrollContent: {
     padding: Space.lg,
     paddingBottom: Space.xxl,
   },
-  column: { gap: Space.md },
-
-  // Page header: who this session is for. Not a Card — a card would make the
-  // customer's name look like one more equal item in a stack of cards, which
-  // is exactly how it read before.
-  header: { gap: Space.xs, paddingBottom: Space.xs },
-  headerTop: {
+  scrollContentWide: { padding: Space.xl },
+  column: { gap: Space.lg },
+  split: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: Space.md,
-  },
-  customerName: {
-    flexShrink: 1,
-    fontSize: FontSize.title,
-    fontWeight: "700",
-    color: Colors.text.primary,
-    letterSpacing: -0.3,
-  },
-  customerEmail: { fontSize: FontSize.callout, color: Colors.text.secondary },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-
-  // Before and after, side by side, the same arrangement the quote uses.
-  photoRow: { flexDirection: "row", gap: Space.md },
-  photoCard: { flex: 1, gap: Space.xs },
-  photoLabel: { ...Overline, color: Colors.text.tertiary },
-  // "After" is the rendered result, one of the two moments Champion red is
-  // spent on (the other is the quote header's stripe).
-  photoLabelAfter: { color: Colors.accent },
-  pairImage: {
+    alignItems: "flex-start",
+    gap: Space.xl,
     width: "100%",
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.surfaceAlt,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
+    maxWidth: 1360,
+    alignSelf: "center",
   },
-  // Sized by ASPECT RATIO, not a fixed height. These were `height: 260` with
-  // resizeMode "cover": in a wide browser window that is a 7:1 letterbox holding
-  // a 4:3 render, so cover threw away about 85% of the picture and left a
-  // horizontal sliver of the sunroom (user, 2026-08-23). A ratio box plus
-  // "contain" shows the whole render at any window width, and letterboxes
-  // rather than crops if a render comes back at a different ratio — gpt-image-2
-  // emits the source photo's ratio, which is not always 4:3.
+  splitMain: { flex: 1, minWidth: 0 },
+
+  visual: { gap: Space.md },
+  // Sized by ASPECT RATIO, not a fixed height. A fixed height with "cover"
+  // threw away most of the picture in a wide window (user, 2026-08-23); a
+  // ratio box plus "contain" shows the whole render at any width, and
+  // letterboxes rather than crops if a render comes back at a different ratio.
   renderImage: {
     width: "100%",
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
     backgroundColor: Colors.surfaceAlt,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
   },
   photoContainer: { position: "relative" },
-  renderBadge: {
-    position: "absolute",
-    top: Space.md,
-    right: Space.md,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(10,74,159,0.9)",
-    paddingHorizontal: Space.md,
-    paddingVertical: 6,
-    borderRadius: Radius.pill,
-  },
-  renderBadgeText: {
-    color: Colors.white,
-    fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
   noRenderBanner: {
     position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    padding: 10,
-    borderBottomLeftRadius: 14,
-    borderBottomRightRadius: 14,
+    backgroundColor: "rgba(11,26,48,0.72)",
+    padding: Space.md,
+    borderBottomLeftRadius: Radius.lg,
+    borderBottomRightRadius: Radius.lg,
   },
   noRenderBannerText: {
     color: Colors.white,
@@ -578,73 +503,69 @@ const styles = StyleSheet.create({
     aspectRatio: 4 / 3,
     gap: Space.sm,
     backgroundColor: Colors.surface,
-    borderRadius: 14,
+    borderRadius: Radius.lg,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
     borderColor: Colors.border,
-    marginBottom: 4,
   },
   noImageText: {
     fontSize: FontSize.callout,
     color: Colors.text.tertiary,
   },
-  dateText: {
-    fontSize: FontSize.body,
-    color: Colors.text.tertiary,
+
+  // ONE panel, sections split by hairlines: not a card per fact.
+  panel: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    paddingHorizontal: Space.lg,
+    paddingBottom: Space.md,
   },
-  cardLabel: { ...Overline, color: Colors.text.tertiary },
-  dimensionRow: {
-    flexDirection: "row",
-    gap: 12,
-    marginTop: 4,
+  panelWide: { width: 380, flexShrink: 0 },
+  section: { paddingVertical: Space.lg, gap: Space.sm },
+  sectionRule: {
+    borderTopWidth: Hairline.base,
+    borderTopColor: Colors.border,
   },
-  dimensionItem: {
-    flex: 1,
-    alignItems: "center",
-    backgroundColor: Colors.background,
-    borderRadius: 8,
-    padding: 10,
-    gap: 2,
-  },
-  dimensionValue: {
-    ...Numeric,
-    fontSize: FontSize.subhead,
+  tagRow: { flexDirection: "row", alignItems: "center", gap: Space.sm },
+  customerName: {
+    fontSize: FontSize.title,
     fontWeight: "700",
     color: Colors.text.primary,
+    letterSpacing: -0.3,
   },
-  dimensionLabel: {
+  customerEmail: { fontSize: FontSize.callout, color: Colors.text.secondary },
+  dateText: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  label: {
     fontSize: FontSize.small,
-    color: Colors.text.tertiary,
-  },
-  priceCard: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  priceLabel: {
-    fontSize: FontSize.callout,
     fontWeight: "600",
     color: Colors.text.secondary,
   },
   priceValue: {
     ...Numeric,
     fontSize: FontSize.largeTitle,
-    fontWeight: "800",
+    fontWeight: "700",
     color: Colors.text.primary,
     letterSpacing: -0.5,
   },
-  dealRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: Space.xs,
-    marginTop: Space.sm,
+  specRow: { flexDirection: "row", gap: Space.lg },
+  spec: { gap: 2 },
+  specValue: {
+    ...Numeric,
+    fontSize: FontSize.label,
+    fontWeight: "600",
+    color: Colors.text.primary,
   },
+  specLabel: { fontSize: FontSize.small, color: Colors.text.tertiary },
   dealNote: {
-    marginTop: Space.md,
-    minHeight: 64,
+    marginTop: Space.xs,
+    minHeight: 72,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.background,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.surface,
     padding: Space.md,
     fontSize: FontSize.callout,
     color: Colors.text.primary,
@@ -654,18 +575,14 @@ const styles = StyleSheet.create({
   notesText: {
     fontSize: FontSize.callout,
     color: Colors.text.secondary,
-    lineHeight: 22,
+    lineHeight: 24,
   },
+  actions: { flexDirection: "row", gap: Space.sm },
+  actionsWide: { flexDirection: "column", paddingTop: Space.sm, paddingBottom: Space.md },
   sessionId: {
     ...Numeric,
     fontSize: FontSize.tiny,
     color: Colors.text.tertiary,
-    textAlign: "center",
-    fontFamily: "monospace",
-    marginTop: 4,
-  },
-  secondaryButtons: {
-    flexDirection: "row",
-    gap: 8,
+    paddingTop: Space.sm,
   },
 });

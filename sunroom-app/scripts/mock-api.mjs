@@ -95,7 +95,7 @@ function housePhoto(seed, { sunroom = true, frame = "#f4f4f2" } = {}) {
 const people = [
   ["Hendersons", 186_420, "complete", 16, 12, "won"],
   ["Maria Delgado", 64_980, "complete", 14, 10, null],
-  ["The Okafor family", 92_310, "complete", 18, 14, "pending"],
+  ["The Okafor family", 92_310, "complete", 18, 14, "sent"],
   ["Back porch enclosure", null, "saved_draft", 12, 10, null],
   ["Tom & Jess Whitfield", 48_150, "complete", 12, 10, "lost"],
   ["Ruth Abernathy", 73_600, "generating", 15, 12, null],
@@ -124,7 +124,7 @@ people.forEach(([name, price, status, w, d, deal], i) => {
     house_photo_url: `${HOST}/img/photo-${i}.svg`,
     archived: i === 4,
     deal_status: deal,
-    deal_note: deal === "pending" ? "Wants to talk to their HOA first. Call back Thursday." : null,
+    deal_note: deal === "sent" ? "Wants to talk to their HOA first. Call back Thursday." : null,
     salesperson_id: i % 3 === 0 ? "rep-2" : "dev-salesperson-1",
     shared: i === 0 || i === 7,
     checkpoints: null,

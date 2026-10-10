@@ -1,5 +1,6 @@
 import Icon from "@/components/ui/Icon";
 import { Brand } from "@/constants/Brand";
+import { goHome } from "@/utils/goHome";
 import { Colors } from "@/constants/Colors";
 import { Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
@@ -38,16 +39,24 @@ export default function AppHeader({
 }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const showMark = width >= 760;
+  // Home asks for the wordmark at every width (`headerBrand`): it is the one
+  // screen with nothing else in the bar to say whose app this is.
+  const showMark = width >= 760 || !!options.headerBrand;
 
   // An explicit `headerLeft` wins, including one that returns null (configure
   // and editor hide back on purpose). Only an UNSET one gets the default back.
+  // A screen opened straight from a link or a refresh has nothing behind it
+  // to go back to; for those, back means home rather than no way out. Not on
+  // the flow screens: they carry ExitToHome on the right, whose leave warning
+  // is the only thing between an unsaved capture and the bin.
   const left =
     options.headerLeft !== undefined
       ? options.headerLeft({ tintColor: Colors.white, canGoBack: !!back })
       : back
         ? <HeaderBack onPress={() => navigation.goBack()} />
-        : null;
+        : !options.headerBrand && !options.headerRight
+          ? <HeaderBack onPress={goHome} label="Home" />
+          : null;
 
   const title =
     typeof options.headerTitle === "function" ? (
@@ -64,7 +73,7 @@ export default function AppHeader({
     <View style={[styles.bar, { paddingTop: insets.top }]}>
       <View style={styles.row}>
         {left ? <View style={styles.left}>{left}</View> : null}
-        {showMark ? <BrandMark /> : null}
+        {showMark ? <BrandMark divider={!!title} /> : null}
         <View style={styles.title_}>{title}</View>
         {right ? <View style={styles.right}>{right}</View> : null}
       </View>
@@ -73,13 +82,20 @@ export default function AppHeader({
 }
 
 /** The company name, set as a wordmark. Static: Home is the house icon. */
-export function BrandMark({ onLongPress }: { onLongPress?: () => void }) {
+export function BrandMark({
+  onLongPress,
+  divider = true,
+}: {
+  onLongPress?: () => void;
+  /** The rule between the mark and the title. Off when there is no title. */
+  divider?: boolean;
+}) {
   return (
     <Pressable
       onLongPress={onLongPress}
       delayLongPress={1500}
       disabled={!onLongPress}
-      style={[styles.mark, { userSelect: "none" } as any]}
+      style={[styles.mark, !divider && styles.markBare, { userSelect: "none" } as any]}
       accessibilityRole="header"
     >
       <Text style={styles.markText}>{Brand.company}</Text>
@@ -141,6 +157,7 @@ const styles = StyleSheet.create({
     alignSelf: "stretch",
     justifyContent: "center",
   },
+  markBare: { borderRightWidth: 0 },
   markText: {
     color: Colors.white,
     fontSize: FontSize.callout,

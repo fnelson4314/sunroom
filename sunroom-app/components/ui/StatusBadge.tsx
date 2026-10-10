@@ -1,32 +1,28 @@
 import Icon, { IconName } from "@/components/ui/Icon";
 import { statusColor, statusLabel } from "@/constants/Status";
-import { Hairline, Radius, Space } from "@/constants/Theme";
+import { Radius } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { StyleSheet, Text, View } from "react-native";
 
-// A status glyph is real semantic state, not decoration, so each status gets
-// the icon that says what it is. Sized down to caption (13px) to match every
-// other pill in the app; it was previously set at body (15px) with 3px of
-// padding, which read as a button rather than a label.
+// A TAG, not a pill (2026-10 redesign). It used to be a fully rounded pill with
+// a border and an icon in front of every status, which on a list of twelve
+// sessions put twelve outlined capsules down the right edge, each with its own
+// glyph: the badge row was louder than the names. Now it is a small square
+// tag: tinted ground, coloured label, nothing else. The colour and the word
+// carry it.
+//
+// The one icon left is the one that MOVES: a render in progress is the only
+// status that changes while the rep is looking at it.
 const STATUS_ICONS: Record<string, IconName> = {
-  complete: "check-circle",
-  failed: "alert-circle",
-  cancelled: "slash",
   generating: "loader",
   queued: "clock",
-  draft: "edit-3",
-  saved_draft: "bookmark",
-  quoted: "file-text",
-  sent: "send",
-  won: "award",
-  lost: "x-circle",
 };
 
 export default function StatusBadge({ status }: { status: string }) {
   const color = statusColor(status);
   const icon = STATUS_ICONS[status];
   return (
-    <View style={[styles.badge, { backgroundColor: color + "18", borderColor: color + "33" }]}>
+    <View style={[styles.badge, { backgroundColor: color + "16" }]}>
       {icon ? <Icon name={icon} size="xs" color={color} /> : null}
       <Text style={[styles.text, { color }]} numberOfLines={1}>
         {statusLabel(status)}
@@ -39,15 +35,14 @@ const styles = StyleSheet.create({
   badge: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: Space.sm,
-    paddingVertical: 4,
-    borderRadius: Radius.pill,
-    borderWidth: Hairline.base,
+    alignSelf: "flex-start",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.sm - 2,
   },
   text: {
     fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 0.2,
+    fontWeight: "600",
   },
 });
