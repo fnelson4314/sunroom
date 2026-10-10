@@ -26,7 +26,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { createRequire } from "node:module";
 
-const DIST = "dist-web";
+// SMOKE_DIST checks another export the same way (the design preview's
+// dist-preview, from scripts/preview-build.mjs).
+const DIST = process.env.SMOKE_DIST || "dist-web";
 // One distinctive literal per screen, used to locate its module in the bundle.
 // A string that appears in exactly one file — if a marker stops matching, the
 // screen was rewritten and the marker needs updating, which the script says.
@@ -37,7 +39,7 @@ const SCREENS = {
   editor: "Proposed design",
   generate: "startGeneration payload:",
   preview: "Check the design",
-  home: "Customer link live",
+  home: "Search by customer or draft name",
 };
 
 const MIME = {
