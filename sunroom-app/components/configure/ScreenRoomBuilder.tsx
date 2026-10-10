@@ -1806,7 +1806,7 @@ const styles = StyleSheet.create({
     paddingVertical: Space.xs,
   },
   wallTypeChip: {
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
     borderRadius: Radius.sm,
     padding: Space.md,
     borderWidth: Hairline.thick,
@@ -1824,7 +1824,7 @@ const styles = StyleSheet.create({
   // the Champion blue wash.
   wallTypeChipSel: {
     borderColor: Colors.primary,
-    backgroundColor: Colors.primaryTint,
+    backgroundColor: Colors.primaryWash,
   },
   wallTypeChipText: {
     fontSize: FontSize.small,
@@ -2004,7 +2004,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     alignItems: "center",
   },
-  toggleBtnActive: { borderColor: Colors.primary, backgroundColor: "#F3F7FD" },
+  toggleBtnActive: { borderColor: Colors.primary, backgroundColor: Colors.primaryWash },
   toggleBtnText: {
     fontSize: FontSize.body,
     fontWeight: "600",

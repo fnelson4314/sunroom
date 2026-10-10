@@ -19,6 +19,10 @@ export const Colors = {
   primary: Brand.primary, // primary buttons, selection, links
   primaryDark: Brand.primaryDark, // pressed
   primaryTint: Brand.primaryTint, // selected-row wash, tinted buttons
+  // The quiet wash behind a PICKED tile or toggle: the tint at 60%, so a
+  // selected tile reads as chosen without becoming a blue block. Derived, so
+  // the demo build's teal gets its own.
+  primaryWash: `${Brand.primaryTint}99`,
 
   accent: Brand.accent, // brand mark, destructive
   accentDark: Brand.accentDark, // pressed

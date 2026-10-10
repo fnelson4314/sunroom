@@ -114,7 +114,7 @@ const styles = StyleSheet.create({
   hovered: { borderColor: Colors.borderStrong },
   selected: {
     borderColor: Colors.primary,
-    backgroundColor: "#F7FAFE",
+    backgroundColor: Colors.primaryWash,
   },
   pressed: { backgroundColor: Colors.surfaceAlt },
   disabled: { opacity: 0.45 },
