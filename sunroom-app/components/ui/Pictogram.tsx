@@ -16,7 +16,12 @@ import Svg, { Line, Path, Polygon, Rect, Text as SvgText } from "react-native-sv
  * a grid of them reads as one set.
  */
 
-type Props = { selected?: boolean; width?: number };
+type Props = {
+  selected?: boolean;
+  width?: number;
+  /** White line work on the dark brand panel (the login screen). */
+  onDark?: boolean;
+};
 
 const W = 96;
 const H = 60;
@@ -24,7 +29,8 @@ const HOUSE = "#E3E8EE";
 const HOUSE_LINE = "#B9C2CD";
 const GROUND = "#B9C2CD";
 
-function ink(selected?: boolean) {
+function ink(selected?: boolean, onDark?: boolean) {
+  if (onDark) return "rgba(255,255,255,0.92)";
   return selected ? Colors.primary : Colors.text.secondary;
 }
 
@@ -39,12 +45,24 @@ function Frame({ width = 88, children }: { width?: number; children: React.React
 const sw = 1.8;
 
 /** A glazed wall, from x0 to x1, between y0 (top) and the ground. */
-function Glazing({ x0, x1, y0, c }: { x0: number; x1: number; y0: number; c: string }) {
+function Glazing({
+  x0,
+  x1,
+  y0,
+  c,
+  glass = "#F3F7FC",
+}: {
+  x0: number;
+  x1: number;
+  y0: number;
+  c: string;
+  glass?: string;
+}) {
   const n = Math.max(2, Math.round((x1 - x0) / 15));
   const step = (x1 - x0) / n;
   return (
     <>
-      <Rect x={x0} y={y0} width={x1 - x0} height={54 - y0} fill="#F3F7FC" stroke={c} strokeWidth={sw} />
+      <Rect x={x0} y={y0} width={x1 - x0} height={54 - y0} fill={glass} stroke={c} strokeWidth={sw} />
       {Array.from({ length: n - 1 }, (_, i) => (
         <Line key={i} x1={x0 + step * (i + 1)} y1={y0} x2={x0 + step * (i + 1)} y2={54} stroke={c} strokeWidth={1.2} />
       ))}
@@ -57,12 +75,20 @@ function Ground() {
   return <Line x1={2} y1={54.9} x2={94} y2={54.9} stroke={GROUND} strokeWidth={1.4} />;
 }
 
-export function RoofStudio({ selected, width }: Props) {
-  const c = ink(selected);
+export function RoofStudio({ selected, width, onDark }: Props) {
+  const c = ink(selected, onDark);
   return (
     <Frame width={width}>
-      <Rect x={4} y={8} width={30} height={47} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Glazing x0={34} x1={84} y0={30} c={c} />
+      <Rect
+        x={4}
+        y={8}
+        width={30}
+        height={47}
+        fill={onDark ? "rgba(255,255,255,0.08)" : HOUSE}
+        stroke={onDark ? "rgba(255,255,255,0.3)" : HOUSE_LINE}
+        strokeWidth={1}
+      />
+      <Glazing x0={34} x1={84} y0={30} c={c} glass={onDark ? "rgba(255,255,255,0.06)" : undefined} />
       <Path d="M34 19 L90 28" stroke={c} strokeWidth={sw + 0.6} strokeLinecap="round" />
       <Line x1={84} y1={27} x2={84} y2={30} stroke={c} strokeWidth={sw} />
       <Polygon points="34,19 84,27 84,30 34,30" fill={c} opacity={0.12} />

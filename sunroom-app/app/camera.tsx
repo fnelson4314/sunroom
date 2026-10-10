@@ -1264,7 +1264,8 @@ export default function CameraScreen() {
 
         {/* A patio cover has no wall count to choose. */}
         <View style={[styles.wallCountBar, isRoofOnly && styles.hidden]}>
-          <Text style={styles.wallCountLabel}>Walls:</Text>
+          <View style={styles.track}>
+          <Text style={styles.wallCountLabel}>Walls</Text>
           {([1, 2, 3] as WallCount[]).map((n) => (
             <TouchableOpacity
               key={n}
@@ -1316,6 +1317,7 @@ export default function CameraScreen() {
               ))}
             </>
           )}
+          </View>
         </View>
 
         <View style={styles.cameraFooter}>
@@ -1348,7 +1350,7 @@ export default function CameraScreen() {
           </View>
           {isUnderExisting && (
             <View style={styles.existingRoofRow}>
-              <Text style={styles.existingRoofLabel}>Existing roof:</Text>
+              <Text style={styles.existingRoofLabel}>Existing roof</Text>
               {(
                 [
                   ["studio", "Studio"],
@@ -1383,9 +1385,17 @@ export default function CameraScreen() {
                 : "Position the house wall and patio area in frame (front + one side)"}
           </Text>
           <View style={styles.captureRow}>
-            <Pressable style={styles.uploadButton} onPress={pickFromLibrary}>
-              <Text style={styles.uploadButtonText}>Upload Photo</Text>
-            </Pressable>
+            <View style={styles.uploadButton}>
+              <Pressable
+                style={({ pressed }) => [styles.uploadPill, pressed && styles.flipButtonPressed]}
+                onPress={pickFromLibrary}
+                accessibilityRole="button"
+                accessibilityLabel="Upload Photo"
+              >
+                <Icon name="image" size="sm" color="#fff" />
+                <Text style={styles.uploadButtonText}>Upload</Text>
+              </Pressable>
+            </View>
             <Pressable style={styles.captureButton} onPress={takePhoto}>
               <View style={styles.captureInner} />
             </Pressable>
@@ -1794,7 +1804,8 @@ const overCamera = {
 } as const;
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000" },
+  // The photo's surround: the stage colour the editor uses, not pure black.
+  container: { flex: 1, backgroundColor: "#08142A" },
   centered: {
     flex: 1,
     backgroundColor: Colors.background,
@@ -1863,84 +1874,102 @@ const styles = StyleSheet.create({
   },
   wallCountBar: {
     position: "absolute",
-    top: 56,
+    top: 20,
     left: 0,
     right: 0,
-    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
     paddingHorizontal: 16,
   },
+  // ONE dark glass track per question (2026-10 redesign), with the picked
+  // answer as a white segment. It used to be a row of separate outlined
+  // capsules, five shapes floating over the photo for one question.
+  track: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(6,16,34,0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
+  },
   wallCountLabel: {
-    ...overCamera.text,
-    fontSize: FontSize.body,
+    color: "rgba(255,255,255,0.72)",
+    fontSize: FontSize.small,
     fontWeight: "600",
+    paddingHorizontal: 10,
   },
   wallCountDivider: {
     width: 1,
-    height: 20,
-    backgroundColor: "rgba(255,255,255,0.55)",
-    marginHorizontal: 4,
+    height: 22,
+    backgroundColor: "rgba(255,255,255,0.22)",
+    marginHorizontal: 6,
   },
   // Camera-screen controls are used one-handed outdoors, often in gloves/sun —
   // touch targets bumped up across the board (2026-08-15).
   wallCountBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 24,
-    ...overCamera.chip,
+    minWidth: 48,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  wallCountBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
+  wallCountBtnActive: { backgroundColor: Colors.white },
   wallCountBtnText: {
-    ...overCamera.text,
+    color: "#fff",
     fontSize: FontSize.callout,
     fontWeight: "600",
   },
-  wallCountBtnTextActive: { color: "#fff" },
+  wallCountBtnTextActive: { color: Colors.chrome },
   buildTypeRow: {
     flexDirection: "row",
-    gap: 10,
-    marginBottom: 4,
+    gap: 2,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(6,16,34,0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
   },
   buildTypeBtn: {
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-    borderRadius: 26,
-    ...overCamera.chip,
+    minHeight: 46,
+    paddingHorizontal: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  buildTypeBtnActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
+  buildTypeBtnActive: { backgroundColor: Colors.white },
   buildTypeBtnText: {
     color: "#fff",
     fontSize: FontSize.callout,
-    fontWeight: "700",
+    fontWeight: "600",
   },
-  buildTypeBtnTextActive: { color: "#fff" },
+  buildTypeBtnTextActive: { color: Colors.chrome },
   existingRoofRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    marginBottom: 4,
+    gap: 2,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "rgba(6,16,34,0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.16)",
   },
   existingRoofLabel: {
-    ...overCamera.text,
-    fontSize: FontSize.body,
+    color: "rgba(255,255,255,0.72)",
+    fontSize: FontSize.small,
     fontWeight: "600",
+    paddingHorizontal: 10,
   },
   subTypeBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 11,
-    borderRadius: 22,
-    ...overCamera.chip,
+    minHeight: 42,
+    paddingHorizontal: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
   },
   subTypeBtnText: {
-    ...overCamera.text,
+    color: "#fff",
     fontSize: FontSize.callout,
     fontWeight: "600",
   },
@@ -1949,11 +1978,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 48,
-    paddingTop: 24,
+    paddingBottom: 40,
+    paddingTop: 20,
     alignItems: "center",
-    gap: 20,
-    backgroundColor: "rgba(0,0,0,0.4)",
+    gap: 16,
+    backgroundColor: "rgba(6,16,34,0.55)",
   },
   hint: {
     color: "#fff",
@@ -1966,7 +1995,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     width: "100%",
-    paddingHorizontal: 32,
+    maxWidth: 560,
+    paddingHorizontal: 16,
   },
   captureButton: {
     width: 88,
@@ -1985,8 +2015,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   uploadButton: {
-    width: 116,
-    paddingVertical: 12,
+    width: 112,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2003,11 +2032,19 @@ const styles = StyleSheet.create({
   flipButtonPressed: {
     backgroundColor: "rgba(255,255,255,0.45)",
   },
+  uploadPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    borderRadius: 23,
+    backgroundColor: "rgba(255,255,255,0.18)",
+  },
   uploadButtonText: {
-    ...overCamera.text,
+    color: "#fff",
     fontSize: FontSize.callout,
-    fontWeight: "500",
-    textAlign: "center",
+    fontWeight: "600",
   },
   pointDot: {
     position: "absolute",
@@ -2030,7 +2067,7 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 48,
     gap: 12,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: "rgba(6,16,34,0.6)",
   },
   button: { flex: 1 },
   // Sits just above the footer, over the bottom of the photo: the keep chips

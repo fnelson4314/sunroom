@@ -2,7 +2,8 @@ import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column } from "@/components/ui/Layout";
-import StepDots, { StepDotItem, StepDotState } from "@/components/ui/StepDots";
+type StepDotState = "done" | "current" | "future" | "failed";
+type StepDotItem = { key: string; label?: string; state: StepDotState };
 import { Colors } from "@/constants/Colors";
 import { Hairline, Motion, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, Numeric, leading } from "@/constants/Typography";
@@ -78,12 +79,14 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
 
 // The 5 job-progress steps shown as dots below the status message — distinct
 // from FLOW_STEPS (the 5-SCREEN flow position shown in the header pill above).
+// Said the way a customer at the table would follow it (2026-10 redesign):
+// the rep reads these aloud as much as anyone reads them.
 const PROGRESS_STEPS: { key: GenerateStatus; label: string }[] = [
-  { key: "uploading", label: "Upload photo" },
-  { key: "creating_session", label: "Save config" },
-  { key: "queued", label: "Queue job" },
-  { key: "generating", label: "Generate" },
-  { key: "complete", label: "Done" },
+  { key: "uploading", label: "Uploading the photo" },
+  { key: "creating_session", label: "Saving the design" },
+  { key: "queued", label: "Waiting for the renderer" },
+  { key: "generating", label: "Drawing the sunroom on the house" },
+  { key: "complete", label: "Ready" },
 ];
 
 export default function GenerateScreen() {
@@ -636,15 +639,13 @@ export default function GenerateScreen() {
             moving is the difference between "working" and "frozen". */}
         {isLoading && <ElapsedTime />}
 
-        {/* Progress steps, the same shared dot component the configurator's
-            StepIndicator uses, in its dark/status-semantic variant. */}
-        <View style={styles.progressSteps}>
-          <StepDots
-            items={progressItems}
-            variant="dark"
-            layout="fixed"
-            showNumbers={false}
-          />
+        {/* Progress, as a checklist: done, the one in progress, still to come.
+            It used to be a row of five dots, which says "step 3 of 5" and
+            nothing about what step 3 is. */}
+        <View style={styles.progressSteps} accessibilityRole="list">
+          {progressItems.map((item) => (
+            <ProgressRow key={item.key} label={item.label ?? ""} state={item.state} />
+          ))}
         </View>
 
         {status === "complete" && (
@@ -695,6 +696,39 @@ export default function GenerateScreen() {
           </View>
         )}
       </Column>
+    </View>
+  );
+}
+
+/** One line of the progress checklist. */
+function ProgressRow({ label, state }: { label: string; state: StepDotState }) {
+  return (
+    <View style={styles.progressRow}>
+      <View
+        style={[
+          styles.progressMark,
+          state === "done" && styles.progressMarkDone,
+          state === "failed" && styles.progressMarkFailed,
+          state === "current" && styles.progressMarkCurrent,
+        ]}
+      >
+        {state === "done" ? (
+          <Icon name="check" size={13} color={Colors.white} />
+        ) : state === "failed" ? (
+          <Icon name="x" size={13} color={Colors.white} />
+        ) : state === "current" ? (
+          <ActivityIndicator size="small" color={Colors.white} />
+        ) : null}
+      </View>
+      <Text
+        style={[
+          styles.progressLabel,
+          state === "current" && styles.progressLabelCurrent,
+          state === "future" && styles.progressLabelFuture,
+        ]}
+      >
+        {label}
+      </Text>
     </View>
   );
 }
@@ -791,7 +825,7 @@ const styles = StyleSheet.create({
   // page, so the app never reads as two different products.
   container: {
     flex: 1,
-    backgroundColor: "#0B1220",
+    backgroundColor: "#08142A",
   },
   backgroundPhoto: {
     position: "absolute",
@@ -807,7 +841,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "rgba(11,18,32,0.66)",
+    backgroundColor: "rgba(8,20,42,0.7)",
   },
   content: {
     flex: 1,
@@ -869,10 +903,36 @@ const styles = StyleSheet.create({
   },
   progressSteps: {
     width: "100%",
-    maxWidth: 480,
+    maxWidth: 360,
     marginTop: Space.xl,
     marginBottom: Space.xxl,
+    gap: Space.md,
   },
+  progressRow: { flexDirection: "row", alignItems: "center", gap: Space.md },
+  progressMark: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: "rgba(255,255,255,0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  progressMarkCurrent: { borderColor: "transparent" },
+  progressMarkDone: {
+    backgroundColor: Colors.status.complete,
+    borderColor: Colors.status.complete,
+  },
+  progressMarkFailed: {
+    backgroundColor: Colors.status.failed,
+    borderColor: Colors.status.failed,
+  },
+  progressLabel: {
+    fontSize: FontSize.body,
+    color: "rgba(255,255,255,0.78)",
+  },
+  progressLabelCurrent: { color: Colors.white, fontWeight: "600" },
+  progressLabelFuture: { color: "rgba(255,255,255,0.4)" },
   wideButton: { minWidth: 240 },
   buttonRow: {
     flexDirection: "row",

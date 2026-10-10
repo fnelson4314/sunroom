@@ -7,6 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { useAuth } from "@/contexts/Auth";
+import { RoofStudio } from "@/components/ui/Pictogram";
 import { useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -16,6 +17,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -29,6 +31,8 @@ import {
  */
 export default function LoginScreen() {
   const { signIn } = useAuth();
+  const { width } = useWindowDimensions();
+  const wide = width >= 820;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,22 +57,38 @@ export default function LoginScreen() {
     }
   };
 
+  // 2026-10 redesign: the brand gets a panel of its own, the deep blue of the
+  // app bar with the wordmark and a line drawing of what this app makes,
+  // beside the form on a tablet or above it on a phone. It used to be one
+  // white card in the middle of grey, which is the login every template has.
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Column style={styles.card}>
-          <View style={styles.brand}>
-            {/* Press and hold: the hidden demo switch (utils/demoMode). */}
-            <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
-              <Text style={[styles.company, { userSelect: "none" } as any]}>{Brand.company}</Text>
-            </Pressable>
-            <View style={styles.stripe} />
-            <Text style={styles.tagline}>SUNROOM DESIGNER</Text>
-          </View>
+      <View style={[styles.split, wide && styles.splitWide]}>
+        <View style={[styles.brandPanel, wide && styles.brandPanelWide]}>
+          {/* Press and hold: the hidden demo switch (utils/demoMode). */}
+          <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
+            <Text style={[styles.company, wide && styles.companyWide, { userSelect: "none" } as any]}>
+              {Brand.company}
+            </Text>
+          </Pressable>
+          <View style={styles.stripe} />
+          <Text style={styles.tagline}>Sunroom designer</Text>
+          {wide ? (
+            <View style={styles.art}>
+              <RoofStudio width={300} onDark />
+            </View>
+          ) : null}
+        </View>
 
+        <ScrollView
+          style={styles.formScroll}
+          contentContainerStyle={[styles.scroll, wide && styles.scrollWide]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Column style={styles.card}>
           <Text style={styles.heading}>Sign in</Text>
           <Text style={styles.sub}>
             Use the email address your account was created with.
@@ -120,60 +140,77 @@ export default function LoginScreen() {
             fill
             disabled={!canSubmit}
             onPress={submit}
+            style={styles.submit}
           />
 
           <Text style={styles.footnote}>
             Accounts are created by your administrator. If you can't get in, ask
             them to reset your password.
           </Text>
-        </Column>
-      </ScrollView>
+          </Column>
+        </ScrollView>
+      </View>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.background },
+  container: { flex: 1, backgroundColor: Colors.surface },
+  split: { flex: 1 },
+  splitWide: { flexDirection: "row" },
+  brandPanel: {
+    backgroundColor: Colors.chrome,
+    paddingHorizontal: Space.xl,
+    paddingTop: Space.xxxl,
+    paddingBottom: Space.xl,
+    gap: Space.sm,
+  },
+  brandPanelWide: {
+    width: "44%",
+    maxWidth: 560,
+    justifyContent: "center",
+    paddingHorizontal: Space.xxxl,
+  },
+  company: {
+    fontSize: FontSize.display,
+    fontWeight: "800",
+    fontStyle: "italic",
+    letterSpacing: 2.5,
+    color: Colors.white,
+  },
+  companyWide: { fontSize: 56 },
+  // The one place red is spent on this screen: the same slanted rule the app
+  // bar's wordmark carries.
+  stripe: {
+    width: 56,
+    height: 4,
+    backgroundColor: Colors.accent,
+    transform: [{ skewX: "-20deg" }],
+  },
+  tagline: {
+    fontSize: FontSize.label,
+    fontWeight: "500",
+    color: "rgba(255,255,255,0.78)",
+    marginTop: Space.sm,
+  },
+  art: { marginTop: Space.xxxl, opacity: 0.9 },
+  formScroll: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    justifyContent: "center",
-    padding: Space.lg,
+    padding: Space.xl,
   },
+  scrollWide: { justifyContent: "center" },
   card: {
     gap: Space.sm,
-    backgroundColor: Colors.surface,
-    borderRadius: Radius.lg,
-    borderWidth: Hairline.thin,
-    borderColor: Colors.border,
-    padding: Space.xl,
-    maxWidth: 420,
+    maxWidth: 400,
     width: "100%",
     alignSelf: "center",
   },
-  brand: { alignItems: "center", gap: Space.sm, marginBottom: Space.lg },
-  company: {
-    fontSize: FontSize.title,
-    fontWeight: "800",
-    letterSpacing: 3,
-    color: Colors.primary,
-  },
-  // The one place red is spent on this screen — same role as the quote header's.
-  stripe: {
-    width: 48,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: Colors.accent,
-  },
-  tagline: {
-    fontSize: FontSize.micro,
-    fontWeight: "700",
-    letterSpacing: 1.6,
-    color: Colors.text.tertiary,
-  },
   heading: {
-    fontSize: FontSize.heading,
+    fontSize: FontSize.title,
     fontWeight: "700",
     color: Colors.text.primary,
+    letterSpacing: -0.3,
   },
   sub: {
     fontSize: FontSize.body,
@@ -183,19 +220,20 @@ const styles = StyleSheet.create({
   label: {
     fontSize: FontSize.small,
     fontWeight: "600",
-    color: Colors.text.secondary,
+    color: Colors.text.primary,
     marginTop: Space.sm,
   },
   input: {
-    borderWidth: Hairline.thick,
-    borderColor: Colors.border,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
     paddingHorizontal: Space.md,
-    paddingVertical: Space.md,
+    paddingVertical: 13,
     fontSize: FontSize.callout,
     color: Colors.text.primary,
   },
+  submit: { marginTop: Space.lg },
   errorBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -212,10 +250,9 @@ const styles = StyleSheet.create({
     lineHeight: leading(FontSize.body, LineHeight.body),
   },
   footnote: {
-    fontSize: FontSize.tiny,
+    fontSize: FontSize.small,
     color: Colors.text.tertiary,
-    textAlign: "center",
-    lineHeight: leading(FontSize.tiny, LineHeight.body),
-    marginTop: Space.md,
+    lineHeight: leading(FontSize.small, LineHeight.body),
+    marginTop: Space.lg,
   },
 });
