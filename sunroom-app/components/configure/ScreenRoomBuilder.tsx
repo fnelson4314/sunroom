@@ -1842,10 +1842,10 @@ const styles = StyleSheet.create({
     color: Colors.text.tertiary,
   },
   dimInput: {
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
     borderRadius: Radius.sm,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: Colors.borderStrong,
     padding: 10,
     fontSize: FontSize.label,
     fontWeight: "600",
@@ -2004,13 +2004,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     alignItems: "center",
   },
-  toggleBtnActive: { borderColor: "#e8621a", backgroundColor: "#FFF4EE" },
+  toggleBtnActive: { borderColor: Colors.primary, backgroundColor: "#F3F7FD" },
   toggleBtnText: {
     fontSize: FontSize.body,
     fontWeight: "600",
     color: Colors.text.secondary,
   },
-  toggleBtnTextActive: { color: "#e8621a" },
+  toggleBtnTextActive: { color: Colors.primary },
 
   unitsRow: {
     flexDirection: "row",

@@ -15,7 +15,7 @@
  * memory: a draft saved through the configurator comes back when it is opened.
  */
 import http from "node:http";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const PORT = Number(process.env.MOCK_PORT || 8000);
 const catalog = JSON.parse(
@@ -32,6 +32,21 @@ for (const pl of catalog.product_lines) {
   const [name, desc] = LINE_NAMES[pl.wall_system] ?? [pl.wall_system, null];
   pl.product_name ??= name;
   pl.description ??= desc;
+}
+
+// ...nor the sort_order the wall builder groups wall types by (2" 1-2,
+// 4" 3-8, 6" 9-10, add-ons above 10).
+const WALL_ORDER = [
+  '2" Screen Wall Tan/Bronze', '2" Screen Wall White',
+  '4" White Convertible Screen Room', '4" Tan/Bronze Convertible Screen Room',
+  '4" White Single Pane', '4" Tan/Bronze Single Pane',
+  '4" White G1 Insulated', '4" Tan/Bronze G1 Insulated',
+  '6" White All-Season Vinyl', '6" Tan All-Season Vinyl',
+];
+for (const o of catalog.options) {
+  if (o.sort_order != null) continue;
+  const i = WALL_ORDER.indexOf(o.name);
+  o.sort_order = i >= 0 ? i + 1 : 50;
 }
 
 const HOST = `http://localhost:${PORT}`;
@@ -92,6 +107,14 @@ function housePhoto(seed, { sunroom = true, frame = "#f4f4f2" } = {}) {
 }
 
 // ── Sessions ────────────────────────────────────────────────────────────────
+// MOCK_DRAFT=<path to a draft_state JSON> gives the finished sessions a real
+// configuration, so the quote and the editor price and describe something.
+// Save one from the configurator against this server and copy it out of
+// GET /sessions/all.
+const sampleDraft =
+  process.env.MOCK_DRAFT && existsSync(process.env.MOCK_DRAFT)
+    ? JSON.parse(readFileSync(process.env.MOCK_DRAFT, "utf8"))
+    : null;
 const people = [
   ["Hendersons", 186_420, "complete", 16, 12, "won"],
   ["Maria Delgado", 64_980, "complete", 14, 10, null],
@@ -131,7 +154,15 @@ people.forEach(([name, price, status, w, d, deal], i) => {
     active_checkpoint: null,
     quote_inputs: null,
     notes: "",
-    draft_state: { _meta: { photoUri: `${HOST}/img/photo-${i}.svg` } },
+    customer_email: isDraft ? null : `${name.split(" ")[0].toLowerCase()}@example.com`,
+    draft_state:
+      sampleDraft && !isDraft
+        ? {
+            ...sampleDraft,
+            customerName: name,
+            _meta: { ...(sampleDraft._meta ?? {}), photoUri: `${HOST}/img/photo-${i}.svg` },
+          }
+        : { _meta: { photoUri: `${HOST}/img/photo-${i}.svg` } },
   });
 });
 

@@ -7,6 +7,7 @@ import { DesignSessionProvider } from "@/contexts/DesignSession";
 import LoginScreen from "@/app/login";
 import { initObservability } from "@/services/observability";
 import { installAppFonts } from "@/utils/appFonts";
+import { installWebStyles } from "@/utils/webStyles";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
 import { useEffect } from "react";
@@ -48,6 +49,7 @@ initObservability();
 // Before the first paint for the same reason: text laid out in the fallback
 // face and then re-flowed in Barlow is a visible jump. Web only (no-op native).
 installAppFonts();
+installWebStyles();
 
 export default function RootLayout() {
   return (

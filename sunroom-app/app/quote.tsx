@@ -1,4 +1,5 @@
 import Money from "@/components/ui/Money";
+import RatioImage from "@/components/ui/RatioImage";
 import { escapeHtml } from "@/utils/escapeHtml";
 import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
@@ -68,7 +69,6 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Image,
   Platform,
   ScrollView,
   Share,
@@ -485,16 +485,16 @@ export default function QuoteScreen() {
   const renderFinanceCards = (principal: number) => (
     <View style={styles.financeGrid}>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 1 / 12 MONTHS</Text>
+        <Text style={styles.finTerm}>Option 1 · 12 months</Text>
         <Text style={styles.finAmt}>
           $0<Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         <Text style={styles.finHeadline}>
-          No Payments & No Interest for 12 months
+          No payments and no interest for 12 months
         </Text>
       </View>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 2 / 6.99% / 5 YEARS</Text>
+        <Text style={styles.finTerm}>Option 2 · 6.99%, 5 years</Text>
         <Text style={styles.finAmt}>
           <Money text={monthlyFor(principal, OPT2_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
@@ -507,7 +507,7 @@ export default function QuoteScreen() {
         ))}
       </View>
       <View style={styles.financeCard}>
-        <Text style={styles.finTerm}>OPTION 3 / 9.99% / 180 MONTHS</Text>
+        <Text style={styles.finTerm}>Option 3 · 9.99%, 180 months</Text>
         <Text style={styles.finAmt}>
           <Money text={monthlyFor(principal, OPT3_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
@@ -1317,24 +1317,28 @@ ${
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
       >
-        {/* Header */}
+        {/* THE SHEET (2026-10 redesign). The quote is the one screen the
+            customer reads as a document, so it is drawn as one: a single page
+            on the canvas with a cover band, rather than a column of blue
+            boxes, grey boxes and pills floating on the grey. */}
+        <View style={styles.sheet}>
         <View style={styles.header}>
           <View>
             <Text style={styles.company}>{Brand.company}</Text>
-            <Text style={styles.tagline}>
-              WINDOWS • SUNROOMS • HOME EXTERIORS
-            </Text>
+            <View style={styles.companyRule} />
+            <Text style={styles.tagline}>Sunroom proposal</Text>
           </View>
           <View style={styles.metaRight}>
             <Text style={styles.quoteNumber}>{quoteNumber}</Text>
             <Text style={styles.metaDate}>{today}</Text>
           </View>
         </View>
+        <View style={styles.sheetBody}>
 
         {/* Customer + Specs */}
         <View style={styles.twoCol}>
           <View style={styles.halfCol}>
-            <Text style={styles.sectionLabel}>PREPARED FOR</Text>
+            <Text style={styles.sectionLabel}>Prepared for</Text>
             <Text style={styles.customerName}>{customerName}</Text>
             {customerEmail ? (
               <Text style={styles.customerEmail}>{customerEmail}</Text>
@@ -1345,7 +1349,7 @@ ${
           </View>
           {(widthFt || depthFt || heightFt) && (
             <View style={styles.halfCol}>
-              <Text style={styles.sectionLabel}>PROJECT SPECS</Text>
+              <Text style={styles.sectionLabel}>Project specs</Text>
               <View style={styles.specsGrid}>
                 {widthFt ? (
                   <View style={styles.specItem}>
@@ -1383,11 +1387,11 @@ ${
         {/* Before / After */}
         {!!(beforeUrl || afterUrl) && (
           <>
-            <Text style={styles.sectionLabel}>DESIGN VISUALIZATION</Text>
+            <Text style={styles.sectionHead}>Your design</Text>
             <View style={styles.photoRow}>
               {beforeUrl ? (
                 <View style={styles.photoCard}>
-                  <Text style={styles.photoLabel}>BEFORE</Text>
+                  <Text style={styles.photoLabel}>Before</Text>
                   {beforeErr ? (
                     <View style={[styles.photoImage, styles.photoFallback]}>
                       <Text style={styles.photoFallbackText}>
@@ -1397,11 +1401,10 @@ ${
                         onPress={() => setBeforeErr(false)} />
                     </View>
                   ) : (
-                    <Image
-                      source={{ uri: beforeUrl }}
+                    <RatioImage
+                      uri={beforeUrl}
                       accessibilityLabel="Original house photo"
                       style={styles.photoImage}
-                      resizeMode="contain"
                       onError={() => setBeforeErr(true)}
                     />
                   )}
@@ -1410,7 +1413,7 @@ ${
               {afterUrl ? (
                 <View style={styles.photoCard}>
                   <Text style={[styles.photoLabel, styles.photoLabelAfter]}>
-                    AFTER (AI RENDER)
+                    With your sunroom
                   </Text>
                   {afterErr ? (
                     <View style={[styles.photoImage, styles.photoFallback]}>
@@ -1421,11 +1424,10 @@ ${
                         onPress={() => setAfterErr(false)} />
                     </View>
                   ) : (
-                    <Image
-                      source={{ uri: afterUrl }}
+                    <RatioImage
+                      uri={afterUrl}
                       accessibilityLabel="Proposed sunroom design, AI visualization"
                       style={styles.photoImage}
-                      resizeMode="contain"
                       onError={() => setAfterErr(true)}
                     />
                   )}
@@ -1437,7 +1439,7 @@ ${
         )}
 
         {/* Price breakdown */}
-        <Text style={styles.sectionLabel}>INVESTMENT SUMMARY</Text>
+        <Text style={styles.sectionHead}>Investment summary</Text>
         <View style={styles.priceTable}>
           <View style={styles.priceTableHeader}>
             <Text style={[styles.priceHeaderText, { flex: 2 }]}>Item</Text>
@@ -1505,11 +1507,8 @@ ${
             content, order, and figures below match PDF page 2 one-for-one —
             those stay hand-synced with the PDF template until the two are
             unified into one source of truth (tracked, not started here). */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.company}>{Brand.company}</Text>
-            <Text style={styles.tagline}>YOUR INVESTMENT & FINANCING</Text>
-          </View>
+        <View style={styles.chapter}>
+          <Text style={styles.chapterTitle}>Your investment and financing</Text>
         </View>
 
         {/* ─── Factory Direct Promotion ─── */}
@@ -1526,9 +1525,7 @@ ${
             ) : null}
           </View>
         ) : null}
-        <Text style={styles.sectionLabel}>
-          {Brand.promoName.toUpperCase()} (SAVINGS)
-        </Text>
+        <Text style={styles.sectionHead}>{Brand.promoName}</Text>
         <View style={styles.promoRow}>
           <View style={styles.pctFieldWrap}>
             <TextInput
@@ -1563,7 +1560,7 @@ ${
 
         {/* ─── YES! Program ─── */}
         <View style={styles.divider} />
-        <Text style={styles.yesLabel}>{Brand.financeName.toUpperCase()}</Text>
+        <Text style={styles.yesLabel}>{Brand.financeName}</Text>
         <View style={styles.promoRow}>
           <View style={styles.pctFieldWrap}>
             <TextInput
@@ -1585,7 +1582,7 @@ ${
           </View>
         </View>
         <View style={[styles.investRow, styles.investRowStrong]}>
-          <Text style={styles.investLabelStrong}>TOTAL INVESTMENT</Text>
+          <Text style={styles.investLabelStrong}>Total investment</Text>
           <Money style={styles.investValueStrong} text={money(totalInvestment)} />
         </View>
         <View style={styles.promoRow}>
@@ -1608,7 +1605,7 @@ ${
         {deposit > 0 ? (
           <View style={styles.investRow}>
             <Text style={styles.investLabel}>
-              Amount Financed (after deposit)
+              Amount financed (after deposit)
             </Text>
             <Money style={styles.investValue} text={money(amountFinanced)} />
           </View>
@@ -1627,7 +1624,7 @@ ${
         {notes ? (
           <>
             <View style={styles.divider} />
-            <Text style={styles.sectionLabel}>NOTES & REQUIREMENTS</Text>
+            <Text style={styles.sectionHead}>Notes and requirements</Text>
             <View style={styles.notesBox}>
               <Text style={styles.notesText}>{notes}</Text>
             </View>
@@ -1656,82 +1653,82 @@ ${
 
         {/* Validity */}
         <View style={styles.validityBadge}>
-          <Text style={styles.validityText}>Valid for 30 days · {today}</Text>
+          <Text style={styles.validityText}>Valid for 30 days from {today}</Text>
         </View>
         <Text style={styles.disclaimer}>
           This proposal is an estimate based on the selected configuration and
           is subject to site inspection. Final pricing may vary based on
           structural requirements, permits, and site conditions.
         </Text>
+        </View>
+        </View>
 
-        <View style={{ height: 120 }} />
+        <View style={{ height: 48 }} />
       </ScrollView>
 
-      {/* Footer */}
+      {/* Footer. ONE row where it fits (2026-10 redesign): the way back on
+          the left, the things the rep leaves behind on the right with the
+          proposal PDF as the primary. It was two rows of equal-weight
+          buttons, six boxes the same size. */}
       <StickyFooter>
-        <View style={styles.secondaryRow}>
-          <Button
-            label="Export PDF"
-            icon="download"
-            size="lg"
-            onPress={handleExportPDF}
-            loading={exporting}
-            disabled={printing || exportingContract}
-            fill
-          />
-          {/* Champion's own form, filled from this design. Beside Export PDF
-              because they are the two things the rep leaves behind, and one is
-              the proposal while the other is the contract. */}
-          {/* Not in demo mode: it is Champion's own form, name and all. */}
-          {!IS_DEMO && (
+        <View style={styles.footerRow}>
+          <View style={styles.footerGroup}>
             <Button
-              label="Export contract"
-              icon="file-text"
-              size="lg"
-              variant="secondary"
-              onPress={handleExportContract}
-              loading={exportingContract}
-              disabled={printing || exporting}
-              fill
+              label="Design"
+              icon="arrow-left"
+              variant="ghost"
+              onPress={() => router.back()}
             />
-          )}
-        </View>
-        <View style={styles.secondaryRow}>
-          {/* A customer link needs a row on the server. Offline there isn't
-              one yet, and a button that silently does nothing is worse than an
-              absent one - the PDF is the offline way to leave something behind. */}
-          {sessionId ? (
             <Button
-              label={shareToken ? "Send link" : "Share"}
-              icon="share-2"
-              variant="secondary"
-              onPress={handleShare}
-              loading={sharing}
-              disabled={revoking}
-              fill
+              label="New"
+              icon="plus"
+              variant="ghost"
+              onPress={() =>
+                confirmLeave(
+                  "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
+                  goHome,
+                  { title: "Start a new design?", confirmText: "New Design" },
+                )
+              }
             />
-          ) : null}
-          <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} fill />
-          <Button
-            label="Design"
-            icon="arrow-left"
-            variant="secondary"
-            onPress={() => router.back()}
-            fill
-          />
-          <Button
-            label="New"
-            icon="plus"
-            variant="secondary"
-            fill
-            onPress={() =>
-              confirmLeave(
-                "Start a new design? This design is saved in your sessions, so you can reopen it from the home screen anytime.",
-                goHome,
-                { title: "Start a new design?", confirmText: "New Design" },
-              )
-            }
-          />
+          </View>
+          <View style={[styles.footerGroup, styles.footerGroupEnd]}>
+            {/* A customer link needs a row on the server. Offline there isn't
+                one yet, and a button that silently does nothing is worse than an
+                absent one - the PDF is the offline way to leave something behind. */}
+            {sessionId ? (
+              <Button
+                label={shareToken ? "Send link" : "Share"}
+                icon="share-2"
+                variant="secondary"
+                onPress={handleShare}
+                loading={sharing}
+                disabled={revoking}
+              />
+            ) : null}
+            <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} />
+            {/* Champion's own form, filled from this design. Beside Export PDF
+                because they are the two things the rep leaves behind, and one is
+                the proposal while the other is the contract. */}
+            {/* Not in demo mode: it is Champion's own form, name and all. */}
+            {!IS_DEMO && (
+              <Button
+                label="Export contract"
+                icon="file-text"
+                variant="secondary"
+                onPress={handleExportContract}
+                loading={exportingContract}
+                disabled={printing || exporting}
+              />
+            )}
+            <Button
+              label="Export PDF"
+              icon="download"
+              onPress={handleExportPDF}
+              loading={exporting}
+              disabled={printing || exportingContract}
+            />
+          </View>
         </View>
       </StickyFooter>
 
@@ -1754,7 +1751,12 @@ const styles = StyleSheet.create({
   // This screen used to run on a second, warm-beige palette (cream surfaces,
   // taupe rules, stone text) that existed nowhere else in the app. It is the
   // one screen a customer actually reads, sitting directly under a CHAMPION
-  // wordmark, so it now runs on the Champion tokens like everything else.
+  // wordmark, so it runs on the Champion tokens like everything else.
+  //
+  // 2026-10 redesign: drawn as a DOCUMENT. One white sheet with a dark cover
+  // band, sentence-case section heads instead of tracked capitals over every
+  // block, the total investment as the single dark hero, and plain rows where
+  // there were tinted boxes and pills.
   container: { flex: 1, backgroundColor: Colors.background },
   loadingWrap: { padding: Space.xl, gap: Space.lg },
   loadingRow: { flexDirection: "row", justifyContent: "space-between" },
@@ -1766,98 +1768,129 @@ const styles = StyleSheet.create({
   },
   scroll: { flex: 1 },
   scrollContent: {
-    padding: Space.xl,
+    paddingVertical: Space.xl,
+    paddingHorizontal: Space.lg,
     width: "100%",
-    maxWidth: 900,
+    maxWidth: 940,
     alignSelf: "center",
   },
+  sheet: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    overflow: "hidden",
+    shadowColor: "#0B1A30",
+    shadowOpacity: 0.06,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  sheetBody: { padding: Space.xl, paddingTop: Space.xl },
 
   header: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-end",
-    backgroundColor: Colors.primary,
-    borderRadius: Radius.md,
-    // The one place Champion red is spent on this screen, as a baseline rule
-    // under the wordmark. Reserved Red, held to a single stripe.
-    borderBottomWidth: 4,
-    borderBottomColor: Colors.accent,
-    padding: Space.xl,
-    marginBottom: Space.xl,
+    backgroundColor: Colors.chrome,
+    paddingHorizontal: Space.xl,
+    paddingTop: Space.xxl,
+    paddingBottom: Space.xl,
   },
   company: {
     fontSize: FontSize.display,
     fontWeight: "800",
+    fontStyle: "italic",
     color: Colors.white,
-    letterSpacing: 1.5,
+    letterSpacing: 2,
+  },
+  // The one place Champion red is spent on the cover: the same slanted rule
+  // the app bar's wordmark carries.
+  companyRule: {
+    width: 44,
+    height: 4,
+    marginTop: 4,
+    backgroundColor: Colors.accent,
+    transform: [{ skewX: "-20deg" }],
   },
   tagline: {
-    fontSize: FontSize.micro,
-    fontWeight: "600",
-    color: "rgba(255,255,255,0.85)",
-    letterSpacing: 1.6,
-    marginTop: Space.xs + 1,
+    fontSize: FontSize.callout,
+    fontWeight: "500",
+    color: "rgba(255,255,255,0.8)",
+    marginTop: Space.md,
   },
   metaRight: { alignItems: "flex-end", gap: 2 },
   quoteNumber: {
     ...Numeric,
     fontSize: FontSize.callout,
-    fontWeight: "700",
+    fontWeight: "600",
     color: Colors.white,
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   metaDate: {
     ...Numeric,
     fontSize: FontSize.small,
-    color: "rgba(255,255,255,0.85)",
+    color: "rgba(255,255,255,0.75)",
   },
 
-  twoCol: { flexDirection: "row", gap: Space.xl, marginBottom: Space.xl },
-  halfCol: { flex: 1, gap: 6 },
+  twoCol: { flexDirection: "row", flexWrap: "wrap", gap: Space.xl, marginBottom: Space.sm },
+  halfCol: { flex: 1, minWidth: 240, gap: 6 },
 
-  financeGrid: { flexDirection: "row", gap: Space.md, marginTop: Space.xs },
+  // The second half of the document starts here; on paper it is page 2.
+  chapter: {
+    marginTop: Space.xxl,
+    marginBottom: Space.lg,
+    paddingTop: Space.xl,
+    borderTopWidth: 2,
+    borderTopColor: Colors.text.primary,
+  },
+  chapterTitle: {
+    fontSize: FontSize.title,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    letterSpacing: -0.3,
+  },
+
+  financeGrid: { flexDirection: "row", flexWrap: "wrap", gap: Space.md, marginTop: Space.xs },
   financeCard: {
     flex: 1,
+    minWidth: 200,
     borderWidth: Hairline.base,
     borderColor: Colors.border,
-    borderTopWidth: 3,
-    borderTopColor: Colors.primary,
     borderRadius: Radius.md,
     padding: Space.lg,
     backgroundColor: Colors.surface,
     gap: Space.xs,
   },
   finTerm: {
-    fontSize: FontSize.micro,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-    color: Colors.primary,
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.secondary,
   },
   finAmt: {
     ...Numeric,
     fontSize: FontSize.largeTitle,
-    fontWeight: "800",
+    fontWeight: "700",
     color: Colors.text.primary,
     letterSpacing: -0.5,
     marginTop: Space.xs,
     marginBottom: Space.xs,
   },
   finAmtUnit: {
-    fontSize: FontSize.caption,
-    fontWeight: "600",
+    fontSize: FontSize.small,
+    fontWeight: "500",
     color: Colors.text.secondary,
     letterSpacing: 0,
   },
   finHeadline: {
-    fontSize: FontSize.caption,
-    fontWeight: "600",
+    fontSize: FontSize.small,
+    fontWeight: "500",
     color: Colors.text.primary,
-    lineHeight: leading(FontSize.caption, LineHeight.body),
+    lineHeight: leading(FontSize.small, LineHeight.body),
   },
   finFeatRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   finFeat: {
     flexShrink: 1,
-    fontSize: FontSize.caption,
+    fontSize: FontSize.small,
     color: Colors.text.secondary,
   },
   finNote: {
@@ -1869,13 +1902,13 @@ const styles = StyleSheet.create({
   finBasis: {
     fontSize: FontSize.small,
     color: Colors.text.secondary,
-    fontWeight: "600",
+    fontWeight: "500",
     marginTop: Space.xl,
     marginBottom: Space.md,
   },
 
-  // Discount inputs and tiered totals: a % field on the left, a savings pill
-  // on the right.
+  // Discount inputs and tiered totals: a % field on the left, the saving it
+  // makes on the right, in plain green type rather than a green pill.
   promoRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1886,118 +1919,109 @@ const styles = StyleSheet.create({
   pctFieldWrap: { flexDirection: "row", alignItems: "center", gap: Space.md },
   pctInput: {
     ...Numeric,
-    borderWidth: Hairline.thick,
-    borderColor: Colors.border,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
     borderRadius: Radius.sm,
     backgroundColor: Colors.surface,
     fontSize: FontSize.title,
-    fontWeight: "800",
-    color: Colors.primary,
+    fontWeight: "700",
+    color: Colors.text.primary,
     width: 104,
     paddingHorizontal: Space.md,
-    paddingVertical: Space.md,
+    paddingVertical: Space.sm,
     textAlign: "center",
   },
   pctSign: {
     fontSize: FontSize.callout,
-    fontWeight: "600",
+    fontWeight: "500",
     color: Colors.text.secondary,
   },
   savingsPill: {
     alignItems: "flex-end",
-    backgroundColor: Colors.status.complete + "14",
-    borderWidth: Hairline.base,
-    borderColor: Colors.status.complete + "33",
-    borderRadius: Radius.md,
-    paddingHorizontal: Space.lg,
-    paddingVertical: Space.sm + 2,
     minWidth: 140,
   },
   savingsPillLabel: {
-    ...Overline,
-    fontSize: FontSize.micro,
-    color: Colors.status.complete,
+    fontSize: FontSize.small,
+    fontWeight: "500",
+    color: Colors.text.secondary,
   },
   savingsPillValue: {
     ...Numeric,
-    fontSize: FontSize.subhead,
-    fontWeight: "800",
+    fontSize: FontSize.heading,
+    fontWeight: "700",
     color: Colors.status.complete,
     marginTop: 1,
   },
-  // Tier total (Factory Direct Investment, Amount Financed): a light card so
-  // the number is easy to pick out, not lost in a plain row.
+  // Tier totals (Factory Direct Investment, Amount Financed): a ruled row.
   investRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
     gap: Space.md,
-    backgroundColor: Colors.surfaceAlt,
-    borderRadius: Radius.md,
-    paddingHorizontal: Space.xl,
-    paddingVertical: Space.lg,
+    borderTopWidth: Hairline.base,
+    borderTopColor: Colors.border,
+    paddingTop: Space.lg,
     marginTop: Space.lg,
   },
   investLabel: {
     flexShrink: 1,
     fontSize: FontSize.callout,
     fontWeight: "600",
-    color: Colors.text.secondary,
+    color: Colors.text.primary,
   },
   investValue: {
     ...Numeric,
     fontSize: FontSize.title,
-    fontWeight: "800",
+    fontWeight: "700",
     color: Colors.text.primary,
     letterSpacing: -0.3,
   },
   // TOTAL INVESTMENT: the hero of the screen, and the number the whole
-  // appointment is aimed at. It is the only figure set at display scale.
+  // appointment is aimed at. The only dark block in the body, so it reads as
+  // the answer the cover band was the question to.
   investRowStrong: {
-    backgroundColor: Colors.primaryTint,
-    borderWidth: Hairline.thick,
-    borderColor: Colors.primary,
-    borderRadius: Radius.lg,
+    backgroundColor: Colors.chrome,
+    borderTopWidth: 0,
+    borderRadius: Radius.md,
     paddingHorizontal: Space.xl,
     paddingVertical: Space.xl,
     marginTop: Space.xl,
     marginBottom: Space.lg,
   },
   investLabelStrong: {
-    ...Overline,
-    fontSize: FontSize.small,
-    color: Colors.primary,
+    fontSize: FontSize.label,
+    fontWeight: "600",
+    color: "rgba(255,255,255,0.85)",
   },
   investValueStrong: {
     ...Numeric,
     fontSize: FontSize.display,
-    fontWeight: "800",
-    color: Colors.primary,
+    fontWeight: "700",
+    color: Colors.white,
     letterSpacing: -1,
   },
-  // YES! Program's section label, in place of sectionLabel: the same-day close
-  // is what the customer reads to decide whether to buy today, so it is set in
-  // Champion red and large enough to outrank the sections around it. Not an
-  // Overline like they are — and the text is already literal caps, so it needs
-  // no textTransform. The label ONLY; the block below it stays as-is.
+  // The same-day close is what the customer reads to decide whether to buy
+  // today, so its name is set in Champion red and large enough to outrank the
+  // sections around it.
   yesLabel: {
     fontSize: FontSize.heading,
     fontWeight: "800",
-    letterSpacing: 0.6,
+    fontStyle: "italic",
+    letterSpacing: 0.3,
     color: Colors.accent,
-    marginBottom: Space.sm,
+    marginBottom: Space.xs,
   },
   depositLabel: {
     fontSize: FontSize.callout,
-    fontWeight: "600",
+    fontWeight: "500",
     color: Colors.text.secondary,
   },
   moneyField: {
     flexDirection: "row",
     alignItems: "center",
     gap: Space.xs,
-    borderWidth: Hairline.thick,
-    borderColor: Colors.border,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
     borderRadius: Radius.sm,
     backgroundColor: Colors.surface,
     paddingHorizontal: Space.md,
@@ -2006,25 +2030,32 @@ const styles = StyleSheet.create({
   },
   moneySign: {
     fontSize: FontSize.label,
-    fontWeight: "700",
+    fontWeight: "600",
     color: Colors.text.tertiary,
   },
   moneyInput: {
     ...Numeric,
     flex: 1,
     fontSize: FontSize.label,
-    fontWeight: "700",
+    fontWeight: "600",
     color: Colors.text.primary,
     paddingVertical: Space.xs,
     textAlign: "right",
   },
-  // The screen's section labels. These are genuine category headers over
-  // distinct blocks of a formal document, which is what an overline is for.
+  // Small labels over a fact (Prepared for, Project specs).
   sectionLabel: {
-    ...Overline,
-    letterSpacing: 1.4,
+    fontSize: FontSize.small,
+    fontWeight: "600",
     color: Colors.text.tertiary,
-    marginBottom: Space.sm,
+    marginBottom: 2,
+  },
+  // Headings over a block of the document.
+  sectionHead: {
+    fontSize: FontSize.heading,
+    fontWeight: "700",
+    color: Colors.text.primary,
+    letterSpacing: -0.2,
+    marginBottom: Space.md,
   },
   customerName: {
     fontSize: FontSize.title,
@@ -2037,13 +2068,12 @@ const styles = StyleSheet.create({
   specItem: { minWidth: "45%", gap: 1 },
   specLabel: {
     fontSize: FontSize.caption,
-    letterSpacing: 0.6,
     color: Colors.text.tertiary,
   },
   specValue: {
     ...Numeric,
-    fontSize: FontSize.callout,
-    fontWeight: "700",
+    fontSize: FontSize.label,
+    fontWeight: "600",
     color: Colors.text.primary,
   },
 
@@ -2055,26 +2085,27 @@ const styles = StyleSheet.create({
 
   photoRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: Space.lg,
     marginBottom: Space.xs,
     width: "100%",
     alignSelf: "center",
   },
-  photoCard: { flex: 1, gap: 5 },
+  photoCard: { flex: 1, minWidth: 260, gap: 6 },
   photoLabel: {
-    ...Overline,
-    letterSpacing: 1.2,
-    color: Colors.text.tertiary,
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.secondary,
   },
+  // Sized to the photo's own ratio (RatioImage), so neither picture is
+  // letterboxed in a grey band. The fallback box keeps a ratio of its own.
   photoImage: {
     width: "100%",
-    height: 420,
-    borderRadius: Radius.sm,
-    borderWidth: Hairline.thin,
-    borderColor: Colors.border,
+    aspectRatio: 4 / 3,
+    borderRadius: Radius.md,
     backgroundColor: Colors.surfaceAlt,
   },
-  // The rendered "after" is one of the two moments Champion red is spent on.
+  // The rendered result is one of the moments Champion red is spent on.
   photoLabelAfter: { color: Colors.accent },
   photoFallback: {
     backgroundColor: Colors.surfaceAlt,
@@ -2088,76 +2119,67 @@ const styles = StyleSheet.create({
   },
 
   priceTable: {
-    borderRadius: Radius.md,
-    borderWidth: Hairline.base,
-    borderColor: Colors.border,
-    overflow: "hidden",
-    backgroundColor: Colors.surface,
+    borderTopWidth: 2,
+    borderTopColor: Colors.text.primary,
   },
   priceTableHeader: {
     flexDirection: "row",
-    paddingHorizontal: Space.lg,
-    paddingVertical: Space.md,
-    backgroundColor: Colors.surfaceAlt,
+    paddingHorizontal: Space.xs,
+    paddingVertical: Space.sm,
     borderBottomWidth: Hairline.base,
     borderBottomColor: Colors.border,
   },
   priceHeaderText: {
-    ...Overline,
-    fontSize: FontSize.micro,
-    letterSpacing: 1.2,
+    fontSize: FontSize.caption,
+    fontWeight: "600",
     color: Colors.text.tertiary,
   },
   priceRow: {
     flexDirection: "row",
     alignItems: "flex-start",
     gap: Space.md,
-    paddingHorizontal: Space.lg,
+    paddingHorizontal: Space.xs,
     paddingVertical: Space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
-  // Item leads in bold; detail and amount sit at normal weight in the same
-  // near-black, so the eye scans down the item column and the numbers read as
-  // plain figures rather than competing with it.
+  // Item leads in semibold; detail and amount sit at normal weight, so the eye
+  // scans down the item column and the numbers read as plain figures.
   priceRowName: {
     fontSize: FontSize.body,
-    fontWeight: "700",
+    fontWeight: "600",
     color: Colors.text.primary,
   },
   priceRowDetail: {
     fontSize: FontSize.small,
     fontWeight: "400",
-    color: Colors.text.primary,
+    color: Colors.text.secondary,
     lineHeight: leading(FontSize.small, LineHeight.body),
   },
   priceRowValue: {
     ...Numeric,
     fontSize: FontSize.body,
-    fontWeight: "400",
+    fontWeight: "500",
     color: Colors.text.primary,
   },
   totalRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
+    alignItems: "baseline",
     gap: Space.md,
-    paddingHorizontal: Space.lg,
+    paddingHorizontal: Space.xs,
     paddingVertical: Space.lg,
-    backgroundColor: Colors.surfaceAlt,
-    borderTopWidth: Hairline.thick,
-    borderTopColor: Colors.text.primary,
   },
   totalLabel: {
-    fontSize: FontSize.callout,
+    fontSize: FontSize.label,
     fontWeight: "700",
     color: Colors.text.primary,
   },
   totalValue: {
     ...Numeric,
     fontSize: FontSize.sectionTitle,
-    fontWeight: "800",
-    color: Colors.primary,
+    fontWeight: "700",
+    color: Colors.text.primary,
     letterSpacing: -0.5,
   },
 
@@ -2168,12 +2190,10 @@ const styles = StyleSheet.create({
     marginTop: Space.lg,
     flexWrap: "wrap",
   },
-  shareText: { fontSize: FontSize.tiny, color: Colors.text.secondary, flexShrink: 1 },
+  shareText: { fontSize: FontSize.small, color: Colors.text.secondary, flexShrink: 1 },
   notesBox: {
     backgroundColor: Colors.surfaceAlt,
     borderRadius: Radius.sm,
-    borderLeftWidth: 3,
-    borderLeftColor: Colors.primary,
     padding: Space.lg,
   },
   notesText: {
@@ -2184,25 +2204,30 @@ const styles = StyleSheet.create({
 
   validityBadge: {
     alignSelf: "center",
-    backgroundColor: Colors.primaryTint,
-    borderRadius: Radius.pill,
-    paddingHorizontal: Space.lg,
-    paddingVertical: 6,
-    marginTop: Space.xl,
-    marginBottom: Space.md,
+    marginTop: Space.xxl,
+    marginBottom: Space.sm,
   },
   validityText: {
     fontSize: FontSize.small,
-    color: Colors.primary,
-    fontWeight: "700",
-    letterSpacing: 0.3,
+    color: Colors.text.primary,
+    fontWeight: "600",
   },
   disclaimer: {
     fontSize: FontSize.tiny,
     color: Colors.text.tertiary,
     textAlign: "center",
+    maxWidth: 560,
+    alignSelf: "center",
     lineHeight: leading(FontSize.tiny, LineHeight.body),
   },
 
-  secondaryRow: { flexDirection: "row", gap: Space.sm },
+  footerRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: Space.sm,
+  },
+  footerGroup: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
+  footerGroupEnd: { justifyContent: "flex-end", flexGrow: 1 },
 });

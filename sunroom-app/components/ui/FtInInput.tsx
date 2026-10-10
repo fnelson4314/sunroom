@@ -87,6 +87,10 @@ export default function FtInInput({
 }: Props) {
   const [pair, setPair] = useState(() => splitFtIn(value));
   const [inchFocused, setInchFocused] = useState(false);
+  // Which box has the caret, so the BOX can say so. The inputs inside are
+  // borderless, and the browser's own focus ring drew a black rectangle around
+  // just the digits, inset in the box (2026-10 redesign).
+  const [ftFocused, setFtFocused] = useState(false);
   // What we last emitted. Anything else arriving in `value` came from outside
   // (draft hydration, auto-relayout) and has to reset both boxes.
   const emitted = useRef(value);
@@ -116,10 +120,12 @@ export default function FtInInput({
 
   return (
     <View style={styles.row}>
-      <View style={[styles.box, box]}>
+      <View style={[styles.box, box, ftFocused && styles.boxFocused]}>
         <TextInput
           style={[text, styles.num]}
           value={ft}
+          onFocus={() => setFtFocused(true)}
+          onBlur={() => setFtFocused(false)}
           onChangeText={(v) => emit(v, inch)}
           keyboardType="decimal-pad"
           selectTextOnFocus
@@ -130,7 +136,7 @@ export default function FtInInput({
           ft
         </Text>
       </View>
-      <View style={[styles.box, styles.boxIn, box]}>
+      <View style={[styles.box, styles.boxIn, box, inchFocused && styles.boxFocused]}>
         <TextInput
           style={[text, styles.num]}
           value={inch}
@@ -187,12 +193,15 @@ const styles = StyleSheet.create({
   // child cannot shrink below that, so both boxes overflowed their grey field
   // and shoved the ft/in labels out of sight. (The old fixed width:36 capped the
   // automatic minimum, which is why this never showed up before.)
+  boxFocused: { borderColor: Colors.primary },
   num: {
     flex: 1,
     minWidth: 0,
     padding: 0,
     textAlign: "right",
-  },
+    // The box draws the focus; see boxFocused.
+    outlineStyle: "none",
+  } as any,
   unit: {
     fontSize: FontSize.small,
     fontWeight: "600",
