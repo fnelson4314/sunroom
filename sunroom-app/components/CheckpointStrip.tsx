@@ -240,7 +240,7 @@ export default function CheckpointStrip({
     <View style={styles.wrap}>
       <View style={styles.head}>
         <Icon name="layers" size="xs" color={Colors.text.tertiary} />
-        <Text style={styles.headText}>SAVED DESIGNS</Text>
+        <Text style={styles.headText}>Saved designs</Text>
         <View style={styles.headSpacer} />
         {items.length > 1 && <Button
           label="Compare"
@@ -548,7 +548,7 @@ const styles = StyleSheet.create({
   cmpPick: {
     paddingHorizontal: Space.sm,
     paddingVertical: 4,
-    borderRadius: Radius.pill,
+    borderRadius: Radius.sm,
     borderWidth: Hairline.base,
     borderColor: Colors.border,
     maxWidth: 120,
@@ -581,10 +581,9 @@ const styles = StyleSheet.create({
     paddingBottom: Space.sm,
   },
   headText: {
-    fontSize: FontSize.micro,
-    fontWeight: "700",
-    letterSpacing: 1.2,
-    color: Colors.text.tertiary,
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.secondary,
   },
   row: { paddingHorizontal: Space.lg, gap: Space.sm },
   chip: {
@@ -594,7 +593,7 @@ const styles = StyleSheet.create({
     borderWidth: Hairline.base,
     borderColor: Colors.border,
     borderRadius: Radius.md,
-    backgroundColor: Colors.background,
+    backgroundColor: Colors.surface,
     paddingHorizontal: Space.md,
     paddingVertical: Space.sm,
     minWidth: 132,
@@ -602,7 +601,7 @@ const styles = StyleSheet.create({
   chipActive: {
     borderWidth: Hairline.thick,
     borderColor: Colors.primary,
-    backgroundColor: Colors.primaryTint,
+    backgroundColor: Colors.primaryWash,
   },
   chipMain: { flex: 1, gap: 1 },
   chipActions: { flexDirection: "row", alignItems: "center", gap: Space.sm },

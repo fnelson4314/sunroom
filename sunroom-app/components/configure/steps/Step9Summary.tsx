@@ -1,6 +1,7 @@
 import Money from "@/components/ui/Money";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
+import { Space } from "@/constants/Theme";
+import { FontSize, Numeric } from "@/constants/Typography";
 import { type Option } from "@/hooks/useConfigureState";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { stepStyles } from "./stepStyles";
@@ -20,59 +21,67 @@ export default function Step9Summary({ configure, allOptions }: Props) {
   // silently failed to appear here (user 2026-08-15).
   const lineItems = configure.buildPriceBreakdown(allOptions);
 
+  // 2026-10 redesign: the customer's details in a grid (two across where
+  // there is room), and the breakdown as one ruled table with the total in
+  // ink. The total used to be green, which on a price reads as a discount.
   return (
     <View style={stepStyles.stepContent}>
       <Text style={stepStyles.stepTitle}>Customer & Summary</Text>
 
-      <Text style={styles.fieldLabel}>Customer Name</Text>
-      <TextInput
-        style={stepStyles.textInput}
-        value={configure.state.customerName}
-        onChangeText={configure.setCustomerName}
-        placeholder="Full name"
-        placeholderTextColor={Colors.text.tertiary}
-        autoCapitalize="words"
-      />
+      <View style={styles.grid}>
+        <View style={styles.cell}>
+          <Text style={styles.fieldLabel}>Customer Name</Text>
+          <TextInput
+            style={stepStyles.textInput}
+            value={configure.state.customerName}
+            onChangeText={configure.setCustomerName}
+            placeholder="Full name"
+            placeholderTextColor={Colors.text.tertiary}
+            autoCapitalize="words"
+          />
+        </View>
+        <View style={styles.cell}>
+          <Text style={styles.fieldLabel}>Phone</Text>
+          <TextInput
+            style={stepStyles.textInput}
+            value={configure.state.customerPhone}
+            onChangeText={configure.setCustomerPhone}
+            placeholder="(555) 555-5555"
+            placeholderTextColor={Colors.text.tertiary}
+            keyboardType="phone-pad"
+            inputMode="tel"
+            autoComplete="tel"
+            textContentType="telephoneNumber"
+          />
+        </View>
+        <View style={[styles.cell, styles.cellWide]}>
+          <Text style={styles.fieldLabel}>Email</Text>
+          <TextInput
+            style={stepStyles.textInput}
+            value={configure.state.customerEmail}
+            onChangeText={configure.setCustomerEmail}
+            placeholder="email@example.com"
+            placeholderTextColor={Colors.text.tertiary}
+            keyboardType="email-address"
+            autoCapitalize="none"
+          />
+        </View>
+        <View style={[styles.cell, styles.cellWide]}>
+          <Text style={styles.fieldLabel}>Notes</Text>
+          <Text style={styles.fieldHint}>Printed on the customer's quote</Text>
+          <TextInput
+            style={[stepStyles.textInput, stepStyles.notesInput]}
+            value={configure.state.notes}
+            onChangeText={configure.setNotes}
+            placeholder="Any special requirements..."
+            placeholderTextColor={Colors.text.tertiary}
+            multiline
+            numberOfLines={3}
+          />
+        </View>
+      </View>
 
-      <Text style={styles.fieldLabel}>Email</Text>
-      <TextInput
-        style={stepStyles.textInput}
-        value={configure.state.customerEmail}
-        onChangeText={configure.setCustomerEmail}
-        placeholder="email@example.com"
-        placeholderTextColor={Colors.text.tertiary}
-        keyboardType="email-address"
-        autoCapitalize="none"
-      />
-
-      <Text style={styles.fieldLabel}>Phone</Text>
-      <TextInput
-        style={stepStyles.textInput}
-        value={configure.state.customerPhone}
-        onChangeText={configure.setCustomerPhone}
-        placeholder="(555) 555-5555"
-        placeholderTextColor={Colors.text.tertiary}
-        // `tel` over `phone-pad`: on the web app -- which is where the reps
-        // actually are -- phone-pad is a no-op, while a tel input gets the
-        // browser's own autofill and the right soft keyboard on an iPad.
-        keyboardType="phone-pad"
-        inputMode="tel"
-        autoComplete="tel"
-        textContentType="telephoneNumber"
-      />
-
-      <Text style={styles.fieldLabel}>Notes</Text>
-      <TextInput
-        style={[stepStyles.textInput, stepStyles.notesInput]}
-        value={configure.state.notes}
-        onChangeText={configure.setNotes}
-        placeholder="Any special requirements..."
-        placeholderTextColor={Colors.text.tertiary}
-        multiline
-        numberOfLines={3}
-      />
-
-      <Text style={[styles.fieldLabel, { marginTop: 16 }]}>Price Breakdown</Text>
+      <Text style={styles.sectionHead}>Price Breakdown</Text>
 
       {lineItems.length === 0 && (
         <Text style={styles.emptyNote}>
@@ -80,67 +89,74 @@ export default function Step9Summary({ configure, allOptions }: Props) {
         </Text>
       )}
 
-      {lineItems.map((item, i) => (
-        <View key={`${item.name}-${i}`} style={styles.summaryLine}>
-          <Text style={styles.summaryLineName}>
-            {item.name}
-            {!!item.detail && (
-              <>
-                {"\n"}
-                <Text
-                  style={{
-                    fontSize: FontSize.body,
-                    color: Colors.text.tertiary,
-                  }}
-                >
-                  {item.detail}
-                </Text>
-              </>
-            )}
-          </Text>
-          <Money
-            style={styles.summaryLineValue}
-            text={`$${item.amount.toLocaleString()}`}
-          />
-        </View>
-      ))}
+      <View style={styles.table}>
+        {lineItems.map((item, i) => (
+          <View key={`${item.name}-${i}`} style={styles.summaryLine}>
+            <View style={styles.summaryText}>
+              <Text style={styles.summaryLineName}>{item.name}</Text>
+              {!!item.detail && <Text style={styles.summaryDetail}>{item.detail}</Text>}
+            </View>
+            <Money
+              style={styles.summaryLineValue}
+              text={`$${item.amount.toLocaleString()}`}
+            />
+          </View>
+        ))}
 
-      <View style={styles.grandTotalRow}>
-        <Text style={styles.grandTotalLabel}>Estimated Total</Text>
-        <Money style={styles.grandTotalValue} text={`$${grandTotal.toLocaleString()}`} />
+        <View style={styles.grandTotalRow}>
+          <Text style={styles.grandTotalLabel}>Estimated Total</Text>
+          <Money style={styles.grandTotalValue} text={`$${grandTotal.toLocaleString()}`} />
+        </View>
       </View>
 
-      <View style={{ height: 100 }} />
+      <View style={{ height: 48 }} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: Space.lg },
+  cell: { flexGrow: 1, flexBasis: 260, gap: Space.sm },
+  cellWide: { flexBasis: "100%" },
   fieldLabel: {
     fontSize: FontSize.body,
+    fontWeight: "600",
+    color: Colors.text.primary,
+  },
+  fieldHint: { fontSize: FontSize.small, color: Colors.text.tertiary, marginTop: -4 },
+  sectionHead: {
+    fontSize: FontSize.heading,
     fontWeight: "700",
     color: Colors.text.primary,
-    marginTop: 8,
+    marginTop: Space.lg,
   },
   emptyNote: {
     fontSize: FontSize.body,
     color: Colors.text.tertiary,
     paddingVertical: 12,
   },
+  table: {
+    borderTopWidth: 2,
+    borderTopColor: Colors.text.primary,
+  },
   summaryLine: {
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingVertical: 8,
-    borderBottomWidth: 0.5,
+    alignItems: "flex-start",
+    gap: Space.md,
+    paddingVertical: Space.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.border,
   },
+  summaryText: { flex: 1, gap: 2 },
   summaryLineName: {
-    flex: 1,
     fontSize: FontSize.body,
-    color: Colors.text.secondary,
-    paddingRight: 8,
+    fontWeight: "500",
+    color: Colors.text.primary,
   },
+  summaryDetail: { ...Numeric, fontSize: FontSize.small, color: Colors.text.tertiary },
   summaryLineValue: {
+    ...Numeric,
     fontSize: FontSize.body,
     fontWeight: "600",
     color: Colors.text.primary,
@@ -148,8 +164,8 @@ const styles = StyleSheet.create({
   grandTotalRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    paddingTop: 16,
-    marginTop: 8,
+    alignItems: "baseline",
+    paddingTop: Space.lg,
   },
   grandTotalLabel: {
     fontSize: FontSize.label,
@@ -157,8 +173,10 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
   },
   grandTotalValue: {
+    ...Numeric,
     fontSize: FontSize.sectionTitle,
     fontWeight: "700",
-    color: Colors.status.complete,
+    color: Colors.text.primary,
+    letterSpacing: -0.4,
   },
 });
