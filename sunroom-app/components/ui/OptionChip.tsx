@@ -1,6 +1,5 @@
-import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { Hairline, Radius, Space } from "@/constants/Theme";
+import { Hairline, Motion, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { usePressScale } from "@/hooks/usePressScale";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
@@ -16,12 +15,21 @@ type Props = {
   // line) read differently from a small binary choice (e.g. a yes/no toggle
   // rendered as chips), without inventing a new visual language per step.
   size?: "compact" | "regular" | "wide";
+  /**
+   * A small drawing of the choice (components/ui/Pictogram.tsx), shown above
+   * the label. For choices that are SHAPES - a roof, a wall layout - where a
+   * line drawing answers "which one is that" faster than its name does.
+   */
+  art?: (selected: boolean) => React.ReactNode;
 };
 
-// The Tint + Border selection recipe from DESIGN.md: a tinted background plus
-// a matching coloured border marks "selected", never colour alone. A check
-// mark now confirms it a third way, so the state survives being glanced at
-// across a coffee table and does not depend on colour vision.
+// A CHOICE TILE: one of a set, exactly one of which is picked. It used to mark
+// the pick with a full blue wash, a blue border and a check, which on a step with
+// three grids put a blue block in every row. Now the tile stays white and the
+// pick is a RADIO, the control people already read as "one of these": a filled
+// ring in the corner plus a brand-coloured outline. Two cues, neither of them
+// colour alone, and the label stays ink so it reads at the same weight as the
+// rest of the screen.
 export default function OptionChip({
   label,
   description,
@@ -29,6 +37,7 @@ export default function OptionChip({
   disabled,
   onPress,
   size = "regular",
+  art,
 }: Props) {
   const press = usePressScale();
 
@@ -42,25 +51,38 @@ export default function OptionChip({
       accessibilityLabel={description ? `${label}. ${description}` : label}
       {...press.handlers}
     >
-      {({ pressed }) => (
+      {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
         <Animated.View
           style={[
             styles.card,
             padStyles[size],
+            hovered && !selected && !disabled && styles.hovered,
             selected && styles.selected,
             pressed && !disabled && !selected && styles.pressed,
             disabled && styles.disabled,
             press.style,
           ]}
         >
+          {art ? <View style={styles.art}>{art(!!selected)}</View> : null}
           <View style={styles.headRow}>
-            <Text style={[styles.name, selected && styles.nameSelected]}>{label}</Text>
-            {selected ? <Icon name="check" size="sm" color={Colors.primary} /> : null}
+            <View style={styles.text}>
+              <Text style={styles.name}>{label}</Text>
+              {description ? <Text style={styles.desc}>{description}</Text> : null}
+            </View>
+            <Radio on={!!selected} />
           </View>
-          {description ? <Text style={styles.desc}>{description}</Text> : null}
         </Animated.View>
       )}
     </Pressable>
+  );
+}
+
+/** The radio mark itself, exported for the few hand-built choice rows. */
+export function Radio({ on }: { on: boolean }) {
+  return (
+    <View style={[styles.radio, on && styles.radioOn]}>
+      {on ? <View style={styles.radioDot} /> : null}
+    </View>
   );
 }
 
@@ -71,9 +93,9 @@ const sizeStyles = StyleSheet.create({
 });
 
 const padStyles = StyleSheet.create({
-  compact: { padding: Space.md },
-  regular: { padding: Space.lg },
-  wide: { padding: Space.lg },
+  compact: { paddingVertical: Space.md, paddingHorizontal: Space.md },
+  regular: { paddingVertical: 14, paddingHorizontal: Space.lg },
+  wide: { paddingVertical: 14, paddingHorizontal: Space.lg },
 });
 
 const styles = StyleSheet.create({
@@ -81,32 +103,51 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.surface,
     borderRadius: Radius.md,
+    // Always 1.5 so selecting does not nudge the layout by half a pixel.
     borderWidth: Hairline.thick,
     borderColor: Colors.border,
-    gap: 3,
-  },
-  headRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: Space.sm,
-  },
+    gap: Space.md,
+    // RNW only: lets hover/selection ease rather than snap.
+    transitionDuration: `${Motion.fast}ms`,
+    transitionProperty: "border-color, background-color",
+  } as any,
+  hovered: { borderColor: Colors.borderStrong },
   selected: {
     borderColor: Colors.primary,
-    backgroundColor: Colors.primaryTint,
+    backgroundColor: "#F7FAFE",
   },
-  pressed: { backgroundColor: Colors.background },
-  disabled: { opacity: 0.4 },
+  pressed: { backgroundColor: Colors.surfaceAlt },
+  disabled: { opacity: 0.45 },
+  art: { alignItems: "flex-start" },
+  headRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: Space.md,
+  },
+  text: { flex: 1, gap: 2 },
   name: {
-    flexShrink: 1,
     fontSize: FontSize.callout,
     fontWeight: "600",
     color: Colors.text.primary,
   },
-  nameSelected: { color: Colors.primary, fontWeight: "700" },
   desc: {
     fontSize: FontSize.small,
     color: Colors.text.tertiary,
     lineHeight: leading(FontSize.small, LineHeight.body),
   },
+  radio: {
+    width: 20,
+    height: 20,
+    marginTop: 1,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  radioOn: { borderColor: Colors.primary, borderWidth: 6 },
+  radioDot: { width: 0, height: 0 },
 });

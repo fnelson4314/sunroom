@@ -73,17 +73,24 @@ export default function LineItemRow({
 
   const lineTotal = isChecked ? unitPrice * (parseFloat(quantity) || 0) : 0;
 
+  // A ROW IN A GROUP (components/ui/ListGroup), not a card of its own: the
+  // group draws the surface and the dividers. Checked is the checkbox itself
+  // plus the row's total appearing on the right; the row no longer floods blue,
+  // so a step with six items ticked is still readable as a list.
   return (
-    <View style={[styles.container, isChecked && styles.containerChecked]}>
-      {/* Top row */}
-      <Pressable style={styles.topRow} onPress={onToggle}>
+    <View style={styles.container}>
+      <Pressable
+        style={({ hovered }: any) => [styles.topRow, hovered && styles.topRowHover]}
+        onPress={onToggle}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: isChecked }}
+        accessibilityLabel={name}
+      >
         <View style={[styles.checkbox, isChecked && styles.checkboxChecked]}>
-          {isChecked && <Icon name="check" size={14} color={Colors.white} />}
+          {isChecked && <Icon name="check" size={15} color={Colors.white} />}
         </View>
         <View style={styles.nameBlock}>
-          <Text style={[styles.name, isChecked && styles.nameChecked]}>
-            {name}
-          </Text>
+          <Text style={styles.name}>{name}</Text>
           <Text style={styles.unitPrice}>
             <Money text={`$${unitPrice.toLocaleString()}`} /> /{" "}
             {formatUnitType(unitType)}
@@ -165,32 +172,22 @@ export default function LineItemRow({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    backgroundColor: Colors.surface,
-    borderRadius: Radius.md,
-    borderWidth: Hairline.base,
-    borderColor: Colors.border,
-    padding: Space.md,
-    marginBottom: Space.sm,
-  },
-  // Same tint + border recipe as every other selected control in the app.
-  // This used to reach for a one-off #F5F7FF that existed nowhere else.
-  containerChecked: {
-    borderColor: Colors.primary,
-    borderWidth: Hairline.thick,
-    backgroundColor: Colors.primaryTint,
-  },
+  container: { backgroundColor: Colors.surface },
   topRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 14,
+    paddingVertical: 14,
+    paddingHorizontal: Space.lg,
   },
+  topRowHover: { backgroundColor: Colors.surfaceAlt },
   checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: Radius.sm,
-    borderWidth: 2,
-    borderColor: Colors.border,
+    width: 22,
+    height: 22,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.surface,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
@@ -204,26 +201,23 @@ const styles = StyleSheet.create({
     fontSize: FontSize.body,
     fontWeight: "500",
     color: Colors.text.primary,
-    lineHeight: 20,
   },
-  nameChecked: { color: Colors.primary, fontWeight: "600" },
   unitPrice: { ...Numeric, fontSize: FontSize.caption, color: Colors.text.tertiary },
   lineTotal: {
     ...Numeric,
     fontSize: FontSize.callout,
-    fontWeight: "700",
-    color: Colors.status.complete,
+    fontWeight: "600",
+    color: Colors.text.primary,
     flexShrink: 0,
   },
   quantityRow: {
     flexDirection: "row",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: 6,
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 0.5,
-    borderTopColor: Colors.border,
+    gap: Space.sm,
+    paddingLeft: 52,
+    paddingRight: Space.lg,
+    paddingBottom: 14,
   },
   quantityLabel: {
     fontSize: FontSize.small,
@@ -231,9 +225,9 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   quantityInput: {
-    backgroundColor: Colors.background,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+    borderWidth: Hairline.base,
+    borderColor: Colors.borderStrong,
     borderRadius: Radius.sm,
     paddingHorizontal: Space.md,
     paddingVertical: Space.sm,

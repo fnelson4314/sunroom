@@ -1108,7 +1108,7 @@ export default function ScreenRoomBuilder({
                           style={{
                             width: 20,
                             height: 20,
-                            borderRadius: 10,
+                            borderRadius: Radius.md,
                             backgroundColor: val.swatch,
                             borderWidth: 2,
                             borderColor: val.frame,
@@ -1775,7 +1775,7 @@ const styles = StyleSheet.create({
   container: { gap: 12 },
   sectionCard: {
     backgroundColor: Colors.surface,
-    borderRadius: 14,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     overflow: "hidden",
@@ -1786,12 +1786,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5,
     borderBottomColor: Colors.border,
   },
+  // Sentence case and one size up (2026-10 redesign): tracked capitals over
+  // every block of the wall builder made six section heads read as six labels
+  // of equal, low importance.
   sectionLabel: {
-    fontSize: FontSize.small,
+    fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.text.primary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
   },
   sectionHint: { fontSize: FontSize.caption, color: Colors.text.tertiary },
 
@@ -1842,7 +1843,7 @@ const styles = StyleSheet.create({
   },
   dimInput: {
     backgroundColor: Colors.background,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 10,
@@ -1861,7 +1862,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: Colors.primaryTint,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
     marginTop: 18,
@@ -1962,7 +1963,7 @@ const styles = StyleSheet.create({
   railChip: {
     paddingHorizontal: 14,
     paddingVertical: 7,
-    borderRadius: 16,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     backgroundColor: Colors.background,
@@ -1984,7 +1985,7 @@ const styles = StyleSheet.create({
   heightInput: {
     width: 80,
     backgroundColor: Colors.background,
-    borderRadius: 7,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: "#d4a800",
     padding: 8,
@@ -1997,7 +1998,7 @@ const styles = StyleSheet.create({
   toggleBtn: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: 7,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
@@ -2015,7 +2016,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: Colors.surface,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1,
     borderColor: Colors.border,
     overflow: "hidden",
@@ -2046,7 +2047,7 @@ const styles = StyleSheet.create({
 
   priceNote: {
     backgroundColor: Colors.primaryTint,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     padding: 10,
     alignItems: "center",
   },

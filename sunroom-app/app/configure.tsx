@@ -1,7 +1,7 @@
 import Money from "@/components/ui/Money";
 import SaveDraftModal from "@/components/configure/SaveDraftModal";
 import { renderStatus } from "@/utils/renderStatus";
-import StepIndicator from "@/components/configure/StepIndicator";
+import StepRail, { type RailStep } from "@/components/configure/StepRail";
 import Step1Setup from "@/components/configure/steps/Step1Setup";
 import Step5Walls from "@/components/configure/steps/Step5Walls";
 import Step6Roof from "@/components/configure/steps/Step6Roof";
@@ -12,8 +12,9 @@ import Button from "@/components/ui/Button";
 import { Column, StickyFooter } from "@/components/ui/Layout";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
-import { FontSize, Numeric, Overline } from "@/constants/Typography";
+import { FontSize, Numeric } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
+import { HeaderBack } from "@/components/AppHeader";
 import { publishExampleDesign } from "@/components/ExamplesSheet";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
@@ -22,6 +23,7 @@ import type { Option } from "@/hooks/useConfigureState";
 import {
   blockerTarget,
   hasKeepRegions,
+  isScreenRoomLine,
   useConfigureState,
 } from "@/hooks/useConfigureState";
 import {
@@ -40,12 +42,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
 
 // Human-readable label for each absolute step number.
-// configure.tsx maps visible steps → labels and passes them to StepIndicator.
+// configure.tsx maps visible steps → labels and passes them to StepRail.
 const STEP_LABELS_MAP: Record<number, string> = {
   1: "Setup",
   2: "Demo",
@@ -74,6 +76,10 @@ export default function ConfigureScreen() {
   }>();
 
   const [currentStep, setCurrentStep] = useState(1);
+  // Wide enough for the steps to sit down the side with what is chosen on each
+  // (landscape iPad, a laptop). Narrower gets the tab rail along the top.
+  const { width: screenW } = useWindowDimensions();
+  const wide = screenW >= 1080;
   const [allOptions, setAllOptions] = useState<Option[]>([]);
   const [productLines, setProductLines] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -157,13 +163,7 @@ export default function ConfigureScreen() {
       // The FIRST visible step.
       headerLeft: () =>
         currentStep === getVisibleSteps()[0] ? (
-          <TouchableOpacity
-            onPress={saveAndBack}
-            hitSlop={12}
-            style={styles.headerBack}
-          >
-            <Text style={styles.headerBackIcon}>‹</Text>
-          </TouchableOpacity>
+          <HeaderBack onPress={saveAndBack} label="Back to the photo" />
         ) : undefined,
     });
   }, [navigation, currentStep, configure.state.roofStyle]);
@@ -966,24 +966,107 @@ export default function ConfigureScreen() {
   const isLastStep = currentVisibleIndex === visibleSteps.length - 1;
   const isFirstStep = currentVisibleIndex === 0;
   const hasRender = !!lastRender && lastRender.renderUrls.length > 0;
-  const visibleStepLabels = visibleSteps.map((s) => STEP_LABELS_MAP[s]);
+  const nextLabel = STEP_LABELS_MAP[visibleSteps[currentVisibleIndex + 1]];
+  const blockers = configure.generateBlockers(wallCorners);
 
-  return (
-    <View style={styles.container}>
-      <StepIndicator
-        currentStep={currentVisibleIndex + 1}
-        totalSteps={visibleSteps.length}
-        stepLabels={visibleStepLabels}
-        onStepPress={(position) => {
-          const step = visibleSteps[position - 1];
-          if (step !== undefined) goToStep(step);
-        }}
-      />
+  // ── What each step holds, for the step list ────────────────────────────────
+  // Read-only and derived on every render from the same state the steps edit,
+  // so the list cannot disagree with the step it describes.
+  const categoryFor: Record<number, string[]> = {
+    2: ["demo"],
+    3: ["concrete"],
+    4: ["deck", "deck_options"],
+    7: ["electrical"],
+    8: ["miscellaneous"],
+  };
+  const lineStep = (step: number) => {
+    const opts = allOptions.filter((o) => categoryFor[step].includes(o.category));
+    let count = 0;
+    let amount = 0;
+    for (const o of opts) {
+      if (!configure.isLineItemChecked(o.id)) continue;
+      count++;
+      amount += o.unit_price * (parseFloat(configure.getLineItemQuantity(o.id)) || 0);
+    }
+    return { summary: count ? `${count} item${count === 1 ? "" : "s"}` : "None", amount };
+  };
+  const feet = (inches: string) => {
+    const n = parseFloat(inches);
+    if (!n) return null;
+    const ft = Math.floor(n / 12);
+    const rem = Math.round(n - ft * 12);
+    return rem ? `${ft}' ${rem}"` : `${ft}'`;
+  };
+  const ROOF_NAMES: Record<string, string> = {
+    studio: "Studio roof",
+    gable: "Gable roof",
+    under_existing: "Under existing",
+    roof_only: "Patio cover",
+  };
+  const st = configure.state;
+  const summaryFor = (step: number): { summary?: string | null; amount?: number } => {
+    switch (step) {
+      case 1:
+        return {
+          summary:
+            [
+              st.roofStyle === "roof_only" ? null : st.selectedProductLine?.product_name,
+              st.roofStyle ? ROOF_NAMES[st.roofStyle] : null,
+              st.roofStyle !== "roof_only" && st.numberOfWalls
+                ? `${st.numberOfWalls} wall${st.numberOfWalls === 1 ? "" : "s"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || "Not started",
+        };
+      case 5: {
+        const walls = isScreenRoomLine(st) ? st.screenRoom.walls : st.walls;
+        const sized = walls
+          .map((w) => (feet(w.widthIn) ? `${w.id} ${feet(w.widthIn)}` : null))
+          .filter(Boolean);
+        return { summary: sized.length ? sized.join(", ") : "No sizes yet" };
+      }
+      case 6:
+        return {
+          summary: st.roofType?.name ?? "No roof chosen",
+          amount: configure.getRoofCost(),
+        };
+      case 9:
+        return { summary: "Review and price", amount: total };
+      default:
+        return categoryFor[step] ? lineStep(step) : {};
+    }
+  };
+  // A step only shows "needs info" once the rep has moved PAST it: on a fresh
+  // design every step is incomplete, and nine red marks on arrival say nothing.
+  const blockedSteps = new Set(
+    blockers.map((r) => blockerTarget(r)?.step).filter(Boolean) as number[],
+  );
+  const railSteps: RailStep[] = visibleSteps.map((step, i) => ({
+    step,
+    label: STEP_LABELS_MAP[step],
+    ...(wide ? summaryFor(step) : {}),
+    attention:
+      blockedSteps.has(step) && (i < currentVisibleIndex || isLastStep) && step !== 9,
+  }));
 
+  const stepNav = (
+    <StepRail
+      variant={wide ? "sidebar" : "rail"}
+      steps={railSteps}
+      current={currentStep}
+      onSelect={goToStep}
+      title={st.customerName?.trim() || sessionName || "New design"}
+    />
+  );
+  const roomy = screenW >= 560;
+
+  const work = (
+    <View style={styles.main}>
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, wide && styles.scrollContentWide]}
         keyboardShouldPersistTaps="handled"
       >
         <Column>
@@ -996,57 +1079,63 @@ export default function ConfigureScreen() {
       </ScrollView>
 
       <StickyFooter>
-        {/* The running total is the number the rep is steering. It gets the
-            display treatment and tabular figures, so it does not visibly
-            re-flow every time an option is ticked. */}
-        <View style={styles.footerTotal}>
-          <Text style={styles.footerTotalLabel}>Total</Text>
-          <Money style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
-        </View>
-
         {/* Why Preview/Generate are grey. Only on the last step, where those
             buttons actually appear - listing blockers on step 2 would just be
             noise for a form the rep has not finished filling in yet. */}
-        {isLastStep && (
-          <BlockedNote
-            reasons={configure.generateBlockers(wallCorners)}
-            fix={fixBlocker}
-          />
-        )}
+        {isLastStep && <BlockedNote reasons={blockers} fix={fixBlocker} />}
 
-        <View style={styles.footerButtons}>
-          {!isFirstStep && (
-            <Button
-              label="Prev"
-              icon="arrow-left"
-              variant="secondary"
-              size="lg"
-              onPress={goPrev}
-              style={styles.prevButton}
-            />
-          )}
-          {!isLastStep ? (
-            <Button
-              label="Next"
-              iconRight="arrow-right"
-              size="lg"
-              onPress={goNext}
-              style={styles.nextButton}
-            />
-          ) : (
-            /* "Regenerate" once a render exists: the button no longer returns
-               the rep to it, so a label promising a fresh draw is the honest
-               one. */
-            <Button
-              label={hasRender ? "Regenerate" : "Generate"}
-              iconRight={hasRender ? "refresh-cw" : "arrow-right"}
-              size="lg"
-              onPress={() => handleGenerate("generate")}
-              loading={isGenerating}
-              disabled={!configure.canGenerate(wallCorners)}
-              style={styles.nextButton}
-            />
-          )}
+        {/* ONE ROW (2026-10 redesign): the total the rep is steering on the
+            left, the way forward on the right. It used to be three stacked
+            full-width rows (TOTAL, Next, Save & exit), which read as a form's
+            submit area rather than a running quote. */}
+        <View style={[styles.footerRow, screenW < 380 && styles.footerRowStack]}>
+          <View style={styles.footerTotal}>
+            <Text style={styles.footerTotalLabel}>Total</Text>
+            <Money style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
+          </View>
+
+          <View style={styles.footerActions}>
+            {roomy && (
+              <Button
+                label={draftId ? "Update draft & exit" : "Save & exit"}
+                icon="bookmark"
+                variant="ghost"
+                size="lg"
+                onPress={() => setShowSaveModal(true)}
+              />
+            )}
+            {!isFirstStep && (
+              <Button
+                label="Back"
+                icon="arrow-left"
+                variant="secondary"
+                size="lg"
+                onPress={goPrev}
+              />
+            )}
+            {!isLastStep ? (
+              <Button
+                label={nextLabel ? `Next: ${nextLabel}` : "Next"}
+                iconRight="arrow-right"
+                size="lg"
+                onPress={goNext}
+                style={styles.nextButton}
+              />
+            ) : (
+              /* "Regenerate" once a render exists: the button no longer returns
+                 the rep to it, so a label promising a fresh draw is the honest
+                 one. */
+              <Button
+                label={hasRender ? "Regenerate" : "Generate"}
+                iconRight={hasRender ? "refresh-cw" : "arrow-right"}
+                size="lg"
+                onPress={() => handleGenerate("generate")}
+                loading={isGenerating}
+                disabled={!configure.canGenerate(wallCorners)}
+                style={styles.nextButton}
+              />
+            )}
+          </View>
         </View>
 
         {/* The two FREE checks, in their own row so they read as a choice
@@ -1055,58 +1144,72 @@ export default function ConfigureScreen() {
             which is which at a glance, hence the line above them. The 3D one
             is web-only, like SceneViewer itself. */}
         {isLastStep && (
-          <>
+          <View style={styles.freeRow}>
             <Text style={styles.footerHint}>
-              Free to look: on the photo shows it standing on their house — in
-              3D you can spin it, see the back wall and step inside.
+              Free to look first: on their photo, or in 3D where you can spin it
+              and step inside.
             </Text>
-            <View style={styles.footerButtons}>
+            <View style={styles.freeButtons}>
               <Button
                 label="See on photo"
                 icon="image"
                 variant="tinted"
-                size="lg"
                 onPress={() => handleGenerate("preview")}
                 disabled={!configure.canGenerate(wallCorners) || isGenerating}
-                style={styles.prevButton}
               />
               {Platform.OS === "web" && (
                 <Button
                   label="See in 3D"
                   icon="box"
                   variant="tinted"
-                  size="lg"
                   onPress={() => handleGenerate("scene")}
                   disabled={!configure.canGenerate(wallCorners) || isGenerating}
-                  style={styles.prevButton}
                 />
               )}
             </View>
-          </>
+          </View>
         )}
 
-        {/* Minor actions, stacked rather than side by side: at a phone width
-            two of these on one row would truncate their labels. */}
-        <Button
-          label={draftId ? "Update draft & exit" : "Save & exit"}
-          icon="bookmark"
-          variant="secondary"
-          size="sm"
-          onPress={() => setShowSaveModal(true)}
-          fill
-        />
-        {configure.canGenerate(wallCorners) && !isLastStep && (
-          <Button
-            label="See it on the photo now"
-            icon="image"
-            variant="ghost"
-            size="sm"
-            onPress={() => handleGenerate("preview")}
-            disabled={isGenerating}
-            fill
-          />
+        {(!roomy || (configure.canGenerate(wallCorners) && !isLastStep)) && (
+        <View style={styles.minorRow}>
+          {!roomy && (
+            <Button
+              label={draftId ? "Update draft & exit" : "Save & exit"}
+              icon="bookmark"
+              variant="ghost"
+              size="sm"
+              onPress={() => setShowSaveModal(true)}
+            />
+          )}
+          {configure.canGenerate(wallCorners) && !isLastStep && (
+            <Button
+              label="See it on the photo now"
+              icon="image"
+              variant="ghost"
+              size="sm"
+              onPress={() => handleGenerate("preview")}
+              disabled={isGenerating}
+            />
+          )}
+        </View>
         )}
       </StickyFooter>
+    </View>
+  );
+
+  return (
+    <View style={styles.container}>
+      {wide ? (
+        <View style={styles.split}>
+          {stepNav}
+          {work}
+        </View>
+      ) : (
+        <>
+          {stepNav}
+          {work}
+        </>
+      )}
 
       <SaveDraftModal
         visible={showSaveModal}
@@ -1125,26 +1228,9 @@ export default function ConfigureScreen() {
 }
 
 const styles = StyleSheet.create({
-  headerBack: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    marginLeft: 6,
-  },
-  headerBackIcon: {
-    fontSize: 26,
-    lineHeight: 28,
-    color: Colors.primary,
-    fontWeight: "600",
-    marginTop: -3,
-    marginLeft: -1,
-  },
   container: { flex: 1, backgroundColor: Colors.background },
+  split: { flex: 1, flexDirection: "row" },
+  main: { flex: 1 },
   centered: {
     flex: 1,
     backgroundColor: Colors.background,
@@ -1154,27 +1240,64 @@ const styles = StyleSheet.create({
     padding: Space.xl,
   },
   scroll: { flex: 1 },
-  scrollContent: { padding: Space.lg, paddingBottom: Space.xxl },
-  footerTotal: {
+  scrollContent: { padding: Space.lg, paddingTop: Space.xl, paddingBottom: Space.xxl },
+  scrollContentWide: { paddingHorizontal: Space.xxl },
+  footerRow: {
     flexDirection: "row",
+    alignItems: "center",
     justifyContent: "space-between",
-    alignItems: "baseline",
+    gap: Space.lg,
   },
-  footerTotalLabel: { ...Overline, color: Colors.text.tertiary },
+  footerRowStack: { flexDirection: "column", alignItems: "stretch", gap: Space.md },
+  footerTotal: { gap: 0 },
+  footerTotalLabel: {
+    fontSize: FontSize.caption,
+    fontWeight: "600",
+    color: Colors.text.tertiary,
+  },
   footerTotalValue: {
     ...Numeric,
-    fontSize: FontSize.largeTitle,
-    fontWeight: "800",
+    fontSize: FontSize.sectionTitle,
+    fontWeight: "700",
     color: Colors.text.primary,
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
   },
-  footerButtons: { flexDirection: "row", gap: Space.md },
-  footerHint: { fontSize: FontSize.small, color: Colors.text.secondary },
-  prevButton: { flex: 1 },
-  nextButton: { flex: 2 },
+  footerActions: { flexDirection: "row", gap: Space.sm, flexShrink: 1 },
+  nextButton: { flexGrow: 1, minWidth: 168 },
+  freeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: Space.md,
+    paddingTop: Space.md,
+    borderTopWidth: Hairline.base,
+    borderTopColor: Colors.border,
+  },
+  freeButtons: { flexDirection: "row", gap: Space.sm },
+  footerHint: {
+    flex: 1,
+    minWidth: 220,
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
+  },
+  minorRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: Space.xs,
+    marginLeft: -Space.md,
+    marginBottom: -Space.sm,
+  },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },
-  renderStatus: { padding: Space.md, marginBottom: Space.md, backgroundColor: Colors.surface, borderRadius: Radius.sm, borderWidth: Hairline.base, borderColor: Colors.border, gap: Space.xs },
-  renderStatusTitle: { fontSize: FontSize.small, fontWeight: "700", color: Colors.text.primary },
+  renderStatus: {
+    padding: Space.md,
+    marginBottom: Space.lg,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
+    borderColor: Colors.border,
+    gap: Space.xs,
+  },
+  renderStatusTitle: { fontSize: FontSize.small, fontWeight: "600", color: Colors.text.primary },
   renderStatusText: { fontSize: FontSize.small, color: Colors.text.secondary },
   errorText: {
     fontSize: FontSize.label,

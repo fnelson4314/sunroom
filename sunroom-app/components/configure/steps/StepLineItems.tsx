@@ -1,6 +1,8 @@
 import Money from "@/components/ui/Money";
 import LineItemRow from "@/components/configure/LineItemRow";
+import ListGroup from "@/components/ui/ListGroup";
 import { Colors } from "@/constants/Colors";
+import { Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import type { Option } from "@/hooks/useConfigureState";
 import { StyleSheet, Text, View } from "react-native";
@@ -53,7 +55,8 @@ export default function StepLineItems({ step, configure, allOptions }: Props) {
           <Money style={stepStyles.stepSubtotal} text={`$${stepTotal.toLocaleString()}`} />
         )}
       </View>
-      <Text style={styles.hint}>Check all items that apply and enter quantities</Text>
+      <Text style={styles.hint}>Tick what applies, then enter the quantity.</Text>
+      <ListGroup>
       {categoryOptions.map((option) => (
         <LineItemRow
           key={option.id}
@@ -70,10 +73,11 @@ export default function StepLineItems({ step, configure, allOptions }: Props) {
           }
         />
       ))}
+      </ListGroup>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  hint: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  hint: { fontSize: FontSize.small, color: Colors.text.secondary, marginTop: -Space.sm },
 });

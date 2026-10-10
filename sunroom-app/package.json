@@ -15,6 +15,7 @@
     "export:web": "expo export -p web --output-dir dist-web && node -e \"const f=require('fs');for(const n of ['vercel.json','_redirects'])f.copyFileSync('web-host/'+n,'dist-web/'+n);const l='dist-web/.vercel';if(!f.existsSync(l)&&f.existsSync('web-host/.vercel')){f.cpSync('web-host/.vercel',l,{recursive:true});console.log('restored dist-web/.vercel link')}const a='dist-web/assets/node_modules',b='dist-web/assets/vendor';if(f.existsSync(a)){f.cpSync(a,b,{recursive:true});console.log('assets mirrored to assets/vendor (Vercel skips node_modules dirs on upload)')}console.log('host config copied into dist-web')\""
   },
   "dependencies": {
+    "@expo-google-fonts/barlow": "^0.4.1",
     "@expo/vector-icons": "^15.0.3",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/native": "^7.2.4",
@@ -22,6 +23,7 @@
     "@supabase/supabase-js": "^2.112.4",
     "axios": "^1.20.0",
     "expo": "~54.0.33",
+    "expo-asset": "~12.0.13",
     "expo-camera": "~17.0.10",
     "expo-constants": "~18.0.13",
     "expo-file-system": "~19.0.24",
@@ -45,6 +47,7 @@
     "react-native-reanimated": "~4.1.1",
     "react-native-safe-area-context": "~5.6.0",
     "react-native-screens": "~4.16.0",
+    "react-native-svg": "^15.12.1",
     "react-native-web": "~0.21.0",
     "react-native-worklets": "0.5.1"
   },

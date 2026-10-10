@@ -1,4 +1,4 @@
-import { Colors } from "@/constants/Colors";
+import AppHeader from "@/components/AppHeader";
 import { Stack } from "expo-router";
 
 // This group has a single screen (the home session list), so a Tabs navigator
@@ -8,11 +8,7 @@ export default function TabLayout() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: {
-          backgroundColor: Colors.background,
-        },
-        headerTintColor: Colors.text.primary,
-        headerShadowVisible: false,
+        header: (props) => <AppHeader {...props} />,
       }}
     >
       <Stack.Screen name="index" options={{ title: "Home" }} />

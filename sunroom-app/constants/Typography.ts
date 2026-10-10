@@ -15,9 +15,12 @@ import type { TextStyle } from "react-native";
  * number, PDF/print sizes above ~30px - are intentionally left as literals at
  * their call sites; they are not part of the reusable text scale.
  *
- * TYPEFACE: the system font, everywhere, on purpose (San Francisco on iOS,
- * Roboto on Android, system-ui on web). No custom face is loaded. Hierarchy
- * comes from size and weight, never from a second family.
+ * TYPEFACE: Barlow on the web (utils/appFonts.web.ts), the platform font on
+ * native. One family. Hierarchy comes from size and weight, never from a
+ * second face. Barlow is a grotesk drawn from highway signage: compact, sturdy,
+ * and a long way from the default UI sans every generated app ships with. It is
+ * also narrower than the system faces, which is why every step of the scale
+ * below sits one point above the 2026-08 values: same line lengths, larger type.
  *
  * SCALE SHAPE (2026-08-23): the reading sizes (11 to 17) are unchanged, because
  * they were already tuned for legibility in dense configurator rows. The
@@ -27,20 +30,20 @@ import type { TextStyle } from "react-native";
  * lets the grand total, the render, and each step title actually lead.
  */
 export const FontSize = {
-  micro: 11, //        smallest incidental text (rare)
-  tiny: 12, //         dense secondary text
-  caption: 13, //      hints, captions, pill / badge labels
-  small: 14, //        secondary labels, helper text
-  body: 15, //         default body text and most field labels
-  callout: 16, //      slightly emphasized body / text inputs
-  label: 17, //        strong labels, selected options, row prices
-  subhead: 19, //      small headings
-  heading: 21, //      card / sub-section headings
-  title: 24, //        step + screen titles
-  sectionTitle: 28, // large section titles
-  largeTitle: 32, //   big totals / hero numbers
-  display: 36, //      large display heading
-  displayLarge: 42, // oversized display number (e.g. wall-count cards)
+  micro: 12, //        smallest incidental text (rare)
+  tiny: 13, //         dense secondary text
+  caption: 14, //      hints, captions, tag labels
+  small: 15, //        secondary labels, helper text
+  body: 16, //         default body text and most field labels
+  callout: 17, //      slightly emphasized body / text inputs
+  label: 18, //        strong labels, selected options, row prices
+  subhead: 20, //      small headings
+  heading: 23, //      card / sub-section headings
+  title: 27, //        step + screen titles
+  sectionTitle: 31, // large section titles
+  largeTitle: 36, //   big totals / hero numbers
+  display: 40, //      large display heading
+  displayLarge: 46, // oversized display number
   icon: 48, //         glyph icons rendered as text (status ✓ / ✕)
 } as const;
 

@@ -2,12 +2,19 @@ import { ExamplesButton } from "@/components/ExamplesSheet";
 import { IS_DEMO } from "@/constants/Brand";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
-import { FontSize, Overline } from "@/constants/Typography";
+import { Radius, Shadow, Space } from "@/constants/Theme";
+import { FontSize } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 // Header dropdown for jumping between the flow screens. Any step the user has
 // already reached (index <= furthestStep) stays selectable in EITHER direction
@@ -101,23 +108,83 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   };
 
   const currentLabel = FLOW_STEPS[current]?.label ?? "";
+  // INLINE TABS where they fit, the menu where they do not (2026-10 redesign).
+  // The flow used to hide behind one blue "Configure v" pill on every width, so
+  // a rep could not see where they were in the appointment, or that Quote was
+  // one tap away, without opening a menu. Four short words fit a tablet bar; a
+  // phone keeps the menu.
+  const { width } = useWindowDimensions();
+  const inline = width >= 640;
+
+  const stateOf = (idx: number) => {
+    const step = FLOW_STEPS[idx];
+    const reached = idx <= furthestStep;
+    const blocked =
+      (step.route === "/editor" && !lastRender) ||
+      (step.route === "/quote" && !lastRender && !quoteDraft);
+    // The generate screen is between Configure and Design: it lights Design,
+    // which is the thing it is making.
+    const isCurrent = idx === current || (current === 2 && idx === 3);
+    const disabled =
+      isCurrent ||
+      !reached ||
+      blocked ||
+      ("nonNavigable" in step && step.nonNavigable);
+    return { isCurrent, disabled: !!disabled, reached };
+  };
 
   return (
     <>
       <View style={styles.row}>
-      {/* Not in demo mode: they are photos of real customers' finished jobs. */}
-      {!IS_DEMO && <ExamplesButton />}
-      <Pressable
-        style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}
-        onPress={() => setOpen(true)}
-        hitSlop={8}
-      >
-        <Icon name="menu" size="sm" color={Colors.white} />
-        <Text style={styles.triggerText} numberOfLines={1}>
-          {currentLabel}
-        </Text>
-        <Icon name="chevron-down" size="sm" color={Colors.white} />
-      </Pressable>
+        {inline ? (
+          <View style={styles.tabs} accessibilityRole="tablist">
+            {FLOW_STEPS.map((step, idx) => {
+              if ("nonNavigable" in step && step.nonNavigable) return null;
+              const { isCurrent, disabled } = stateOf(idx);
+              return (
+                <Pressable
+                  key={step.route}
+                  onPress={() => go(idx)}
+                  disabled={disabled}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isCurrent, disabled }}
+                  style={({ hovered }: any) => [
+                    styles.tab,
+                    hovered && !disabled && styles.tabHover,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      isCurrent && styles.tabTextCurrent,
+                      disabled && !isCurrent && styles.tabTextLocked,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {step.label === "Photo & Points" ? "Photo" : step.label}
+                  </Text>
+                  <View style={[styles.tabRule, isCurrent && styles.tabRuleOn]} />
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : (
+          <Pressable
+            style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}
+            onPress={() => setOpen(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`${currentLabel}. Go to another step`}
+          >
+            <Text style={styles.triggerText} numberOfLines={1}>
+              {currentLabel}
+            </Text>
+            <Icon name="chevron-down" size="sm" color={Colors.white} />
+          </Pressable>
+        )}
+        <View style={styles.spacer} />
+        {/* Not in demo mode: they are photos of real customers' finished jobs. */}
+        {!IS_DEMO && <ExamplesButton />}
       </View>
 
       <Modal
@@ -128,27 +195,8 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
       >
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <View style={styles.menu}>
-            <Text style={styles.menuHeader}>Go to</Text>
             {FLOW_STEPS.map((step, idx) => {
-              // furthestStep only ever advances (see reachStep), so once a step
-              // has been reached — including Design/Quote, which only mark
-              // themselves reached after a real render exists — it stays
-              // reachable in both directions for the rest of the session.
-              const reached = idx <= furthestStep;
-              // Must agree with go() above, which is the thing that actually
-              // refuses: the Editor needs a render, the Quote needs either a
-              // render or a priced configuration.
-              const blocked =
-                (step.route === "/editor" && !lastRender) ||
-                (step.route === "/quote" && !lastRender && !quoteDraft);
-              const isCurrent = idx === current;
-              const disabled =
-                isCurrent ||
-                !reached ||
-                blocked ||
-                // Transient job screens (Generate) are never a jump target —
-                // you can only ever be "here," not navigate here.
-                ("nonNavigable" in step && step.nonNavigable);
+              const { isCurrent, disabled, reached } = stateOf(idx);
               return (
                 <Pressable
                   key={step.route}
@@ -156,22 +204,6 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                   disabled={disabled}
                   onPress={() => go(idx)}
                 >
-                  <View
-                    style={[
-                      styles.numBadge,
-                      isCurrent && styles.numBadgeCurrent,
-                      disabled && !isCurrent && styles.numBadgeDisabled,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.numText,
-                        (isCurrent || !disabled) && styles.numTextActive,
-                      ]}
-                    >
-                      {idx + 1}
-                    </Text>
-                  </View>
                   <Text
                     style={[
                       styles.itemText,
@@ -181,7 +213,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                   >
                     {step.label}
                   </Text>
-                  {isCurrent && <Text style={styles.itemHere}>You're here</Text>}
+                  {isCurrent && <Icon name="check" size="sm" color={Colors.primary} />}
                   {!reached && <Icon name="lock" size="sm" color={Colors.text.tertiary} />}
                 </Pressable>
               );
@@ -194,95 +226,82 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center" },
+  row: { flex: 1, flexDirection: "row", alignItems: "center", gap: Space.sm },
+  spacer: { flex: 1 },
+  tabs: { flexDirection: "row", alignItems: "stretch", alignSelf: "stretch" },
+  tab: {
+    justifyContent: "center",
+    paddingHorizontal: Space.md,
+    borderRadius: Radius.sm,
+  },
+  tabHover: { backgroundColor: "rgba(255,255,255,0.06)" },
+  tabText: {
+    fontSize: FontSize.callout,
+    fontWeight: "500",
+    color: Colors.chromeText,
+  },
+  tabTextCurrent: { color: Colors.white, fontWeight: "600" },
+  tabTextLocked: { color: "rgba(255,255,255,0.32)" },
+  // The one red thing in the bar: where you are.
+  tabRule: {
+    position: "absolute",
+    left: Space.md,
+    right: Space.md,
+    bottom: 0,
+    height: 3,
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+  },
+  tabRuleOn: { backgroundColor: Colors.accent },
   trigger: {
     flexDirection: "row",
     alignItems: "center",
-    gap: Space.sm,
-    backgroundColor: Colors.primary,
-    borderRadius: Radius.pill,
-    paddingLeft: Space.md,
-    paddingRight: Space.md,
+    gap: Space.xs,
+    paddingHorizontal: Space.sm,
     paddingVertical: Space.sm,
-    maxWidth: 260,
-    ...Shadow.ambient,
+    borderRadius: Radius.sm,
+    maxWidth: 220,
   },
-  triggerPressed: {
-    backgroundColor: Colors.primaryDark,
-  },
+  triggerPressed: { backgroundColor: "rgba(255,255,255,0.10)" },
   triggerText: {
-    fontSize: FontSize.callout,
-    fontWeight: "700",
+    fontSize: FontSize.label,
+    fontWeight: "600",
     color: Colors.white,
   },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(11,27,51,0.45)",
-    paddingTop: 90,
-    alignItems: "center",
+    backgroundColor: "rgba(11,26,48,0.45)",
+    paddingTop: 64,
+    paddingHorizontal: Space.md,
+    alignItems: "flex-start",
   },
   menu: {
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
-    paddingVertical: Space.sm,
-    minWidth: 300,
-    borderWidth: Hairline.thin,
-    borderColor: Colors.border,
+    paddingVertical: Space.xs,
+    minWidth: 260,
     ...Shadow.lift,
-  },
-  menuHeader: {
-    ...Overline,
-    color: Colors.text.tertiary,
-    paddingHorizontal: Space.lg,
-    paddingVertical: Space.sm,
   },
   item: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: Space.lg,
-    paddingVertical: Space.md,
+    paddingVertical: 14,
     gap: Space.md,
   },
   itemCurrent: {
-    backgroundColor: Colors.primaryTint,
+    backgroundColor: Colors.surfaceAlt,
   },
   itemText: {
     flex: 1,
     fontSize: FontSize.callout,
-    fontWeight: "600",
+    fontWeight: "500",
     color: Colors.text.primary,
   },
   itemTextCurrent: {
-    color: Colors.primary,
+    fontWeight: "600",
   },
   itemTextDisabled: {
     color: Colors.text.tertiary,
-  },
-  numBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: Radius.pill,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: Colors.primary,
-  },
-  numBadgeCurrent: {
-    backgroundColor: Colors.primary,
-  },
-  numBadgeDisabled: {
-    backgroundColor: Colors.border,
-  },
-  numText: {
-    fontSize: FontSize.body,
-    fontWeight: "800",
-    color: Colors.text.tertiary,
-  },
-  numTextActive: {
-    color: Colors.white,
-  },
-  itemHere: {
-    fontSize: FontSize.small,
-    fontWeight: "700",
-    color: Colors.primary,
   },
 });

@@ -1,4 +1,5 @@
 import Money from "@/components/ui/Money";
+import ListGroup from "@/components/ui/ListGroup";
 import LineItemRow from "@/components/configure/LineItemRow";
 import FieldLabel from "@/components/ui/FieldLabel";
 import FtInInput from "@/components/ui/FtInInput";
@@ -102,7 +103,8 @@ export default function Step6Roof({ configure, allOptions }: Props) {
         <RoofOnlyDetails configure={configure} allOptions={allOptions} />
       )}
 
-      <FieldLabel label="Roof Add-Ons" />
+      {roofAddOnOptions.length > 0 && <FieldLabel label="Roof Add-Ons" />}
+      <ListGroup>
       {roofAddOnOptions.map((option) => (
         <LineItemRow
           key={option.id}
@@ -120,6 +122,7 @@ export default function Step6Roof({ configure, allOptions }: Props) {
           }}
         />
       ))}
+      </ListGroup>
     </View>
   );
 }
@@ -447,7 +450,7 @@ const styles = StyleSheet.create({
   roofPriceBox: {
     marginTop: 10,
     backgroundColor: Colors.primaryTint,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.primary,
     paddingHorizontal: 12,

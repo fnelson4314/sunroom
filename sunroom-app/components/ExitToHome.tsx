@@ -1,6 +1,6 @@
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
-import { Hairline, Radius, Space } from "@/constants/Theme";
+import { Hairline, Radius } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave } from "@/utils/confirm";
 import { goHome } from "@/utils/goHome";
@@ -152,30 +152,23 @@ export default function ExitToHome({ screen }: { screen: FlowScreen }) {
       accessibilityLabel="Leave this design and go back to the home screen"
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
-      <Icon name="home" size="lg" color={Colors.accentDark} />
+      <Icon name="home" size="md" color={Colors.white} />
     </Pressable>
   );
 }
 
+// A plain icon button on the app bar. It used to be a red-ringed circle on a
+// red wash: the loudest object on every flow screen, for the action a rep
+// should take least often in the middle of an appointment.
 const styles = StyleSheet.create({
-  // Square dimensions, not a pill with one glyph rattling around inside it.
-  // 44 is the platform minimum touch target on both iOS and Android, which is
-  // the right size for the one control a rep reaches for while talking to a
-  // customer; hitSlop above widens it further.
-  //
-  // marginRight is the SCREEN GUTTER (Space.lg = 16), the same inset every
-  // screen's content uses, so the button lines up with the column edge instead
-  // of sitting tight against the display.
   button: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: Radius.pill,
-    borderWidth: Hairline.thick,
-    borderColor: Colors.accent,
-    backgroundColor: Colors.accentTint,
-    marginRight: Space.lg,
+    borderRadius: Radius.md,
+    borderWidth: Hairline.base,
+    borderColor: "rgba(255,255,255,0.22)",
   },
-  pressed: { backgroundColor: "#F8D5D3" },
+  pressed: { backgroundColor: "rgba(255,255,255,0.14)" },
 });

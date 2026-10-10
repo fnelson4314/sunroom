@@ -1,3 +1,4 @@
+import AppHeader from "@/components/AppHeader";
 import DialogHost from "@/components/DialogHost";
 import ExitToHome from "@/components/ExitToHome";
 import { Colors } from "@/constants/Colors";
@@ -5,6 +6,7 @@ import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
 import { DesignSessionProvider } from "@/contexts/DesignSession";
 import LoginScreen from "@/app/login";
 import { initObservability } from "@/services/observability";
+import { installAppFonts } from "@/utils/appFonts";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
 import { useEffect } from "react";
@@ -43,6 +45,9 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 // exists for, and an init inside a component would be too late to catch it.
 // No-ops on native and whenever EXPO_PUBLIC_SENTRY_DSN is unset.
 initObservability();
+// Before the first paint for the same reason: text laid out in the fallback
+// face and then re-flowed in Barlow is a visible jump. Web only (no-op native).
+installAppFonts();
 
 export default function RootLayout() {
   return (
@@ -87,12 +92,9 @@ function RootNavigator() {
     <DesignSessionProvider>
       <Stack
         screenOptions={{
-          headerStyle: {
-            backgroundColor: Colors.background,
-          },
-          headerTintColor: Colors.text.primary,
-          headerShadowVisible: false,
-          headerTitleAlign: "center",
+          // One app bar for every screen; it renders the same
+          // headerLeft/headerTitle/headerRight options the screens set.
+          header: (props) => <AppHeader {...props} />,
           contentStyle: {
             backgroundColor: Colors.background,
           },

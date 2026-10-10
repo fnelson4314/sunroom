@@ -3,10 +3,18 @@ import FtInInput from "@/components/ui/FtInInput";
 import LimitNote, { limitField } from "@/components/ui/LimitNote";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
+import {
+  RoofGable,
+  RoofOnly,
+  RoofStudio,
+  RoofUnderExisting,
+  WallsOne,
+  WallsThree,
+  WallsTwo,
+} from "@/components/ui/Pictogram";
 import { Colors } from "@/constants/Colors";
-import { FontSize } from "@/constants/Typography";
 import { engineeringFlags, flagFor } from "@/hooks/useConfigureState";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
 
@@ -35,9 +43,10 @@ export default function Step1Setup({ configure, productLines }: Props) {
           does not require a product line for it. */}
       {!isRoofOnly && (
         <>
+          <View style={stepStyles.fieldBlock}>
           <FieldLabel
             label="Product Line"
-            hint="Determines the wall system for this project"
+            hint="Sets the wall system for the whole room"
           />
           <OptionGrid>
             {productLines.map((pl) => (
@@ -57,27 +66,31 @@ export default function Step1Setup({ configure, productLines }: Props) {
               />
             ))}
           </OptionGrid>
+          </View>
         </>
       )}
 
-      <FieldLabel label="Roof Style" />
-      <OptionGrid>
-        {(
-          [
-            { value: "studio", label: "Studio / Single" },
-            { value: "gable", label: "Gable" },
-            { value: "under_existing", label: "Under Existing" },
-            { value: "roof_only", label: "Roof Only" },
-          ] as const
-        ).map((roof) => (
-          <OptionChip
-            key={roof.value}
-            label={roof.label}
-            selected={configure.state.roofStyle === roof.value}
-            onPress={() => configure.setRoofStyle(roof.value)}
-          />
-        ))}
-      </OptionGrid>
+      <View style={stepStyles.fieldBlock}>
+        <FieldLabel label="Roof Style" />
+        <OptionGrid>
+          {(
+            [
+              { value: "studio", label: "Studio / Single", Art: RoofStudio },
+              { value: "gable", label: "Gable", Art: RoofGable },
+              { value: "under_existing", label: "Under Existing", Art: RoofUnderExisting },
+              { value: "roof_only", label: "Roof Only", Art: RoofOnly },
+            ] as const
+          ).map((roof) => (
+            <OptionChip
+              key={roof.value}
+              label={roof.label}
+              art={(on) => <roof.Art selected={on} />}
+              selected={configure.state.roofStyle === roof.value}
+              onPress={() => configure.setRoofStyle(roof.value)}
+            />
+          ))}
+        </OptionGrid>
+      </View>
 
       {/* Mount height — gable and studio only (roof_only asks on the Roof step) */}
       {showMountHeight && (
@@ -109,41 +122,34 @@ export default function Step1Setup({ configure, productLines }: Props) {
 
       {/* Number of walls — hidden for roof_only */}
       {!isRoofOnly && (
-        <View>
+        <View style={stepStyles.fieldBlock}>
           <FieldLabel label="Number of Walls" />
-          <View style={styles.wallCountRow}>
-            {([1, 2, 3] as const).map((n) => (
-              <Pressable
+          <OptionGrid>
+            {(
+              [
+                { n: 1, label: "1 wall", hint: "Closes a nook", Art: WallsOne },
+                { n: 2, label: "2 walls", hint: "Fills a corner", Art: WallsTwo },
+                { n: 3, label: "3 walls", hint: "Off a flat wall", Art: WallsThree },
+              ] as const
+            ).map(({ n, label, hint, Art }) => (
+              <OptionChip
                 key={n}
-                style={[
-                  styles.wallCountCard,
-                  configure.state.numberOfWalls === n &&
-                    styles.wallCountCardSelected,
-                ]}
+                label={label}
+                description={hint}
+                size="compact"
+                art={(on) => <Art selected={on} />}
+                selected={configure.state.numberOfWalls === n}
                 onPress={() => configure.setNumberOfWalls(n)}
-              >
-                <Text
-                  style={[
-                    styles.wallCountNumber,
-                    configure.state.numberOfWalls === n &&
-                      styles.wallCountNumberSelected,
-                  ]}
-                >
-                  {n}
-                </Text>
-                <Text style={styles.wallCountLabel}>
-                  {n === 1 ? "wall" : "walls"}
-                </Text>
-              </Pressable>
+              />
             ))}
-          </View>
+          </OptionGrid>
 
           {/* 2-WALL ONLY. On three walls all three are drawn no matter what
               this says (server.js forces combo="ABC" on a threeWall payload),
               so the question had no consequence and the hint had to spend two
               lines apologising for it (user, 2026-09-02). */}
           {configure.state.numberOfWalls === 2 && (
-            <View style={[stepStyles.fieldBlock, { marginTop: 12 }]}>
+            <View style={[stepStyles.fieldBlock, { marginTop: 4 }]}>
               <FieldLabel
                 label="Walls to Render"
                 hint="Which two walls of the sunroom"
@@ -177,26 +183,4 @@ const styles = StyleSheet.create({
   // gable peak / wing glass top edge everywhere else, and it is the one Step 1
   // field with nothing else on screen to say it is missing.
   inputRequired: { borderColor: Colors.status.failed, borderWidth: 2 },
-  wallCountRow: { flexDirection: "row", gap: 10 },
-  wallCountCard: {
-    flex: 1,
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    paddingVertical: 20,
-    alignItems: "center",
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    gap: 4,
-  },
-  wallCountCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: Colors.primaryTint,
-  },
-  wallCountNumber: {
-    fontSize: FontSize.displayLarge,
-    fontWeight: "700",
-    color: Colors.text.secondary,
-  },
-  wallCountNumberSelected: { color: Colors.primary },
-  wallCountLabel: { fontSize: FontSize.small, color: Colors.text.tertiary },
 });

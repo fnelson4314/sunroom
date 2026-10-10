@@ -92,6 +92,11 @@ type BrandSpec = {
   accent: string;
   accentDark: string;
   accentTint: string;
+  /**
+   * The app bar and the dark frame around the work (header, quote cover). A
+   * deep shade of `primary`, so the frame is the brand without a second hue.
+   */
+  chrome: string;
 };
 
 const CHAMPION: BrandSpec = {
@@ -107,6 +112,7 @@ const CHAMPION: BrandSpec = {
   accent: "#E1251B",
   accentDark: "#B81B14",
   accentTint: "#FCE9E8",
+  chrome: "#0B2142",
 };
 
 // Neutral placeholder identity. Swap `company` for the LLC's name once one is
@@ -124,6 +130,7 @@ const DEMO: BrandSpec = {
   accent: "#B4562A",
   accentDark: "#8E421F",
   accentTint: "#FBEDE5",
+  chrome: "#12322F",
 };
 
 export const Brand: BrandSpec = IS_DEMO ? DEMO : CHAMPION;

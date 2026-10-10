@@ -182,31 +182,32 @@ const TONES: Record<Variant, { container: ViewStyle; pressed: ViewStyle; label: 
     pressed: { backgroundColor: Colors.primaryDark },
     label: { color: Colors.text.onPrimary },
   },
+  // Ink on white with a control-weight outline. It used to set its label in the
+  // secondary grey, which made every Back / Cancel look disabled next to its
+  // primary.
   secondary: {
     container: {
       backgroundColor: Colors.surface,
       borderWidth: Hairline.base,
-      borderColor: Colors.border,
+      borderColor: Colors.borderStrong,
     },
-    pressed: { backgroundColor: Colors.background },
-    label: { color: Colors.text.secondary },
+    pressed: { backgroundColor: Colors.surfaceAlt },
+    label: { color: Colors.text.primary },
   },
+  // A wash with no outline. Two outlines side by side (tinted next to
+  // secondary) read as two equally weighted choices, which they are not.
   tinted: {
-    container: {
-      backgroundColor: Colors.primaryTint,
-      borderWidth: Hairline.base,
-      borderColor: Colors.primary,
-    },
-    pressed: { backgroundColor: "#D6E4F6" },
+    container: { backgroundColor: Colors.primaryTint },
+    pressed: { backgroundColor: "#D7E3F4" },
     label: { color: Colors.primary },
   },
   danger: {
     container: {
-      backgroundColor: Colors.accentTint,
-      borderWidth: Hairline.thick,
+      backgroundColor: Colors.surface,
+      borderWidth: Hairline.base,
       borderColor: Colors.accent,
     },
-    pressed: { backgroundColor: "#F8D5D3" },
+    pressed: { backgroundColor: Colors.accentTint },
     label: { color: Colors.accentDark },
   },
   ghost: {
@@ -238,7 +239,7 @@ const ICON_BUTTON_TONES = {
   onSurface: {
     container: {
       backgroundColor: Colors.surface,
-      borderWidth: Hairline.thin,
+      borderWidth: Hairline.base,
       borderColor: Colors.border,
     },
     pressed: { backgroundColor: Colors.background },
@@ -256,10 +257,12 @@ const ICON_BUTTON_TONES = {
   },
 } as const;
 
+// Fixed heights, not padding-derived ones, so a button with an icon and one
+// without sit level in the same row, and a row of mixed sizes is a choice.
 const SIZES: Record<Size, ViewStyle> = {
-  sm: { paddingVertical: Space.sm, paddingHorizontal: Space.md, gap: 6 },
-  md: { paddingVertical: 13, paddingHorizontal: Space.lg, gap: Space.sm },
-  lg: { paddingVertical: 16, paddingHorizontal: Space.xl, gap: Space.sm },
+  sm: { minHeight: 36, paddingHorizontal: Space.md, gap: 6 },
+  md: { minHeight: 46, paddingHorizontal: Space.lg, gap: Space.sm },
+  lg: { minHeight: 54, paddingHorizontal: Space.xl, gap: Space.sm },
 };
 
 const LABEL_SIZES: Record<Size, { fontSize: number }> = {
@@ -275,7 +278,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderRadius: Radius.md,
   },
-  label: { fontWeight: "700" },
+  // Semibold, not bold: in Barlow a 700 label on a 54px button shouts.
+  label: { fontWeight: "600", letterSpacing: 0.1 },
   // Colour is never removed on a disabled control, only faded, so the control
   // keeps its identity and the layout does not shift.
   disabled: { opacity: 0.4 },

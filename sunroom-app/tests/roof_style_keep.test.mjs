@@ -60,7 +60,7 @@ assert.ok(roofChips > 0 && !/\{!isRoofOnly && \(/.test(after.slice(0, after.inde
   "the roof-style chips (with Roof Only) always show");
 assert.ok(/\{!isRoofOnly && \([\s\S]*label="Product Line"/.test(before), "the product line hides on a cover");
 assert.ok(/showMountHeight = roofStyle === "gable" \|\| roofStyle === "studio"/.test(step1)
-  && /\{!isRoofOnly && \(\s*<View>\s*<FieldLabel label="Number of Walls"/.test(step1),
+  && /\{!isRoofOnly && \(\s*<View[^>]*>\s*<FieldLabel label="Number of Walls"/.test(step1),
   "and nothing pops up under Roof Only");
 const step6 = readFileSync(new URL("./components/configure/steps/Step6Roof.tsx", APP_ROOT), "utf8");
 assert.match(step6, /label="Roof Shape"/, "the Roof step asks the cover's shape");

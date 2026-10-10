@@ -377,38 +377,40 @@ function Viewer({ ids, index, onIndex, onClose, isAdmin, onHidden }: {
 }
 
 const styles = StyleSheet.create({
-  // The same pill as FlowNav's step trigger beside it (size, padding, shadow),
-  // in the brand ACCENT so the two read as two different things. The first
-  // version was white text and a white hairline, drawn for a dark header that
-  // this one is not, and it disappeared (user, 2026-10-05).
+  // On the dark app bar (2026-10 redesign). It used to be a red pill, the same
+  // shape as the nav pill beside it in the other brand colour, because the
+  // first white version vanished on the old LIGHT header (user, 2026-10-05).
+  // The bar is dark now, so white reads, and a translucent fill keeps it a
+  // button rather than a second title. The count stays loud: it is the reason
+  // to press it.
   headerBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: Space.sm,
-    backgroundColor: Colors.accent,
-    borderRadius: Radius.pill,
+    backgroundColor: "rgba(255,255,255,0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+    borderRadius: Radius.md,
     paddingHorizontal: Space.md,
-    paddingVertical: Space.sm,
-    marginRight: Space.sm,
-    ...Shadow.ambient,
+    height: 40,
   },
-  headerBtnPressed: { backgroundColor: Colors.accentDark },
+  headerBtnPressed: { backgroundColor: "rgba(255,255,255,0.20)" },
   // LEGIBILITY PASS (user, 2026-10-05: "easier to see for people that have
   // trouble seeing"). Every text on this screen is one or two steps up the
   // type scale from where it started, hint text is PRIMARY rather than the
-  // grey secondary, and nothing is set below FontSize.small (14). Keep it that
+  // grey secondary, and nothing is set below FontSize.small. Keep it that
   // way: this screen is turned toward a customer across a table.
-  headerBtnText: { color: Colors.text.onPrimary, fontSize: FontSize.body, fontWeight: "800" },
+  headerBtnText: { color: Colors.text.onPrimary, fontSize: FontSize.body, fontWeight: "600" },
   badge: {
-    minWidth: 26,
-    paddingHorizontal: 7,
-    height: 24,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.white,
+    minWidth: 24,
+    paddingHorizontal: 6,
+    height: 22,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.accent,
     alignItems: "center",
     justifyContent: "center",
   },
-  badgeText: { color: Colors.accent, fontSize: FontSize.small, fontWeight: "800" },
+  badgeText: { color: Colors.white, fontSize: FontSize.caption, fontWeight: "700" },
   sheet: { flex: 1, backgroundColor: Colors.background },
   top: {
     flexDirection: "row",

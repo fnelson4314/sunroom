@@ -1,4 +1,5 @@
 import Money from "@/components/ui/Money";
+import ListGroup from "@/components/ui/ListGroup";
 import LineItemRow from "@/components/configure/LineItemRow";
 import WallTabs from "@/components/configure/WallTabs";
 import FrameWidthBox from "@/components/configure/FrameWidthBox";
@@ -1210,7 +1211,7 @@ function WallAddOnsSection({
       expanded={expanded}
       onToggle={() => setExpanded((e) => !e)}
     >
-      <View style={{ padding: 14, gap: 8 }}>
+      <ListGroup style={{ margin: 14 }}>
         {addOnOptions.map((opt) => {
           const isChecked = wallAddOns[opt.id] !== undefined;
           // "each"-priced add-ons (a door, a handrail) default to qty 1 the
@@ -1235,7 +1236,7 @@ function WallAddOnsSection({
             />
           );
         })}
-      </View>
+      </ListGroup>
     </Collapsible>
   );
 }
@@ -2640,7 +2641,7 @@ const styles = StyleSheet.create({
   container: { gap: 12 },
   sectionCard: {
     backgroundColor: Colors.surface,
-    borderRadius: 14,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     overflow: "hidden",
@@ -2651,12 +2652,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0.5,
     borderBottomColor: Colors.border,
   },
+  // Sentence case and one size up (2026-10 redesign): tracked capitals over
+  // every block of the wall builder made six section heads read as six labels
+  // of equal, low importance.
   sectionLabel: {
-    fontSize: FontSize.small,
+    fontSize: FontSize.callout,
     fontWeight: "700",
     color: Colors.text.primary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
   },
   sectionHint: { fontSize: FontSize.caption, color: Colors.text.tertiary },
   subLabel: {
@@ -2734,7 +2736,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.background,
@@ -2743,7 +2745,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryTint,
   },
-  colorDot: { width: 22, height: 22, borderRadius: 11, borderWidth: 2 },
+  colorDot: { width: 22, height: 22, borderRadius: Radius.md, borderWidth: 2 },
   colorSwatchLabel: {
     flex: 1,
     fontSize: FontSize.body,
@@ -2808,7 +2810,7 @@ const styles = StyleSheet.create({
   },
   dimInput: {
     backgroundColor: Colors.background,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 10,
@@ -2931,7 +2933,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     paddingHorizontal: 10,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.background,
@@ -2954,7 +2956,7 @@ const styles = StyleSheet.create({
   gableToggle: {
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 7,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.background,
@@ -2979,7 +2981,7 @@ const styles = StyleSheet.create({
   gableRow: { flexDirection: "row", gap: 14 },
   priceNote: {
     backgroundColor: Colors.primaryTint,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     padding: 10,
     alignItems: "center",
   },
@@ -2988,7 +2990,7 @@ const styles = StyleSheet.create({
   toggleBtn: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: 7,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
@@ -3005,7 +3007,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: Colors.surface,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1,
     borderColor: Colors.border,
     overflow: "hidden",
@@ -3061,13 +3063,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     paddingHorizontal: 18,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
   },
   doneBtnText: { fontSize: FontSize.callout, fontWeight: "600", color: "#fff" },
   sheetBody: { padding: 14, paddingBottom: 36, gap: 16 },
   materialsBlock: {
     backgroundColor: Colors.background,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 12,
@@ -3088,7 +3090,7 @@ const styles = StyleSheet.create({
   },
   heightOverrideBlock: {
     backgroundColor: Colors.background,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 12,
@@ -3097,7 +3099,7 @@ const styles = StyleSheet.create({
   overrideHint: { fontSize: FontSize.small, color: Colors.text.tertiary, marginTop: -4 },
   overrideInput: {
     backgroundColor: Colors.surface,
-    borderRadius: 7,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: TRANSOM_ACCENT,
     padding: 8,
@@ -3108,7 +3110,7 @@ const styles = StyleSheet.create({
   },
   doorStyleBlock: {
     backgroundColor: Colors.background,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.border,
     padding: 12,
@@ -3120,7 +3122,7 @@ const styles = StyleSheet.create({
     minWidth: "45%",
     paddingVertical: 10,
     paddingHorizontal: 8,
-    borderRadius: 8,
+    borderRadius: Radius.sm,
     borderWidth: 1.5,
     borderColor: Colors.border,
     backgroundColor: Colors.surface,
@@ -3150,7 +3152,7 @@ const styles = StyleSheet.create({
     width: "30%",
     flexGrow: 1,
     backgroundColor: Colors.background,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     borderWidth: 2,
     borderColor: Colors.border,
     padding: 12,
@@ -3183,7 +3185,7 @@ const styles = StyleSheet.create({
     right: 6,
     width: 20,
     height: 20,
-    borderRadius: 10,
+    borderRadius: Radius.md,
     backgroundColor: "#e8621a",
     alignItems: "center",
     justifyContent: "center",

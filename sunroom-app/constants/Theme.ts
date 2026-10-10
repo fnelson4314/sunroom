@@ -21,18 +21,22 @@ export const Space = {
 /**
  * THE RADIUS RULE (four steps, no free-hand values):
  *
- *   sm   (8)   inputs, small chips, thumbnails, swatches
- *   md   (12)  buttons, cards, option chips - the default
- *   lg   (18)  sheets, modals, large surfaces, image frames
- *   pill (999) badges, pills, circular icon buttons
+ *   sm   (6)   inputs, tags, checkboxes, thumbnails, swatches
+ *   md   (9)   buttons, option tiles, panels - the default
+ *   lg   (14)  sheets, modals, large surfaces, image frames
+ *   pill (999) avatars and round icon buttons ONLY
+ *
+ * Tightened in the 2026-10 redesign: 12/18 plus pills on every badge and nav
+ * control is the soft, bubbly shape language every generated app has. Work
+ * tools sit closer to square.
  *
  * Previously buttons drifted between 8, 10 and 12 across screens because every
  * screen hand-rolled its own; there is now one Button primitive and one ladder.
  */
 export const Radius = {
-  sm: 8,
-  md: 12,
-  lg: 18,
+  sm: 6,
+  md: 9,
+  lg: 14,
   pill: 999,
 } as const;
 
@@ -51,7 +55,7 @@ export const Hairline = {
 export const Shadow = {
   /** Small floating controls resting just above content. */
   ambient: {
-    shadowColor: "#0B1B33",
+    shadowColor: "#0B1A30",
     shadowOpacity: 0.12,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
@@ -59,7 +63,7 @@ export const Shadow = {
   },
   /** Dropdown menus and lifted cards. */
   lift: {
-    shadowColor: "#0B1B33",
+    shadowColor: "#0B1A30",
     shadowOpacity: 0.16,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 6 },
@@ -67,7 +71,7 @@ export const Shadow = {
   },
   /** Modals and bottom sheets - the strongest lift in the system. */
   modal: {
-    shadowColor: "#0B1B33",
+    shadowColor: "#0B1A30",
     shadowOpacity: 0.24,
     shadowRadius: 28,
     shadowOffset: { width: 0, height: 10 },
