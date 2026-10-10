@@ -711,6 +711,44 @@ once, so one bad token produced several concurrent refreshes all contending for
 supabase-js's auth lock, which hung the Sign in button. An interceptor that can
 end the session can also bounce a rep out immediately after a successful login.
 
+#### Redesign, 2026-10 (branch `claude/busy-meitner-oeuxfr`) — read with the table below
+
+The second pass, aimed at "looks generated". The 2026-08 system stays; this
+changed what it looks like and added the pieces below. `DESIGN.md` (gitignored,
+on the workstation) predates it and does not describe it yet.
+
+| File | Owns |
+| --- | --- |
+| `utils/appFonts.web.ts` | **Barlow**, bundled, on the web. The four names at the front of react-native-web's "System" stack (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`) are declared as `@font-face` aliases of Barlow, so every Text gets it without a `fontFamily` anywhere, and anything that names its own family (the Feather icon font, the PDF markup) is untouched. Native keeps the platform font (`appFonts.ts` is a no-op twin) |
+| `utils/webStyles.web.ts` | the brand-blue focus ring that replaces the browser's black one |
+| `constants/Colors.ts` | adds `chrome` (the app bar's deep brand blue, per `Brand`), `borderStrong` (control outlines), `primaryWash` (the pale selected wash, derived from the brand tint) |
+| `constants/Typography.ts` | every size one point up: Barlow is narrower than the system faces |
+| `constants/Theme.ts` | radii tightened to 6 / 9 / 14; pills only for round things |
+| `components/AppHeader.tsx` | THE app bar, set as the Stack's `header`. A renderer for the `headerLeft` / `headerTitle` / `headerRight` options screens already set, so the per-key merge in `app/_layout.tsx` still works. `headerBrand: true` (home) shows the wordmark at every width. A screen opened from a link gets a Home back button, except flow screens, which have ExitToHome and its leave warning |
+| `components/FlowNav.tsx` | inline tabs Photo / Configure / Design / Quote from 640px up, the old menu below that. Same `go()`, same gating |
+| `components/configure/StepRail.tsx` | the configurator's steps: a text tab rail, or from 1080px a sidebar showing what is chosen on each step and what it adds. Replaced StepIndicator (the 1-9 bubbles). A step shows "needs info" only once the rep has moved past it |
+| `components/ui/OptionChip.tsx` | choice tiles mark the pick with a RADIO and an outline, not a blue fill; `art` takes a drawing |
+| `components/ui/Pictogram.tsx` | line drawings for the roof styles and the wall layouts (react-native-svg) |
+| `components/ui/ListGroup.tsx` | one surface with hairline rows: line items, roof and wall add-ons |
+| `components/ui/Segmented.tsx` | one switch with N positions (home filters, deal status, before/after) |
+| `components/ui/RatioImage.tsx` | an image sized to its own ratio (session detail, quote photos) |
+| `components/ui/StatusBadge.tsx` | small square tags; only the moving statuses keep an icon |
+
+Rules it followed, worth keeping: red is the wordmark's rule, the current flow
+tab and destructive actions, nothing else; no tracked-capital labels over
+sections (sentence case, weight does the work); a selected thing gets an outline
+plus a mark (radio, check), never a fill alone; one dark colour family for the
+photo stages (editor, camera, generating), `#08142A`.
+
+**Looking at the UI without the backend.** `node scripts/mock-api.mjs` serves
+a catalog (the test fixture), a dozen sample sessions in every state with drawn
+house photos, and a real saved configuration (`tests/fixtures/sample-draft.json`)
+on :8000, the app's default API url, so `npm run web` has data on every screen.
+`MOCK_AUTH=1` shows the login screen. `npm run preview:build` builds the same
+thing as one Vercel deployment (Build Output API, the mock as a function under
+`/api`): that is what `sunroom-redesign.vercel.app` is. It cannot reach real
+sessions and needs no CORS change; production deploys are unchanged.
+
 #### Design system (UI overhaul, 2026-08-23) — read before restyling anything
 
 `DESIGN.md` is the written spec and is current. The code source of truth:
