@@ -109,12 +109,16 @@ export default function Button({
           ) : (
             <>
               {icon ? <Icon name={icon} size={iconSize} color={tone.label.color} /> : null}
-              <Text
-                style={[styles.label, LABEL_SIZES[size], tone.label]}
-                numberOfLines={1}
-              >
-                {label}
-              </Text>
+              {/* An empty label is an icon-only button (a phone footer's Back);
+                  accessibilityLabel then has to carry the name. */}
+              {label ? (
+                <Text
+                  style={[styles.label, LABEL_SIZES[size], tone.label]}
+                  numberOfLines={1}
+                >
+                  {label}
+                </Text>
+              ) : null}
               {iconRight ? (
                 <Icon name={iconRight} size={iconSize} color={tone.label.color} />
               ) : null}

@@ -1060,6 +1060,9 @@ export default function ConfigureScreen() {
     />
   );
   const roomy = screenW >= 560;
+  // A phone: Back is an arrow and Next takes what is left of the row, or
+  // "Next: Electrical" runs off the edge.
+  const compact = screenW < 480;
 
   const work = (
     <View style={styles.main}>
@@ -1106,7 +1109,8 @@ export default function ConfigureScreen() {
             )}
             {!isFirstStep && (
               <Button
-                label="Back"
+                label={compact ? "" : "Back"}
+                accessibilityLabel="Back"
                 icon="arrow-left"
                 variant="secondary"
                 size="lg"
@@ -1119,7 +1123,7 @@ export default function ConfigureScreen() {
                 iconRight="arrow-right"
                 size="lg"
                 onPress={goNext}
-                style={styles.nextButton}
+                style={[styles.nextButton, compact && styles.nextButtonCompact]}
               />
             ) : (
               /* "Regenerate" once a render exists: the button no longer returns
@@ -1132,7 +1136,7 @@ export default function ConfigureScreen() {
                 onPress={() => handleGenerate("generate")}
                 loading={isGenerating}
                 disabled={!configure.canGenerate(wallCorners)}
-                style={styles.nextButton}
+                style={[styles.nextButton, compact && styles.nextButtonCompact]}
               />
             )}
           </View>
@@ -1145,15 +1149,18 @@ export default function ConfigureScreen() {
             is web-only, like SceneViewer itself. */}
         {isLastStep && (
           <View style={styles.freeRow}>
-            <Text style={styles.footerHint}>
-              Free to look first: on their photo, or in 3D where you can spin it
-              and step inside.
-            </Text>
-            <View style={styles.freeButtons}>
+            {!compact ? (
+              <Text style={styles.footerHint}>
+                Free to look first: on their photo, or in 3D where you can spin
+                it and step inside.
+              </Text>
+            ) : null}
+            <View style={[styles.freeButtons, compact && styles.freeButtonsFill]}>
               <Button
                 label="See on photo"
                 icon="image"
                 variant="tinted"
+                fill={compact}
                 onPress={() => handleGenerate("preview")}
                 disabled={!configure.canGenerate(wallCorners) || isGenerating}
               />
@@ -1162,6 +1169,7 @@ export default function ConfigureScreen() {
                   label="See in 3D"
                   icon="box"
                   variant="tinted"
+                  fill={compact}
                   onPress={() => handleGenerate("scene")}
                   disabled={!configure.canGenerate(wallCorners) || isGenerating}
                 />
@@ -1262,8 +1270,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     letterSpacing: -0.4,
   },
-  footerActions: { flexDirection: "row", gap: Space.sm, flexShrink: 1 },
+  footerActions: { flexDirection: "row", gap: Space.sm, flexShrink: 1, flexGrow: 1, justifyContent: "flex-end" },
   nextButton: { flexGrow: 1, minWidth: 168 },
+  nextButtonCompact: { minWidth: 0, flexShrink: 1 },
   freeRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1274,6 +1283,7 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
   },
   freeButtons: { flexDirection: "row", gap: Space.sm },
+  freeButtonsFill: { flexGrow: 1 },
   footerHint: {
     flex: 1,
     minWidth: 220,
