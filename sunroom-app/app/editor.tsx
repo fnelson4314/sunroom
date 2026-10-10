@@ -28,6 +28,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -59,6 +60,10 @@ export default function EditorScreen() {
   const navigation = useNavigation();
   const { reachStep, setDraftId, setLastRender, lastRender, photoUri } =
     useDesignSession();
+  // Landscape iPad and up: the picture keeps the whole height and the actions
+  // sit in a column beside it, instead of a panel eating the bottom half.
+  const { width: screenW } = useWindowDimensions();
+  const wide = screenW >= 1000;
 
   useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <FlowNav current={3} /> });
@@ -383,8 +388,9 @@ export default function EditorScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, wide && styles.containerWide]}>
       {presenting && <DesignPresentation renderUrls={urls} initialIndex={selectedIndex} beforeUri={beforeUri} onClose={() => setPresenting(false)} />}
+      <View style={styles.stage}>
       <View
         style={styles.imageContainer}
         onLayout={(e) => {
@@ -426,9 +432,9 @@ export default function EditorScreen() {
           style={styles.backButton}
         />
 
+        {/* Said plainly, once: the customer is looking at a visualization. */}
         <View style={styles.renderBadge}>
-          <Icon name="zap" size="xs" color={Colors.white} />
-          <Text style={styles.renderBadgeText}>AI generated</Text>
+          <Text style={styles.renderBadgeText}>AI visualization</Text>
         </View>
 
         {isGallery && (
@@ -437,14 +443,6 @@ export default function EditorScreen() {
               <Text style={styles.counterText}>
                 {selectedIndex + 1} of {urls.length}
               </Text>
-            </View>
-            <View style={styles.dots}>
-              {urls.map((_, i) => (
-                <View
-                  key={i}
-                  style={[styles.dot, i === selectedIndex && styles.dotActive]}
-                />
-              ))}
             </View>
           </>
         )}
@@ -509,19 +507,21 @@ export default function EditorScreen() {
                     <Icon name="image" size="md" color={Colors.text.tertiary} />
                   </View>
                 )}
-                <View style={styles.thumbIndexBadge}>
-                  <Text style={styles.thumbIndexText}>{i + 1}</Text>
-                </View>
               </Pressable>
             ))}
           </ScrollView>
         </View>
       )}
+      </View>
 
-      <ScrollView style={styles.panelScroll} contentContainerStyle={styles.panel} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={[styles.panelScroll, wide && styles.panelScrollWide]}
+        contentContainerStyle={[styles.panel, wide && styles.panelWide]}
+        keyboardShouldPersistTaps="handled"
+      >
         <Column style={styles.panelInner}>
         <View style={styles.presentationHeading}>
-          <Text style={styles.panelTitle}>Your sunroom design</Text>
+          <Text style={styles.panelTitle}>Your design</Text>
           <Button label="Present" icon="maximize" variant="secondary" onPress={() => setPresenting(true)} disabled={!selectedUrl} />
         </View>
         <Text style={styles.panelSubtitle}>
@@ -590,7 +590,7 @@ export default function EditorScreen() {
         <View style={styles.secondaryActions}>
           <Button label="Share" icon="share-2" variant="secondary" onPress={handleShare} fill />
           <Button label="Tweak" icon="sliders" variant="secondary" onPress={handleReconfigure} fill />
-          <Button label="New" icon="plus" variant="secondary" onPress={handleNewDesign} fill />
+          <Button label="New" icon="plus" variant="ghost" onPress={handleNewDesign} fill />
         </View>
 
         <View style={styles.disclaimerRow}>
@@ -606,11 +606,18 @@ export default function EditorScreen() {
   );
 }
 
+// The stage: the brand's deep blue taken nearly to black, so the render sits on
+// the same dark as the app bar above it rather than on a second, unrelated one.
+const STAGE = "#08142A";
+const STAGE_DEEP = "#050E1F";
+
 const styles = StyleSheet.create({
   // Dark surround so the render reads as a photograph on a mount, not a form
   // field. This screen and the generate screen share the one dark treatment in
   // the app, and for the same reason: the customer's image is the content.
-  container: { flex: 1, backgroundColor: "#0B1220" },
+  container: { flex: 1, backgroundColor: STAGE },
+  containerWide: { flexDirection: "row" },
+  stage: { flex: 1, minWidth: 0 },
   imageContainer: { flex: 1, position: "relative" },
   swiper: { flex: 1 },
   renderImage: { width: "100%", height: "100%" },
@@ -645,19 +652,15 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: Space.lg,
     right: Space.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: "rgba(10,74,159,0.9)",
-    paddingHorizontal: Space.md,
-    paddingVertical: 7,
-    borderRadius: Radius.pill,
+    backgroundColor: "rgba(6,14,28,0.55)",
+    paddingHorizontal: Space.sm,
+    paddingVertical: 4,
+    borderRadius: Radius.sm,
   },
   renderBadgeText: {
-    color: Colors.white,
+    color: "rgba(255,255,255,0.88)",
     fontSize: FontSize.caption,
-    fontWeight: "700",
-    letterSpacing: 0.3,
+    fontWeight: "500",
   },
   counter: {
     position: "absolute",
@@ -696,7 +699,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
   },
   filmstrip: {
-    backgroundColor: "#070D18",
+    backgroundColor: STAGE_DEEP,
     borderTopWidth: Hairline.thin,
     borderTopColor: "rgba(255,255,255,0.1)",
   },
@@ -710,7 +713,7 @@ const styles = StyleSheet.create({
     borderColor: "transparent",
     backgroundColor: "rgba(255,255,255,0.06)",
   },
-  thumbSelected: { borderColor: Colors.primary },
+  thumbSelected: { borderColor: Colors.white },
   thumbImage: { width: "100%", height: "100%" },
   thumbFallback: {
     flex: 1,
@@ -737,6 +740,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   panelScroll: { flexGrow: 0, maxHeight: "55%", backgroundColor: Colors.surface },
+  panelScrollWide: { maxHeight: "100%", width: 400, flexGrow: 0 },
   panel: {
     backgroundColor: Colors.surface,
     paddingHorizontal: Space.lg,
@@ -745,6 +749,7 @@ const styles = StyleSheet.create({
     borderTopWidth: Hairline.thin,
     borderTopColor: Colors.border,
   },
+  panelWide: { borderTopWidth: 0, paddingHorizontal: Space.xl, flexGrow: 1 },
   presentationHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: Space.md },
   panelInner: { gap: Space.md },
   panelTitle: {

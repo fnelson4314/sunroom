@@ -93,7 +93,7 @@ function housePhoto(seed, { sunroom = true, frame = "#f4f4f2" } = {}) {
         <rect x="300" y="420" width="460" height="190" fill="url(#glare)"/>
       </g>`
     : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768" preserveAspectRatio="xMidYMid slice">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768" viewBox="0 0 1024 768" preserveAspectRatio="xMidYMid slice">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky1}"/><stop offset="1" stop-color="${sky2}"/></linearGradient>
     <linearGradient id="lawn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${lawn}"/><stop offset="1" stop-color="#4f6a35"/></linearGradient>
@@ -225,7 +225,9 @@ export async function handle(req, res) {
       const seed = Number(match[2]);
       return send(res, 200, housePhoto(seed, { sunroom: match[1] === "render" }), "image/svg+xml");
     }
-    if (p === "/") return send(res, 200, { status: "ok", auth_required: false });
+    // MOCK_AUTH=1 asks for a sign-in, which is the only way to see the login
+    // screen; nothing can actually sign in against this server.
+    if (p === "/") return send(res, 200, { status: "ok", auth_required: process.env.MOCK_AUTH === "1" });
     if (p === "/catalog/full") return send(res, 200, catalog);
     if (p === "/catalog/products") return send(res, 200, catalog.product_lines);
     if (p === "/catalog/options") return send(res, 200, catalog.options);

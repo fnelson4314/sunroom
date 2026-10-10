@@ -30,6 +30,7 @@ new Function("require", "module", "exports", code)((name) => {
   if (name === "react-native") return {
     Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
     StyleSheet: { create: (s) => s }, PanResponder: { create: () => ({ panHandlers: {} }) }, Share: { share: async () => {} },
+    useWindowDimensions: () => ({ width: 834, height: 1194 }),
   };
   if (name === "expo-router") return {
     useLocalSearchParams: () => params,
