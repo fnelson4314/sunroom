@@ -61,8 +61,9 @@ const widths = (w) => w.units.map((u) => +u.width_in.toFixed(3));
   const [a, gap, b] = widths(w);
   // Stone spans 48in..78in along the wall; the bay grows one frame each side.
   assert.ok(Math.abs(gap - (30 + 8)) < 0.01, `bay should be 38in, got ${gap}`);
-  // Units start at local x = frame width (4in), so the left unit ends at 44in.
-  assert.ok(Math.abs(4 + a - 44) < 0.01, `left unit should end at 44in, got ${4 + a}`);
+  // Units start at the wall's own x = 0 (unitLayoutFt), so the left unit
+  // ends where the bay begins: 48in less one frame = 44in.
+  assert.ok(Math.abs(a - 44) < 0.01, `left unit should end at 44in, got ${a}`);
   assert.ok(Math.abs(a + gap + b - 132) < 0.01, "the row keeps its total length");
 }
 
@@ -93,6 +94,12 @@ untouched(["fixed_tk", "existing", "fixed_tk"], [36, 60, 36], [], "no trace");
 untouched(["fixed_tk", "fixed_tk"], [66, 66], [traceOnA(4, 6)], "no existing unit");
 // A trace that would squeeze the left unit under a foot.
 untouched(["fixed_tk", "existing", "fixed_tk"], [36, 60, 36], [traceOnA(0.3, 3)], "neighbour under 12in");
+// A wall whose frames the rep typed is drawn as typed, never re-flowed.
+{
+  const w = wallA(["fixed_tk", "existing", "fixed_tk"], [36, 60, 36]);
+  w.frame_widths_in = [2, 0, 0, 2];
+  assert.deepStrictEqual(snapExistingToKeep([w], "ABC", dims, cam, [traceOnA(4, 6.5)], W, H), [], "typed frames");
+}
 
 console.log("existing snap: the bay lands on the trace, neighbours keep their proportions, and anything odd is left as typed");
 process.exit(0);

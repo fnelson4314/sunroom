@@ -1100,7 +1100,8 @@ def generate_sunroom(
             logger.info(
                 f"[{session_id}] renderer reported: visibleWalls="
                 f"{render_data.get('visibleWalls')} doorSpots="
-                f"{render_data.get('doorSpots')}"
+                f"{render_data.get('doorSpots')} coverPosts="
+                f"{render_data.get('coverPosts')}"
             )
             kontext_instruction = build_gpt_instruction(
                 wall_system=wall_system,
@@ -1116,6 +1117,9 @@ def generate_sunroom(
                 # False drops the shingle sentence. See roofVisible() in
                 # server.js and build_gpt_instruction.
                 roof_visible=render_data.get("roofVisible"),
+                # Roof only: the posts the camera sees, so the count is stated
+                # (session e4f77f4d lost two of six). None keeps the old wording.
+                cover_posts=render_data.get("coverPosts"),
                 # The sub-style is not in the options blob — it travels as
                 # its own field — and the open-gable clause needs it. Merged
                 # here rather than plumbed through _parse_roof_only_opts, so

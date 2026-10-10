@@ -3,6 +3,7 @@ import {
   _clearDialogPresenter,
   _setDialogPresenter,
   type DialogRequest,
+  type DialogResult,
 } from "@/utils/confirm";
 import { useCallback, useEffect, useState } from "react";
 
@@ -47,8 +48,8 @@ export default function DialogHost() {
 
   if (!current) return null;
 
-  const finish = (confirmed: boolean) => {
-    current.resolve(confirmed);
+  const finish = (result: DialogResult) => {
+    current.resolve(result);
     setCurrent(null);
   };
 
@@ -62,6 +63,8 @@ export default function DialogHost() {
       destructive={current.destructive}
       onConfirm={() => finish(true)}
       onCancel={() => finish(false)}
+      altLabel={current.altText}
+      onAlt={() => finish("alt")}
     />
   );
 }

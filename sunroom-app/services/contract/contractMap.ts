@@ -76,7 +76,7 @@ export const PAGE = PAGES[0];
  * Measured over every coordinate in this file, the closest pair in each is
  * 7.7pt apart vertically (the yes/no rows run 8.5pt apart) and 14.5pt apart
  * horizontally (the storm-door A/B/C locations). So 14 x 7 is the largest
- * target the form allows, and `__test_contract.mjs` re-measures it rather
+ * target the form allows, and `tests/contract.test.mjs` re-measures it rather
  * than trusting this comment — add one coordinate near an existing one and
  * the number here can quietly stop being true.
  *
@@ -97,7 +97,7 @@ export type Mark = { page: number; x: number; y: number };
  * That completeness is the POINT, not tidiness. The review screen draws a tap
  * target per entry, so a box this file does not know about is one the rep can
  * see on the paper and cannot cross — which is exactly how the 13 added on
- * 2026-09-20 were found. `__test_contract.mjs` checks every entry against the
+ * 2026-09-20 were found. `tests/contract.test.mjs` checks every entry against the
  * detector's own output, so a mistyped coordinate cannot reach a signing table.
  *
  * The x order within a row on the form is YES, NO, White, Tan, 4", 6".

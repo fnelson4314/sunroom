@@ -1,4 +1,5 @@
 import InstructionBanner, {
+  cornerNames,
   wallLetters,
 } from "@/components/camera/InstructionBanner";
 import FlowNav from "@/components/FlowNav";
@@ -125,7 +126,8 @@ function getPointLabels(
   if (wallCount === 1) {
     // Recessed nook: the four corners of the opening the sunroom fills. No
     // letters — a nook is one opening, not a set of walls.
-    return ["Top left", "Top right", "Bottom right", "Bottom left"];
+    // Named by the house corners the nook's ends sit on (user, 2026-10-08).
+    return ["Top AB", "Top BC", "Bottom BC", "Bottom AB"];
   }
   if (wallCount === 3) {
     // Square on the house first, in the same order as the nook above, then the
@@ -169,12 +171,15 @@ function getPointLabels(
   // Capture order is top-left, top-right, bottom-right, bottom-left, front corner.
   // LEFT/RIGHT, not side/front: these labels describe where the point sits in
   // the photo, and on BC the left wall is the FRONT one. See wallLetters.
+  // The outer points are named by the CORNER they sit on (cornerNames): on BC
+  // the far-left end is the AB corner even with no A wall being built.
   const { left, right } = wallLetters(wallCombo);
+  const ends = cornerNames(2, wallCombo);
   return [
-    `Top ${left}`,
-    `Top ${right}`,
-    `Bottom ${right}`,
-    `Bottom ${left}`,
+    `Top ${ends.left}`,
+    `Top ${ends.right}`,
+    `Bottom ${ends.right}`,
+    `Bottom ${ends.left}`,
     `Bottom ${left}${right} (green) — nearest ground corner`,
     // The OPTIONAL corner-post top (CAPTURE_CORNER_TOP_POINT). getInstruction
     // reads labels[5] for it and there was no entry, so the one time this flag
@@ -1050,6 +1055,12 @@ export default function CameraScreen() {
       const photo = await cameraRef.current.takePictureAsync();
       if (photo) {
         setPhotoUri(photo.uri);
+        // Into the shared session NOW, not at confirm: that copy is what is
+        // kept on the device, so a refresh mid-plotting brings the photo back
+        // instead of a live camera (user, 2026-10-08).
+        setSessionPhoto(photo.uri);
+        // The previous photo's points do not belong to this one.
+        setSessionCapture(null);
         setMode("review");
         resetCapture();
       }
@@ -1067,6 +1078,8 @@ export default function CameraScreen() {
       });
       if (!result.canceled && result.assets[0]) {
         setPhotoUri(result.assets[0].uri);
+        setSessionPhoto(result.assets[0].uri); // see takePhoto
+        setSessionCapture(null);
         setMode("review");
         resetCapture();
       }

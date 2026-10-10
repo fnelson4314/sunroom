@@ -59,6 +59,32 @@ export default function Step6Roof({ configure, allOptions }: Props) {
         )}
       </View>
 
+      {/* A cover's roof SHAPE lives here, not on Setup, which a cover skips
+          (user, 2026-10-07): the shape is the roof, and this is the roof step. */}
+      {configure.state.roofStyle === "roof_only" && (
+        <View style={stepStyles.fieldBlock}>
+          <FieldLabel
+            label="Roof Shape"
+            hint="Choose the shape of the roof being installed"
+          />
+          <OptionGrid>
+            {(
+              [
+                { value: "studio", label: "Studio / Single" },
+                { value: "gable", label: "Gable" },
+              ] as const
+            ).map((sub) => (
+              <OptionChip
+                key={sub.value}
+                label={sub.label}
+                selected={configure.state.roofOnlySubStyle === sub.value}
+                onPress={() => configure.setRoofOnlySubStyle(sub.value)}
+              />
+            ))}
+          </OptionGrid>
+        </View>
+      )}
+
       <FieldLabel label="Roof Type" />
       <OptionGrid>
         {baseRoofTypes.map((option) => (

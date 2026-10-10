@@ -131,7 +131,7 @@ assert.ok(
   // post's inner face is at `structFw` (~4in), so an unclamped run came out the
   // far side of the corner in front of the next wall.
   assert.ok(
-    /Math\.max\(s\.x0, structFw\)[\s\S]{0,200}Math\.min\(s\.x1, wallW - structFw\)/.test(src),
+    /Math\.max\(s\.x0, endFw\[0\]\)[\s\S]{0,200}Math\.min\(s\.x1, wallW - endFw\[1\]\)/.test(src),
     "the screen-room horizontals must clamp to the corner post",
   );
 }

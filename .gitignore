@@ -13,9 +13,7 @@ sunroom-app/node_modules/
 __pycache__/
 .env
 .claude/
-DEPLOYMENT.md
-HANDOFF.md
-TODO.md
+/docs/
 CLAUDE.md
 DESIGN.md
 PRODUCT.md

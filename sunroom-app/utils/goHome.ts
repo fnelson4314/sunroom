@@ -32,7 +32,7 @@ import { router } from "expo-router";
  * the home screen that is already mounted instead of remounting it.
  *
  * Verified against the REAL @react-navigation StackRouter in
- * __test_go_home.mjs, which asserts where the user LANDS rather than which
+ * tests/go_home.test.mjs, which asserts where the user LANDS rather than which
  * method was called -- the old test asserted `dismissAll` for the good case,
  * which is how it passed while the button was broken.
  */

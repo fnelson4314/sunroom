@@ -101,7 +101,7 @@ export function oppositeFacing(f: "user" | "environment") {
  * from an index we assumed — the first stream is whichever camera the browser
  * chose, which is not necessarily the first in the list. `null` means there is
  * nothing to flip to, which is how a single-webcam laptop ends up with no
- * button. Mirrored by `__test_camera_flip.mjs`.
+ * button. Mirrored by `tests/camera_flip.test.mjs`.
  */
 export function nextCameraId(ids: string[], activeId: string | null): string | null {
   if (ids.length < 2) return null;

@@ -134,6 +134,25 @@ flowchart TB
 | Supabase | Postgres, Storage | Sessions, house photos and renders |
 | Replicate | Hosted inference | Runs the image model |
 
+### Repository layout
+
+```
+docs/                     working notes: TODO, deployment, handoff, security audit
+scripts/                  workstation helpers (ports, verify the web deploy)
+sunroom-app/
+  app/                    screens (Expo Router)
+  components/ hooks/ contexts/ services/ utils/ constants/
+  tests/                  every frontend check, <name>.test.mjs, plus fixtures/
+  scripts/                check, smoke-web, contract editor
+  web-host/               Vercel and static-host config copied into the export
+sunroom-backend/
+  app/                    the API and the Celery worker
+  tests/                  backend checks, test_<name>.py
+  tools/                  measurement and data scripts (contract_output/ is the contract tool's)
+  migrations/
+  sunroom-3d/             the renderer, with its own tests/
+```
+
 ## Getting started
 
 Requires Node 18+, Python 3.12, Redis, and accounts with Supabase and Replicate.
@@ -241,12 +260,12 @@ node tests/test_visible_walls.js        # the prompt may only describe what the
 node tests/test_roof_edge_height.js     # under-existing wall height and clip line
 
 # Frontend, from sunroom-app/
-node __test_blockers.mjs                # generate and preview gating rules
-node __test_pricing_labels.mjs          # gable pricing, camera point labels
-node __test_offline_queue.mjs           # offline sync rules
-node __test_rep_stats.mjs               # dashboard aggregation
-node __test_session_revisit.mjs         # reopening a saved design
-node __test_roof_only.mjs               # patio cover: posts, area, solid panels
+node tests/blockers.test.mjs                # generate and preview gating rules
+node tests/pricing_labels.test.mjs          # gable pricing, camera point labels
+node tests/offline_queue.test.mjs           # offline sync rules
+node tests/rep_stats.test.mjs               # dashboard aggregation
+node tests/session_revisit.test.mjs         # reopening a saved design
+node tests/roof_only.test.mjs               # patio cover: posts, area, solid panels
 ```
 
 Or all of one group at once, which is what to do before calling something done:
@@ -285,11 +304,11 @@ sunroom/
 | [`CLAUDE.md`](CLAUDE.md) | Engineering guide: architecture, restart rules, and the traps that have cost debugging time |
 | [`DESIGN.md`](DESIGN.md) | Design system: palette, type scale, component rules |
 | [`PRODUCT.md`](PRODUCT.md) | Who the product is for and what it promises |
-| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Auth, multi-user setup, and the path to production |
-| [`TODO.md`](TODO.md) | Open work, with the evidence gathered on each item so far |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Auth, multi-user setup, and the path to production |
+| [`docs/TODO.md`](docs/TODO.md) | Open work, with the evidence gathered on each item so far |
 
 ## Status
 
-In active development and in use for real appointments. Auth, per-rep isolation and the offline path are built. Storage still uses public URLs, and remote push notifications need an EAS project ID before they will work. Open items, including what has already been ruled out and why, are listed at the top of [`TODO.md`](TODO.md).
+In active development and in use for real appointments. Auth, per-rep isolation and the offline path are built. Storage still uses public URLs, and remote push notifications need an EAS project ID before they will work. Open items, including what has already been ruled out and why, are listed at the top of [`docs/TODO.md`](docs/TODO.md).
 
 The quote screen and PDF currently carry one dealer's branding, financing program names and figures as hardcoded values. Making those dealer-configurable is a known open decision rather than an oversight; see [`PRODUCT.md`](PRODUCT.md).

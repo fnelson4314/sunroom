@@ -104,32 +104,33 @@ function RootNavigator() {
             own headerTitle/headerLeft via navigation.setOptions, and those merge
             per-key — headerRight set here survives. Deliberately NOT applied to
             session/[id] or +not-found: those are reached FROM home and already
-            have a back arrow, and ExitToHome's "you'll lose your progress"
-            warning would be nonsense there. */}
+            have a back arrow, and ExitToHome's leave warning would be
+            nonsense there. Each screen names itself: what leaving costs
+            differs by screen (see leaveCopy in ExitToHome). */}
         <Stack.Screen
           name="camera"
-          options={{ title: "Take Photo", headerRight: () => <ExitToHome /> }}
+          options={{ title: "Take Photo", headerRight: () => <ExitToHome screen="camera" /> }}
         />
         <Stack.Screen
           name="configure"
           options={{
             title: "Configure",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome />,
+            headerRight: () => <ExitToHome screen="configure" />,
           }}
         />
         {/* Preview keeps its back arrow on purpose: going back returns to the
             still-mounted configurator with all state intact. */}
         <Stack.Screen
           name="preview"
-          options={{ title: "Preview", headerRight: () => <ExitToHome /> }}
+          options={{ title: "Preview", headerRight: () => <ExitToHome screen="preview" /> }}
         />
         <Stack.Screen
           name="generate"
           options={{
             title: "Generating",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome />,
+            headerRight: () => <ExitToHome screen="generate" />,
           }}
         />
         <Stack.Screen
@@ -137,12 +138,12 @@ function RootNavigator() {
           options={{
             title: "Design Editor",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome />,
+            headerRight: () => <ExitToHome screen="editor" />,
           }}
         />
         <Stack.Screen
           name="quote"
-          options={{ title: "Quote", headerRight: () => <ExitToHome /> }}
+          options={{ title: "Quote", headerRight: () => <ExitToHome screen="quote" /> }}
         />
         <Stack.Screen name="session/[id]" options={{ title: "Session" }} />
         <Stack.Screen name="admin" options={{ title: "Team stats" }} />

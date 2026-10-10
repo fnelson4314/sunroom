@@ -142,6 +142,11 @@
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var ROOF_RISE;
 
+      // Roof only: every post buildCover drew, and whether it is the centre post
+      // under a gable's peak. Read after the scene is built to count the posts
+      // the camera can actually SEE, for the prompt (coverPostsInView).
+      var COVER_POSTS = [];
+
       // Under-existing: do the walls overshoot the header to be cut back by the
       // roofline clip? Set in renderScene from clipRoofline. False on a capture
       // that carries no roof edge (a 3-wall one taken before points 7-8 existed),
@@ -236,6 +241,46 @@
       // slider jamb beside a fixed panel genuinely is two members.
       function unitPostW(fw) {
         return fw * SIDE_FW * 2;
+      }
+
+      // A unit's own side frame, in feet: SIDE_FW's width, but never more than
+      // a fifth of the unit. At the full 4in a side, an 11in fixed pane beside
+      // a 4in corner post drew ONE INCH of glass -- solid frame in the
+      // composite and gone from the render (session 1118cc83, user
+      // 2026-10-08). Every unit 20in or wider is unchanged.
+      function sideFw(fw, unitW) {
+        return Math.min(fw * SIDE_FW, unitW * 0.2);
+      }
+
+      // WHERE EACH UNIT SITS along its wall, in feet of local x: [{x0, x1}].
+      // The ONE layout, read by buildWall and existingSpansFt (and mirrored in
+      // server.js's snapExistingToKeep), so the drawing, the rails and the
+      // keep-trace snap cannot disagree about where a bay is.
+      //
+      // Units start at the wall's OWN start, x = 0, and end at wallW. They used
+      // to start at x = fw while still summing to wallW, so the last unit ran
+      // fw PAST the wall's end and its glass was eaten by the corner post --
+      // invisible on a wide unit, and the whole pane on a narrow one.
+      //
+      // frame_widths_in (inches, [left end, between..., right end]) is the
+      // rep's typed frames. Absent = all zero = the layout above.
+      function frameGapsFt(wall) {
+        const n = (wall.units || []).length;
+        const f = wall.frame_widths_in;
+        return Array.from({ length: n + 1 }, (_, i) =>
+          Array.isArray(f) && f.length === n + 1 ? Math.max(0, +f[i] || 0) / 12 : 0,
+        );
+      }
+      function unitLayoutFt(wall) {
+        const gaps = frameGapsFt(wall);
+        let x = gaps[0];
+        return (wall.units || []).map((u, i) => {
+          const x0 = x;
+          x += (u.width_in || 0) / 12;
+          const span = { x0, x1: x };
+          x += gaps[i + 1];
+          return span;
+        });
       }
 
       // The THIN cosmetic frame width (ft) buildWall uses for panel frames,
@@ -737,6 +782,53 @@
         return m;
       }
 
+      // How many of buildCover's posts the camera can SEE (user, 2026-10-07,
+      // session e4f77f4d: six drawn, the model painted four and cut the centre
+      // post off at the beam). A post counts when at least 4 of 5 points across
+      // its WIDTH are visible at 2 of 3 heights. On e4f77f4d a side post stands
+      // behind the centre post and only its foot peeks out (it is further back,
+      // so its base sits higher in the frame): it reads as one fat post, the eye
+      // counts six, and telling the model seven invites a stray post. Measured:
+      // that post is 5/5 visible at a quarter height and hidden at mid height,
+      // so "any height" counted it.
+      // Only posts occlude posts here -- the count is about what stands on the
+      // ground, not what the roof hides at the top. null when there is no cover.
+      function coverPostsInView(cam) {
+        if (!COVER_POSTS.length) return null;
+        const meshes = COVER_POSTS.map((p) => p.mesh);
+        const ray = new THREE.Raycaster();
+        // This runs before the first render, so no world matrix has been
+        // propagated yet. Update the WHOLE tree: updating each post alone tests
+        // it against neighbours still sitting at identity, and every post then
+        // reads as clear.
+        let root = COVER_POSTS[0].mesh;
+        while (root.parent) root = root.parent;
+        root.updateMatrixWorld(true);
+        cam.updateMatrixWorld(true);
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+        let inView = 0, centreInView = false;
+        for (const p of COVER_POSTS) {
+          const { width: w, height: h } = p.mesh.geometry.parameters;
+          const seen = [0.25, 0.5, 0.75].filter((f) => {
+            const mid = new THREE.Vector3(0, (f - 0.5) * h, 0).applyMatrix4(p.mesh.matrixWorld);
+            const hits = [-0.4, -0.2, 0, 0.2, 0.4].filter((k) => {
+              const pt = mid.clone().addScaledVector(right, k * w);
+              const ndc = pt.clone().project(cam);
+              if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || ndc.z > 1) return false;
+              ray.set(cam.position, pt.clone().sub(cam.position).normalize());
+              const hit = ray.intersectObjects(meshes, false)[0];
+              return !!hit && hit.object === p.mesh;
+            }).length;
+            return hits >= 4;
+          }).length >= 2;
+          if (seen) {
+            inView++;
+            if (p.centre) centreInView = true;
+          }
+        }
+        return { inView, total: COVER_POSTS.length, centreInView };
+      }
+
       function box(w, h, d, mat, x, y, z) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
         m.position.set(x, y, z);
@@ -757,7 +849,7 @@
       // received shadows did not. Don't draw what the band covers.
       function frameBorder(w, h, d, fw, mat, skipTop, y0 = 0) {
         const g = new THREE.Group();
-        const sfw = fw * SIDE_FW; // side frames are thinner — see SIDE_FW
+        const sfw = sideFw(fw, w); // side frames are thinner — see SIDE_FW
         if (y0 <= 0) g.add(box(w, fw, d, mat, w / 2, fw / 2, 0)); // bottom rail
         // Top rail optional: panels skip it so it doesn't stack with the wall's
         // own top rail into a double-thick band under the gable.
@@ -915,8 +1007,8 @@
         ].includes(pt);
         // Thin side frame. Two neighbouring panels' side frames butt together
         // and ARE the band the user sees between units, so this sets it.
-        // See SIDE_FW at the top of the script.
-        const sfw = fw * SIDE_FW;
+        // See SIDE_FW at the top of the script, and sideFw for narrow units.
+        const sfw = sideFw(fw, w);
         const isDoor = [
           "door",
           "door_t",
@@ -1464,21 +1556,19 @@
       const CORNER_HALF = CORNER_D / 2;
 
       // EXISTING bays on a wall as [x0, x1] in feet along its OWN local x --
-      // the same layout buildWall uses (units from x = fw, one after another),
+      // the same layout buildWall uses (unitLayoutFt),
       // clamped to the wall. The viewer's head member breaks across these.
       function existingSpansFt(wall) {
         if (!wall) return [];
         const wallW = (wall.width_in || 0) / 12;
-        let x = thinFw((wall.frame_width_in || 0) / 12);
+        const layout = unitLayoutFt(wall);
         const out = [];
-        for (const u of wall.units || []) {
-          const w = (u.width_in || 0) / 12;
+        (wall.units || []).forEach((u, i) => {
           if (u.panel_type === "existing")
-            out.push([Math.max(0, x), Math.min(wallW, x + w)]);
-          x += w;
-        }
-        // A bay that is the last unit runs to the wall's end: units start at fw,
-        // so the last one otherwise stops fw short of the corner.
+            out.push([Math.max(0, layout[i].x0), Math.min(wallW, layout[i].x1)]);
+        });
+        // A bay that is the last (or first) unit runs to the wall's end, so a
+        // pillar at the corner leaves no stub of rail beside it.
         const last = (wall.units || [])[(wall.units || []).length - 1];
         if (out.length && last && last.panel_type === "existing")
           out[out.length - 1][1] = wallW;
@@ -1625,7 +1715,16 @@
         const isScreenWall = (wall.units || []).some((u) =>
           (u.panel_type || "").startsWith("screen"),
         );
-        let curX = fw;
+        // See unitLayoutFt: units start at the wall's own x = 0 and any frame
+        // the rep typed sits in the gaps.
+        const layout = unitLayoutFt(wall);
+        const gapsFt = frameGapsFt(wall);
+        // The member at each END of the wall: the corner post, structFw wide,
+        // unless the rep typed that end's frame -- then it is that wide.
+        const endFw = [
+          gapsFt[0] > 0 ? gapsFt[0] : structFw,
+          gapsFt[gapsFt.length - 1] > 0 ? gapsFt[gapsFt.length - 1] : structFw,
+        ];
         const dividers = []; // x of each frame BETWEEN units, for gable alignment
         const unitSpans = []; // {x0, x1, isDoor} — for skirt/rail gaps at doors
         // Whether the door threshold discriminates anything on this wall — see
@@ -1640,6 +1739,10 @@
         for (let ui = 0; ui < wall.units.length; ui++) {
           const unit = wall.units[ui];
           const uw = unit.width_in / 12;
+          const curX = layout[ui].x0;
+          // The middle of the gap after this unit: where the post between
+          // the two is centred, and what the gable mullions line up on.
+          const divX = layout[ui].x1 + gapsFt[ui + 1] / 2;
           // EXISTING: something already standing in the wall line -- a stone
           // column, a chimney -- that the room is built AROUND. Nothing is
           // drawn in its bay; the between-unit posts either side are its
@@ -1649,8 +1752,7 @@
           if (unit.panel_type === "existing") {
             unitSpans.push({ x0: curX, x1: curX + uw, isDoor: true, existing: true });
             kneeInfo.push({ solid: false, top: fw, kH: 0, style: null });
-            curX += uw;
-            dividers.push(curX);
+            dividers.push(divX);
             continue;
           }
           const panel = buildPanel(
@@ -1690,8 +1792,7 @@
             kH,
             style: unit.kneewall_solid_style,
           });
-          curX += uw;
-          dividers.push(curX);
+          dividers.push(divX);
         }
         dividers.pop(); // last is the right edge, not an internal divider
         // Thick structural POSTS between units — real sunrooms have a chunky
@@ -1721,8 +1822,16 @@
               Math.abs(b - wallW / 2) < Math.abs(a - wallW / 2) ? b : a,
             )
           : null;
-        dividers.forEach((dx, i) => {
-          const pw = dx === kingDx ? kingW : postW;
+        dividers.forEach((dx0, i) => {
+          // The post fills exactly the band between the two units' glass:
+          // each one's own side frame (sideFw, thinner on a narrow unit) plus
+          // any frame the rep typed in the gap. With no typed frame and two
+          // ordinary units this is postW centred on the divider, as before.
+          const lo = layout[i].x1 - sideFw(fw, (wall.units[i].width_in || 0) / 12);
+          const hi = layout[i + 1].x0 + sideFw(fw, (wall.units[i + 1].width_in || 0) / 12);
+          const king = dx0 === kingDx;
+          const pw = king ? kingW + gapsFt[i + 1] : hi - lo;
+          const dx = king ? dx0 : (lo + hi) / 2;
           // A solid kneewall stays one continuous piece across units, so the
           // between-unit post stops at its top instead of splitting it. Only when
           // BOTH adjacent units have a solid kneewall (glass kneewalls keep the
@@ -1766,7 +1875,7 @@
         // hardieboard, 2026-08-23). Same reason the reveal and course boxes are
         // symmetric. Do not "simplify" any of that.
         {
-          const sfw = fw * SIDE_FW;
+          const sfwOf = (k) => sideFw(fw, (wall.units[k].width_in || 0) / 12);
           const texturedLap = readsPixels();
           for (let i = 0; i < kneeInfo.length; i++) {
             const k = kneeInfo[i];
@@ -1783,7 +1892,7 @@
             // face; at an internal one it insets by the unit's side frame.
             //
             // Both insets used to apply everywhere, and they STACK: units
-            // already start at `curX = fw`, so adding sfw put the band's outer
+            // used to start at `curX = fw`, so adding sfw put the band's outer
             // end 4in past the post and left a bare strip of frame showing
             // between the two (user, 2026-09-17, circled). Measured with the
             // colour probe — post inner face 2.00in, band start 6.00in.
@@ -1795,8 +1904,8 @@
             // the termination cue that fix added is untouched.
             const atWallStart = i === 0;
             const atWallEnd = j === kneeInfo.length - 1;
-            const x0 = atWallStart ? structFw : unitSpans[i].x0 + sfw;
-            const x1 = atWallEnd ? wallW - structFw : unitSpans[j].x1 - sfw;
+            const x0 = atWallStart ? endFw[0] : unitSpans[i].x0 + sfwOf(i);
+            const x1 = atWallEnd ? wallW - endFw[1] : unitSpans[j].x1 - sfwOf(j);
             const bw = Math.max(0.01, x1 - x0);
             const cx = x0 + bw / 2;
             const kH = k.kH;
@@ -1880,17 +1989,17 @@
         // structFw of the wall; what moves is its OUTER end, from the corner's
         // centre line to the neighbour's outer face (owner) or its inner face
         // (yielder). Clamped so a bad value can never invert the box.
-        const cg0 = Math.max(-structFw + 0.02, cornerGrow[0] || 0);
-        const cg1 = Math.max(-structFw + 0.02, cornerGrow[1] || 0);
+        const cg0 = Math.max(-endFw[0] + 0.02, cornerGrow[0] || 0);
+        const cg1 = Math.max(-endFw[1] + 0.02, cornerGrow[1] || 0);
         // No post where the corner IS an existing pillar -- see pillarEnds.
         if (!pillarEnds[0])
         g.add(
           box(
-            structFw + cg0,
+            endFw[0] + cg0,
             cornerH,
             CORNER_D,
             fmat,
-            (structFw - cg0) / 2,
+            (endFw[0] - cg0) / 2,
             cornerH / 2,
             0,
           ),
@@ -1898,11 +2007,11 @@
         if (!pillarEnds[1])
         g.add(
           box(
-            structFw + cg1,
+            endFw[1] + cg1,
             cornerH,
             CORNER_D,
             fmat,
-            wallW + (cg1 - structFw) / 2,
+            wallW + (cg1 - endFw[1]) / 2,
             cornerH / 2,
             0,
           ),
@@ -1968,11 +2077,11 @@
           if (!pillarEnds[0])
           g.add(
             box(
-              structFw + cg0,
+              endFw[0] + cg0,
               flatH,
               0.16,
               fmat,
-              (structFw - cg0) / 2,
+              (endFw[0] - cg0) / 2,
               cy,
               0.03,
             ),
@@ -1980,11 +2089,11 @@
           if (!pillarEnds[1])
           g.add(
             box(
-              structFw + cg1,
+              endFw[1] + cg1,
               flatH,
               0.16,
               fmat,
-              wallW + (cg1 - structFw) / 2,
+              wallW + (cg1 - endFw[1]) / 2,
               cy,
               0.03,
             ),
@@ -2018,9 +2127,9 @@
           // that happens to reach a door keeps its own span.
           const segList = segs
             .map((s, i) => {
-              const x0 = i === 0 ? Math.max(s.x0, structFw) : s.x0;
+              const x0 = i === 0 ? Math.max(s.x0, endFw[0]) : s.x0;
               const x1 =
-                i === segs.length - 1 ? Math.min(s.x1, wallW - structFw) : s.x1;
+                i === segs.length - 1 ? Math.min(s.x1, wallW - endFw[1]) : s.x1;
               return { w: x1 - x0, cx: (x0 + x1) / 2, x0, x1 };
             })
             .filter((s) => s.w > 1e-3);
@@ -2705,6 +2814,12 @@
         // plane is actually in view. Defaults to null and FAILS to today's
         // behaviour, which keeps every harness that calls this by hand working.
         camEye = null,
+        // A PATIO COVER has no walls under its eaves, so its gable overhang
+        // runs STRAIGHT the whole depth. The walled taper below (x=0 at the
+        // house, -OH at the front) left a cover's side eave diagonal in plan,
+        // and buildCover's straight members could only ever disagree with it
+        // (e4f77f4d, 2026-10-07).
+        roofOnly = false,
       ) {
         const g = new THREE.Group(),
           fmat = frameMat(fc),
@@ -2766,15 +2881,17 @@
           // rake) narrowing to flush with the wall plane at the house side, so
           // the roof dies INTO the house instead of hanging a corner + gutter
           // stub over the bricks (the awkward corners circled 2026-07-13).
+          const xL0 = roofOnly ? -OH : 0,
+            xR0 = roofOnly ? wallW_C + OH : wallW_C;
           g.add(
-            quad(rA, rB, [-OH, wallH, z1], [0, wallH, z0], darken(shHex, 25)),
+            quad(rA, rB, [-OH, wallH, z1], [xL0, wallH, z0], darken(shHex, 25)),
           );
           g.add(
             quad(
               rA,
               rB,
               [wallW_C + OH, wallH, z1],
-              [wallW_C, wallH, z0],
+              [xR0, wallH, z0],
               shHex,
             ),
           );
@@ -2795,8 +2912,11 @@
             bar.rotation.y = Math.atan2(dx, z1);
             return bar;
           };
-          g.add(fascia(0, -OH));
-          g.add(fascia(wallW_C, wallW_C + OH));
+          // A cover's eave boards are buildCover's, hung from the real roof edge.
+          if (!roofOnly) {
+            g.add(fascia(0, -OH));
+            g.add(fascia(wallW_C, wallW_C + OH));
+          }
 
           // Thickness. The ridge runs along Z; the eaves taper from full
           // overhang at the front (z1) to flush at the house (z0); the two
@@ -2805,8 +2925,8 @@
           // The house-side triangle gets none — it dies into the wall.
           {
             const em = roofEdgeMat();
-            const eaveL = [[0, wallH, z0], [-OH, wallH, z1]];
-            const eaveR = [[wallW_C, wallH, z0], [wallW_C + OH, wallH, z1]];
+            const eaveL = [[xL0, wallH, z0], [-OH, wallH, z1]];
+            const eaveR = [[xR0, wallH, z0], [wallW_C + OH, wallH, z1]];
             for (const [a, b] of [eaveL, eaveR]) g.add(edgeBar(a, b, em));
             g.add(edgeBar(rA, rB, em)); // ridge cap
             g.add(edgeBar(rB, eaveL[1], em)); // front rake, left
@@ -2933,7 +3053,9 @@
           // GABLES need none of this and get none: both gable branches put
           // y=wallH at the OVERHANG TIP, so their roof is already above wallH
           // everywhere over the wall itself.
-          sg.position.y = CORNER_D * Math.tan(pAng);
+          // A cover has no wall top to clear, and buildCover hangs its boards
+          // from the unlifted plane.
+          sg.position.y = roofOnly ? 0 : CORNER_D * Math.tan(pAng);
           const rm = new THREE.Mesh(
             new THREE.PlaneGeometry(width + OH * 2, pLen),
             shingleMat(shHex, shingleTiles(width + OH * 2), shingleTiles(pLen)),
@@ -3080,6 +3202,7 @@
       // Get either backwards and the ceiling floats through the roof.
       function buildCover(wallW_B, wallW_C, wallH, isGable, fc, frameWFt, opts) {
         const g = new THREE.Group();
+        g.userData.isCover = true; // viewerLook: this cover has its own ceiling
         const fmat = frameMat(fc);
         const rise = ROOF_RISE > 0 ? ROOF_RISE : wallH * (isGable ? 0.42 : 0.08);
         // A post has to read as a post rather than a wire at 25ft.
@@ -3147,236 +3270,188 @@
         };
         // Hung just under the roof plane — enough to clear z-fighting at these
         // camera distances without reading as a gap.
-        const DROP = 0.06;
+        // ── THE FRAME, DERIVED FROM THE ROOF IT CARRIES (2026-10-07) ─────────
+        // Every member below is placed against ONE description of the roof
+        // surface, roofY(), matching buildRoof's roof-only branches exactly.
+        // Before this the cover was assembled from independent guesses -- a
+        // side fascia block, a narrower side beam, rake boards at a different
+        // pitch from the roof -- and the user's report was that the frames
+        // "stick out in random places and look incomplete" (e4f77f4d). What
+        // that measured as:
+        //   - beams 60% of the post width, so every post stood proud of the
+        //     beam on both faces at the top;
+        //   - beams, ledger and king post overlapping at the corners with
+        //     COPLANAR faces, which renders as a z-fight seam;
+        //   - rake boards centred ON the slope line (half of each above the
+        //     roof) and, on a studio, tilted at atan2(rise, depth + OH) while
+        //     the roof is atan2(rise, depth);
+        //   - no soffit, so the shingle texture showed under every overhang.
+        // Rules: posts stop UNDER the beam; beams are the post's width so the
+        // faces run flush; members BUTT, never share volume; boards hang
+        // with their TOP edge on the roof line; one ceiling covers the whole
+        // underside, overhangs included.
+        const T = 0.14; // fascia / rake board thickness
+        const FASCIA_H = 0.55;
+        // Ceiling sits this far under the roof surface: MORE than half ROOF_T,
+        // or the dark edge bars (centred on the roof edges) poke through it as
+        // a black seam down the ridge.
+        const DROP = ROOF_T / 2 + 0.03;
+        const LEDGER_D = postW * 0.6; // ledger depth, its back on the house (z=0)
+        const studioSlope = rise / wallW_B; // ft of fall per ft toward the front
+        const studioPitch = Math.atan2(rise, wallW_B);
+        // Front tip of the studio roof plane (buildRoof: depth + OH along the
+        // slope, so cos/sin of the pitch, and NO lift for a cover).
+        const tipZ = wallW_B + OH * Math.cos(studioPitch);
+        const tipY = wallH - OH * Math.sin(studioPitch);
+        const gableRun = ridgeX + OH; // eave tip to ridge, in plan
+        const roofY = isGable
+          ? (x) => wallH + rise * (1 - Math.abs(x - ridgeX) / gableRun)
+          : (z) => wallH + rise - studioSlope * z;
+
+        // ── Ceiling: the whole underside, soffits included ──
         if (isGable) {
-          const peak = peakY - DROP,
-            eave = wallH - DROP;
-          for (const xEnd of [0, wallW_C])
+          const zF = wallW_B + OH;
+          for (const xEnd of [-OH, wallW_C + OH])
             g.add(
               quad(
                 ceilMat,
-                [ridgeX, peak, 0],
-                [ridgeX, peak, wallW_B],
-                [xEnd, eave, wallW_B],
-                [xEnd, eave, 0],
+                [ridgeX, peakY - DROP, 0],
+                [ridgeX, peakY - DROP, zF],
+                [xEnd, wallH - DROP, zF],
+                [xEnd, wallH - DROP, 0],
               ),
             );
         } else {
           g.add(
             quad(
               ceilMat,
-              [0, wallH + rise - DROP, 0],
-              [wallW_C, wallH + rise - DROP, 0],
-              [wallW_C, wallH - DROP, wallW_B],
-              [0, wallH - DROP, wallW_B],
+              [-OH, wallH + rise - DROP, 0],
+              [wallW_C + OH, wallH + rise - DROP, 0],
+              [wallW_C + OH, tipY - DROP, tipZ],
+              [-OH, tipY - DROP, tipZ],
             ),
           );
         }
 
-        // ── Posts ──
-        // Evenly spaced across the front: one at each corner, the rest filling
-        // between. The COUNT is resolved in useConfigureState
-        // (roofOnlyPostCountFor) and arrives already decided, so there is no
-        // second implementation of the rule to drift from the one the quote was
-        // built against.
-        // STUDIO: ONE run across the front, a post at each corner and the rest
-        // filling between.
-        //
-        // GABLE: the eaves are the two SIDE runs, house to front — that is where
-        // a gable's posts stand, not across the gable end (user, 2026-09-06,
-        // with an install photo). Same spacing rule, applied to the PROJECTION
-        // and repeated on both sides, corners included at BOTH ends — the house
-        // corners carry a post of their own (user, 2026-09-06), so a run of n
-        // positions draws n posts and a gable has 2n in all.
+        // ── Posts: ground to the UNDERSIDE of the beam ──
         const n = Math.max(2, opts.postCount | 0);
         const postSpots = [];
         if (isGable) {
           for (const x of [0, wallW_C])
             for (let i = 0; i < n; i++)
               postSpots.push([x, wallW_B - (wallW_B * i) / (n - 1)]);
-          // ...and the CENTRE post at the gable end. A gable always has three
-          // across the front — the two corners the side runs already put there,
-          // plus this one under the peak (user, 2026-09-06). It stands ground to
-          // beam; the king post above carries on from the beam to the ridge.
+          // The CENTRE post at the gable end, under the peak. Pushed LAST:
+          // COVER_POSTS reads it from there.
           postSpots.push([ridgeX, wallW_B]);
         } else {
           for (let i = 0; i < n; i++)
             postSpots.push([(wallW_C * i) / (n - 1), wallW_B]);
         }
-        for (const [x, z] of postSpots)
-          g.add(box(postW, wallH, postW, fmat, x, wallH / 2, z));
+        const postH = wallH - beamH;
+        COVER_POSTS = [];
+        postSpots.forEach(([x, z], i) => {
+          const m = box(postW, postH, postW, fmat, x, postH / 2, z);
+          COVER_POSTS.push({ mesh: m, centre: isGable && i === postSpots.length - 1 });
+          g.add(m);
+        });
 
-        // Ledger on the house — what the roof visibly lands on at that end. The
-        // house end never stands on posts; it bolts to the wall, which is how
-        // these are actually built.
-        // A studio's ledger is at the high end of the slope. A GABLE has no
-        // high end at the house — its eave is level all the way round — so the
-        // ledger sits at the EAVE. Left at peak height it floated as a bare
-        // white bar above the roofline, clear of the structure (user,
-        // 2026-09-06: "drop this random frame down or get rid of it").
-        g.add(
-          box(
-            wallW_C + postW,
-            beamH,
-            postW * 0.6,
-            fmat,
-            ridgeX,
-            (isGable ? wallH : wallH + rise) - beamH / 2,
-            0,
-          ),
-        );
-        // Side eave beams, gable only: the member the side posts carry, and
-        // what ties them to the ledger and the front beam. A studio's side runs
-        // are open (or filled by a wing), so it has none.
+        // ── Beams: post-width, top at the eave, butting at the corners ──
+        // The FRONT beam runs the full width, outer face to outer face. Side
+        // beams (gable only) run from the ledger's face to the front beam's
+        // back face, so no two members share a cube at a corner.
+        const beamY = wallH - beamH / 2;
+        g.add(box(wallW_C + postW, beamH, postW, fmat, ridgeX, beamY, wallW_B));
         if (isGable) {
+          const z0 = LEDGER_D,
+            z1 = wallW_B - postW / 2;
           for (const x of [0, wallW_C])
-            g.add(
-              box(
-                postW * 0.6,
-                beamH,
-                wallW_B + postW,
-                fmat,
-                x,
-                wallH - beamH / 2,
-                wallW_B / 2,
-              ),
-            );
+            g.add(box(postW, beamH, z1 - z0, fmat, x, beamY, (z0 + z1) / 2));
         }
-        // Front beam, tying the posts together under the eave. On a gable this
-        // IS the horizontal member across the gable end — everything on a cover
-        // is a post, there is no separate header to model (user, 2026-09-02).
+        // Ledger on the house: what the roof lands on at that end. A studio's
+        // is at the HIGH end of the slope; a gable's eave is level all round,
+        // so its ledger sits at the eave (user, 2026-09-06).
+        const ledgerTop = isGable ? wallH : roofY(0) - DROP;
         g.add(
           box(
             wallW_C + postW,
             beamH,
-            postW * 0.6,
+            LEDGER_D,
             fmat,
             ridgeX,
-            wallH - beamH / 2,
-            wallW_B,
+            ledgerTop - beamH / 2,
+            LEDGER_D / 2,
           ),
         );
-        // Gable king post: front beam up to the peak. A gable always has one —
-        // it carries the peak, so it is structural rather than a span rule and a
-        // narrow gable still gets it. It stays drawn in FRONT of a solid gable
-        // panel (user, 2026-09-02).
-        // NOT when the gable is filled: the panel covers this member end to end,
-        // and its own front face sits at wallW_B + postW/2 — exactly the plane
-        // the panel is on. Coplanar surfaces z-fight, and at this camera
-        // distance that showed as faint vertical streaks of the post through the
-        // solid gable (user, 2026-09-06). Same rule as the solid kneewall's
-        // buried stiles: don't draw what the panel covers.
+
+        // ── King post: beam top to the ceiling, open gable only ──
+        // Taken to the ceiling at its LOWER edge (x = ridgeX +/- postW/2) so
+        // no corner stands proud of the slope. A SOLID gable covers it, and a
+        // post under the panel z-fights through it (2026-09-06), so none.
         if (isGable && !opts.gableSolid) {
-          const kh = rise + beamH;
-          g.add(
-            box(postW, kh, postW, fmat, ridgeX, wallH - beamH + kh / 2, wallW_B),
-          );
+          const kTop = roofY(ridgeX + postW / 2) - DROP;
+          const kh = kTop - wallH;
+          if (kh > 0.05)
+            g.add(box(postW, kh, postW, fmat, ridgeX, wallH + kh / 2, wallW_B));
         }
 
-        // ── Fascia ──
-        // The white band along the eave. Every reference photo has one, and it
-        // is what gives the roof edge its thickness.
-        //
-        // buildRoof's studio branch deliberately draws NO front fascia — that
-        // board was the "tan line outlining the roof" (three rounds, user
-        // 2026-07-21). That finding was on a WALLED room, where the board sits
-        // directly above the wall tops and the warm rig washed it to a strip a
-        // different colour from the frames right beneath it. On a cover its
-        // neighbours are sky above and a white ceiling below, so the comparison
-        // that made it read wrong is not there. Score it with tools/comp_only.py
-        // before trusting it; if it comes back as a stripe, the fix is this band
-        // and not buildRoof's.
-        const FASCIA_H = 0.55;
+        // ── Fascia and rake boards: TOP edge on the roof edge ──
         if (isGable) {
-          // Side eaves the two slopes fall to.
-          for (const xEnd of [-OH / 2, wallW_C + OH / 2])
+          // Side fascia: outer face flush with the eave tip, the full depth.
+          // The front rake board laps over its cut end (below), so the corner
+          // reads as one mitred return instead of a board end under a slope.
+          const zEnd = wallW_B + OH;
+          for (const [xOut, sgn] of [
+            [-OH, 1],
+            [wallW_C + OH, -1],
+          ])
             g.add(
-              box(
-                OH,
-                FASCIA_H,
-                wallW_B + OH,
-                fmat,
-                xEnd,
-                wallH - FASCIA_H / 2,
-                wallW_B / 2,
-              ),
+              box(T, FASCIA_H, zEnd, fmat, xOut + sgn * (T / 2), wallH - FASCIA_H / 2, zEnd / 2),
             );
-          // Rake boards down both slopes of the gable end.
-          for (const xEnd of [0, wallW_C]) {
-            const dx = ridgeX - xEnd,
-              len = Math.hypot(dx, rise),
-              bar = box(
-                len,
-                FASCIA_H,
-                0.14,
-                fmat,
-                (xEnd + ridgeX) / 2,
-                (wallH + peakY) / 2,
-                wallW_B + OH,
-              );
-            bar.rotation.z = Math.atan2(rise, dx);
+          // Front rakes: eave tip to the peak, at the ROOF's pitch, hung below
+          // the slope line along its normal (top edge ON the line).
+          const a = Math.atan2(rise, gableRun),
+            len = Math.hypot(gableRun, rise),
+            // 0.04ft PROUD of the fascia's end, never flush: coplanar faces
+            // z-fight, and at 25ft the depth buffer cannot resolve 0.03ft.
+            zR = wallW_B + OH - T / 2 + 0.04;
+          for (const [x0, sgn] of [
+            [-OH, 1],
+            [wallW_C + OH, -1],
+          ]) {
+            const mx = (x0 + ridgeX) / 2,
+              my = (wallH + peakY) / 2;
+            const bar = box(len, FASCIA_H, T, fmat,
+              mx + sgn * (FASCIA_H / 2) * Math.sin(a),
+              my - (FASCIA_H / 2) * Math.cos(a),
+              zR,
+            );
+            bar.rotation.z = sgn * a;
             g.add(bar);
           }
         } else {
+          // Front fascia: outer face at the roof's front tip, top on the tip.
           g.add(
-            box(
-              wallW_C + OH * 2,
-              FASCIA_H,
-              0.14,
-              fmat,
-              ridgeX,
-              wallH - FASCIA_H / 2,
-              wallW_B + OH,
-            ),
+            box(wallW_C + OH * 2, FASCIA_H, T, fmat, ridgeX, tipY - FASCIA_H / 2, tipZ - T / 2),
           );
-          // RAKE BOARDS down both side edges. A gable gets these a few lines up
-          // and a studio had none, so its two house→front edges terminated as a
-          // bare cut through the roof slab. The right-hand one lands edge-on
-          // against the house siding and reads as the roof being sliced off
-          // (user, 2026-09-05) — measured on session 322b6521, where the roof,
-          // the structure mask and the raw model output all stopped at x≈795
-          // together, so nothing was clipping it and nothing was missing except
-          // this board.
-          //
-          // A studio slopes along Z (high at the house, low at the front), so
-          // unlike the gable's rake this one runs along Z and tilts about X.
-          // Positive rotation.x drops the +z (front) end, which is the way the
-          // roof falls; get the sign backwards and the board crosses the roof.
-          //
-          // NOT on a side that has a WING. The wing is the triangle between the
-          // beam and the sloping roof, so it already terminates that edge —
-          // there is no bare cut to finish. And the board sits ~0.45ft outboard
-          // of the wing's face while hanging below the roof plane, so from any
-          // viewpoint off to that side it projects straight across the top of
-          // the wing and slices it (user, 2026-09-05: "the wing is being cut
-          // off"). tests/test_cover_siding.js catches this — its lap-course
-          // probe reads the board instead of the panel and the within-a-height
-          // variance more than doubles.
-          const rakeLen = Math.hypot(wallW_B + OH, rise);
-          for (const [xEnd, hasWing] of [
-            [-OH, opts.wingLeft],
-            [wallW_C + OH, opts.wingRight],
+          // Side rakes: at the ROOF's pitch, house to the front tip, top edge
+          // on the slope line. Not where a wing already closes that side --
+          // the board would cut across the top of the wing.
+          const len = Math.hypot(tipZ, roofY(0) - tipY);
+          for (const [xOut, sgn, hasWing] of [
+            [-OH, 1, opts.wingLeft],
+            [wallW_C + OH, -1, opts.wingRight],
           ]) {
             if (hasWing) continue;
-            const bar = box(
-              0.14,
-              FASCIA_H,
-              rakeLen,
-              fmat,
-              xEnd,
-              wallH + rise / 2 - FASCIA_H / 2,
-              (wallW_B + OH) / 2,
+            const bar = box(T, FASCIA_H, len, fmat,
+              xOut + sgn * (T / 2),
+              (roofY(0) + tipY) / 2 - (FASCIA_H / 2) * Math.cos(studioPitch),
+              tipZ / 2 - (FASCIA_H / 2) * Math.sin(studioPitch),
             );
-            bar.rotation.x = Math.atan2(rise, wallW_B + OH);
+            bar.rotation.x = studioPitch;
             g.add(bar);
           }
         }
 
-        // ── Solid wing / solid gable ──
-        // The triangle between the level beam and the sloping roof, filled in.
-        // Wings are STUDIO and each side is its own toggle — a cover can butt
-        // into an existing room at one end and stand open at the other. A solid
-        // gable is GABLE. Same panel either way, so one material.
         const solidM =
           opts.solidStyle === "panel"
             ? new THREE.MeshStandardMaterial({
@@ -3477,30 +3552,42 @@
         // A gutter the customer has not bought does not belong in the picture
         // they are shown.
         if (opts.gutter) {
+          // The gutter hangs OUTSIDE the fascia, its top just under the roof
+          // edge; it used to be a 0.45ft block under the eave, inside the
+          // fascia, where no gutter goes. Downspouts run down the outer face
+          // of a front corner post, with a short elbow out to the gutter.
           const GUT = 0.38,
-            gy = wallH - FASCIA_H - GUT / 2;
+            GW = 0.3,
+            dsW = postW * 0.32;
+          const spout = (x, z, xOut, zOut, topY) => {
+            // down the post's outer face, ground to the elbow
+            g.add(box(dsW, topY, dsW, fmat, x, topY / 2, z));
+            // elbow from the post face out to the gutter's centre line
+            const ex = xOut - x, ez = zOut - z, el = Math.hypot(ex, ez);
+            const e = box(el + dsW, dsW, dsW, fmat, (x + xOut) / 2, topY, (z + zOut) / 2);
+            e.rotation.y = -Math.atan2(ez, ex);
+            g.add(e);
+          };
           if (isGable) {
-            // "gables have two" — one down each side eave, never across a rake.
-            for (const xEnd of [-OH / 2, wallW_C + OH / 2])
-              g.add(box(OH, GUT, wallW_B + OH, fmat, xEnd, gy, wallW_B / 2));
+            // "gables have two" -- one down each side eave, never across a rake.
+            const zLen = wallW_B + OH - T;
+            for (const [xOut, sgn, xPost] of [
+              [-OH, -1, 0],
+              [wallW_C + OH, 1, wallW_C],
+            ]) {
+              const gx = xOut + sgn * (GW / 2);
+              g.add(box(GW, GUT, zLen, fmat, gx, wallH - 0.05 - GUT / 2, zLen / 2));
+              const px = xPost + sgn * (postW / 2 + dsW / 2);
+              spout(px, wallW_B, gx, wallW_B, wallH - 0.05 - GUT);
+            }
           } else {
-            g.add(
-              box(wallW_C + OH * 2, GUT, 0.3, fmat, ridgeX, gy, wallW_B + OH),
-            );
+            const gz = tipZ + GW / 2;
+            g.add(box(wallW_C + OH * 2, GUT, GW, fmat, ridgeX, tipY - 0.05 - GUT / 2, gz));
+            for (const x of [0, wallW_C]) {
+              const pz = wallW_B + postW / 2 + dsW / 2;
+              spout(x, pz, x, gz, tipY - 0.05 - GUT);
+            }
           }
-          // Downspouts on the outer posts, where they actually run.
-          for (const x of [0, wallW_C])
-            g.add(
-              box(
-                postW * 0.32,
-                wallH,
-                postW * 0.32,
-                fmat,
-                x,
-                wallH / 2,
-                wallW_B + postW * 0.6,
-              ),
-            );
         }
 
         return g;
@@ -4121,8 +4208,14 @@
         for (const o of occluders) o.parent.remove(o);
 
         const ceilings = [];
+        // A PATIO COVER draws its own ceiling (buildCover), soffits included.
+        // A clone 0.08ft under the roof would sit 0.03ft from it, and two
+        // surfaces that close z-fight into blotches across the whole underside.
+        let hasCover = false;
+        sunroom.traverse((o) => { if (o.userData.isCover) hasCover = true; });
         sunroom.traverse((o) => {
           const m = o.material;
+          if (hasCover) return;
           if (!o.isMesh || !m || Array.isArray(m) || !m.userData.isRoof) return;
           const ceil = new THREE.Mesh(
             o.geometry,
@@ -4666,6 +4759,7 @@
       }
 
       async function renderScene(payload) {
+        COVER_POSTS = [];
         const {
           photoDataUrl,
           camera,
@@ -5425,6 +5519,7 @@
             fc,
             gableOnFront,
             camera && camera.position ? camera.position : null,
+            roofOnly,
           );
           // Tag the whole roof so the glass-mask pass keeps it in the AI region:
           // the AI's shingled roof blends to the house far better than the flat
@@ -5498,6 +5593,7 @@
         }
 
         scene.add(sunroom);
+        const coverPosts = coverPostsInView(cam);
 
         if (VIEWER) {
           startViewer(renderer, scene, sunroom, camera, payload.clipPlane, {
@@ -5766,6 +5862,9 @@
           // demand shingles on regardless.
           roofRise: typeof ROOF_RISE === "number" ? ROOF_RISE : 0,
           roofDrawn: !underExisting && !singleWall,
+          // Roof only: how many posts the camera sees, and whether the gable's
+          // centre post is one of them. null on every other style.
+          coverPosts,
         };
         if (window.__done) window.__done(window.__result);
       }

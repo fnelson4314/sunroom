@@ -15,7 +15,7 @@
  * you move it.
  *
  * IT IS THE SAME GEOMETRY THE REVIEW SCREEN USES, copied from
- * ContractReview.tsx and pinned by `__test_contract.mjs`: a box is
+ * ContractReview.tsx and pinned by `tests/contract.test.mjs`: a box is
  * TARGET_W x TARGET_H centred on its coordinate, and a line's box hangs from
  * a baseline at `size * 0.9` above the bottom. If those two ever drift, this
  * shows the rep something other than what he taps, which is worse than no

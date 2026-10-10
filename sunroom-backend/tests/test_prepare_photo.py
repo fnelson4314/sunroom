@@ -98,6 +98,12 @@ class FakeSupabase:
 
 SRC = a_photo(2400, 1800)
 
+# A URL in our own bucket. prepare_photo refuses anything else (SSRF guard),
+# and CI points SUPABASE_URL at an unroutable host, so build it from config
+# rather than hardcoding a project.
+assert rs.PHOTO_URL_PREFIX, "SUPABASE_URL must be set for this test"
+OK_URL = rs.PHOTO_URL_PREFIX + "house-photos/"
+
 # ── 1. the BYTES are what the old path uploaded ─────────────────────────────
 # The composite is built from these. Anything else here moves every render.
 fake_http = FakeHttpx(SRC)
@@ -105,14 +111,14 @@ fake_db = FakeSupabase()
 real_http, real_db = rs.httpx, database.supabase
 rs.httpx, database.supabase = fake_http, fake_db
 try:
-    new_bytes = rs.prepare_photo("https://example.invalid/house.jpg")
+    new_bytes = rs.prepare_photo(OK_URL + "house.jpg")
     gets_for_new = fake_http.gets
     uploads_for_new = len(fake_db.uploads)
 
     fake_http.gets = 0
     fake_db.uploads.clear()
     old_url, old_mask_url = rs.prepare_and_mask(
-        "https://example.invalid/house.jpg", 0.1, 0.2, 0.8, 0.9
+        OK_URL + "house.jpg", 0.1, 0.2, 0.8, 0.9
     )
     old_uploads = list(fake_db.uploads)
 finally:
@@ -142,10 +148,64 @@ small = a_photo(320, 240)
 fake_http2 = FakeHttpx(small)
 rs.httpx = fake_http2
 try:
-    out = rs.prepare_photo("https://example.invalid/small.jpg")
+    out = rs.prepare_photo(OK_URL + "small.jpg")
 finally:
     rs.httpx = real_http
 assert Image.open(io.BytesIO(out)).size == (320, 240), "a small photo must not be resized"
+
+# ── 3b. the SSRF guard: only our own bucket is ever fetched ─────────────────
+# A signed-in caller supplies this URL, and the fetch runs inside the private
+# network. A foreign URL must be refused BEFORE any request is made.
+fake_http3 = FakeHttpx(small)
+rs.httpx = fake_http3
+try:
+    for bad in (
+        "http://renderer.railway.internal:3001/render",
+        "https://example.invalid/house.jpg",
+        "file:///etc/passwd",
+        OK_URL.replace("/public/renders/", "/public/gallery/") + "x.jpg",
+        "",
+    ):
+        for fn in (rs.prepare_photo, lambda u: rs.prepare_and_mask(u, 0, 0, 1, 1)):
+            try:
+                fn(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"fetched a URL outside the bucket: {bad!r}")
+    assert fake_http3.gets == 0, f"a refused URL was still fetched ({fake_http3.gets} GETs)"
+finally:
+    rs.httpx = real_http
+
+# ── 3c. only photo formats are parsed ───────────────────────────────────────
+# Pillow's rarer parsers carry most of its CVEs; the bucket only ever holds
+# JPEG/PNG. A GIF stands in for "anything else". An iPhone's multi-picture
+# JPEG (Pillow calls it MPO) must still load, or real photos would break.
+def encoded(fmt, **kw):
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (90, 120, 150)).save(buf, format=fmt, **kw)
+    return buf.getvalue()
+
+for fmt, ok in (("PNG", True), ("WEBP", True), ("GIF", False), ("BMP", False)):
+    rs.httpx = FakeHttpx(encoded(fmt))
+    try:
+        rs.prepare_photo(OK_URL + "f." + fmt.lower())
+        got = True
+    except Exception:
+        got = False
+    finally:
+        rs.httpx = real_http
+    assert got == ok, f"{fmt}: expected {'accepted' if ok else 'refused'}"
+
+mpo = io.BytesIO()
+frame = Image.new("RGB", (64, 48), (10, 20, 30))
+frame.save(mpo, format="MPO", save_all=True, append_images=[frame.copy()])
+assert Image.open(io.BytesIO(mpo.getvalue())).format == "MPO", "fixture is not an MPO"
+rs.httpx = FakeHttpx(mpo.getvalue())
+try:
+    assert Image.open(io.BytesIO(rs.prepare_photo(OK_URL + "iphone.jpg"))).size == (64, 48)
+finally:
+    rs.httpx = real_http
 
 # ── 4. STRUCTURAL: no caller re-downloads a resized URL ─────────────────────
 # That pattern IS the waste this removed, and it reads as perfectly normal code,

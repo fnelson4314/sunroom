@@ -322,7 +322,11 @@ async function run() {
     const yPanel = LEDGER_FT + RISE_T * 0.4;
     const halfT = ((RISE_T - (yPanel - LEDGER_FT)) / RISE_T) * (WIDTH_FT / 2);
     const panel = [];
-    for (let f = -0.75; f <= 0.751; f += 0.125) {
+    // +/-0.5, not 0.75: the rake boards hang BELOW the slope as trim in front
+    // of the panel (2026-10-07), so the outer quarter of each half is board,
+    // not panel. What this guards -- a king post or a z-fight down the
+    // middle -- sits well inside half the width.
+    for (let f = -0.5; f <= 0.501; f += 0.125) {
       const [sx, sy] = proj([WIDTH_FT / 2 + f * halfT, yPanel, DEPTH_FT + POST_W / 2]);
       panel.push(lumaAt(gRes.cpx, sx, sy));
     }

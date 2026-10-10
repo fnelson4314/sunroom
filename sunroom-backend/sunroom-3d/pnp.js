@@ -161,6 +161,37 @@ function projectPoint(eye, Rc, fovYdeg, aspect, W, H, Xw) {
 
 // ─── Levenberg-Marquardt pose solver ──────────────────────────────────────────
 
+// VERTICAL EDGES: a pair [bottom, top] of world points one above the other
+// that the rep clicked on a real vertical line (a 3-wall capture's house
+// corners). Their clicked DIRECTION is the photo's own plumb line, measured
+// over hundreds of pixels, so it is far more precise than either endpoint.
+// One residual per edge: the angle between the projected world vertical and
+// the clicked line, in degrees, times weights.vertK. Without it the fit traded
+// plumb for a few px on the ground flags and the whole structure leaned
+// (e4f77f4d, 2026-10-07). Carried on the weights array so every solver path
+// gets it with no signature change.
+function pushVerticalEdges(res, eye, Rc, fovY, worldPts, imagePts, aspect, W, H, weights) {
+  if (!weights || !weights.vertPairs) return;
+  for (const [b, t] of weights.vertPairs) {
+    if (!worldPts[t] || !imagePts[t]) continue;
+    const pb = projectPoint(eye, Rc, fovY, aspect, W, H, worldPts[b]);
+    const pt = projectPoint(eye, Rc, fovY, aspect, W, H, worldPts[t]);
+    const drawn = Math.atan2(pt[0] - pb[0], pb[1] - pt[1]);
+    const clicked = Math.atan2(
+      imagePts[t][0] - imagePts[b][0], imagePts[b][1] - imagePts[t][1],
+    );
+    res.push(((drawn - clicked) * 180 / Math.PI) * weights.vertK);
+  }
+}
+
+// A weight is a number (both image axes) or [wu, wv] (horizontal, vertical).
+// Returns the per-axis sqrt weights the residuals are scaled by.
+function axisWeights(weights, i) {
+  if (!weights) return [1, 1];
+  const w = weights[i];
+  return Array.isArray(w) ? [Math.sqrt(w[0]), Math.sqrt(w[1])] : [Math.sqrt(w), Math.sqrt(w)];
+}
+
 // params: [ex,ey,ez, rx,ry,rz] (+ optional fovY as params[6] when optimizeFov)
 // weights: optional per-point importance. We weight the GROUND markers far more
 // than the top ones — see solveCamera for why. Weighted least squares minimises
@@ -172,10 +203,11 @@ function residuals(params, fovYfixed, worldPts, imagePts, aspect, W, H, weights)
   const res = [];
   for (let i = 0; i < worldPts.length; i++) {
     const [u, v] = projectPoint(eye, Rc, fovY, aspect, W, H, worldPts[i]);
-    const ws = weights ? Math.sqrt(weights[i]) : 1;
-    res.push((u - imagePts[i][0]) * ws);
-    res.push((v - imagePts[i][1]) * ws);
+    const [wu, wv] = axisWeights(weights, i);
+    res.push((u - imagePts[i][0]) * wu);
+    res.push((v - imagePts[i][1]) * wv);
   }
+  pushVerticalEdges(res, eye, Rc, fovY, worldPts, imagePts, aspect, W, H, weights);
   // Gentle gravity regularizer: Rc[1][0] is the world-Y component of the
   // camera's RIGHT axis � zero when the camera is held level. Hand-held capture
   // photos are near-level, but the free pose rolls a few degrees to soak up
@@ -316,10 +348,11 @@ function residualsLevel(params, fovYfixed, worldPts, imagePts, aspect, W, H, wei
   const res = [];
   for (let i = 0; i < worldPts.length; i++) {
     const [u, v] = projectPoint(eye, Rc, fovY, aspect, W, H, worldPts[i]);
-    const ws = weights ? Math.sqrt(weights[i]) : 1;
-    res.push((u - imagePts[i][0]) * ws);
-    res.push((v - imagePts[i][1]) * ws);
+    const [wu, wv] = axisWeights(weights, i);
+    res.push((u - imagePts[i][0]) * wu);
+    res.push((v - imagePts[i][1]) * wv);
   }
+  pushVerticalEdges(res, eye, Rc, fovY, worldPts, imagePts, aspect, W, H, weights);
   return res;
 }
 
@@ -654,6 +687,18 @@ function solveCameraThreeWall(pts, dims, photoW, photoH) {
   // are house-plane estimates off a siding line, so they are the ones that
   // should absorb it.
   const weights = worldPts.map((p) => (p[1] > 0 ? 3 : 8));
+  weights.vertPairs = [[3, 0], [2, 1]];
+  // The house corners are the photo's own plumb lines. 40 per degree,
+  // measured over the 39 real 3-wall captures (2026-10-07): total plumb error
+  // 63 -> 41 (about the click-noise floor), ground flags +0.9px on average.
+  // At 15 e4f77f4d still leaned 2.1deg.
+  //
+  // OFF when the under-existing roof-edge clicks are in the fit: those already
+  // pin the side walls' tops, and a strong plumb term pulls against them --
+  // 19ac65d7's wall A slope went from 9.8px off the clicked roofline to 16px
+  // at 40 (test_roof_edge_fit.js). Without the clicks it is the only thing
+  // holding the verticals.
+  weights.vertK = worldPts.length > 6 ? 0 : 40;
 
   return solvePose({
     worldPts,
@@ -943,7 +988,11 @@ function solveCameraThreeWallAutoFit(pts, dims, photoW, photoH) {
   }
 
   const refined = cand.sol;
-  if (refined.meanReprojErr <= base.meanReprojErr * 0.6 && refined.meanReprojErr <= 10) {
+  // 12, not 10: the house top corners' HEIGHT is weighted soft (see
+  // solveCameraThreeWall), so a correct fit carries a few px more mean error
+  // there. e4f77f4d's right answer scored 10.2px and was thrown away for the
+  // typed footprint at 27.9px.
+  if (refined.meanReprojErr <= base.meanReprojErr * 0.6 && refined.meanReprojErr <= 15) {
     console.log(
       `[pnp] 3-wall auto-fit: footprint ${dims.wallW_B.toFixed(1)}x${dims.wallW_C.toFixed(1)}ft ` +
         `-> ${cand.d.wallW_B.toFixed(1)}x${cand.d.wallW_C.toFixed(1)}ft ` +

@@ -17,6 +17,7 @@ import FlowNav from "@/components/FlowNav";
 import { publishExampleDesign } from "@/components/ExamplesSheet";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
+import { setLeaveSaver, setSaveDraftOpener } from "@/utils/leaveSaver";
 import type { Option } from "@/hooks/useConfigureState";
 import {
   blockerTarget,
@@ -106,17 +107,17 @@ export default function ConfigureScreen() {
     if (first) setActiveWallId(first);
   }, [wallIdSignature]);
 
-  // Intercept the header back button on step 1 and confirm before discarding.
-  // Goes through the app's own dialog (utils/confirm.ts) like every other
-  // confirmation: react-native-web's Alert.alert ignores custom buttons, and the
-  // window.confirm this used instead could be switched off permanently by the
-  // browser, which silently turned Back into a dead button.
-  const confirmDiscardAndBack = () =>
-    confirmLeave(
-      "Going back will lose all unsaved configuration. Save a draft first if you want to keep your work.",
-      () => router.back(),
-      { title: "Discard session?", confirmText: "Discard" },
-    );
+  // The header back button on the first step goes back to the PHOTO, and it
+  // loses nothing, so it no longer asks (user, 2026-10-08). It used to warn
+  // that going back threw the configuration away, which was false:
+  // autoSaveDraft publishes the work to the shared session (and updates the
+  // row when there is one), and the memory-hydrate effect above puts it back
+  // when the rep comes forward from the camera. Saving first is what makes
+  // that true on every path, so Back is the same call the flow menu makes.
+  const saveAndBack = async () => {
+    await autoSaveRef.current();
+    router.back();
+  };
 
   // FlowNav lives in the NAVIGATION HEADER, set once per [navigation, currentStep]
   // — so whatever `autoSaveDraft` it captured is frozen until the step changes.
@@ -141,16 +142,23 @@ export default function ConfigureScreen() {
   useEffect(() => {
     autoSaveRef.current = autoSaveDraft;
   });
+  // The Home button saves through this before it leaves, so "your changes are
+  // saved" is true there -- see utils/leaveSaver.ts.
+  useEffect(() => setLeaveSaver(() => autoSaveRef.current()), []);
+  // And the Home dialog's "Save & exit" on a design with no row yet opens the
+  // same save box the footer's "Save & exit" does.
+  useEffect(() => setSaveDraftOpener(() => setShowSaveModal(true)), []);
 
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle: () => (
         <FlowNav current={1} onBeforeNavigate={() => autoSaveRef.current()} />
       ),
+      // The FIRST visible step.
       headerLeft: () =>
-        currentStep === 1 ? (
+        currentStep === getVisibleSteps()[0] ? (
           <TouchableOpacity
-            onPress={confirmDiscardAndBack}
+            onPress={saveAndBack}
             hitSlop={12}
             style={styles.headerBack}
           >
@@ -158,7 +166,7 @@ export default function ConfigureScreen() {
           </TouchableOpacity>
         ) : undefined,
     });
-  }, [navigation, currentStep]);
+  }, [navigation, currentStep, configure.state.roofStyle]);
 
   // Mark the configurator reached so the back-nav menu enables it.
   useEffect(() => {
@@ -189,6 +197,9 @@ export default function ConfigureScreen() {
   // ─── Visible step logic ────────────────────────────────────────────────────
   // Step 5 (wall config) is skipped for roof_only (no walls to configure).
   // Step 6 (roof config) is skipped for under_existing (no new roof).
+  // Step 1 STAYS for roof_only (user, 2026-10-08), showing only the product
+  // line picker so the rep can still change it; the roof SHAPE is asked on
+  // the Roof step.
 
   const getVisibleSteps = (): number[] => {
     const roofStyle = configure.state.roofStyle;
@@ -268,10 +279,23 @@ export default function ConfigureScreen() {
   // Without this, stepping Configure -> Photo -> Configure came back to an
   // empty configurator. Runs once: after that the live state is the truth.
   const hydratedFromMemory = useRef(false);
+  // NOTHING AUTO-SAVES UNTIL THE STARTING STATE IS IN (user, 2026-10-08: a
+  // refresh on the Setup step lost everything). On mount the camera presets
+  // apply AT ONCE -- they give the config walls, so it stops looking empty --
+  // while this restore waits for the catalog. The save-as-you-go effect saw
+  // that preset-only state as an edit and, 0.6s later, published it over the
+  // copy this effect was about to restore. Set here once the memory copy is
+  // in (or there is none), and by the row load once IT lands; a row that
+  // FAILED to load never sets it, because saving the presets over a row that
+  // could not be read would blank a real design.
+  const [startReady, setStartReady] = useState(false);
   useEffect(() => {
     if (params.draftId || loading || hydratedFromMemory.current) return;
-    if (!sessionDraftState) return;
     hydratedFromMemory.current = true;
+    if (!sessionDraftState) {
+      setStartReady(true);
+      return;
+    }
     const meta = sessionDraftState._meta as Record<string, string> | undefined;
     if (meta?.photoUri && !photoUri) setPhotoUri(meta.photoUri);
     if (meta?.box_x1)
@@ -284,10 +308,14 @@ export default function ConfigureScreen() {
     if (meta?.wall_corners && !params.wall_corners)
       setWallCorners(meta.wall_corners);
     configure.hydrateFromDraft(sessionDraftState, allOptions);
+    // Back to the step they were on (a refresh, or a hop back from Photo).
+    const step = Number(meta?.step);
+    if (step >= 1) setCurrentStep(step);
     // Re-apply the camera's presets AFTER hydrating: the rep may have just
     // changed the wall count on the photo screen, and that is newer than the
     // config this memory copy was serialized from.
     applyCapturePresets();
+    setStartReady(true);
   }, [params.draftId, loading, sessionDraftState]);
 
   // ─── Load draft state when resuming ───────────────────────────────────────
@@ -330,6 +358,7 @@ export default function ConfigureScreen() {
           // front wall to the same spec — one wall drawn twice, meeting itself
           // at a corner, with no front wall between them.
           applyCapturePresets();
+          setStartReady(true);
           setSessionName(draft.session_name ?? "");
           setDraftId(draft.id);
           setLoadedDraftId(params.draftId!);
@@ -439,6 +468,8 @@ export default function ConfigureScreen() {
     preset_roof_style:
       configure.state.roofStyle === "under_existing" ? "under_existing" : "",
     preset_existing_roof: configure.state.underExistingShape ?? "",
+    // Which step the rep was on, so a refresh puts them back there.
+    step: String(currentStep),
   });
 
   // Silently persists the current configuration to the draft row, inferring a
@@ -544,6 +575,42 @@ export default function ConfigureScreen() {
     }
     return activeDraftId;
   };
+
+  // SAVED AS THE REP WORKS, not only on a flow jump or Generate (user,
+  // 2026-10-08: a refresh lost everything). The same autoSaveDraft, so the
+  // same rules: with no row it only publishes to the shared session -- which
+  // DesignSession keeps on the device -- and never mints an unasked-for row;
+  // with a row it updates the row, empty-config guard and offline park
+  // included.
+  //
+  // Debounced: 0.6s to the device, 3s to the server, so typing a number is
+  // one write, not one per keystroke. ONLY WHILE THIS SCREEN IS FOCUSED: the
+  // configurator stays mounted under the editor and quote, and a checkpoint
+  // restored there must never be overwritten by this screen's older state.
+  // A row design's first non-empty state is the one it was LOADED with, so
+  // that one is the baseline rather than a save -- otherwise every open
+  // would rewrite the row it just read.
+  const savedJsonRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!startReady || !navigation.isFocused()) return;
+    const state = configure.serializeForDraft();
+    if (looksEmptyConfig(state)) return;
+    const json = JSON.stringify([state, currentStep]);
+    if (draftId && savedJsonRef.current === null) {
+      savedJsonRef.current = json;
+      return;
+    }
+    if (json === savedJsonRef.current) return;
+    const t = setTimeout(
+      () => {
+        if (!navigation.isFocused()) return;
+        savedJsonRef.current = json;
+        void autoSaveRef.current();
+      },
+      draftId ? 3000 : 600,
+    );
+    return () => clearTimeout(t);
+  }, [configure.state, currentStep, draftId, startReady]);
 
   const savingDraftRef = useRef(false);
   const handleSaveDraft = async (name: string) => {

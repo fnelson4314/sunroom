@@ -11,7 +11,7 @@ import { accessToken, refreshSession } from "./auth";
 //   EXPO_PUBLIC_API_URL=https://api.example.com npx expo export -p web
 //
 // It was a hardcoded localhost with a Railway URL commented out above it, which
-// DEPLOYMENT.md calls a prerequisite for any deploy: a web bundle built from it
+// docs/DEPLOYMENT.md calls a prerequisite for any deploy: a web bundle built from it
 // points every device at the BUILDING machine's own localhost. EXPO_PUBLIC_* is
 // inlined at BUILD time, not read at runtime, so this is baked per bundle.
 // Trailing slashes are stripped because the axios paths all start with "/" and
@@ -47,16 +47,29 @@ const DEMO_UNIT_PRICE: Record<string, number> = {
   lin_ft: 30,
 };
 
-function demoPrices(catalog: any) {
+/**
+ * Champion's own product names, made generic: "G1" is their glass package and
+ * "21-LE Cambridge" their door line. Every matcher keyed on one of these words
+ * also accepts the demo word ("Premium"; "Comfort"/"Insulated" already match
+ * without G1), so the demo still prices doors and gable glass. Change a word
+ * here and grep the matchers for its twin.
+ */
+export function demoName(name: string): string {
+  return name.replace(/21-LE Cambridge/gi, "Premium").replace(/\s*\bG1\b/g, "");
+}
+
+export function demoPrices(catalog: any) {
   if (!catalog) return catalog;
   return {
     ...catalog,
     products: (catalog.products ?? []).map((p: any) => ({
       ...p,
+      name: typeof p.name === "string" ? demoName(p.name) : p.name,
       base_price: DEMO_LINE_PRICE[p.wall_system] ?? 20000,
     })),
     options: (catalog.options ?? []).map((o: any) => ({
       ...o,
+      name: typeof o.name === "string" ? demoName(o.name) : o.name,
       unit_price: DEMO_UNIT_PRICE[o.unit_type] ?? 250,
     })),
   };

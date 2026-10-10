@@ -24,7 +24,50 @@
  * to a constant and never reads the environment at runtime.
  */
 
-export const IS_DEMO = process.env.EXPO_PUBLIC_BRAND === "demo";
+/**
+ * THE HIDDEN SWITCH (user, 2026-10-09): the same deployed web app can flip
+ * into the demo brand on a device, with no second build. A press-and-hold on
+ * the brand wordmark (login) or the account email (home) calls this.
+ *
+ * It is a localStorage flag read ONCE at module load, then a full reload,
+ * because the palette is baked into every StyleSheet at import time and the
+ * catalog cache key depends on it too. Re-rendering could never reach either.
+ * Web only: native AsyncStorage is async and cannot be read at import.
+ */
+const DEMO_KEY = "sunroom.demoMode";
+
+function readDemoFlag(): boolean {
+  try {
+    return (globalThis as any).localStorage?.getItem(DEMO_KEY) === "1";
+  } catch {
+    return false; // private window with storage blocked: the real build
+  }
+}
+
+// Declared BELOW the key on purpose: reading DEMO_KEY before its `const`
+// line is a TDZ error, which the try/catch would swallow as "not demo".
+export const IS_DEMO =
+  process.env.EXPO_PUBLIC_BRAND === "demo" || readDemoFlag();
+
+/** False on native, where there is no synchronous storage to flip. */
+export const CAN_TOGGLE_DEMO = (() => {
+  try {
+    return !!(globalThis as any).localStorage?.setItem;
+  } catch {
+    return false;
+  }
+})();
+
+export function setDemoMode(on: boolean) {
+  try {
+    const ls = (globalThis as any).localStorage;
+    if (on) ls.setItem(DEMO_KEY, "1");
+    else ls.removeItem(DEMO_KEY);
+  } catch {
+    return;
+  }
+  (globalThis as any).location?.reload();
+}
 
 type BrandSpec = {
   /** Shown on the login screen, the quote header and the PDF. */

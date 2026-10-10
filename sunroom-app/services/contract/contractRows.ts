@@ -10,7 +10,7 @@
  * accessibilityLabel from here.
  *
  * Kept OUT of the component for the same reason as before, which still holds:
- * `__test_contract.mjs` has to load it without a React renderer to check it
+ * `tests/contract.test.mjs` has to load it without a React renderer to check it
  * against contractMap both ways. A coordinate with no row is an unlabelled
  * control; a row with no coordinate is a label for a mark that does not
  * exist. Neither looks wrong from one file alone.

@@ -1431,6 +1431,46 @@ def _wing_phrase(
     return f"The accent panel above the wall panels is {mats.pop()}. "
 
 
+def _cover_posts_phrase(cover_posts, is_gable, gable_solid):
+    """(posts noun phrase, centre-post sentence) for a patio cover.
+
+    THE COUNT IS A KNOWN VALUE, and without it the model draws its prior
+    (user, 2026-10-07, session e4f77f4d): a 12x12 gable cover with six posts
+    in view came back with four -- one at each corner -- and the centre post
+    under the peak cut down to a king-post stub above the beam, a truss the
+    model has seen on a thousand porches. The raw gptout- output shows it, so
+    it is the model, not the re-lock. The instruction said only "slim solid
+    posts at the front", which is not even where a gable's posts stand.
+
+    Same fix as the door WIDTH (2026-09-08): state the fact the config knows,
+    affirmatively, and the prior has nothing to correct. The count is the
+    posts the camera SEES (coverPostsInView, scene.html), never the config's
+    total -- a post hidden behind another one is not in the composite, and
+    naming it is an instruction to paint it.
+
+    The centre post gets its own sentence because it is the one the model
+    shortened: it carries on as the king post to the peak on an OPEN gable,
+    so it reads as one member ground to peak. A SOLID gable has no king post
+    (the panel covers it), so there it only stands under the peak.
+
+    None or a missing count returns (None, "") and the caller keeps its old
+    wording, except that a GABLE no longer says "at the front".
+    """
+    n = (cover_posts or {}).get("inView")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        return None, ""
+    noun = f"{n} slim solid posts" if n > 1 else "one slim solid post"
+    centre = ""
+    if is_gable and cover_posts.get("centreInView"):
+        centre = (
+            "One stands in the middle of the gable end, directly under the peak. "
+            if gable_solid else
+            "One stands in the middle of the gable end and runs from the ground "
+            "straight up to the peak. "
+        )
+    return noun, centre
+
+
 def build_gpt_instruction(
     wall_system: str = "",
     wall_color: str = "white",
@@ -1455,6 +1495,10 @@ def build_gpt_instruction(
     # with a knee-high panel across it. None fails CLOSED (see
     # _screen_kneewall_drawn).
     screen_options: dict | None = None,
+    # ROOF ONLY: {"inView": 6, "centreInView": True} from the renderer -- the
+    # posts the camera can see. None (older renderer, harness) keeps the old
+    # wording with no count. See _cover_posts_phrase.
+    cover_posts: dict | None = None,
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -1548,7 +1592,7 @@ def build_gpt_instruction(
     # a thin sill. The failure is bimodal, so it is a discrete "wall or sill"
     # decision rather than a proportion being misjudged, and nothing about the
     # input predicts which way it goes (not the drawn proportion, not the source
-    # resolution, not input_fidelity - see TODO.md).
+    # resolution, not input_fidelity - see docs/TODO.md).
     #
     # It points at the COMPOSITE rather than asserting the band is continuous.
     # That matters: a clause saying the kneewall "runs the full length of the
@@ -1669,6 +1713,10 @@ def build_gpt_instruction(
         # explicit that a fourth length bump should trigger re-running the
         # short-vs-long A/B, not another bump. The list says the same thing in
         # ~70 fewer characters.
+        posts, centre = _cover_posts_phrase(
+            cover_posts, bool(roof_only_opts.get("gable")),
+            bool(roof_only_opts.get("gableSolid")),
+        )
         filled = [
             name
             for key, name in (
@@ -1686,13 +1734,13 @@ def build_gpt_instruction(
             )
             verb = "is filled with a solid panel" if len(filled) == 1 else "are filled with solid panels"
             roof_only_clause = (
-                "The roof rests on slim solid posts and a ledger on the house "
-                f"wall. Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. Above the beam, {parts} {verb}, exactly as drawn. "
+                f"The roof rests on {posts or 'slim solid posts'} and a ledger on the house "
+                f"wall. {centre}Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. Above the beam, {parts} {verb}, exactly as drawn. "
             )
         else:
             roof_only_clause = (
-                "The roof rests on slim solid posts at the front and a ledger "
-                "on the house wall. Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. "
+                f"The roof rests on {posts or ('slim solid posts' if roof_only_opts.get('gable') else 'slim solid posts at the front')} and a ledger "
+                f"on the house wall. {centre}Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. "
             )
 
         # OPEN GABLE END (user, 2026-09-06). Conditional like every other

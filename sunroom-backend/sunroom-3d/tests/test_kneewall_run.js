@@ -33,11 +33,11 @@ assert.ok(block.length > 200, "could not isolate the kneewall run block");
 // stopping on it still reads as a termination — which is what the 2026-08-22
 // fix was really buying, and what must not be lost by closing the gap.
 assert.ok(
-  /atWallStart \? structFw :/.test(block),
+  /atWallStart \? endFw\[0\] :/.test(block),
   "a run starting at the first unit must butt the corner post, not inset past it",
 );
 assert.ok(
-  /atWallEnd \? wallW - structFw :/.test(block),
+  /atWallEnd \? wallW - endFw\[1\] :/.test(block),
   "a run ending at the last unit must butt the far corner post",
 );
 
@@ -45,14 +45,14 @@ assert.ok(
 // kneewall and get the end cap; pushing them to the corner post would run the
 // band across a doorway, which is the failure the end caps exist to prevent.
 assert.ok(
-  /unitSpans\[i\]\.x0 \+ sfw/.test(block) && /unitSpans\[j\]\.x1 - sfw/.test(block),
+  /unitSpans\[i\]\.x0 \+ sfwOf\(i\)/.test(block) && /unitSpans\[j\]\.x1 - sfwOf\(j\)/.test(block),
   "internal run ends must still inset by the unit's side frame",
 );
 
 // And the stacking bug itself: the outer end must not be expressed in terms of
-// the unit span, which already carries the `curX = fw` inset.
+// the unit span, whose outer end sits under the corner post.
 assert.ok(
-  !/const x0 = unitSpans\[i\]\.x0 \+ sfw;/.test(block),
+  !/const x0 = unitSpans\[i\]\.x0 \+ sfwOf\(i\);/.test(block),
   "the outer end must not be derived from the unit span — that is what stacked the two insets",
 );
 console.log("kneewall run: outer ends butt the corner post, internal ends keep the frame inset");

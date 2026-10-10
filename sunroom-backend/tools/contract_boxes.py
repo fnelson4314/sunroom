@@ -38,7 +38,7 @@ embeds, including the ten specific boxes this used to miss. Retune nothing here
 without running it: every one of these four was measured, and a change that
 fixes recall by wrecking precision looks like progress until you read the page.
 
-Output (default: the current directory):
+Output (default: tools/contract_output/):
   contract-boxes-p<N>.png   the page with every box numbered
   contract-boxes.json       {page, n, x, y, side} per box, in PDF points
 
@@ -289,7 +289,10 @@ def main():
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
         "~/Downloads/Champion Paperwork.pdf"
     )
-    out = sys.argv[2] if len(sys.argv) > 2 else "."
+    out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "contract_output"
+    )
+    os.makedirs(out, exist_ok=True)
     doc = pdfium.PdfDocument(src)
     every = []
     every_rule = []

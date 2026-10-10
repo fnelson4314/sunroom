@@ -35,7 +35,7 @@ of what was actually done, including four things that bit on the way.
    The deployment id is the `id=` in the Build Logs URL `railway up` prints.
 
    This is also the nixpacks-fallback risk that parked the `.railway/railway.ts`
-   migration in TODO.md, arriving by a different door: any time the Dockerfile
+   migration in docs/TODO.md, arriving by a different door: any time the Dockerfile
    is not at the archive root, the builder choice in `railway.json` is moot.
 
 2. **Pin `PORT=3001` on the renderer.** Railway injects `PORT=8080` otherwise,
@@ -266,7 +266,7 @@ device at the building machine's own localhost.
 - The renderer has no public domain.
 - `python tests/test_auth.py` logic aside, sign in as a NON-admin and confirm a
   session belonging to another rep 404s — the same probe recorded in
-  DEPLOYMENT.md §4a.
+  docs/DEPLOYMENT.md §4a.
 
 ## Known costs and limits
 

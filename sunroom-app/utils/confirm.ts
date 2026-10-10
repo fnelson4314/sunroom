@@ -17,6 +17,9 @@ import { Alert, Platform } from "react-native";
  * change: `confirmLeave(message, onConfirm, opts)` still reads the same.
  */
 
+/** true = confirm, false = cancel/dismiss, "alt" = the optional third button. */
+export type DialogResult = boolean | "alt";
+
 export type DialogRequest = {
   title: string;
   message: string;
@@ -24,7 +27,9 @@ export type DialogRequest = {
   /** null hides the cancel button, which is what makes a one-button notice. */
   cancelText: string | null;
   destructive: boolean;
-  resolve: (confirmed: boolean) => void;
+  /** An optional third action (ConfirmModal draws it as the main button). */
+  altText?: string | null;
+  resolve: (result: DialogResult) => void;
 };
 
 type Presenter = (d: DialogRequest) => void;
@@ -75,7 +80,7 @@ export function _clearDialogPresenter(fn: Presenter) {
 
 function ask(
   d: Omit<DialogRequest, "resolve">,
-): Promise<boolean> {
+): Promise<DialogResult> {
   return new Promise((resolve) => {
     const present = slot()[PRESENTER_KEY];
     if (present) {
@@ -103,7 +108,10 @@ function ask(
   });
 }
 
-/** Two-button confirm. `onConfirm` runs only if the user confirms. */
+/**
+ * Two-button confirm. `onConfirm` runs only if the user confirms. `alt` adds a
+ * third button, whose handler runs instead when that one is pressed.
+ */
 export function confirmLeave(
   message: string,
   onConfirm: () => void,
@@ -112,16 +120,21 @@ export function confirmLeave(
     confirmText = "Leave",
     cancelText = "Stay",
     destructive = true,
+    alt,
   }: {
     title?: string;
     confirmText?: string;
     cancelText?: string;
     destructive?: boolean;
+    alt?: { text: string; onPress: () => void };
   } = {},
 ) {
-  ask({ title, message, confirmText, cancelText, destructive }).then((ok) => {
-    if (ok) onConfirm();
-  });
+  ask({ title, message, confirmText, cancelText, destructive, altText: alt?.text ?? null }).then(
+    (result) => {
+      if (result === "alt") alt?.onPress();
+      else if (result === true) onConfirm();
+    },
+  );
 }
 
 /**

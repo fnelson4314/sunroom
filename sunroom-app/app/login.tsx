@@ -2,6 +2,7 @@ import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column } from "@/components/ui/Layout";
 import { Brand } from "@/constants/Brand";
+import { promptDemoToggle } from "@/utils/demoMode";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
@@ -10,6 +11,7 @@ import { useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -59,7 +61,10 @@ export default function LoginScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <Column style={styles.card}>
           <View style={styles.brand}>
-            <Text style={styles.company}>{Brand.company}</Text>
+            {/* Press and hold: the hidden demo switch (utils/demoMode). */}
+            <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
+              <Text style={[styles.company, { userSelect: "none" } as any]}>{Brand.company}</Text>
+            </Pressable>
             <View style={styles.stripe} />
             <Text style={styles.tagline}>SUNROOM DESIGNER</Text>
           </View>

@@ -1,4 +1,5 @@
 import { ExamplesButton } from "@/components/ExamplesSheet";
+import { IS_DEMO } from "@/constants/Brand";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
@@ -104,7 +105,8 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   return (
     <>
       <View style={styles.row}>
-      <ExamplesButton />
+      {/* Not in demo mode: they are photos of real customers' finished jobs. */}
+      {!IS_DEMO && <ExamplesButton />}
       <Pressable
         style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}
         onPress={() => setOpen(true)}

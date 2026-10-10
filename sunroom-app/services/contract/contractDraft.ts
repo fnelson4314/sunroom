@@ -135,5 +135,25 @@ export function saveContractDraft(
   void write.catch(() => {});
 }
 
+/**
+ * Remove every contract draft on this device. Called on SIGN-OUT.
+ *
+ * A draft holds the customer's name, address, phone, email, price and GreenSky
+ * application id, in plain browser storage, on an iPad reps may share. Leaving
+ * them for the next person to sign in on that device is a privacy leak
+ * (security audit, 2026-10-05). Only this file's own keys: the offline queue
+ * must NOT go, because it can hold a render the rep was promised and has not
+ * uploaded yet. Never throws -- signing out must always work.
+ */
+export async function clearContractDrafts(): Promise<void> {
+  try {
+    const all = await AsyncStorage.getAllKeys();
+    const mine = all.filter((k) => k.startsWith("sunroom.contract.draft."));
+    if (mine.length) await AsyncStorage.multiRemove(mine);
+  } catch {
+    // Storage blocked or unavailable: nothing could have been stored either.
+  }
+}
+
 export { EMPTY as EMPTY_OVERRIDES };
 export type { CheckboxId, TextFieldId };

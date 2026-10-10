@@ -36,7 +36,7 @@ export type RepStat = {
  * already fetches — a stats endpoint would be a second implementation of "what
  * counts as a win" living a service away from the badge that displays it.
  *
- * Mirrored by `node __test_rep_stats.mjs`; change one, change the other.
+ * Mirrored by `node tests/rep_stats.test.mjs`; change one, change the other.
  */
 export function repStats(rows: Row[]): RepStat[] {
   const by = new Map<string, RepStat>();

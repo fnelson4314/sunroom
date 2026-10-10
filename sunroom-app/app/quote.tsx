@@ -27,7 +27,7 @@ import {
   shareUrlFor,
   updateSession,
 } from "@/services/api";
-import { Brand } from "@/constants/Brand";
+import { Brand, IS_DEMO } from "@/constants/Brand";
 // STATIC imports, and that is the whole point. A dynamic import() makes Metro
 // split these into a lazy chunk — measured at 746KB — and there is NO service
 // worker on this deployment, so that chunk is a live network fetch at the
@@ -344,7 +344,7 @@ export default function QuoteScreen() {
     setPricingResult(null);
     if (priceBreakdown || !session?.draft_state) return;
     // Captured before the await so the .then() does not need a non-null
-    // assertion — __test_quote_pricing_load.mjs runs this block as PLAIN JS and
+    // assertion — tests/quote_pricing_load.test.mjs runs this block as PLAIN JS and
     // a TS-only `!` is a syntax error there.
     const draftState = session.draft_state;
     getFullCatalog()
@@ -428,6 +428,9 @@ export default function QuoteScreen() {
   const repricedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!sessionId || !session) return;
+    // Demo prices are placeholders. Writing one onto a row would replace a
+    // real customer's quoted total with a made-up number.
+    if (IS_DEMO) return;
     if (!(rebuiltTotal > 0)) return;
     const stored = parseFloat(session.total_price || "0");
     if (Math.abs(stored - rebuiltTotal) < 0.5) return;
@@ -897,7 +900,7 @@ ${
       console.warn("Share failed:", e);
       notice(
         "Could not create a share link. If this keeps happening the database " +
-          "may be missing the `share_token` column - see the migration in TODO.md.",
+          "may be missing the `share_token` column - see the migration in docs/TODO.md.",
         "Share failed",
       );
     } finally {
@@ -1679,16 +1682,19 @@ ${
           {/* Champion's own form, filled from this design. Beside Export PDF
               because they are the two things the rep leaves behind, and one is
               the proposal while the other is the contract. */}
-          <Button
-            label="Export contract"
-            icon="file-text"
-            size="lg"
-            variant="secondary"
-            onPress={handleExportContract}
-            loading={exportingContract}
-            disabled={printing || exporting}
-            fill
-          />
+          {/* Not in demo mode: it is Champion's own form, name and all. */}
+          {!IS_DEMO && (
+            <Button
+              label="Export contract"
+              icon="file-text"
+              size="lg"
+              variant="secondary"
+              onPress={handleExportContract}
+              loading={exportingContract}
+              disabled={printing || exporting}
+              fill
+            />
+          )}
         </View>
         <View style={styles.secondaryRow}>
           {/* A customer link needs a row on the server. Offline there isn't

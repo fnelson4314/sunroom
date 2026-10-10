@@ -5,10 +5,12 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const tests = [".", "hooks", "components"].flatMap((dir) =>
-  readdirSync(path.join(root, dir)).filter((name) => /^__test_.*\.mjs$/.test(name))
-    .sort().map((name) => path.join(dir, name)),
-);
+// Every check lives in tests/ as <name>.test.mjs and runs with the app root as
+// its working directory.
+const tests = readdirSync(path.join(root, "tests"))
+  .filter((name) => /\.test\.mjs$/.test(name))
+  .sort()
+  .map((name) => path.join("tests", name));
 let failures = 0;
 for (const args of [...tests.map((test) => [test]), ["node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.json"]]) {
   const result = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });

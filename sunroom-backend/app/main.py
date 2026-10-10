@@ -5,6 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import warm_jwks
 from app.observability import init_sentry
+import os
+
 from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
 from app.routers import catalog, sessions, generate, share, gallery
 
@@ -12,7 +14,31 @@ logger = logging.getLogger(__name__)
 
 init_sentry("api")
 
-app = FastAPI(title="Sunroom API")
+# Railway sets these on every deployed service and they never exist on the
+# workstation, so this is "are we serving real customers" without a new env var
+# to forget.
+DEPLOYED = bool(os.getenv("RAILWAY_ENVIRONMENT_ID") or os.getenv("RAILWAY_ENVIRONMENT"))
+
+# FAIL CLOSED in production. AUTH_ENABLED defaults to off so local dev needs no
+# setup, which means a deployed API whose variable was lost or renamed would
+# come up with every request treated as one fake user and nothing looking
+# broken. Refuse to start instead. API only, on purpose: the worker never
+# authenticates anyone and must not be taken down by this.
+if DEPLOYED and not AUTH_ENABLED:
+    raise RuntimeError(
+        "Refusing to start: this is a deployed instance and AUTH_ENABLED is not "
+        "true. Set AUTH_ENABLED=true on the Railway service."
+    )
+
+# The interactive docs and the OpenAPI schema list every route and field. Handy
+# locally; in production they are a map for anyone probing the API, and nothing
+# in the app reads them.
+app = FastAPI(
+    title="Sunroom API",
+    docs_url=None if DEPLOYED else "/docs",
+    redoc_url=None if DEPLOYED else "/redoc",
+    openapi_url=None if DEPLOYED else "/openapi.json",
+)
 
 if not AUTH_ENABLED:
     # Loud, every boot. The whole risk of a convenience switch is that a

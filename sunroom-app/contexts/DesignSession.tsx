@@ -1,4 +1,16 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  clearRecovery,
+  loadRecovery,
+  saveRecovery,
+} from "@/services/sessionRecovery";
 
 // One active design, shared across every screen so navigating between them never
 // loses data. The DB draft row (draftId) is the persistent source of truth for
@@ -184,6 +196,70 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
   const reachStep = (step: number) =>
     setFurthestStep((prev) => (step > prev ? step : prev));
 
+  // ── Survives a refresh (services/sessionRecovery) ─────────────────────────
+  // RESTORED BEFORE ANY SCREEN MOUNTS. The camera decides "brand-new capture,
+  // wipe the session" on mount when it sees no photo, so a restore that landed
+  // a moment later would arrive after the wipe. Children wait for the read --
+  // and the wait is CAPPED and cleared in `finally`, because a gate in front of
+  // the whole app that fails to clear is the AuthProvider bug this file's
+  // neighbours already record.
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    let done = false;
+    const cap = setTimeout(() => {
+      done = true;
+      setRestored(true);
+    }, 1500);
+    (async () => {
+      try {
+        const snap = await loadRecovery();
+        if (snap && !done) {
+          setDraftId(snap.draftId);
+          setLocalId(snap.localId);
+          setPhotoUri(snap.photoUri || "");
+          setCapture((snap.capture as Capture | null) ?? null);
+          setFurthestStep(snap.furthestStep || 0);
+          setLastRender((snap.lastRender as LastRender) ?? null);
+          setDraftState(snap.draftState ?? null);
+          setQuoteDraft(
+            (snap.quoteDraft as { totalPrice: string; priceBreakdown: string } | null) ??
+              null,
+          );
+        }
+      } finally {
+        clearTimeout(cap);
+        if (!done) setRestored(true);
+        done = true;
+      }
+    })();
+  }, []);
+
+  // SAVED AS IT CHANGES, half a second after the last change. Nothing worth
+  // keeping (no photo, no configuration, no row) clears it instead, which is
+  // what resetSession leaves behind -- so Discard & leave and New design throw
+  // the copy away with the design. Not before the restore has run, or the
+  // empty first render would overwrite the copy it is about to read.
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!restored) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      if (!photoUri && !draftState && !draftId) void clearRecovery();
+      else
+        void saveRecovery({
+          savedAt: Date.now(),
+          draftId,
+          localId,
+          photoUri,
+          capture,
+          furthestStep,
+          lastRender,
+          draftState,
+          quoteDraft,
+        });
+    }, 500);
+  }, [restored, draftId, localId, photoUri, capture, furthestStep, lastRender, draftState, quoteDraft]);
+
   const enterSavedSession = (row: SavedSessionRow) => {
     // Already the active design — mid-flow (editor → quote) this fires with the
     // session we are ALREADY on, and re-seeding would replace a lastRender that
@@ -265,7 +341,7 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
         enterSavedSession,
       }}
     >
-      {children}
+      {restored ? children : null}
     </DesignSessionContext.Provider>
   );
 }

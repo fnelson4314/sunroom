@@ -2,7 +2,7 @@
  * WHICH boxes to cross, given a design. The rules — and nothing else.
  *
  * Split from the drawing on purpose: this file is the part that grows to cover
- * the whole contract, and it is pure, so `__test_contract.mjs` can run every
+ * the whole contract, and it is pure, so `tests/contract.test.mjs` can run every
  * rule without a PDF, a browser or a network.
  *
  * ONE STANDARD FOR WHAT GOES IN HERE: the app must be able to derive the answer

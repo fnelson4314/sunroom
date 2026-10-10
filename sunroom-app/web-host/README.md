@@ -67,3 +67,20 @@ deploy shows no branch or commit, a git build shows `main` and a SHA.
 
 The same rule applies to the Railway services for the same reason: both build
 from an image uploaded by `railway up`, not from the repo. See RAILWAY.md.
+
+## The security headers (2026-10-05)
+
+The first route in `vercel.json` adds `nosniff`, `X-Frame-Options: DENY`, a
+referrer policy and a Permissions-Policy to every response, then `continue`s to
+the routing below it. It has to be a ROUTE: this file uses the legacy `routes`
+format, and Vercel refuses a top-level `headers` block beside `routes`.
+
+`camera=(self)` is load-bearing: the capture screen calls `getUserMedia` from
+our own origin, and `camera=()` would kill it. The 3D viewer's iframe is a
+`srcDoc` frame of OUR page, so `X-Frame-Options` (which governs being framed BY
+someone else) does not touch it.
+
+No Content-Security-Policy yet, deliberately. The app talks to Supabase,
+Railway and Sentry, uses `blob:`/`data:` images, and the viewer pulls three.js
+from cdnjs inside the `srcDoc` frame; a wrong enforced CSP blanks the whole app.
+Ship it as `Content-Security-Policy-Report-Only` with a report endpoint first.

@@ -709,6 +709,8 @@ export type ScreenWallSelection = {
   // "not answered" and "answered 0" stay different and the field can be cleared
   // back to auto. Read only through unitCountFor.
   unitCount?: string;
+  /** Typed frame per gap, length units + 1 -- the same as a glass wall's. */
+  frameWidths?: string[];
   gableGlass: GableGlassConfig | null;
 };
 
@@ -771,6 +773,14 @@ export type WallSelection = {
   solidPanelMaterial: SolidMaterial;
   unitWidths: string[];
   unitLocked: boolean[];
+  /**
+   * Inches of FRAME at each gap, length units + 1: [left end, between U1/U2,
+   * ..., right end]. Absent or "" or "0" is zero, which changes nothing
+   * anywhere. A typed frame takes its inches out of what the units share
+   * (unitSpaceIn), draws as frame in the 2D wall and the 3D composite, and
+   * never moves the price -- pricing reads the wall width.
+   */
+  frameWidths?: string[];
   gableGlass: GableGlassConfig | null;
 };
 
@@ -1224,7 +1234,7 @@ function syncDoorStyleAddOns(
   const frenchOpt = allOptions.find(
     (o) =>
       o.category === "wall_type" &&
-      o.name.toLowerCase().includes("cambridge double door"),
+      /(cambridge|premium) double door/i.test(o.name), // premium = demo name
   );
   if (frenchOpt) {
     if (frenchCount > 0) result[frenchOpt.id] = String(frenchCount);
@@ -1234,7 +1244,7 @@ function syncDoorStyleAddOns(
   const entryOpt = allOptions.find(
     (o) =>
       o.category === "wall_type" &&
-      o.name.toLowerCase().includes("cambridge door single"),
+      /(cambridge|premium) door single/i.test(o.name), // premium = demo name
   );
   if (entryOpt) {
     if (entryCount > 0) result[entryOpt.id] = String(entryCount);
@@ -1392,11 +1402,81 @@ export function evenUnlockedWidth(
   return String(Math.round((remaining / free) * 10) / 10);
 }
 
+/**
+ * FRAME WIDTHS (user, 2026-10-08): the rep can type the frame at each wall end
+ * and between each pair of units. They default to ZERO and zero means
+ * "exactly as before" everywhere, so an untouched wall draws, shares and
+ * prices identically. A typed frame is pinned the way a typed unit width is,
+ * and the unlocked units re-share what the frames leave -- which is what lets
+ * an 8 ft 11 in single-unit wall with 11 in of frame come out as an 8 ft
+ * slider with no flag.
+ */
+export const FRAME_WIDTH_MAX_IN = 36; // 3 ft; over it flags in engineeringFlags
+
+/** A glass wall carries `units`; a screen wall's count is its widths list. */
+type FramedWall = { widthIn: string; units?: number; unitWidths?: string[]; frameWidths?: string[] };
+const unitCountOf = (w: FramedWall): number =>
+  typeof w.units === "number" ? w.units : (w.unitWidths?.length ?? 0);
+
+/** Every gap's frame in inches, length units + 1, zeros where nothing typed. */
+export function frameWidthsOf(w: Omit<FramedWall, "widthIn">): number[] {
+  return Array.from({ length: unitCountOf(w as FramedWall) + 1 }, (_, i) =>
+    Math.max(0, parseFloat(w.frameWidths?.[i] ?? "") || 0),
+  );
+}
+
+/** What the units share: the wall less every typed frame. */
+export function unitSpaceIn(w: FramedWall): number {
+  const frames = frameWidthsOf(w).reduce((a, b) => a + b, 0);
+  return Math.max(0, (parseFloat(w.widthIn) || 0) - frames);
+}
+
+/**
+ * EVERY UNIT'S WIDTH AS IT WILL BE BUILT, in inches -- the ONE answer the
+ * engineering check, the 2D drawing and the renderer payload all read.
+ *
+ * Why it exists (user, 2026-10-08): a pinned width the APP moved was judged
+ * on its stale stored value. Dropping a wall from two units to one showed the
+ * operable at 107in, but the stored, pinned 96 was what the check read, so no
+ * flag; clearing a 7in frame did the same at 103in. The box, the drawing and
+ * the render all showed the real number; only the check was reading the
+ * leftover. So nothing reads `unitWidths` raw to judge a unit any more:
+ *
+ *   - ONE unit is whatever the frames leave of the wall, always.
+ *   - Otherwise each stored width (an empty one is the even share) is scaled
+ *     so the units fill the space the frames leave -- exactly what the
+ *     renderer is sent, so what is checked is what is drawn.
+ */
+export function builtUnitWidthsIn(w: FramedWall): number[] {
+  const n = unitCountOf(w);
+  const space = unitSpaceIn(w);
+  if (n <= 0) return [];
+  if (n === 1) return [space];
+  const raw = Array.from({ length: n }, (_, i) => parseFloat(w.unitWidths?.[i] ?? "") || space / n);
+  const sum = raw.reduce((a, b) => a + b, 0);
+  return sum > 0 ? raw.map((x) => (x * space) / sum) : raw;
+}
+
+/**
+ * Re-size the frame list to a new unit count. The two ENDS stay the ends (a
+ * rep who measured the corner post still has it after adding a unit), and
+ * between-gaps keep their index; new gaps start at zero.
+ */
+function resizeFrameWidths(old: string[] | undefined, units: number): string[] | undefined {
+  if (!old || !old.some((v) => parseFloat(v) > 0)) return old;
+  const oldUnits = old.length - 1;
+  return Array.from({ length: units + 1 }, (_, i) => {
+    if (i === 0) return old[0] ?? "";
+    if (i === units) return old[oldUnits] ?? "";
+    return i < oldUnits ? (old[i] ?? "") : "";
+  });
+}
+
 function relayoutGlassWidths(
   w: WallSelection,
   prev?: WallSelection,
 ): string[] {
-  const totalIn = parseFloat(w.widthIn) || 0;
+  const totalIn = unitSpaceIn(w);
   const flags = fixedDoorFlags(w);
   const had = prev ? fixedDoorFlags(prev).some(Boolean) : false;
   if (!flags.some(Boolean) && !had) return w.unitWidths;
@@ -1409,7 +1489,7 @@ function applyGlassDim(
   value: string,
 ): WallSelection {
   if (field !== "widthIn") return { ...w, [field]: value };
-  const totalIn = parseFloat(value) || 0;
+  const totalIn = unitSpaceIn({ ...w, widthIn: value });
   const locked =
     w.unitLocked.length === w.unitWidths.length
       ? w.unitLocked
@@ -1430,14 +1510,17 @@ function applyScreenDim(
   value: string,
 ): ScreenWallSelection {
   if (field !== "widthIn") return { ...w, heightIn: value };
+  // Units are laid out in what the FRAMES leave; the count may move with it.
+  const resized = { ...w, widthIn: value };
   const { unitWidths, unitTypes, unitLocked } = recalcScreenUnits(
-    value,
+    String(unitSpaceIn(resized)),
     w.unitTypes,
     w.unitCount,
   );
   return {
     ...w,
     widthIn: value,
+    frameWidths: resizeFrameWidths(w.frameWidths, unitTypes.length),
     unitWidths,
     unitTypes,
     unitLocked,
@@ -1472,6 +1555,12 @@ export function useConfigureState() {
 
   const setRoofStyle = (style: ConfigureState["roofStyle"]) => {
     setState((prev) => {
+      // RE-PICKING THE SAME STYLE IS A NO-OP. Everything below resets the
+      // style's dependants (the roof shape, the walls), and configure.tsx
+      // re-applies the camera's build type after EVERY hydration -- so coming
+      // back from re-plotting points silently deselected a cover's roof shape
+      // and Generate went red with nothing changed (user, 2026-10-07).
+      if (prev.roofStyle === style) return prev;
       // For roof_only: clear walls entirely (no wall config)
       if (style === "roof_only") {
         return {
@@ -1709,7 +1798,7 @@ export function useConfigureState() {
           const auto = value === null;
           newWidths[unitIndex] = value ?? "";
           newLocked[unitIndex] = !auto;
-          const totalWidth = parseFloat(w.widthIn) || 0;
+          const totalWidth = unitSpaceIn(w);
           const even = evenUnlockedWidth(totalWidth, newWidths, newLocked);
           if (even !== null)
             newLocked.forEach((l, i) => {
@@ -1742,13 +1831,14 @@ export function useConfigureState() {
         walls: prev.screenRoom.walls.map((w) => {
           if (w.id !== wallId) return w;
           const relaid = relayoutScreenUnits(
-            parseFloat(w.widthIn) || 0,
+            unitSpaceIn(w),
             w.unitTypes,
             value,
           );
           return {
             ...w,
             unitCount: value,
+            frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
             unitTypes: relaid.unitTypes,
             unitWidths: relaid.unitWidths,
             unitLocked: relaid.unitTypes.map(() => false),
@@ -1782,7 +1872,7 @@ export function useConfigureState() {
           // Turning a unit into (or out of) a door changes its FIXED 36in width,
           // so the other units have to re-share what's left. Hand-locked widths
           // are respected — only unlocked units absorb the difference.
-          const totalIn = parseFloat(w.widthIn) || 0;
+          const totalIn = unitSpaceIn(w);
           const anyLocked = (w.unitLocked || []).some(Boolean);
           if (anyLocked) {
             // The rep has taken manual control of at least one width, so the
@@ -1802,11 +1892,52 @@ export function useConfigureState() {
           const relaid = relayoutScreenUnits(totalIn, newTypes, w.unitCount);
           return {
             ...w,
+            frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
             unitTypes: relaid.unitTypes,
             unitWidths: relaid.unitWidths,
             unitLocked: Array.from(
               { length: relaid.unitTypes.length },
               (_, i) => w.unitLocked?.[i] ?? false,
+            ),
+          };
+        }),
+      },
+    }));
+
+  /**
+   * A screen wall's frame at one gap. Same rule as setWallFrameWidth, with
+   * the screen room's own one: a DOOR keeps its fixed 36in leaf. The unit
+   * COUNT does not move on a frame edit -- the rep is typing into a box whose
+   * position depends on it, so re-counting would move the box under his
+   * finger. Pinned widths stay; every other panel shares what is left.
+   */
+  const setScreenFrameWidth = (
+    wallId: "A" | "B" | "C",
+    gapIndex: number,
+    value: string,
+  ) =>
+    setState((prev) => ({
+      ...prev,
+      screenRoom: {
+        ...prev.screenRoom,
+        walls: prev.screenRoom.walls.map((w) => {
+          if (w.id !== wallId) return w;
+          const n = w.unitWidths.length;
+          const frameWidths = Array.from({ length: n + 1 }, (_, i) => w.frameWidths?.[i] ?? "");
+          frameWidths[gapIndex] = value;
+          const framed = { ...w, frameWidths };
+          const space = unitSpaceIn(framed);
+          const locked = Array.from({ length: n }, (_, i) => !!w.unitLocked?.[i]);
+          const fixed = (i: number) => locked[i] || w.unitTypes[i] === "door";
+          const width = (i: number) =>
+            w.unitTypes[i] === "door" && !locked[i] ? DOOR_UNIT_IN : parseFloat(w.unitWidths[i]) || 0;
+          const taken = w.unitWidths.reduce((s, _, i) => (fixed(i) ? s + width(i) : s), 0);
+          const free = w.unitWidths.filter((_, i) => !fixed(i)).length;
+          const share = free > 0 && space - taken > 0 ? String(Math.round(((space - taken) / free) * 10) / 10) : null;
+          return {
+            ...framed,
+            unitWidths: w.unitWidths.map((uw, i) =>
+              fixed(i) ? String(width(i)) : (share ?? uw),
             ),
           };
         }),
@@ -2257,7 +2388,8 @@ export function useConfigureState() {
       walls: prev.walls.map((w) => {
         if (w.id !== wallId) return w;
         const clamped = Math.max(1, Math.min(12, units));
-        const totalIn = parseFloat(w.widthIn) || 0;
+        const frameWidths = resizeFrameWidths(w.frameWidths, clamped);
+        const totalIn = unitSpaceIn({ ...w, units: clamped, frameWidths });
         const evenWidth =
           totalIn > 0 ? String(Math.round((totalIn / clamped) * 10) / 10) : "";
         // Keep locked widths, redistribute remaining among unlocked
@@ -2269,9 +2401,13 @@ export function useConfigureState() {
           if (i < w.unitWidths.length && oldLocked[i]) return w.unitWidths[i];
           return evenWidth;
         });
+        // ONE unit has nothing to share with, so a pin on it is meaningless:
+        // it is the whole of what the frames leave, and it is stored that
+        // way so nothing downstream can read a leftover pinned width.
         const newLocked = Array.from({ length: clamped }, (_, i) =>
-          i < oldLocked.length ? oldLocked[i] : false,
+          clamped > 1 && i < oldLocked.length ? oldLocked[i] : false,
         );
+        if (clamped === 1 && totalIn > 0) newWidths[0] = String(Math.round(totalIn * 10) / 10);
         const newPanelTypes = Array.from(
           { length: clamped },
           (_, i) => w.panelTypes[i] ?? "fixed_glass",
@@ -2306,6 +2442,7 @@ export function useConfigureState() {
         const relaid = {
           ...w,
           units: clamped,
+          frameWidths,
           unitWidths: newWidths,
           panelTypes: newPanelTypes,
           unitDoorStyles: newDoorStyles,
@@ -2313,6 +2450,7 @@ export function useConfigureState() {
         return {
           ...w,
           units: clamped,
+          frameWidths,
           unitWidths: relayoutGlassWidths(relaid),
           unitLocked: newLocked,
           panelTypes: newPanelTypes,
@@ -2355,7 +2493,7 @@ export function useConfigureState() {
         const auto = value === null;
         newWidths[unitIndex] = value ?? "";
         newLocked[unitIndex] = !auto;
-        const totalIn = parseFloat(w.widthIn) || 0;
+        const totalIn = unitSpaceIn(w);
         const even = evenUnlockedWidth(totalIn, newWidths, newLocked);
         if (even !== null)
           newLocked.forEach((l, i) => {
@@ -2370,6 +2508,45 @@ export function useConfigureState() {
             Math.round((totalIn / w.units) * 10) / 10,
           );
         return { ...w, unitWidths: newWidths, unitLocked: newLocked };
+      }),
+    }));
+
+  /**
+   * The frame at ONE gap: 0 is the left end, `units` the right end, the rest
+   * between units. A typed frame is pinned by being typed (there is no "auto"
+   * frame, only zero), and the unlocked units re-share what is left -- the
+   * same share a unit-width edit uses, so the two cannot disagree.
+   */
+  const setWallFrameWidth = (
+    wallId: "A" | "B" | "C",
+    gapIndex: number,
+    value: string,
+  ) =>
+    setState((prev) => ({
+      ...prev,
+      walls: prev.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const frameWidths = Array.from(
+          { length: w.units + 1 },
+          (_, i) => w.frameWidths?.[i] ?? "",
+        );
+        frameWidths[gapIndex] = value;
+        const framed = { ...w, frameWidths };
+        const locked =
+          w.units > 1 && w.unitLocked.length === w.units
+            ? w.unitLocked
+            : Array(w.units).fill(false);
+        const widths = Array.from({ length: w.units }, (_, i) => w.unitWidths[i] ?? "");
+        const even = evenUnlockedWidth(unitSpaceIn(framed), widths, locked);
+        const unitWidths =
+          even === null ? widths : widths.map((uw, i) => (locked[i] ? uw : even));
+        // Fixed-width doors keep their 36in leaf; relayout only acts when
+        // the wall has one, and shares the rest of the unit space.
+        return {
+          ...framed,
+          unitLocked: locked,
+          unitWidths: relayoutGlassWidths({ ...framed, unitWidths }),
+        };
       }),
     }));
 
@@ -2973,7 +3150,7 @@ export function useConfigureState() {
   // NOW LOAD-BEARING: `blockerTarget` (below the hook) reads it back so the
   // summary screen can make each line a button that jumps to the field. A new
   // blocker written without one still renders, as plain text with no jump, and
-  // __test_blockers.mjs fails on it.
+  // tests/blockers.test.mjs fails on it.
   const generateBlockers = (wallCorners?: string | null): string[] => {
     const out: string[] = [];
     // A patio cover has no walls, so it has no wall SYSTEM to choose — the
@@ -3106,7 +3283,7 @@ export function useConfigureState() {
     if (state.roofStyle === "roof_only") {
       if (!state.roofType) out.push("Step 6: choose a roof type");
       if (!state.roofOnlySubStyle)
-        out.push("Step 1: choose a roof shape (gable or studio)");
+        out.push("Step 6: choose a roof shape (gable or studio)");
       // A roof-only has no walls, so these ARE its geometry — nothing else in
       // the payload can stand in for them. Blank ones used to render a
       // hardcoded 18x10ft roof at a guessed height, which looks like a real
@@ -3218,15 +3395,18 @@ export function useConfigureState() {
       // wall width so the renderer lays units out without a gap/overflow (mirrors
       // the screen-room path). Omitted before, so the 3D composite ignored every
       // width override the 2D visualizer showed.
-      unitWidths: (() => {
-        if (wall.unitWidths.length !== wall.units) return [];
-        const target = parseFloat(wall.widthIn) || 0;
-        const raw = wall.unitWidths.map((w) => parseFloat(w) || 0);
-        const sum = raw.reduce((a, b) => a + b, 0);
-        return sum > 0
-          ? raw.map((w) => String(Math.round(((w * target) / sum) * 10) / 10))
-          : [];
-      })(),
+      // Units are normalized onto the space the FRAMES leave, so units plus
+      // frames add up to the wall exactly as the 2D drawing shows them.
+      // builtUnitWidthsIn is the same number the engineering check judges.
+      unitWidths:
+        wall.unitWidths.length === wall.units || wall.units === 1
+          ? builtUnitWidthsIn(wall).map((w) => String(Math.round(w * 10) / 10))
+          : [],
+      // [left end, between..., right end] inches. Sent only when one is
+      // typed: an all-zero wall sends nothing and renders exactly as before.
+      frameWidths: frameWidthsOf(wall).some((f) => f > 0)
+        ? frameWidthsOf(wall)
+        : undefined,
       unitTransomHeights: wall.unitTransomHeights.map(
         (h) => h || state.defaultTransomHeightIn,
       ),
@@ -3295,13 +3475,12 @@ export function useConfigureState() {
       // the last unit overhangs / leaves a gap. Target the EXACT wall width —
       // targeting the CEILED width stretched every unit to fill up to 11" of
       // width the wall doesn't actually have.
-      const targetIn = parseFloat(wall.widthIn) || 0;
-      const raw = wall.unitWidths.map((w) => parseFloat(w) || 0);
-      const rawSum = raw.reduce((a, b) => a + b, 0);
-      const unitWidths =
-        rawSum > 0
-          ? raw.map((w) => String(Math.round((w * targetIn) / rawSum * 10) / 10))
-          : [];
+      // builtUnitWidthsIn: normalized onto the space the FRAMES leave, the
+      // same rule as a glass wall.
+      const unitWidths = wall.unitWidths.length
+        ? builtUnitWidthsIn(wall).map((w) => String(Math.round(w * 10) / 10))
+        : [];
+      const frames = frameWidthsOf(wall);
 
       const kneewall = state.screenRoom.kneewall;
       return {
@@ -3315,6 +3494,7 @@ export function useConfigureState() {
         units,
         panelTypes,
         unitWidths,
+        frameWidths: frames.some((f) => f > 0) ? frames : undefined,
         // One transom for the whole room, fanned out per unit — except doors,
         // which always get their own auto transom above the fixed 7ft door.
         unitTransomHeights: Array.from({ length: units }, (_, i) => {
@@ -3593,6 +3773,7 @@ export function useConfigureState() {
     setNotes,
     setScreenWallDimension,
     setScreenUnitWidth,
+    setScreenFrameWidth,
     setScreenUnitType,
     setScreenUnitCount,
     setScreenKneewall,
@@ -3615,6 +3796,7 @@ export function useConfigureState() {
     getLineItemDims,
     setDimsOnly,
     setWallUnitWidth,
+    setWallFrameWidth,
   };
 }
 
@@ -3636,7 +3818,7 @@ export function useConfigureState() {
  *   - an unrecognised message returns null and renders as plain text, exactly
  *     as it does today. This can fail to OFFER a jump; it can never send the
  *     rep somewhere wrong.
- *   - `__test_blockers.mjs` sweeps every message the rules can produce through
+ *   - `tests/blockers.test.mjs` sweeps every message the rules can produce through
  *     this function and fails on a null, so a blocker written WITHOUT the
  *     prefix is caught here rather than shipping as a dead row.
  *
@@ -3742,9 +3924,11 @@ export const ENGINEERING_LIMITS = {
 
 export type EngineeringFlag = {
   /** Which control goes red. */
-  field: "mountHeight" | "wallHeight" | "wallWidth" | "unitWidth";
+  field: "mountHeight" | "wallHeight" | "wallWidth" | "unitWidth" | "frameWidth";
   wallId?: "A" | "B" | "C";
   unitIndex?: number;
+  /** Which frame gap, for a frameWidth flag: 0 = left end, units = right end. */
+  frameIndex?: number;
   /** The step it is on, so the blocker list can say where to go. */
   step: 1 | 5;
   /**
@@ -3771,6 +3955,27 @@ export type EngineeringFlag = {
  * for the same reason -- its own walls are governed by the 48in panel rule
  * unitCountFor already enforces.
  */
+/** A frame over 3 ft, on a glass OR a screen wall. Hard: the user said flag. */
+function pushFrameFlags(
+  w: FramedWall & { id: "A" | "B" | "C" },
+  out: EngineeringFlag[],
+): void {
+  const n = unitCountOf(w);
+  frameWidthsOf(w).forEach((f, gap) => {
+    if (f <= FRAME_WIDTH_MAX_IN) return;
+    const where =
+      gap === 0 ? "left end" : gap === n ? "right end" : `between units ${gap} and ${gap + 1}`;
+    out.push({
+      field: "frameWidth",
+      wallId: w.id,
+      frameIndex: gap,
+      step: 5,
+      override: false,
+      message: `Wall ${w.id} frame at the ${where} is ${ftInLabel(f)}, over the ${ftInLabel(FRAME_WIDTH_MAX_IN)} maximum.`,
+    });
+  });
+}
+
 export function engineeringFlags(state: ConfigureState): EngineeringFlag[] {
   const L = ENGINEERING_LIMITS;
   const out: EngineeringFlag[] = [];
@@ -3789,8 +3994,12 @@ export function engineeringFlags(state: ConfigureState): EngineeringFlag[] {
     });
 
   // A screen room's walls are the 2in system's own problem and no rule was
-  // given for them. Everything past here is a 4in or 6in glass room.
-  if (sys === "2_inch") return out;
+  // given for them -- except the frame maximum, which the user gave for both
+  // (2026-10-08). Everything past here is a 4in or 6in glass room.
+  if (sys === "2_inch") {
+    for (const w of state.screenRoom?.walls ?? []) pushFrameFlags(w, out);
+    return out;
+  }
 
   const season = sys === "4_inch" ? "3-season" : "all-season";
   const build = newRoof ? "new build" : "room under an existing roof";
@@ -3823,15 +4032,16 @@ export function engineeringFlags(state: ConfigureState): EngineeringFlag[] {
     // share. A second definition of "is this a slider" is the drift this
     // codebase keeps paying for, and here it would put a red box on a fixed
     // pane or miss a door the rep switched back to sliding.
-    const wallW = parseFloat(w.widthIn) || 0;
+    // Units share what the frames leave, so a typed frame can take a unit
+    // back under the 8 ft maximum (user, 2026-10-08).
+    pushFrameFlags(w, out);
+    const built = builtUnitWidthsIn(w);
     w.panelTypes.forEach((pt, i) => {
       const style = w.unitDoorStyles[i] ?? "sliding";
       if (!unitSlides(pt, style)) return;
-      // The SHOWN width: an unset entry is the wall shared evenly, which is
-      // what the box under the drawing displays and what gets built.
-      const uw =
-        parseFloat(w.unitWidths[i] ?? "") ||
-        (w.units > 0 ? wallW / w.units : 0);
+      // The BUILT width, never the stored one: a pinned value the app has
+      // since re-laid (unit count, frames) is stale -- see builtUnitWidthsIn.
+      const uw = built[i] ?? 0;
       if (uw <= 0) return;
       const isDoor = pt === "door" || pt === "door_t";
       const kind = isDoor ? "door" : "window";

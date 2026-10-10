@@ -15,6 +15,15 @@ type Props = {
   destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  /**
+   * An optional THIRD action, drawn as the main button across the top with
+   * cancel and confirm side by side beneath it. The Home button's "Save &
+   * exit" on a never-saved design (user, 2026-10-08): three buttons in one
+   * row truncate at this card's width, and the way to keep the work should be
+   * the obvious one.
+   */
+  altLabel?: string | null;
+  onAlt?: () => void;
 };
 
 // The shared RN-Modal shell for rich confirm dialogs (more than a yes/no
@@ -29,6 +38,8 @@ export default function ConfirmModal({
   destructive,
   onConfirm,
   onCancel,
+  altLabel,
+  onAlt,
 }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
@@ -46,7 +57,10 @@ export default function ConfirmModal({
             <Text style={styles.title}>{title}</Text>
           </View>
           {typeof body === "string" ? <Text style={styles.body}>{body}</Text> : body}
-          <View style={styles.buttons}>
+          {altLabel && onAlt ? (
+            <Button label={altLabel} variant="primary" onPress={onAlt} fill />
+          ) : null}
+          <View style={[styles.buttons, altLabel && onAlt ? styles.buttonsUnderAlt : null]}>
             {cancelLabel === null ? null : (
               <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
             )}
@@ -108,4 +122,5 @@ const styles = StyleSheet.create({
     lineHeight: leading(FontSize.callout, LineHeight.body),
   },
   buttons: { flexDirection: "row", gap: Space.md, marginTop: Space.xs },
+  buttonsUnderAlt: { marginTop: 0 },
 });

@@ -37,6 +37,23 @@ export function wallLetters(wallCombo: WallCombo): {
     : { left: "B", right: "C", side: "C", front: "B" };
 }
 
+// The CORNER each outer top point sits on, which is not always the wall's own
+// letter (user, 2026-10-08). On a BC build the far-left top is the end of wall
+// B, and that end is the AB corner of the house whether or not an A wall is
+// being built -- so it reads "AB", not "B". Same on AB's right end (BC), and a
+// one-wall nook is the front wall alone, so both ends are corners. A 3-wall
+// capture's tops are on the house, at the A and C ends.
+export function cornerNames(
+  wallCount: 1 | 2 | 3,
+  wallCombo: WallCombo,
+): { left: string; right: string } {
+  if (wallCount === 3) return { left: "A", right: "C" };
+  if (wallCount === 1) return { left: "AB", right: "BC" };
+  return wallCombo === "AB"
+    ? { left: "A", right: "BC" }
+    : { left: "AB", right: "C" };
+}
+
 type Props = {
   // The main line, already fully computed by camera.tsx (trace-phase / trace-
   // complete / getInstruction(...) — unchanged logic, just handed down).
@@ -75,7 +92,8 @@ export default function InstructionBanner({
   wallCombo,
   cornerTopOpen,
 }: Props) {
-  const { left, right, side, front } = wallLetters(wallCombo);
+  const { side, front } = wallLetters(wallCombo);
+  const ends = cornerNames(wallCount, wallCombo);
 
   // Sub-lines are ORIENTATION, shown before the first tap. Reps know the terms,
   // so these say which corners in what order and nothing else — the per-point
@@ -86,11 +104,11 @@ export default function InstructionBanner({
   let subLine: string | null = null;
   if (inTracePhase) {
     // Points 1 and 2 are POSITIONAL (far-left top, far-right top), so these name
-    // the walls by letter — "the side wall" would point at the wrong one on BC.
+    // them by the corner they sit on, the same names as their point labels.
     subLine =
       existingRoof === "gable"
-        ? `Trace the roof underside: Top ${left} → up to the PEAK → Top ${right}, then Done Tracing.`
-        : `Trace the roof underside: Top ${left} → along the eave → Top ${right}, then Done Tracing.`;
+        ? `Top ${ends.left} → up to the PEAK → Top ${ends.right}, then Done Tracing.`
+        : `Top ${ends.left} → along the eave → Top ${ends.right}, then Done Tracing.`;
   } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
     subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount === 3 && pointsPlaced === 0) {

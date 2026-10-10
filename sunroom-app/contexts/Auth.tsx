@@ -1,3 +1,4 @@
+import { IS_DEMO } from "@/constants/Brand";
 import { BASE_URL } from "@/services/api";
 import {
   accessToken,
@@ -8,6 +9,8 @@ import {
 } from "@/services/auth";
 import type { Session } from "@supabase/supabase-js";
 import { noteRep } from "@/services/observability";
+import { clearContractDrafts } from "@/services/contract/contractDraft";
+import { clearRecovery } from "@/services/sessionRecovery";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /**
@@ -157,7 +160,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading,
     required,
     session,
-    isAdmin: adminFromSession(session),
+    // Demo mode is never an admin: that hides the Stats dashboard (every rep's
+    // real won/quoted value) and pins the list to the signed-in account's own
+    // sessions instead of everyone's customers.
+    isAdmin: !IS_DEMO && adminFromSession(session),
     email: session?.user?.email ?? null,
     displayName: nameFromSession(session),
     userId: session?.user?.id ?? null,
@@ -166,6 +172,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     signOut: async () => {
       await doSignOut();
+      // Customer details typed into a contract stay on the device otherwise.
+      await clearContractDrafts();
+      // So would the design in progress: the customer's house photo and their
+      // configuration, on a shared iPad (services/sessionRecovery).
+      await clearRecovery();
       setSession(null);
     },
   };

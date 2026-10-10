@@ -1,5 +1,15 @@
 {
   "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(self), microphone=(), geolocation=()"
+      },
+      "continue": true
+    },
     { "src": "/assets/node_modules/(.*)", "dest": "/assets/vendor/$1" },
     { "handle": "filesystem" },
     { "src": "/session/[^/]+/?", "dest": "/index.html" },

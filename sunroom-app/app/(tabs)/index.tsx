@@ -36,6 +36,7 @@ import {
 } from "@/services/api";
 import { useAuth } from "@/contexts/Auth";
 import { notice } from "@/utils/confirm";
+import { promptDemoToggle } from "@/utils/demoMode";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -325,7 +326,7 @@ export default function HomeScreen() {
       notice(
         `Could not ${archived ? "archive" : "restore"} this session. If this ` +
           `keeps happening the database may be missing the \`archived\` column ` +
-          `— see the migration in TODO.md.`,
+          `— see the migration in docs/TODO.md.`,
         "Could not save",
       );
     }
@@ -636,12 +637,17 @@ export default function HomeScreen() {
       ) : null}
       {authRequired ? (
         <View style={styles.accountBar}>
-          <View style={styles.accountWho}>
+          {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
+          <Pressable
+            style={[styles.accountWho, { userSelect: "none" } as any]}
+            onLongPress={promptDemoToggle}
+            delayLongPress={1500}
+          >
             <Icon name="user" size="xs" color={Colors.text.tertiary} />
             <Text style={styles.accountEmail} numberOfLines={1}>
               {email ?? "Signed in"}
             </Text>
-          </View>
+          </Pressable>
           <View style={styles.accountActions}>
             {isAdmin ? (
               <Button

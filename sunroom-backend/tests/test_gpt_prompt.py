@@ -594,6 +594,56 @@ assert len(open_gable) < 700, len(open_gable)
 print(f"roof only: an open gable end names the roof underside, not the absence "
       f"({len(open_gable)} chars)")
 
+# ── THE POST COUNT (user, 2026-10-07, session e4f77f4d) ────────────────────
+# A 12x12 gable cover with six posts in view came back with four, one per
+# corner, and the centre post cut down to a king-post stub above the beam. The
+# raw model output shows it, so it is the model's prior, not the re-lock. The
+# renderer now reports the posts the camera SEES and the instruction states the
+# number, the same way the door width was finally held (2026-09-08).
+seen = lambda **o: build_gpt_instruction(
+    wall_system="", wall_color="white", wall_data="", roof_style="roof_only",
+    roof_only_opts={"gable": True, **o},
+    cover_posts={"inView": 6, "centreInView": True},
+)
+g6 = seen()
+assert "6 slim solid posts" in g6, g6
+# The centre post is the one the model shortened, so it says ground to PEAK.
+assert "runs from the ground straight up to the peak" in g6, g6
+# A solid gable has no king post above the beam: never claim it reaches the peak.
+gs = seen(gableSolid=True)
+assert "directly under the peak" in gs and "straight up to the peak" not in gs, gs
+# A gable's posts stand along its SIDES, never "at the front" -- with or without
+# a count. That phrase was the only post fact the e4f77f4d prompt carried.
+assert "at the front" not in g6 and "at the front" not in ro(gable=True), ro(gable=True)
+# Centre post HIDDEN (behind another post, or out of frame): no sentence about
+# it, because naming what has no pixels is an instruction to paint it.
+hid = build_gpt_instruction(
+    wall_system="", wall_color="white", wall_data="", roof_style="roof_only",
+    roof_only_opts={"gable": True}, cover_posts={"inView": 5, "centreInView": False},
+)
+assert "5 slim solid posts" in hid and "under the peak" not in hid and "the peak" not in hid.split("posts")[1].split("Make sure")[0], hid
+# A studio gets the count and nothing about a centre post.
+st = build_gpt_instruction(
+    wall_system="", wall_color="white", wall_data="", roof_style="roof_only",
+    roof_only_opts={}, cover_posts={"inView": 4, "centreInView": False},
+)
+assert "4 slim solid posts" in st and "peak" not in st, st
+# FAILS OPEN: no report, a zero, or junk keeps the uncounted wording.
+for bad in (None, {}, {"inView": 0}, {"inView": "6"}, {"inView": True}):
+    t = build_gpt_instruction(
+        wall_system="", wall_color="white", wall_data="", roof_style="roof_only",
+        roof_only_opts={}, cover_posts=bad,
+    )
+    assert t == open_cover, (bad, t)
+# The cap. 700 is the uncounted roof-only ceiling below; the count adds ~100
+# chars on the worst case, and CLAUDE.md's rule is that the cap guards against
+# RUNAWAY prose, not a clause that states a fact the model is measurably getting
+# wrong (user, 2026-09-08). 850 is that guard for the counted prompt.
+worst_counted = seen(gableSolid=True, wingLeft=True, wingRight=True)
+assert len(g6) < 850 and len(worst_counted) < 850, (len(g6), len(worst_counted))
+print(f"roof only: the post count is stated, the centre post runs to the peak "
+      f"({len(g6)} chars)")
+
 # LENGTH. The worst case is all three filled, and it must clear the same 700 the
 # open cover does. CLAUDE.md is explicit that a fourth bump of this cap should
 # trigger re-running the short-vs-long A/B rather than another bump — which is

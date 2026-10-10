@@ -121,6 +121,12 @@ function parseConfig(body) {
     // "left" is what every one of those was drawn with.
     const unitSlideSides = rw.unitSlideSides ?? [];
     const n = panelTypes.length;
+    // The rep's typed FRAME widths, inches, [left end, between..., right
+    // end]. Only kept when one is non-zero and the length fits, so every
+    // other wall renders exactly as before (see unitLayoutFt in scene.html).
+    const framesRaw = Array.isArray(rw.frameWidths) ? rw.frameWidths.map((v) => Math.max(0, parseFloat(v) || 0)) : [];
+    const frames = framesRaw.length === n + 1 && framesRaw.some((v) => v > 0) ? framesRaw : null;
+    const unitSpace = Math.max(1, widthIn - (frames ? frames.reduce((a, b) => a + b, 0) : 0));
 
     let unitWidths;
     if (unitWidthsRaw.length === n) {
@@ -128,9 +134,14 @@ function parseConfig(body) {
       unitWidths =
         parsed.length === n && parsed.reduce((a, b) => a + b, 0) > 0
           ? parsed
-          : Array(n).fill(widthIn / n);
+          : Array(n).fill(unitSpace / n);
     } else {
-      unitWidths = Array(n).fill(widthIn / n);
+      unitWidths = Array(n).fill(unitSpace / n);
+    }
+    // Units fill what the frames leave, whatever they were typed to.
+    if (frames) {
+      const sum = unitWidths.reduce((a, b) => a + b, 0) || 1;
+      unitWidths = unitWidths.map((w) => (w * unitSpace) / sum);
     }
 
     const units = panelTypes.map((pt, i) => ({
@@ -152,6 +163,7 @@ function parseConfig(body) {
       width_in: widthIn,
       height_in: heightIn,
       frame_width_in: frameW,
+      frame_widths_in: frames,
       units,
       split_transom: rw.splitTransom ?? false,
       split_kneewall: rw.splitKneewall ?? false,
@@ -431,6 +443,9 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
     const pl = plane[slots[wall.wall_id]];
     const units = wall.units || [];
     if (!pl || !units.some((u) => u.panel_type === "existing")) continue;
+    // A wall with typed frames is drawn exactly as typed: the rep measured
+    // it, and redistributing units around a trace would move his frames.
+    if (wall.frame_widths_in) continue;
     const fwIn = wall.frame_width_in || 0;
     // Each trace's extent along this wall, in inches from the wall's local 0.
     const spans = [];
@@ -449,9 +464,9 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
       if (isFinite(lo) && hi > lo && hi > 0 && lo < wall.width_in) spans.push([lo, hi]);
     }
     if (!spans.length) continue;
-    // Units are laid from local x = fw, one after another (buildWall).
-    const start = fwIn;
-    const end = fwIn + units.reduce((s, u) => s + (u.width_in || 0), 0);
+    // Units are laid from local x = 0, one after another (unitLayoutFt).
+    const start = 0;
+    const end = units.reduce((s, u) => s + (u.width_in || 0), 0);
     // Anchor each existing unit to the unclaimed trace nearest its configured
     // centre, in wall order.
     const anchors = [];
@@ -589,14 +604,18 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
     const slot = slots[w.wall_id];
     if (!slot || !visible.includes(w.wall_id)) continue;
     const units = w.units || [];
-    const total = units.reduce((s, u) => s + (u.width_in || 0), 0) || 1;
-    let acc = 0;
-    for (const u of units) {
+    // Typed frames sit between the units, so they move every bay along.
+    const gaps = w.frame_widths_in || [];
+    const total =
+      units.reduce((s, u) => s + (u.width_in || 0), 0) +
+        gaps.reduce((s, g) => s + g, 0) || 1;
+    let acc = gaps[0] || 0;
+    for (const [ui, u] of units.entries()) {
       const wIn = u.width_in || 0;
       const t0 = acc / total,
         mid = (acc + wIn / 2) / total,
         t1 = (acc + wIn) / total;
-      acc += wIn;
+      acc += wIn + (gaps[ui + 1] || 0);
       // An EXISTING bay is the customer's stone column, not a panel: counting
       // it would put a bay in the instruction's grid that nothing drew.
       if (u.panel_type === "existing") continue;
@@ -1036,6 +1055,7 @@ async function solveScene(body) {
       const f = newWidthIn / wall.width_in;
       wall.width_in = newWidthIn;
       for (const u of wall.units || []) u.width_in *= f;
+      if (wall.frame_widths_in) wall.frame_widths_in = wall.frame_widths_in.map((v) => v * f);
     };
     rescale(sideWall, dims.wallW_B * 12);
     rescale(farSideWall, dims.wallW_B * 12); // no-op unless 3-wall
@@ -1072,6 +1092,8 @@ async function solveScene(body) {
   if (combo === "ABC") {
     const farSide = spec.walls.find((w) => w.wall_id === "C");
     if (farSide && Array.isArray(farSide.units)) farSide.units.reverse();
+    // Its frames are in the same left-to-right order as its units.
+    if (farSide && Array.isArray(farSide.frame_widths_in)) farSide.frame_widths_in.reverse();
   }
 
   // After the reversal, so every wall's units are in its own local-x order.
@@ -1411,6 +1433,9 @@ async function render3D(body) {
       // short positional phrase, because "a door exists" is not enough to place
       // it when the door is the farthest, smallest unit in the frame.
       doorSpots: spots,
+      // Roof only: posts in view and whether the gable's centre post is one
+      // of them, so the prompt can state the count. null otherwise.
+      coverPosts: result.coverPosts || null,
       // Whether the prompt is allowed to talk about the roof at all.
       roofVisible: roofVisible(
         // spec.roof.style. parseConfig returns { walls, roof, ... } and has no

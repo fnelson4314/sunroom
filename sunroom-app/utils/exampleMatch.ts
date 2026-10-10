@@ -140,7 +140,7 @@ export function designFeatures(state: ConfigureState): Feature[] {
  * could only confirm the design's answer; a customer configuring bronze who
  * wants to see white had no way to ask.
  *
- * Values are the gallery's own tag values. __test_example_match.mjs checks each
+ * Values are the gallery's own tag values. tests/example_match.test.mjs checks each
  * against tools/gallery_rubric.json, so a dropdown can never offer a value no
  * photo was labeled with -- that option would always return nothing.
  *

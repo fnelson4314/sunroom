@@ -93,7 +93,11 @@ Measurement and comparison scripts, not tests. All free except `ab_fidelity.py`.
 | `ab_fidelity.py` | A/B repaint models on a real session (**costs credits**) |
 | `ab_kontext.py`, `ab_models.py` | older model comparisons (previous architecture) |
 | `tune_consistency.py` | canny-era guidance/scale sweep |
-| `ab_out/` | saved outputs from the kontext-vs-canny A/B that TODO.md cites |
+| `contract_output/` | what `contract_boxes.py` writes: each contract page with every box numbered, plus the box json |
+
+The kontext-vs-canny A/B images that docs/TODO.md cites were removed from the
+working tree on 2026-10-05 (a retired pipeline). They are still in git:
+`git show fb263cb:sunroom-backend/tools/ab_out/kontext_pro_s1111.jpg > out.jpg`.
 
 **Do not hand-copy the renderer payload.** `comp_harness.py` exists because
 three separate bugs came from a harness building it slightly wrong (mountHeight

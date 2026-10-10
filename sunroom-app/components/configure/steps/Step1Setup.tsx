@@ -29,11 +29,10 @@ export default function Step1Setup({ configure, productLines }: Props) {
     <View style={stepStyles.stepContent}>
       <Text style={stepStyles.stepTitle}>Project Setup</Text>
 
-      {/* The product line IS the wall system, and a patio cover has no walls —
-          nothing downstream reads it for this style (the price comes from the
-          roof type per sq ft, and the renderer only uses the wall system for a
-          frame width it can default). So it is hidden rather than asked for,
-          and generateBlockers stops requiring it to match. */}
+      {/* A patio cover shows ONLY the build-type chips here, with "Roof Only"
+          picked and nothing under it (user, 2026-10-08): it has no wall
+          system, its roof shape is asked on the Roof step, and generateBlockers
+          does not require a product line for it. */}
       {!isRoofOnly && (
         <>
           <FieldLabel
@@ -79,34 +78,6 @@ export default function Step1Setup({ configure, productLines }: Props) {
           />
         ))}
       </OptionGrid>
-
-      {/* Roof-only sub-style: gable or studio/single. That and the roof style
-          are ALL a patio cover asks here (user, 2026-09-30); its dimensions,
-          posts, footings and solid infill live on the Roof step, under the
-          roof type, because they are the roof. */}
-      {isRoofOnly && (
-        <View style={stepStyles.fieldBlock}>
-          <FieldLabel
-            label="Roof Shape"
-            hint="Choose the shape of the roof being installed"
-          />
-          <OptionGrid>
-            {(
-              [
-                { value: "studio", label: "Studio / Single" },
-                { value: "gable", label: "Gable" },
-              ] as const
-            ).map((sub) => (
-              <OptionChip
-                key={sub.value}
-                label={sub.label}
-                selected={configure.state.roofOnlySubStyle === sub.value}
-                onPress={() => configure.setRoofOnlySubStyle(sub.value)}
-              />
-            ))}
-          </OptionGrid>
-        </View>
-      )}
 
       {/* Mount height — gable and studio only (roof_only asks on the Roof step) */}
       {showMountHeight && (

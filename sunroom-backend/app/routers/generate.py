@@ -197,7 +197,10 @@ def preview_composite(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Preview render failed: {e}")
-        raise HTTPException(status_code=502, detail=f"3D preview failed: {e}")
+        # The exception text can name internal hosts; it goes to the log, and
+        # the app shows its own wording for any 5xx (preview.tsx), so a fixed
+        # message here changes nothing a rep sees.
+        raise HTTPException(status_code=502, detail="3D preview failed")
 
 
 @router.post("/scene")
@@ -243,7 +246,7 @@ def scene(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Scene solve failed: {e}")
-        raise HTTPException(status_code=502, detail=f"3D scene failed: {e}")
+        raise HTTPException(status_code=502, detail="3D scene failed")
 
 
 @router.get("/scene.html")

@@ -3,7 +3,7 @@ from PIL import Image, ImageChops, ImageFilter
 import io
 import time
 import logging
-from app.config import REPLICATE_API_TOKEN
+from app.config import REPLICATE_API_TOKEN, SUPABASE_URL
 from PIL import ImageDraw
 import os
 from app.lora_config import get_lora_url
@@ -239,6 +239,39 @@ def run_model_prediction(owner_model: str, input_data: dict):
 # Public API
 # ---------------------------------------------------------------------------
 
+# The ONLY place a house photo may be fetched from: our own public bucket.
+#
+# Every caller passes a URL the CLIENT supplied (/generate/preview, /scene,
+# /generate, and whatever a PATCH stored on the row), and these fetches run
+# inside Railway's private network, beside a renderer with no auth and Redis.
+# Without this, any signed-in caller could make the server request any address
+# it can reach (SSRF). Checked at FETCH time, never at save time: a draft save
+# that refused an odd URL would lose the rep's work, while a render that
+# refuses it fails exactly as it already would on a URL that is not a photo.
+# Every stored house_photo_url was under this prefix when this went in
+# (94 of 94 non-null rows, 2026-10-05).
+PHOTO_URL_PREFIX = (
+    f"{SUPABASE_URL.rstrip('/')}/storage/v1/object/public/renders/"
+    if SUPABASE_URL else None
+)
+
+# Formats a house photo can legitimately be. Pillow otherwise auto-detects
+# dozens (EPS, JPEG 2000, fonts...), and those parsers carry most of its CVEs.
+# An iPhone's multi-picture JPEG comes back as format "MPO", but Pillow opens
+# it through the JPEG plugin, so "JPEG" covers it. Do NOT add "MPO" here: it is
+# not a registered opener and Image.open raises KeyError for EVERY file.
+PHOTO_FORMATS = ("JPEG", "PNG", "WEBP")
+
+
+def _fetch_photo(image_url: str) -> Image.Image:
+    if not PHOTO_URL_PREFIX or not str(image_url).startswith(PHOTO_URL_PREFIX):
+        raise ValueError("The house photo must be uploaded to storage first")
+    with httpx.Client(timeout=30) as client:
+        resp = client.get(image_url)
+        resp.raise_for_status()
+    return Image.open(io.BytesIO(resp.content), formats=PHOTO_FORMATS).convert("RGB")
+
+
 def prepare_photo(image_url: str, max_size: int = MAX_INPAINT_SIZE) -> bytes:
     """The resized house photo, as BYTES. No uploads, no round trip.
 
@@ -260,11 +293,7 @@ def prepare_photo(image_url: str, max_size: int = MAX_INPAINT_SIZE) -> bytes:
     what was uploaded. So the composite, the camera solve and the mask are
     unchanged; only the two network hops are gone.
     """
-    with httpx.Client(timeout=30) as client:
-        resp = client.get(image_url)
-        resp.raise_for_status()
-
-    source = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    source = _fetch_photo(image_url)
     orig_w, orig_h = source.size
     if orig_w > max_size or orig_h > max_size:
         source = source.copy()
@@ -313,12 +342,7 @@ def prepare_and_mask(
     from app.database import supabase
     import uuid
 
-    # Download source image
-    with httpx.Client(timeout=30) as client:
-        resp = client.get(image_url)
-        resp.raise_for_status()
-
-    source = Image.open(io.BytesIO(resp.content)).convert("RGB")
+    source = _fetch_photo(image_url)
     orig_w, orig_h = source.size
     logger.info(f"Source image: {orig_w}×{orig_h}")
 

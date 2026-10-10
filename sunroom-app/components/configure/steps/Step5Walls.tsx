@@ -113,6 +113,8 @@ export default function Step5Walls({
           onWallTypeSelect={(o) => configure.setWallType(o, allOptions)}
           onWallDimensionChange={configure.setScreenWallDimension}
           onUnitWidthChange={configure.setScreenUnitWidth}
+          onFrameWidthChange={configure.setScreenFrameWidth}
+          limitFlags={limitFlags}
           onUnitTypeChange={configure.setScreenUnitType}
           onUnitCountChange={configure.setScreenUnitCount}
           onKneewallChange={configure.setScreenKneewall}
@@ -186,6 +188,7 @@ export default function Step5Walls({
           wingSolidStyle={configure.state.solidStyles.wing}
           onSolidStyleChange={configure.setSolidStyle}
           onWallUnitWidthChange={configure.setWallUnitWidth}
+          onWallFrameWidthChange={configure.setWallFrameWidth}
         />
       )}
     </View>

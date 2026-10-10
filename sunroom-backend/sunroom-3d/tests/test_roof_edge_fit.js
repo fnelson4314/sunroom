@@ -70,7 +70,10 @@ const project = (c, X, W, H) => pnp.projectPoint(camEye(c), camRc(c), c.fovY, c.
   // The bug, reproduced, so this test cannot pass because nothing changed.
   const old = quiet(() => pnp.solveCameraThreeWallAutoFit(six, dims, W, H));
   assert.ok(old.fovY <= 40.5, "premise: six points alone pin the lens (the shipped bug)");
-  assert.ok(Math.abs(wallARise(old) - clickedRise) > 25, "premise: six points alone draw the wedge");
+  // > 15, the same tolerance the fix below must meet. It was > 25 until the
+  // plumb term (pnp.js vertK, 2026-10-07) cut the six-point miss from ~35px
+  // to ~17px -- better, and still outside what the roof-edge clicks deliver.
+  assert.ok(Math.abs(wallARise(old) - clickedRise) > 15, "premise: six points alone draw the wedge");
 
   const cam = quiet(() => pnp.solveCameraThreeWallAutoFit([...six, ...roof], dims, W, H));
   assert.ok(cam.fovY > 40.5, `the lens must not pin at the narrowest candidate (got ${cam.fovY})`);

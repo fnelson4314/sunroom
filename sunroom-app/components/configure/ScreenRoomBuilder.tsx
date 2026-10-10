@@ -1,5 +1,7 @@
 import Money from "@/components/ui/Money";
 import WallTabs from "@/components/configure/WallTabs";
+import FrameWidthBox from "@/components/configure/FrameWidthBox";
+import LimitNote from "@/components/ui/LimitNote";
 import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
 import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
@@ -7,6 +9,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import type {
+  EngineeringFlag,
   GableGlassConfig,
   Option,
   ScreenRoomConfig,
@@ -15,6 +18,9 @@ import type {
   SolidMaterial,
 } from "@/hooks/useConfigureState";
 import {
+  builtUnitWidthsIn,
+  frameWidthsOf,
+  unitSpaceIn,
   frameColorsFor,
   handrailLinFt,
   railOnWall,
@@ -651,25 +657,30 @@ export function ScreenWallCanvas({
   // fixed 36in leaf and never count.
   // "0" is not an override — unitCountFor reads it as auto — so it must not
   // wear the override's highlight or offer a way back to where it already is.
-  const totalUnitIn =
-    unitWidths.reduce((s, w) => s + (parseFloat(w) || 48), 0) || 1;
+  // The BUILT widths (builtUnitWidthsIn) and the typed FRAMES, at one
+  // inches-to-pixels scale -- the same rule as the glass wall's canvas. All
+  // frames zero (the default) draws exactly what it always did.
+  const built = builtUnitWidthsIn(wall);
+  const totalUnitIn = built.reduce((s, w) => s + w, 0) || unitWidths.length * 48 || 1;
+  const frames = frameWidthsOf(wall);
+  const framesIn = frames.reduce((a, b) => a + b, 0);
   const dividerTotal = Math.max(0, unitWidths.length - 1) * DIVIDER_PX;
   const availableForUnits = canvasWidth - 2 * PADDING_PX - dividerTotal;
-  const unitPixelWidths = unitWidths.map((uw) =>
-    Math.max(
-      12,
-      Math.round(((parseFloat(uw) || 48) / totalUnitIn) * availableForUnits),
-    ),
+  const pxPerIn = availableForUnits / (totalUnitIn + framesIn);
+  const framePx = frames.map((f) => Math.round(f * pxPerIn));
+  const unitPixelWidths = unitWidths.map((_, i) =>
+    Math.max(12, Math.round((built[i] || 48) * pxPerIn)),
   );
 
   // Compute gable divider positions aligned with canvas unit dividers
   const gableDivXPositions: number[] = [];
   {
-    let cumX = PADDING_PX;
+    let cumX = PADDING_PX + (framePx[0] ?? 0);
     for (let i = 0; i < unitPixelWidths.length - 1; i++) {
       cumX += unitPixelWidths[i];
-      gableDivXPositions.push(Math.round(cumX + DIVIDER_PX / 2));
-      cumX += DIVIDER_PX;
+      const gap = DIVIDER_PX + (framePx[i + 1] ?? 0);
+      gableDivXPositions.push(Math.round(cumX + gap / 2));
+      cumX += gap;
     }
   }
 
@@ -737,6 +748,8 @@ export function ScreenWallCanvas({
                 bottom: 0,
                 flexDirection: "row",
                 padding: PADDING_PX,
+                paddingLeft: PADDING_PX + (framePx[0] ?? 0),
+                paddingRight: PADDING_PX + (framePx[unitWidths.length] ?? 0),
               }}
             >
               {unitWidths.length > 0 ? (
@@ -746,9 +759,9 @@ export function ScreenWallCanvas({
                       <View
                         style={{
                           width:
-                            i - 1 === kingDivIdx
+                            (i - 1 === kingDivIdx
                               ? Math.round(DIVIDER_PX * 1.7)
-                              : DIVIDER_PX,
+                              : DIVIDER_PX) + (framePx[i] ?? 0),
                           height: wallCanvasInner,
                           backgroundColor: frameColor,
                         }}
@@ -833,6 +846,14 @@ interface ScreenRoomBuilderProps {
     unitIndex: number,
     value: string | null,
   ) => void;
+  /** The frame at one gap: 0 = left end, units = right end. "" is zero. */
+  onFrameWidthChange: (
+    wallId: "A" | "B" | "C",
+    gapIndex: number,
+    value: string,
+  ) => void;
+  /** The design's engineering flags; this builder shows its frame ones. */
+  limitFlags?: EngineeringFlag[];
   onUnitTypeChange: (
     wallId: "A" | "B" | "C",
     unitIndex: number,
@@ -875,6 +896,8 @@ export default function ScreenRoomBuilder({
   onWallTypeSelect,
   onWallDimensionChange,
   onUnitWidthChange,
+  onFrameWidthChange,
+  limitFlags = [],
   onUnitTypeChange,
   onUnitCountChange,
   onKneewallChange,
@@ -960,15 +983,21 @@ export default function ScreenRoomBuilder({
   const wFt = wIn / 12;
   const hFt = hIn / 12;
   const unitWidths = activeWall?.unitWidths ?? [];
+  const frameFlags = limitFlags.filter(
+    (f) => f.field === "frameWidth" && f.wallId === activeWall?.id,
+  );
+  // Auto counts the panels in what the frames leave, the same as the layout.
   const autoUnitCount = unitCountFor(
-    parseFloat(activeWall?.widthIn || "0") || 0,
+    activeWall ? unitSpaceIn(activeWall) : 0,
     (activeWall?.unitTypes ?? []).filter((t) => t === "door").length,
   );
   const countOverridden = (parseInt(activeWall?.unitCount || "", 10) || 0) > 0;
-  const overWideUnits = unitWidths.filter(
-    (uw, i) =>
-      (activeWall?.unitTypes ?? [])[i] !== "door" &&
-      (parseFloat(uw) || 0) > MAX_UNIT_IN,
+  // BUILT widths, not stored ones -- a pinned value the app has since re-laid
+  // is stale, the same miss engineeringFlags had (user, 2026-10-08).
+  const builtWidths = activeWall ? builtUnitWidthsIn(activeWall) : [];
+  const overWideUnits = builtWidths.filter(
+    (w, i) =>
+      (activeWall?.unitTypes ?? [])[i] !== "door" && w > MAX_UNIT_IN + 0.05,
   ).length;
   // Pricing
   // Mirrors handrailLinFt in useConfigureState: only the walls the rail is on,
@@ -1425,19 +1454,41 @@ export default function ScreenRoomBuilder({
                 </View>
               )}
 
-              {/* Per-unit width adjustments */}
-              {unitWidths.length > 1 && (
+              {/* Per-unit width adjustments, with a FRAME box at each end and
+                  between every pair of units -- the same row a glass wall
+                  has (user, 2026-10-08). */}
+              {unitWidths.length >= 1 && (
                 <View style={{ width: "100%", gap: 4 }}>
                   <Text style={styles.dimLabel}>
-                    Adjust individual unit widths (in)
+                    Unit and frame widths (in)
                   </Text>
                   <Text style={styles.sectionHint}>
-                    A width you type is pinned. Tap its lock to hand it back to
-                    the automatic share.
+                    A width you type is pinned; tap its lock to hand it back.
+                    Frames start at 0. Type one and the panels re-share what
+                    is left.
                   </Text>
                     <View style={styles.unitWidthsRow}>
-                      {unitWidths.map((uw, i) => (
-                        <View key={i} style={{ alignItems: "center", gap: 2 }}>
+                      {Array.from({ length: unitWidths.length + 1 }).map((_, g) => {
+                        const frameBox = (
+                          <FrameWidthBox
+                            key={`f${g}`}
+                            gap={g}
+                            units={unitWidths.length}
+                            value={activeWall.frameWidths?.[g] ?? ""}
+                            flagged={frameFlags.some((f) => f.frameIndex === g)}
+                            onChange={(v) => onFrameWidthChange(activeWall.id, g, v)}
+                          />
+                        );
+                        if (g === unitWidths.length) return frameBox;
+                        const i = g;
+                        const uw = unitWidths[i];
+                        // ONE panel is whatever the frames leave of the wall,
+                        // shown and not typed -- there is nothing to share with.
+                        const single = unitWidths.length === 1;
+                        return (
+                        <React.Fragment key={i}>
+                        {frameBox}
+                        <View style={{ alignItems: "center", gap: 2 }}>
                           {/* Tap the lock to un-pin -- see WallBuilder, which
                               draws the same control for a glass wall. */}
                           <Pressable
@@ -1483,7 +1534,12 @@ export default function ScreenRoomBuilder({
                               activeWall.unitLocked?.[i] &&
                                 styles.unitWidthInputLocked,
                             ]}
-                            value={uw}
+                            value={
+                              single
+                                ? String(Math.round((builtUnitWidthsIn(activeWall)[0] ?? 0) * 10) / 10)
+                                : uw
+                            }
+                            editable={!single}
                             onChangeText={(v) =>
                               onUnitWidthChange(activeWall.id, i, v)
                             }
@@ -1496,8 +1552,13 @@ export default function ScreenRoomBuilder({
                             selectTextOnFocus
                           />
                         </View>
-                      ))}
+                        </React.Fragment>
+                        );
+                      })}
                     </View>
+                    {frameFlags.map((f) => (
+                      <LimitNote key={`f${f.frameIndex}`} message={f.message} />
+                    ))}
                 </View>
               )}
             </View>

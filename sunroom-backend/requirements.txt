@@ -10,11 +10,11 @@ celery==5.6.3
 fastapi==0.136.1
 httpx==0.28.1
 numpy==2.4.6
-pillow==12.2.0
+pillow==12.3.0
 pydantic==2.13.4
 # Verifies Supabase access tokens (app/auth.py). Already arrived as a transitive
 # dependency of supabase; pinned here because we now import it directly.
-pyjwt==2.13.0
+pyjwt==2.15.0
 python-dotenv==1.2.2
 redis==7.4.0
 # Error reporting (app/observability.py). Inert unless SENTRY_DSN is set, so it

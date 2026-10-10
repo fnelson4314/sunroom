@@ -2,6 +2,18 @@
 
 This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
 
+## Where new files go (standing rule, 2026-10-05)
+
+Never create a file in a root folder or "for now". Pick its home first; if none fits, ask.
+
+- Frontend checks: `sunroom-app/tests/<name>.test.mjs`, fixtures in `sunroom-app/tests/fixtures/`
+- Backend checks: `sunroom-backend/tests/test_<name>.py`; renderer checks: `sunroom-backend/sunroom-3d/tests/`
+- Measurement, data and maintenance scripts: `sunroom-backend/tools/` (output in a named subfolder)
+- Build/dev scripts: `sunroom-app/scripts/`; workstation helpers: `scripts/`
+- Migrations: `sunroom-backend/migrations/`; notes, plans and audits: `docs/`
+- Scratch output (probe renders, debug images, temp scripts): outside the repo
+- The repo root holds only README, CLAUDE.md, AGENTS.md, DESIGN.md, PRODUCT.md and config dotfolders
+
 ## Monorepo Structure
 
 This repo has three sub-projects:
@@ -154,22 +166,22 @@ node tests/test_cover_edges.js          # roof only: studio rake boards and thei
                                         # unbroken sheet
 
 # Frontend — run from sunroom-app/
-node hooks/__test_units.mjs
-node components/__test_animation.mjs
-node __test_blockers.mjs                # generate/preview gating rules
-node __test_pricing_labels.mjs          # gable pricing + camera point labels
-node __test_session_revisit.mjs         # reopening a saved design seeds the flow
-node __test_rep_stats.mjs               # admin dashboard: undecided deals are not losses
-node __test_offline_queue.mjs           # offline drafts: dedupe + permanent vs retryable
-node __test_ftin.mjs                    # feet+inches inputs: inches default 0, exact round trip
-node __test_capture_restore.mjs         # reopening a capture: exact round trip, shapes distinct
-node __test_roof_only.mjs               # patio cover: post count + spacing (studio
+node tests/units.test.mjs
+node tests/animation.test.mjs
+node tests/blockers.test.mjs                # generate/preview gating rules
+node tests/pricing_labels.test.mjs          # gable pricing + camera point labels
+node tests/session_revisit.test.mjs         # reopening a saved design seeds the flow
+node tests/rep_stats.test.mjs               # admin dashboard: undecided deals are not losses
+node tests/offline_queue.test.mjs           # offline drafts: dedupe + permanent vs retryable
+node tests/ftin.test.mjs                    # feet+inches inputs: inches default 0, exact round trip
+node tests/capture_restore.test.mjs         # reopening a capture: exact round trip, shapes distinct
+node tests/roof_only.test.mjs               # patio cover: post count + spacing (studio
                                         # off the width, gable off the projection),
                                         # billed roof area, solid panel counts
-node __test_line_switch_pricing.mjs     # switching the product line: the old line's
+node tests/line_switch_pricing.test.mjs     # switching the product line: the old line's
                                         # add-ons and siding stop being priced, and
                                         # are still there when you switch back
-node __test_line_switch_e2e.mjs         # the same switch through the REAL hook:
+node tests/line_switch_e2e.test.mjs         # the same switch through the REAL hook:
                                         # hydrate a saved design, tap the other
                                         # line, read the summary the rep reads
 ```
@@ -218,7 +230,7 @@ Manual API testing hits `http://localhost:8000` directly.
 > **Codex may read and edit `sunroom-backend/.env` directly** (user-granted,
 > 2026-08-20). It holds the model/pipeline switches that most tuning work needs —
 > `FLUX_*`, `REGIONAL_GLASS`, `NUM_VARIATIONS`, `OVERGEN_*`. Back it up first
-> (`.env.bak-<date>`), change only the keys in question, and never echo the secret
+> (`.env.backups/.env.bak-<date>`, a folder git and Docker both ignore), change only the keys in question, and never echo the secret
 > values (`SUPABASE_SERVICE_KEY`, `REPLICATE_API_TOKEN`) into the transcript.
 > Both the **API server and the Celery worker** read it at startup — an `.env`
 > edit does nothing until both are restarted.
@@ -231,7 +243,7 @@ SUPABASE_SERVICE_KEY=
 REPLICATE_API_TOKEN=
 REDIS_URL=redis://127.0.0.1:6379
 API_KEY=dev-key-123
-# Auth (DEPLOYMENT.md §1). false = every request is "dev-salesperson-1"; true =
+# Auth (docs/DEPLOYMENT.md §1). false = every request is "dev-salesperson-1"; true =
 # real Supabase accounts. Ownership filtering runs the SAME either way — only the
 # identity source changes — so dev exercises the isolation logic daily. Auth on
 # without SUPABASE_URL REFUSES TO START (fail closed). Read at startup by BOTH
@@ -392,7 +404,7 @@ them is in front of the camera. It only picks which ground flag the labels call
 the near one. It must not touch the tap order: `solveCameraThreeWall` maps each
 index to a fixed world point, so reordering taps to suit the viewpoint would
 mirror the whole footprint while every reprojection still looked correct.
-`__test_pricing_labels.mjs` pins that.
+`tests/pricing_labels.test.mjs` pins that.
 
 Points are placed and dragged. A tap drops a point and hands it to the finger in
 the same gesture, and touching a placed marker adjusts it. It used to run
@@ -433,12 +445,12 @@ Key services:
 - `auth.py` — identity, roles and ownership. `require_identity` (used on EVERY
   route, it subsumes the old `require_api_key`) resolves to the dev id or a
   verified Supabase JWT depending on `AUTH_ENABLED`; `load_owned_session` is the
-  ONE ownership check both routers go through. See DEPLOYMENT.md §1.
+  ONE ownership check both routers go through. See docs/DEPLOYMENT.md §1.
 - `checkpoints.py` — pure helpers for restore points (no DB, no I/O)
 - `push.py` — one Expo push, fire-and-forget. No device registry: the token
   rides the generate request through to the task that finishes that render,
   because the only render anyone wants notifying about is the one they just
-  asked for. Silent no-op without a token (see the EAS note in TODO.md)
+  asked for. Silent no-op without a token (see the EAS note in docs/TODO.md)
 
 ### Frontend Routing (`sunroom-app/app/`)
 
@@ -508,12 +520,12 @@ the prompt cannot describe a glass transom on a screen room either. The parked
 config is GATED, never deleted: flipping back must find the sunroom exactly as
 it was, the promise `wallTypeByLine` already makes for the base wall type.
 Saved quotes self-correct on open, the way the gable undercharge does.
-`node sunroom-app/__test_line_switch_pricing.mjs`.
+`node sunroom-app/tests/line_switch_pricing.test.mjs`.
 
 **Disabled controls explain themselves.** `generateBlockers()` returns the
 reasons; `canGenerate()` is derived from it so the two can't drift.
 `components/ui/BlockedNote.tsx` renders them. Rewriting that boolean into a list
-is exactly where behaviour changes by accident — `__test_blockers.mjs` runs both
+is exactly where behaviour changes by accident — `tests/blockers.test.mjs` runs both
 implementations across 720 states and asserts they agree.
 
 **The flow context is filled going FORWARD; re-entry has to fill it too**
@@ -529,7 +541,7 @@ two buttons, quote's own fetch). It ASSIGNS rather than merges, so opening a
 render-less draft after a completed one cannot leave the previous design's
 render behind the Design step, and it no-ops when the row is already active so
 it can never overwrite a real `renderKey` mid-flow.
-`node sunroom-app/__test_session_revisit.mjs`.
+`node sunroom-app/tests/session_revisit.test.mjs`.
 
 **Anything the quote prints must be derivable from the ROW, not only from nav
 params.** The quote's line items came solely from a `priceBreakdown` param, so
@@ -590,7 +602,7 @@ and the rep re-tapped every corner. Three rules, each learned from a break:
   its row id did not exist when FlowNav read the context. FlowNav now navigates
   with the id the auto-save returned. Being too shy is also a bug: after a draft
   save the session still holds that design, so Home clears it at the source
-  rather than the camera trying to infer it. `__test_session_revisit.mjs` pins
+  rather than the camera trying to infer it. `tests/session_revisit.test.mjs` pins
   both directions.
 
 **A saved draft stores the photo, not a path to one.** The draft endpoints take
@@ -633,7 +645,7 @@ step — one way to do it, not two. A footer "back to render" button would be a
 second copy of FlowNav's editor jump (which awaits the autosave and carries the
 right params), and it would only be honest while the key matches: the moment the
 rep edits a dimension it means "back to a render of a different config".
-`__test_session_revisit.mjs` pins that the destination depends only on which
+`tests/session_revisit.test.mjs` pins that the destination depends only on which
 button was pressed.
 
 **Camera point labels are SHORT** (user, 2026-09-02). Reps know the terms, so a
@@ -650,7 +662,7 @@ three walls were drawn whatever the rep picked — the question had no consequen
 and Step 1's hint had to spend two lines apologising for it. The picker is now
 2-wall only, in both camera.tsx and Step1Setup. The near/far tag went with it;
 "Bottom BC" identifies a flag from anywhere the rep is standing, which is more
-than near/far managed. `__test_pricing_labels.mjs` asserts the 3-wall labels are
+than near/far managed. `tests/pricing_labels.test.mjs` asserts the 3-wall labels are
 combo-INDEPENDENT — the function takes the combo and ignores it, and re-adding a
 viewpoint branch fails the test.
 
@@ -742,7 +754,7 @@ mess.
   the hand-rolled ring it briefly had. See DESIGN.md's rAF Rule.
 - `value.interpolate({...})` in a render body builds a new animated node each
   render and strands the running animation. Guarded by
-  `node sunroom-app/components/__test_animation.mjs`.
+  `node sunroom-app/tests/animation.test.mjs`.
 - `Image` `resizeMode` + a FIXED height crops hard: a 4:3 render in a wide short
   box lost ~82% of the picture on the session screen. Size images by
   `aspectRatio`, and read the real ratio with `Image.getSize` (RNW's `onLoad`
@@ -780,7 +792,7 @@ Two rules these follow, both learned the hard way and both worth keeping:
   get their own columns. `deal_note` is also NOT `notes`: that one prints on the
   customer's PDF.
 
-See TODO.md "Product feature backlog" for what each one does and what was left
+See docs/TODO.md "Product feature backlog" for what each one does and what was left
 out. Two items are deliberately part-done and say so there: remote push needs
 `npx eas init`, and offline capture covers drafts but not yet the photo upload.
 
@@ -806,7 +818,7 @@ The flusher lives in `_layout.tsx` INSIDE the auth gate (a flush against a login
 screen would 401 everything) and runs on launch, on app foreground, on the web
 `online` event, on a 60s heartbeat, and after any successful session list.
 
-`node sunroom-app/__test_offline_queue.mjs` pins the queue rules.
+`node sunroom-app/tests/offline_queue.test.mjs` pins the queue rules.
 
 **Deletes and refines are deliberately NOT queued** — a queued delete would
 destroy a row someone may have restored. They fail loudly at the time.
@@ -1291,7 +1303,7 @@ positions, the wall partition, and the response pass-through) and
 - **ACTIVE MODEL (2026-08-20): `openai/gpt-image-2`** via `FLUX_REPAINT_MODE=gpt`
   → `run_gpt_image()` (`replicate_service.py`) + `build_gpt_instruction()`
   (`prompt_builder.py`). Replaced the whole FLUX Kontext family after a measured
-  head-to-head — see `HANDOFF.md` session 8. Everything below about kontext
+  head-to-head — see `docs/HANDOFF.md` session 8. Everything below about kontext
   is the PREVIOUS architecture, kept as a fallback path.
 - **Follow-up edits (`/generate/refine`)**: the salesperson types a change in
   plain words on the editor ("make the kneewall match the house") and the CURRENT
@@ -1359,7 +1371,7 @@ positions, the wall partition, and the response pass-through) and
   composite's own realism (glass tone, geometry) matters more than any prompt
   tuning. Sweep canny params with
   `sunroom-backend/tools/tune_consistency.py`; A/B kontext with
-  `sunroom-backend/tools/ab_kontext.py`. Full notes in `TODO.md`.
+  `sunroom-backend/tools/ab_kontext.py`. Full notes in `docs/TODO.md`.
 
 ### Screen rooms (`2_inch`)
 
@@ -1375,14 +1387,14 @@ this replaced. **A door keeps its position along the WALL, not its index**: the
 first version appended the new panel at the end, so a door on the right of a
 two-unit wall became the middle of three. Each door's index is rescaled to the
 new unit count, so an edge door stays on its edge. Hand-locked widths still win: restructuring only happens in
-auto-divide mode. `node hooks/__test_units.mjs` sweeps 40-400in against 0/1/2
+auto-divide mode. `node tests/units.test.mjs` sweeps 40-400in against 0/1/2
 doors and asserts doors are exactly 36, no panel exceeds 48, and the widths sum
 to the wall.
 
 Full path through the same pipeline: `useConfigureState` maps `screenRoom` state →
 `wallData` (screen panel types + `screenOptions` for kneewall/chairrail/handrail),
 `scene.html` draws screen mesh / doors / rails, `prompt_builder.py` describes screen
-(not glass). Composite screen is a dark unlit `screenMat`. See `TODO.md` for rough edges.
+(not glass). Composite screen is a dark unlit `screenMat`. See `docs/TODO.md` for rough edges.
 
 ### Roof only: an attached patio cover (2026-09-01, built out 2026-09-04)
 
@@ -1410,7 +1422,7 @@ then all work unchanged. The specs carry no units so nothing draws them, and a
 | `"roof_only"` is a product, not a shape | `buildRoof` only understands gable and studio. `roofOnlyRoof` carries the sub-style, and everything that branches on `roofStyle` has to see a shape. |
 | The interior occluder must be skipped | It exists so see-through glass reveals a dark room instead of the real house. A cover has no glass, and the house, patio and yard are supposed to show through. Drawing it filled the space between the posts with a solid slab that reads as a wall. **The consequence is the ceiling below.** |
 | The footprint travels on its own | `walls` is empty, so unlike every other style it cannot be read back out of `wall_data`. `roofOnlyWidthIn`, `roofOnlyDepthIn`, `roofOnlyWallHeightIn` and `roofOnlyOpts` go through `buildGenerateParams`, `GenerateRequest` and `_render_payload`. They are also in `RENDER_KEY_FIELDS`, or editing a dimension does not invalidate the render. |
-| No product line | The product line is the wall system, and a cover has no walls. Step 1 hides the picker and `generateBlockers` stops requiring it. The two `selectedProductLine.wall_system` dereferences are optional-chained rather than reordered, because hoisting the roof-only branch above the screen-room branch is what broke this function once before. See the header of `__test_blockers.mjs`. |
+| No product line | The product line is the wall system, and a cover has no walls. Step 1 hides the picker and `generateBlockers` stops requiring it. The two `selectedProductLine.wall_system` dereferences are optional-chained rather than reordered, because hoisting the roof-only branch above the screen-room branch is what broke this function once before. See the header of `tests/blockers.test.mjs`. |
 
 Blockers require all four dimensions and the shape. They are the geometry for
 this style, and blank ones used to render that 18x10ft box at a guessed height,
@@ -1458,7 +1470,7 @@ gap exactly there — that is what reconciles the span rule with "a gable always
 has three posts": three is its minimum, not its maximum. A 20ft gable comes out
 at 5. The rep's own number overrides either, under the same floors and the same
 odd rule. Mirrored in `_draft_post_count` (tasks.py) for the draft preview only;
-change one, change both, and `node __test_roof_only.mjs` catches you.
+change one, change both, and `node tests/roof_only.test.mjs` catches you.
 
 **Roof pricing** (`roofOnlyBilled`, user 2026-09-04):
 `(post width + 2) x (post projection + 1)`, ceiled to feet BEFORE the overhang is
@@ -1513,7 +1525,7 @@ number is PER SIDE. Neither is forced odd any more: that rule existed to put a
 post under the peak when the count laid posts across the gable END, and a side
 run has no peak to carry (the centre post does, and it is unconditional). Both
 floor at 2. Mirrored in `_draft_post_count` (tasks.py) and in
-`__test_roof_only.mjs`, which also pins that the two dimensions cannot be
+`tests/roof_only.test.mjs`, which also pins that the two dimensions cannot be
 swapped — a 40x10 gable takes 3 from the shallow side.
 
 #### `roofOnlyOpts` — one JSON field, not seven
@@ -1583,10 +1595,10 @@ nothing about them.
 ### Docs
 
 `README.md` (the repo's public face — what the product is, how to run it),
-`HANDOFF.md` (AB-wall render saga), `TODO.md` (running work + consistency +
-screen-room follow-ups), `DEPLOYMENT.md` (auth/multi-user/deploy checklist — last steps).
+`docs/HANDOFF.md` (AB-wall render saga), `docs/TODO.md` (running work + consistency +
+screen-room follow-ups), `docs/DEPLOYMENT.md` (auth/multi-user/deploy checklist — last steps).
 
-**Start at the top of `TODO.md`** — the open kneewall-height item carries the
+**Start at the top of `docs/TODO.md`** — the open kneewall-height item carries the
 measured baseline, the four hypotheses already ruled out (with evidence), and the
 tooling to score any new attempt. Do not re-run those experiments.
 
