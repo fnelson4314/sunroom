@@ -33,6 +33,11 @@ export default function LoginScreen() {
   const { signIn } = useAuth();
   const { width } = useWindowDimensions();
   const wide = width >= 820;
+  // The wordmark is sized to the panel it sits in: at 56px "CHAMPION" is
+  // wider than the 44% panel on a portrait tablet and broke onto two lines.
+  // About 5.6 ems of italic capitals, inside the panel's own padding.
+  const panelW = Math.min(560, width * 0.44) - Space.xxxl * 2;
+  const markSize = wide ? Math.max(32, Math.min(56, Math.floor(panelW / 5.6))) : undefined;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,7 +75,14 @@ export default function LoginScreen() {
         <View style={[styles.brandPanel, wide && styles.brandPanelWide]}>
           {/* Press and hold: the hidden demo switch (utils/demoMode). */}
           <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
-            <Text style={[styles.company, wide && styles.companyWide, { userSelect: "none" } as any]}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.company,
+                markSize ? { fontSize: markSize } : null,
+                { userSelect: "none" } as any,
+              ]}
+            >
               {Brand.company}
             </Text>
           </Pressable>
@@ -178,7 +190,6 @@ const styles = StyleSheet.create({
     letterSpacing: 2.5,
     color: Colors.white,
   },
-  companyWide: { fontSize: 56 },
   // The one place red is spent on this screen: the same slanted rule the app
   // bar's wordmark carries.
   stripe: {
