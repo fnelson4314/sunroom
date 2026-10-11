@@ -3340,6 +3340,14 @@
           for (const x of [0, wallW_C])
             for (let i = 0; i < n; i++)
               postSpots.push([x, wallW_B - (wallW_B * i) / (n - 1)]);
+          // Across the gable end: `frontPosts`, corners included, always odd so
+          // the middle one lands under the peak (user, 2026-10-11). The corners
+          // came from the side runs above and the centre goes LAST below, so
+          // this adds only the pairs between them. Absent = 3, which adds none.
+          let f = Math.max(3, opts.frontPosts | 0);
+          if (f % 2 === 0) f += 1;
+          for (let i = 1; i < f - 1; i++)
+            if (2 * i !== f - 1) postSpots.push([(wallW_C * i) / (f - 1), wallW_B]);
           // The CENTRE post at the gable end, under the peak. Pushed LAST:
           // COVER_POSTS reads it from there.
           postSpots.push([ridgeX, wallW_B]);

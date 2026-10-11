@@ -3,15 +3,7 @@ import FtInInput from "@/components/ui/FtInInput";
 import LimitNote, { limitField } from "@/components/ui/LimitNote";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
-import {
-  RoofGable,
-  RoofOnly,
-  RoofStudio,
-  RoofUnderExisting,
-  WallsOne,
-  WallsThree,
-  WallsTwo,
-} from "@/components/ui/Pictogram";
+import { WallsOne, WallsThree, WallsTwo } from "@/components/ui/Pictogram";
 import { Colors } from "@/constants/Colors";
 import { engineeringFlags, flagFor } from "@/hooks/useConfigureState";
 import { StyleSheet, Text, View } from "react-native";
@@ -75,16 +67,17 @@ export default function Step1Setup({ configure, productLines }: Props) {
         <OptionGrid>
           {(
             [
-              { value: "studio", label: "Studio / Single", Art: RoofStudio },
-              { value: "gable", label: "Gable", Art: RoofGable },
-              { value: "under_existing", label: "Under Existing", Art: RoofUnderExisting },
-              { value: "roof_only", label: "Roof Only", Art: RoofOnly },
+              { value: "studio", label: "Studio / Single" },
+              { value: "gable", label: "Gable" },
+              { value: "under_existing", label: "Under Existing" },
+              { value: "roof_only", label: "Roof Only" },
             ] as const
           ).map((roof) => (
+            // No drawings here (user, 2026-10-11): reps know the four styles by
+            // name. The wall-count tiles below keep theirs.
             <OptionChip
               key={roof.value}
               label={roof.label}
-              art={(on) => <roof.Art selected={on} />}
               selected={configure.state.roofStyle === roof.value}
               onPress={() => configure.setRoofStyle(roof.value)}
             />

@@ -93,7 +93,8 @@ for (let i = 0; i < 900; i++) {
     roofOnlyWidthIn: pick(["", "0", "120", "240", "480"]),
     roofOnlyDepthIn: pick(["", "0", "96", "144"]),
     roofOnlyWallHeightIn: pick(["", "96", "108"]),
-    roofOnlyPostCount: pick(["", "2", "3", "5"]),
+    roofOnlyFrontPosts: pick(["", "2", "3", "5"]),
+    roofOnlySidePosts: pick(["", "1", "3"]),
     roofOnlyWingLeft: rnd() < 0.3, roofOnlyWingRight: rnd() < 0.3,
     roofOnlyGableSolid: rnd() < 0.3,
     roofOnlyPierFootings: rnd() < 0.6,
@@ -137,11 +138,11 @@ for (const state of cases) {
 }
 // ── PIER FOOTINGS (user, 2026-09-30) ─────────────────────────────────────
 // One Concrete Piers per post the cover STANDS on: a studio's count across the
-// front, a gable's count down both sides plus the centre post (2n + 1).
+// front; a gable's front row plus its posts down each side (front + 2 x side).
 const piers = named(/^concrete piers$/i);
 const cover = (sub, extra = {}) => ({
   roofStyle: "roof_only", roofOnlySubStyle: sub, roofType: null,
-  roofOnlyWidthIn: "240", roofOnlyDepthIn: "144", roofOnlyPostCount: "",
+  roofOnlyWidthIn: "240", roofOnlyDepthIn: "144", roofOnlyFrontPosts: "", roofOnlySidePosts: "",
   roofOnlyWingLeft: false, roofOnlyWingRight: false, roofOnlyGableSolid: false,
   roofOnlyPierFootings: true, walls: [], lineItems: {}, roofAddOns: {}, wallAddOns: {},
   ...extra,
@@ -153,8 +154,21 @@ assert.equal(pierLine()?.amount, piers.unit_price * 4, "studio: one pier per fro
 await act(() => api.hydrateFromDraft(cover("gable")));
 // 12 ft projection: ceil(12/8)+1 = 3 per side, x2, + the centre post = 7.
 assert.equal(pierLine()?.amount, piers.unit_price * 7, "gable: both side runs plus the centre post");
-await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyPostCount: "6" })));
+await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyFrontPosts: "6" })));
 assert.equal(pierLine()?.amount, piers.unit_price * 6, "the rep's post count drives the piers");
+// A gable with the rep's own counts (user, 2026-10-11): 5 across the front, 3
+// down each side = 11, odd.
+await act(() => api.hydrateFromDraft(cover("gable", { roofOnlyFrontPosts: "5", roofOnlySidePosts: "3" })));
+assert.equal(pierLine()?.amount, piers.unit_price * 11, "gable: front row + both sides");
+// An even front cannot take the post out from under the peak: 4 becomes 5.
+await act(() => api.hydrateFromDraft(cover("gable", { roofOnlyFrontPosts: "4" })));
+assert.equal(pierLine()?.amount, piers.unit_price * 9, "gable: an even front rounds up to odd");
+// A draft saved with the OLD single count keeps its posts: on a gable it meant
+// positions down each side including both corners, so 4 is 3 a side + 3 = 9.
+await act(() => api.hydrateFromDraft(cover("gable", { roofOnlyFrontPosts: undefined, roofOnlySidePosts: undefined, roofOnlyPostCount: "4" })));
+assert.equal(pierLine()?.amount, piers.unit_price * 9, "an old gable override keeps its footings");
+await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyFrontPosts: undefined, roofOnlySidePosts: undefined, roofOnlyPostCount: "6" })));
+assert.equal(pierLine()?.amount, piers.unit_price * 6, "an old studio override keeps its footings");
 await act(() => api.hydrateFromDraft(cover("studio", { roofOnlyPierFootings: false })));
 assert.equal(pierLine(), undefined, "unticked = no pier line");
 // A draft saved BEFORE footings existed must not gain a line (and a new total)

@@ -427,50 +427,102 @@ export function roofOnlyBilled(state: ConfigureState): {
 }
 
 /**
- * How many posts a patio cover gets across its front.
+ * Where a patio cover's posts stand, and how many (user, 2026-10-11).
  *
- * ceil(widthFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts
- * (user, 2026-09-04), and N posts make N-1 bays. So 8ft is 2 posts and one 8ft
- * bay, 8.1ft is 3, 16ft is 3 (two 8ft bays), 24ft is 4. The spacing itself is
- * derived from the count, evenly, corners included — scene.html lays them out.
+ *   STUDIO  one run across the FRONT (the B wall): ceil(widthFt / 8) + 1,
+ *           floored at 2. A beam spans up to 8ft between posts and N posts make
+ *           N-1 bays (user, 2026-09-04), so 8ft is 2 posts, 8.1ft is 3, 24ft 4.
  *
- * GABLES are counted off the PROJECTION instead, because their eaves are the
- * two side runs rather than the gable end, and the number is PER SIDE —
- * scene.html repeats it on both and adds the centre post at the gable end, so a
- * gable always fronts on three whatever the projection says. Neither shape is
- * forced odd any more: that rule existed to put a post under the peak when the
- * count laid posts across the gable END, and a side run has no peak to carry.
+ *   GABLE   two counts, because a gable stands on three runs.
+ *           FRONT, across the gable end, corners included: ODD and at least 3.
+ *           The middle post carries the peak and the rest pair up either side
+ *           of it. Defaults to 3: the gable-end beam carries no rafters, so the
+ *           span rule does not apply to it, and that is what has always been
+ *           drawn (2026-09-06). The rep adds pairs for a wide one.
+ *           SIDE, down each eave back to the house (A and C), NOT counting the
+ *           front corner: ceil(projectionFt / 8), at least 1. The eaves are what
+ *           the rafters land on, so the span rule is theirs. The last one sits
+ *           at the house, as it always has.
+ *           total = front + 2 x side, which is odd whatever the rep enters.
  *
- * `override` is the rep's own number and wins outright — the derived count is a
- * span rule and the cover in front of them is not. Floored at the same minimums,
- * and still forced odd on a gable, because a gable with an even number of posts
- * has nothing under its peak whoever asked for it.
+ * The rep's numbers override the derived ones, clamped to those floors, and a
+ * gable's front is rounded UP to odd, so no input can take the post out from
+ * under the peak. `total` is every post the cover stands on, which is the pier
+ * footing count. The defaults reproduce the old single count exactly (a gable's
+ * 2n + 1), so no saved quote changes price by being reopened.
  */
-export function roofOnlyPostCountFor(
+export type RoofOnlyPosts = {
+  /** Across the front, corners included. */
+  front: number;
+  /** Down EACH side, the front corner not counted. 0 on a studio. */
+  side: number;
+  /** Every post the cover stands on = pier footings. */
+  total: number;
+  frontAuto: number;
+  sideAuto: number;
+};
+
+const postOverride = (v: unknown) => {
+  const n = Math.floor(Number(v));
+  return isFinite(n) && n > 0 ? n : 0;
+};
+const runFt = (inches: unknown) => {
+  const ft = Number(inches) / 12;
+  return isFinite(ft) && ft > 0 ? ft : 0;
+};
+
+export function roofOnlyPostLayout(
   widthIn: string | number,
   depthIn: string | number,
   subStyle: "gable" | "studio" | null,
-  override?: string | number,
-): number {
-  // Which RUN the posts stand under depends on the shape, and so does which
-  // dimension sets the count (user, 2026-09-06, with an install photo).
-  //
-  //   STUDIO  one run across the FRONT — the count follows the WIDTH.
-  //   GABLE   the eaves are the two SIDE runs, house to front, so the posts
-  //           stand under those and the count follows the PROJECTION. It is
-  //           per side, and scene.html repeats it on both.
-  //
-  // The gable used to be forced ODD and floored at 3 so a middle post landed
-  // under the peak. That rule belonged to posts across the gable END; on a side
-  // run there is no peak to carry, and the king post carries it at the front
-  // regardless. So both shapes now floor at 2 and neither is forced odd.
-  const gable = subStyle === "gable";
-  const floor = 2;
-  const ov = Math.floor(Number(override));
-  if (isFinite(ov) && ov > 0) return Math.max(floor, ov);
-  const ft = Number(gable ? depthIn : widthIn) / 12;
-  if (!isFinite(ft) || ft <= 0) return floor;
-  return Math.max(floor, Math.ceil(ft / 8) + 1);
+  frontOverride?: string | number,
+  sideOverride?: string | number,
+): RoofOnlyPosts {
+  if (subStyle === "gable") {
+    const frontAuto = 3;
+    const d = runFt(depthIn);
+    const sideAuto = d > 0 ? Math.max(1, Math.ceil(d / 8)) : 1;
+    const fo = postOverride(frontOverride);
+    const front = fo ? Math.max(3, fo % 2 ? fo : fo + 1) : frontAuto;
+    const so = postOverride(sideOverride);
+    const side = so ? so : sideAuto;
+    return { front, side, total: front + 2 * side, frontAuto, sideAuto };
+  }
+  const w = runFt(widthIn);
+  const frontAuto = w > 0 ? Math.max(2, Math.ceil(w / 8) + 1) : 2;
+  const fo = postOverride(frontOverride);
+  const front = fo ? Math.max(2, fo) : frontAuto;
+  return { front, side: 0, total: front, frontAuto, sideAuto: 0 };
+}
+
+/** The layout for a design's own state. */
+export function roofOnlyPosts(state: ConfigureState): RoofOnlyPosts {
+  return roofOnlyPostLayout(
+    state.roofOnlyWidthIn,
+    state.roofOnlyDepthIn,
+    state.roofOnlySubStyle,
+    state.roofOnlyFrontPosts,
+    state.roofOnlySidePosts,
+  );
+}
+
+/**
+ * A draft saved before the two counts existed had ONE override,
+ * `roofOnlyPostCount`: the front on a studio, and on a gable the positions down
+ * each side INCLUDING the front corner. Map it onto the new fields once, at
+ * hydrate, so an old quote keeps the posts (and the footings) it was priced on.
+ */
+function legacyPostOverrides(saved: Record<string, unknown>): {
+  roofOnlyFrontPosts?: string;
+  roofOnlySidePosts?: string;
+} {
+  if (saved.roofOnlyFrontPosts !== undefined || saved.roofOnlySidePosts !== undefined)
+    return {};
+  const n = postOverride(saved.roofOnlyPostCount);
+  if (!n) return {};
+  return saved.roofOnlySubStyle === "gable"
+    ? { roofOnlySidePosts: String(Math.max(1, n - 1)) }
+    : { roofOnlyFrontPosts: String(n) };
 }
 
 /**
@@ -630,19 +682,13 @@ export function sidingSqFt(state: ConfigureState): number {
  */
 /**
  * Every post a patio cover STANDS ON the ground, which is the number of pier
- * footings under it. A studio draws its count across the front; a gable draws
- * it down BOTH side runs plus the centre post under the peak (scene.html's
- * postSpots), so 2n + 1. Change one, change the other.
+ * footings under it: roofOnlyPostLayout's total. scene.html's postSpots draws
+ * the same posts, so the picture and the footings agree. Change one, change the
+ * other.
  */
 export function roofOnlyTotalPosts(state: ConfigureState): number {
   if (state.roofStyle !== "roof_only" || !state.roofOnlySubStyle) return 0;
-  const n = roofOnlyPostCountFor(
-    state.roofOnlyWidthIn,
-    state.roofOnlyDepthIn,
-    state.roofOnlySubStyle,
-    state.roofOnlyPostCount,
-  );
-  return state.roofOnlySubStyle === "gable" ? 2 * n + 1 : n;
+  return roofOnlyPosts(state).total;
 }
 
 /**
@@ -705,7 +751,7 @@ export type ScreenWallSelection = {
   unitTypes: ScreenUnitType[];
   unitLocked: boolean[]; // true = user manually set, preserved during redistribution
   // How many panels this wall is divided into, when the rep wants to say. EMPTY
-  // is auto (the <=48in rule). Same shape as roofOnlyPostCount: a string, so
+  // is auto (the <=48in rule). Same shape as roofOnlyFrontPosts: a string, so
   // "not answered" and "answered 0" stay different and the field can be cleared
   // back to auto. Read only through unitCountFor.
   unitCount?: string;
@@ -802,10 +848,13 @@ export type ConfigureState = {
   roofOnlyWidthIn: string; // width in inches — ceil to ft for pricing, no overhang
   roofOnlyDepthIn: string; // depth in inches — ceil to ft for pricing, no overhang
   roofOnlyWallHeightIn: string; // wall height in inches for roof_only
-  // Posts. Blank = derived by roofOnlyPostCountFor(); a number OVERRIDES it.
+  // Posts. Blank = derived by roofOnlyPostLayout(); a number OVERRIDES it.
   // The rep gets the override because the derived count is a rule of thumb and
-  // the cover in front of them is not (user, 2026-09-02).
-  roofOnlyPostCount: string;
+  // the cover in front of them is not (user, 2026-09-02). FRONT is the B wall,
+  // corners included; SIDE is a gable's posts down each side back to the house,
+  // the front corner not counted (user, 2026-10-11).
+  roofOnlyFrontPosts: string;
+  roofOnlySidePosts: string;
   // Pier footings under every post, priced off "Concrete Piers" (see
   // roofOnlyPierLine). ON for a new design; a draft saved before this existed
   // hydrates OFF, so reopening an old quote cannot move its price.
@@ -941,7 +990,7 @@ export function unitCountFor(
   // The rep's own number wins. The <=48in rule is what the wall needs at
   // minimum; how a porch is actually divided is a look, and the one in front of
   // them is not a rule of thumb (user, 2026-09-17). Same override shape as
-  // roofOnlyPostCountFor, and the same floor: never fewer units than there are
+  // roofOnlyPostLayout, and the same floor: never fewer units than there are
   // doors, because a door IS a unit, and never zero.
   const asked = Math.floor(Number(override));
   if (Number.isFinite(asked) && asked > 0) return Math.max(asked, doors, 1);
@@ -1263,7 +1312,8 @@ const initialState: ConfigureState = {
   roofOnlyWidthIn: "",
   roofOnlyDepthIn: "",
   roofOnlyWallHeightIn: "",
-  roofOnlyPostCount: "",
+  roofOnlyFrontPosts: "",
+  roofOnlySidePosts: "",
   roofOnlyPierFootings: true,
   roofOnlySolidStyle: "panel",
   roofOnlyWingLeft: false,
@@ -1646,8 +1696,11 @@ export function useConfigureState() {
   const setRoofOnlyWallHeightIn = (val: string) =>
     setState((prev) => ({ ...prev, roofOnlyWallHeightIn: val }));
 
-  const setRoofOnlyPostCount = (val: string) =>
-    setState((prev) => ({ ...prev, roofOnlyPostCount: val }));
+  const setRoofOnlyFrontPosts = (val: string) =>
+    setState((prev) => ({ ...prev, roofOnlyFrontPosts: val }));
+
+  const setRoofOnlySidePosts = (val: string) =>
+    setState((prev) => ({ ...prev, roofOnlySidePosts: val }));
 
   const setRoofOnlyPierFootings = (on: boolean) =>
     setState((prev) => ({ ...prev, roofOnlyPierFootings: on }));
@@ -3599,16 +3652,20 @@ export function useConfigureState() {
       // same trick wallData already uses, and it keeps the render key to one
       // entry that changes whenever any of them does.
       //
-      // postCount is the DERIVED count, resolved here rather than in the
-      // renderer, so the number in the picture is the number this file's rule
-      // produced and there is no second implementation to drift.
+      // The post counts are RESOLVED here rather than in the renderer, so the
+      // posts in the picture are the posts the footings were priced on and
+      // there is no second implementation to drift. `postCount` keeps the
+      // meaning the renderer has always read (a studio's front; a gable's
+      // positions down each side, BOTH corners included), so a renderer that
+      // predates `frontPosts` still draws the sides right; `frontPosts` is a
+      // gable's count across the gable end.
       roofOnlyOpts: JSON.stringify({
-        postCount: roofOnlyPostCountFor(
-          state.roofOnlyWidthIn,
-          state.roofOnlyDepthIn,
-          state.roofOnlySubStyle,
-          state.roofOnlyPostCount,
-        ),
+        ...(() => {
+          const p = roofOnlyPosts(state);
+          return state.roofOnlySubStyle === "gable"
+            ? { postCount: p.side + 1, frontPosts: p.front }
+            : { postCount: p.front };
+        })(),
         solidStyle: state.roofOnlySolidStyle,
         wingLeft: state.roofOnlySubStyle === "studio" && state.roofOnlyWingLeft,
         wingRight:
@@ -3689,7 +3746,10 @@ export function useConfigureState() {
           // Missing = saved before pier footings existed: OFF, so a stored
           // quote does not gain a line (and a new total) just by being opened.
           roofOnlyPierFootings: saved.roofOnlyPierFootings ?? false,
+          ...legacyPostOverrides(saved as Record<string, unknown>),
         };
+        // The single count it replaced; legacyPostOverrides has carried it over.
+        delete (merged as Record<string, unknown>).roofOnlyPostCount;
         // ── Re-derive the door add-ons instead of trusting the stored copy ──
         //
         // syncDoorStyleAddOns only ran from setUnitDoorStyle and
@@ -3733,7 +3793,8 @@ export function useConfigureState() {
     setRoofOnlyWidthIn,
     setRoofOnlyDepthIn,
     setRoofOnlyWallHeightIn,
-    setRoofOnlyPostCount,
+    setRoofOnlyFrontPosts,
+    setRoofOnlySidePosts,
     setRoofOnlyPierFootings,
     setRoofOnlySolidStyle,
     setRoofOnlyWing,

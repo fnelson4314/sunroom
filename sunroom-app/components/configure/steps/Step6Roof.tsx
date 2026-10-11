@@ -14,11 +14,12 @@ import {
   inToCeilFt,
   roofOnlyBilled,
   roofOnlyPierLine,
-  roofOnlyPostCountFor,
-  roofOnlyTotalPosts,
+  roofOnlyPosts,
   type Option,
 } from "@/hooks/useConfigureState";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { CoverPostPlan } from "@/components/ui/Pictogram";
+import Stepper from "@/components/ui/Stepper";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SolidStylePicker } from "../solids";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
@@ -138,13 +139,17 @@ function RoofOnlyDetails({ configure, allOptions }: Props) {
     sqft: roofOnlyArea,
   } = roofOnlyBilled(configure.state);
   const roofOnlyCost = configure.getRoofCost();
-  const autoPosts = roofOnlyPostCountFor(
-    configure.state.roofOnlyWidthIn,
-    configure.state.roofOnlyDepthIn,
-    configure.state.roofOnlySubStyle,
-  );
+  const posts = roofOnlyPosts(configure.state);
+  const sub = configure.state.roofOnlySubStyle;
+  const gable = sub === "gable";
   const piersOn = configure.state.roofOnlyPierFootings;
-  const totalPosts = roofOnlyTotalPosts(configure.state);
+  const totalPosts = sub ? posts.total : 0;
+  // A count that lands back on the derived one is stored as "auto" again, so it
+  // goes on following the dimensions if they change afterwards.
+  const setFront = (n: number) =>
+    configure.setRoofOnlyFrontPosts(n === posts.frontAuto ? "" : String(n));
+  const setSide = (n: number) =>
+    configure.setRoofOnlySidePosts(n === posts.sideAuto ? "" : String(n));
   const pierLine = roofOnlyPierLine(configure.state, allOptions);
   const pierOption = allOptions.find((o) =>
     /^concrete piers$/i.test(o.name.trim()),
@@ -249,34 +254,59 @@ function RoofOnlyDetails({ configure, allOptions }: Props) {
           </View>
 
 
-          {/* Posts. The count is DERIVED — ceil(runFt / 8) + 1, floored at 2 —
-              and the input OVERRIDES it. Which run: the FRONT for a studio, so
-              it follows the width; each SIDE for a gable, whose eaves are the
-              side runs, so it follows the projection and is PER SIDE. The
-              derived number is a rule of thumb; the cover in front of the rep
-              is not.
+          {/* Posts. DERIVED (roofOnlyPostLayout) and overridable: the rule is a
+              rule of thumb and the cover in front of the rep is not. A studio
+              stands on one run across the front. A gable stands on three: the
+              front, odd so a post carries the peak, and the two sides back to
+              the house (user, 2026-10-11). The plan shows every post, so "not
+              counting the front corners" needs no explaining.
 
-              PIER FOOTINGS sit beside it because they ARE the posts' feet: one
+              PIER FOOTINGS sit under it because they ARE the posts' feet: one
               per post the cover stands on, priced off the deck step's own
               Concrete Piers row (user, 2026-09-30). ON by default; see
               roofOnlyPierLine for why it is derived rather than stored. */}
-          <FieldLabel
-            label="Posts"
-            hint={`Auto: ${autoPosts}${
-              configure.state.roofOnlySubStyle === "gable"
-                ? " per side for this projection"
-                : " for this width"
-            }. Type a number to override.`}
-          />
+          {sub && (
+            <>
+              <FieldLabel label="Posts" />
+              <View style={styles.postsCard}>
+                <CoverPostPlan sub={sub} front={posts.front} side={posts.side} />
+                <View style={styles.postControls}>
+                  <PostCount
+                    title="Front (B wall)"
+                    note={
+                      gable
+                        ? "Always odd: the middle post carries the peak"
+                        : "Corners included"
+                    }
+                    value={posts.front}
+                    auto={!configure.state.roofOnlyFrontPosts}
+                    min={gable ? 3 : 2}
+                    step={gable ? 2 : 1}
+                    onChange={setFront}
+                    onReset={() => configure.setRoofOnlyFrontPosts("")}
+                  />
+                  {gable && (
+                    <PostCount
+                      title="Each side (A and C)"
+                      note="Back to the house, not counting the front corners"
+                      value={posts.side}
+                      auto={!configure.state.roofOnlySidePosts}
+                      min={1}
+                      step={1}
+                      onChange={setSide}
+                      onReset={() => configure.setRoofOnlySidePosts("")}
+                    />
+                  )}
+                  <Text style={styles.postsTotal}>
+                    {gable
+                      ? `${posts.front} + ${posts.side} + ${posts.side} = ${posts.total} posts`
+                      : `${posts.total} posts`}
+                  </Text>
+                </View>
+              </View>
+            </>
+          )}
           <View style={styles.postsRow}>
-            <TextInput
-              style={[stepStyles.textInput, styles.postCountInput]}
-              value={configure.state.roofOnlyPostCount}
-              onChangeText={configure.setRoofOnlyPostCount}
-              placeholder={String(autoPosts)}
-              keyboardType="number-pad"
-              accessibilityLabel="Number of posts"
-            />
             <Pressable
               style={[styles.pierToggle, piersOn && styles.pierToggleOn]}
               onPress={() => configure.setRoofOnlyPierFootings(!piersOn)}
@@ -372,21 +402,103 @@ function RoofOnlyDetails({ configure, allOptions }: Props) {
   );
 }
 
+/** One post count: what it counts, the stepper, and whether it is derived. */
+function PostCount({
+  title,
+  note,
+  value,
+  auto,
+  min,
+  step,
+  onChange,
+  onReset,
+}: {
+  title: string;
+  note: string;
+  value: number;
+  auto: boolean;
+  min: number;
+  step: number;
+  onChange: (n: number) => void;
+  onReset: () => void;
+}) {
+  return (
+    <View style={styles.postCount}>
+      <View style={styles.postCountHead}>
+        <Text style={styles.postCountTitle}>{title}</Text>
+        {auto ? (
+          <Text style={styles.postAuto}>Auto</Text>
+        ) : (
+          <Pressable onPress={onReset} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.postReset}>Reset to auto</Text>
+          </Pressable>
+        )}
+      </View>
+      <Text style={styles.postCountNote}>{note}</Text>
+      <Stepper
+        value={value}
+        onChange={onChange}
+        min={min}
+        step={step}
+        accessibilityLabel={title}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  // The plan beside its counts; the counts drop under it on a phone.
+  postsCard: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 20,
+    padding: 16,
+    marginBottom: 12,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface,
+  },
+  postControls: { flexGrow: 1, flexBasis: 220, gap: 16 },
+  postCount: { gap: 6 },
+  postCountHead: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  postCountTitle: {
+    fontSize: FontSize.body,
+    fontWeight: "600",
+    color: Colors.text.primary,
+  },
+  postCountNote: {
+    fontSize: FontSize.small,
+    color: Colors.text.tertiary,
+    marginTop: -4,
+  },
+  postAuto: { fontSize: FontSize.small, fontWeight: "600", color: Colors.text.tertiary },
+  postReset: { fontSize: FontSize.small, fontWeight: "600", color: Colors.primary },
+  postsTotal: {
+    fontSize: FontSize.body,
+    fontWeight: "700",
+    color: Colors.primary,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+  },
   // Same alert treatment the panel-height fields wear in WallBuilder: mount
   // height blocks a patio cover outright.
   inputRequired: { borderColor: Colors.status.failed, borderWidth: 2 },
-  // The post count and its footings share a row: the footings ARE per post,
-  // and a rep changing one should see the other move.
+  // The footings sit right under the counts: they ARE per post, and a rep
+  // changing one should see the other move.
   postsRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "stretch",
     gap: 12,
   },
-  // Narrow: a post count is one or two digits, and a full-width box for it
-  // reads as a field expecting something longer.
-  postCountInput: { width: 96 },
   // LineItemRow's checkbox, so a footing reads as the same kind of priced
   // tick as every line item on the deck step it is priced from.
   pierToggle: {

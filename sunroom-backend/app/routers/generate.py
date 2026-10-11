@@ -49,7 +49,7 @@ class GenerateRequest(BaseModel):
     roof_only_width_in: Optional[str] = ""
     roof_only_depth_in: Optional[str] = ""
     roof_only_wall_height_in: Optional[str] = ""
-    # json: postCount, solidStyle, wingLeft/wingRight, gableSolid, ceiling,
+    # json: postCount, frontPosts, solidStyle, wingLeft/wingRight, gableSolid, ceiling,
     # gutter. One field because seven would be seven edits in four files.
     roof_only_opts: Optional[str] = ""
     under_existing_shape: Optional[str] = None

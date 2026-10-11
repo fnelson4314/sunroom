@@ -228,36 +228,65 @@ def _parse_keep(wall_corners: str) -> list:
     return polys
 
 
-def _draft_post_count(ds: dict) -> int:
-    """Mirror of roofOnlyPostCountFor in useConfigureState.ts.
+def _draft_post_count(ds: dict) -> dict:
+    """Mirror of roofOnlyPostLayout in useConfigureState.ts, as the renderer's
+    two fields: {"postCount": ..., "frontPosts": ...}.
 
-    ceil(runFt / 8) + 1, floored at 2 — a beam spans up to 8ft between posts and
-    N posts make N-1 bays. Which RUN depends on the shape: a studio's posts go
-    across the FRONT so it follows the width; a gable's eaves are the two SIDE
-    runs so it follows the PROJECTION, and the count is per side (scene.html
-    repeats it on both). The rep's own number overrides either.
+    STUDIO  one run across the front: ceil(widthFt / 8) + 1, floored at 2.
+    GABLE   FRONT across the gable end, corners included: odd and at least 3,
+            default 3 (the middle post carries the peak). SIDE, down each eave
+            back to the house, the front corner not counted: ceil(projFt / 8),
+            at least 1. The renderer reads a gable's postCount as the positions
+            down each side INCLUDING both corners, so that is side + 1.
 
-    The gable used to be forced ODD and floored at 3 for a middle post under the
-    peak. That belonged to posts across the gable END; a side run has no peak to
-    carry, and the king post carries it at the front anyway.
+    The rep's numbers (roofOnlyFrontPosts / roofOnlySidePosts) override either,
+    under the same floors, and a gable's front rounds UP to odd. A draft saved
+    before those existed carries one roofOnlyPostCount instead: the front on a
+    studio, the per-side positions on a gable.
 
-    Only the DRAFT preview needs this; every other path gets the count the
+    Only the DRAFT preview needs this; every other path gets the counts the
     frontend already resolved. Keep the two in step.
     """
-    gable = ds.get("roofOnlySubStyle") == "gable"
-    floor = 2
+    def num(key):
+        try:
+            n = int(float(ds.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+        return n if n > 0 else 0
+
+    def run_ft(key):
+        try:
+            ft = float(ds.get(key) or 0) / 12
+        except (TypeError, ValueError):
+            return 0.0
+        return ft if ft > 0 else 0.0
+
+    legacy = num("roofOnlyPostCount")
+    new_style = "roofOnlyFrontPosts" in ds or "roofOnlySidePosts" in ds
+    if ds.get("roofOnlySubStyle") == "gable":
+        front = num("roofOnlyFrontPosts")
+        front = max(3, front if front % 2 else front + 1) if front else 3
+        side = num("roofOnlySidePosts") or (
+            max(1, legacy - 1) if legacy and not new_style else 0
+        )
+        if not side:
+            d = run_ft("roofOnlyDepthIn")
+            side = max(1, math.ceil(d / 8)) if d > 0 else 1
+        return {"postCount": side + 1, "frontPosts": front}
+    front = num("roofOnlyFrontPosts") or (0 if new_style else legacy)
+    if front:
+        return {"postCount": max(2, front)}
+    w = run_ft("roofOnlyWidthIn")
+    return {"postCount": max(2, math.ceil(w / 8) + 1) if w > 0 else 2}
+
+
+def _odd_front(v) -> int:
     try:
-        override = int(float(ds.get("roofOnlyPostCount") or 0))
+        n = int(v or 0)
     except (TypeError, ValueError):
-        override = 0
-    if override > 0:
-        return max(floor, override)
-    try:
-        run_in = ds.get("roofOnlyDepthIn" if gable else "roofOnlyWidthIn")
-        ft = float(run_in or 0) / 12
-    except (TypeError, ValueError):
-        return floor
-    return max(floor, math.ceil(ft / 8) + 1) if ft > 0 else floor
+        n = 0
+    n = max(3, n)
+    return n if n % 2 else n + 1
 
 
 def _parse_roof_only_opts(raw: str) -> dict:
@@ -278,6 +307,10 @@ def _parse_roof_only_opts(raw: str) -> dict:
     style = d.get("solidStyle")
     return {
         "postCount": max(2, int(d.get("postCount") or 0) or 2),
+        # A gable's posts across the gable end, corners included; odd, >= 3.
+        # Absent (a studio, or a frontend that predates it) draws the three a
+        # gable has always had.
+        "frontPosts": _odd_front(d.get("frontPosts")),
         "solidStyle": style if style in ("panel", "vinyl", "hardieboard") else "panel",
         "wingLeft": bool(d.get("wingLeft")),
         "wingRight": bool(d.get("wingRight")),
@@ -698,7 +731,7 @@ def refine_render(
                 # output, so rebuild the blob from the same fields it reads.
                 json.dumps(
                     {
-                        "postCount": _draft_post_count(ds),
+                        **_draft_post_count(ds),
                         "solidStyle": ds.get("roofOnlySolidStyle") or "panel",
                         "wingLeft": ds.get("roofOnlySubStyle") == "studio"
                         and bool(ds.get("roofOnlyWingLeft")),

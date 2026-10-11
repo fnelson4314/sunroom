@@ -116,7 +116,7 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
             # Same blob refine_render rebuilds from a draft — the raw state, not
             # buildGenerateParams' output. A gutter cannot be told from any other
             # line item without the catalog, so it is off here.
-            "postCount": _draft_post_count(ds),
+            **_draft_post_count(ds),
             "solidStyle": ds.get("roofOnlySolidStyle") or "panel",
             "wingLeft": ds.get("roofOnlySubStyle") == "studio"
             and bool(ds.get("roofOnlyWingLeft")),

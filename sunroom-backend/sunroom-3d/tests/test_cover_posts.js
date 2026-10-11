@@ -13,6 +13,7 @@
 //      and NOT the ones lined up behind it. Counting those would tell the model
 //      to paint posts the composite does not show -- the door-on-a-hidden-wall
 //      failure (eaf356c5) one member over.
+//   3. (and 4.) the rep's count across the gable end lays an odd row.
 //
 //   node tests/test_cover_posts.js
 const assert = require("assert");
@@ -30,7 +31,7 @@ const spec = (id, widthFt) => ({
   wall_id: id, width_in: widthFt * 12, height_in: LEDGER_FT * 12,
   frame_width_in: 2, units: [], gable_glass: null, gable_flat_in: 0,
 });
-const payload = (eye, target, depthFt = DEPTH_FT, widthFt = WIDTH_FT) => ({
+const payload = (eye, target, depthFt = DEPTH_FT, widthFt = WIDTH_FT, extra = {}) => ({
   photoDataUrl: PHOTO_URL,
   camera: {
     position: { x: eye[0], y: eye[1], z: eye[2] },
@@ -45,11 +46,12 @@ const payload = (eye, target, depthFt = DEPTH_FT, widthFt = WIDTH_FT) => ({
   threeWall: true, screenOptions: null, repaintMode: "gpt",
   roofOnly: true, roofOnlyRoof: "gable", roofOnlyPostFt: POST_FT,
   roofOnlyOpts: { postCount: PER_SIDE, solidStyle: "panel", wingLeft: false,
-                  wingRight: false, gableSolid: false, ceiling: "white", gutter: false },
+                  wingRight: false, gableSolid: false, ceiling: "white", gutter: false,
+                  ...extra },
 });
 
-async function render(browser, eye, target, depthFt, widthFt) {
-  const b64 = Buffer.from(JSON.stringify(payload(eye, target, depthFt, widthFt))).toString("base64");
+async function render(browser, eye, target, depthFt, widthFt, extra) {
+  const b64 = Buffer.from(JSON.stringify(payload(eye, target, depthFt, widthFt, extra))).toString("base64");
   const page = await browser.newPage();
   await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
   await page.goto(
@@ -128,6 +130,23 @@ async function run() {
         JSON.stringify(c.posts),
     );
     console.log("ok — e4f77f4d counts the six posts the composite shows");
+
+    // 4. The rep's count across the gable end (user, 2026-10-11): frontPosts,
+    //    corners included and always odd. Five puts a pair between the corners
+    //    and the centre post, evenly spaced, and the centre post stays LAST
+    //    (coverPostsInView reads it from there). An even number rounds up, so
+    //    the peak always has its post.
+    for (const [asked, drawn] of [[5, 5], [4, 5], [7, 7]]) {
+      const d = await render(browser, [-14, 16, 40], [6, 4, 6], DEPTH_FT, WIDTH_FT, { frontPosts: asked });
+      const frontZ = Math.max(...d.posts.map((p) => p.z));
+      const row = d.posts.filter((p) => Math.abs(p.z - frontZ) < 1e-6).map((p) => +p.x.toFixed(4)).sort((x, y) => x - y);
+      const want = Array.from({ length: drawn }, (_, i) => +((WIDTH_FT * i) / (drawn - 1)).toFixed(4));
+      assert.deepStrictEqual(row, want, `frontPosts ${asked}: front row ${row}`);
+      assert.strictEqual(d.posts.length, 2 * PER_SIDE + 1 + (drawn - 3), `frontPosts ${asked}: total`);
+      assert.strictEqual(d.posts[d.posts.length - 1].centre, true, "the centre post stays last");
+      assert.strictEqual(d.posts.filter((p) => p.centre).length, 1);
+    }
+    console.log("ok — frontPosts spaces an odd row across the gable end, centre post last");
   } finally {
     await browser.close();
   }

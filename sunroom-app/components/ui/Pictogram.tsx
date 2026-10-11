@@ -3,13 +3,10 @@ import { Platform } from "react-native";
 import Svg, { Line, Path, Polygon, Rect, Text as SvgText } from "react-native-svg";
 
 /**
- * Line drawings of the choices that are SHAPES (2026-10 redesign).
- *
- * "Studio / Single", "Under Existing", "Roof Only": the names are trade terms,
- * and the rep is often explaining them to a homeowner who has never heard any
- * of them. A drawing answers "which one is that" for both of them at once. The
- * wall count was a giant numeral, which repeated the label and said nothing
- * about which walls get built; the plan views below show it.
+ * Line drawings (2026-10 redesign). The wall-count tiles on Setup show which
+ * walls get built, which a numeral could not. The roof styles had drawings too
+ * and lost them (user, 2026-10-11): reps know those four by name. RoofStudio
+ * stays for the login screen's brand panel.
  *
  * Drawn like a builder's sketch: the existing house is a flat grey mass, the
  * new work is a line in ink (brand blue when picked). Same stroke everywhere so
@@ -97,53 +94,52 @@ export function RoofStudio({ selected, width, onDark }: Props) {
   );
 }
 
-export function RoofGable({ selected, width }: Props) {
-  const c = ink(selected);
-  return (
-    <Frame width={width}>
-      <Rect x={6} y={14} width={84} height={41} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Glazing x0={24} x1={72} y0={32} c={c} />
-      <Polygon points="20,32 48,12 76,32" fill="#F3F7FC" stroke={c} strokeWidth={sw + 0.4} strokeLinejoin="round" />
-      <Line x1={48} y1={12} x2={48} y2={32} stroke={c} strokeWidth={1.2} />
-      <Ground />
-    </Frame>
-  );
-}
-
-export function RoofUnderExisting({ selected, width }: Props) {
-  const c = ink(selected);
-  return (
-    <Frame width={width}>
-      <Rect x={4} y={10} width={28} height={45} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      {/* The roof that is already there: part of the house, so house grey. */}
-      <Path d="M24 16 L92 24 L92 28 L24 20 Z" fill={HOUSE_LINE} />
-      <Line x1={88} y1={27.5} x2={88} y2={30} stroke={HOUSE_LINE} strokeWidth={1.4} />
-      <Glazing x0={32} x1={86} y0={27} c={c} />
-      <Ground />
-    </Frame>
-  );
-}
-
-export function RoofOnly({ selected, width }: Props) {
-  const c = ink(selected);
-  return (
-    <Frame width={width}>
-      <Rect x={4} y={8} width={30} height={47} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Polygon points="34,19 90,27 90,30 34,22" fill={c} opacity={0.14} />
-      <Path d="M34 19 L90 27" stroke={c} strokeWidth={sw + 0.6} strokeLinecap="round" />
-      {[52, 70, 86].map((x) => (
-        <Line key={x} x1={x} y1={22 + ((x - 34) / 56) * 8} x2={x} y2={54} stroke={c} strokeWidth={sw + 0.4} />
-      ))}
-      <Ground />
-    </Frame>
-  );
-}
-
 /**
- * Plan views, looking down. The house is the grey band at the top; the walls
- * being built are the ink lines, lettered the way the wall builder letters
- * them (A left, B front, C right).
+ * Plan views, looking down (redrawn 2026-10-11). The existing house is the grey
+ * mass, labelled; the new room is the tinted floor it encloses, and the walls
+ * being built are the heavy lines around that floor, lettered the way the wall
+ * builder letters them (A left, B front, C right). The floor is what makes the
+ * three read as rooms rather than as three bent lines.
  */
+const PW = 96;
+const PH = 66;
+const WALL = 3.6;
+
+function Plan({ width = 104, children }: { width?: number; children: React.ReactNode }) {
+  return (
+    <Svg width={width} height={(width * PH) / PW} viewBox={`0 0 ${PW} ${PH}`}>
+      {children}
+    </Svg>
+  );
+}
+
+function planInk(selected?: boolean) {
+  return {
+    wall: selected ? Colors.primary : Colors.text.secondary,
+    floor: selected ? Colors.primaryTint : "#F1F4F7",
+    letter: selected ? Colors.primary : Colors.text.tertiary,
+  };
+}
+
+const LABEL_FONT = Platform.OS === "web" ? "Barlow, sans-serif" : undefined;
+
+function HouseLabel({ x, y }: { x: number; y: number }) {
+  return (
+    <SvgText
+      x={x}
+      y={y}
+      fill="#8A95A3"
+      fontSize={7}
+      fontWeight="600"
+      letterSpacing={1}
+      textAnchor="middle"
+      fontFamily={LABEL_FONT}
+    >
+      HOUSE
+    </SvgText>
+  );
+}
+
 function Letter({ x, y, c, children }: { x: number; y: number; c: string; children: string }) {
   return (
     <SvgText
@@ -153,48 +149,129 @@ function Letter({ x, y, c, children }: { x: number; y: number; c: string; childr
       fontSize={9}
       fontWeight="700"
       textAnchor="middle"
-      fontFamily={Platform.OS === "web" ? "Barlow, sans-serif" : undefined}
+      fontFamily={LABEL_FONT}
     >
       {children}
     </SvgText>
   );
 }
 
-export function WallsOne({ selected, width }: Props) {
-  const c = ink(selected);
+/** One wall being built: a heavy line with square ends, so corners close. */
+function NewWall({ d, c }: { d: string; c: string }) {
   return (
-    <Frame width={width}>
+    <Path d={d} stroke={c} strokeWidth={WALL} fill="none" strokeLinecap="square" strokeLinejoin="miter" />
+  );
+}
+
+export function WallsOne({ selected, width }: Props) {
+  const k = planInk(selected);
+  return (
+    <Plan width={width}>
       {/* A nook: the house wraps three sides, the new wall closes the fourth. */}
-      <Path d="M4 4 H92 V44 H70 V14 H26 V44 H4 Z" fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Line x1={26} y1={44} x2={70} y2={44} stroke={c} strokeWidth={sw + 1.2} strokeLinecap="round" />
-      <Letter x={48} y={56} c={c}>B</Letter>
-    </Frame>
+      <Path d="M2 2 H94 V50 H70 V18 H26 V50 H2 Z" fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
+      <Rect x={26} y={18} width={44} height={32} fill={k.floor} />
+      <HouseLabel x={48} y={12} />
+      <NewWall d="M26 50 H70" c={k.wall} />
+      <Letter x={48} y={62} c={k.letter}>B</Letter>
+    </Plan>
   );
 }
 
 export function WallsTwo({ selected, width }: Props) {
-  const c = ink(selected);
+  const k = planInk(selected);
   return (
-    <Frame width={width}>
+    <Plan width={width}>
       {/* An inside corner of the house: two walls close it. */}
-      <Path d="M4 4 H92 V14 H30 V56 H4 Z" fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Path d="M30 44 H76 V14" stroke={c} strokeWidth={sw + 1.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <Letter x={53} y={55} c={c}>B</Letter>
-      <Letter x={84} y={32} c={c}>C</Letter>
-    </Frame>
+      <Path d="M2 2 H94 V18 H28 V64 H2 Z" fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
+      <Rect x={28} y={18} width={46} height={32} fill={k.floor} />
+      <HouseLabel x={61} y={12} />
+      <NewWall d="M28 50 H74 V18" c={k.wall} />
+      <Letter x={51} y={62} c={k.letter}>B</Letter>
+      <Letter x={84} y={37} c={k.letter}>C</Letter>
+    </Plan>
   );
 }
 
 export function WallsThree({ selected, width }: Props) {
-  const c = ink(selected);
+  const k = planInk(selected);
   return (
-    <Frame width={width}>
+    <Plan width={width}>
       {/* Off a flat wall of the house: left, front and right. */}
-      <Rect x={4} y={4} width={88} height={10} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
-      <Path d="M22 14 V44 H74 V14" stroke={c} strokeWidth={sw + 1.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <Letter x={14} y={32} c={c}>A</Letter>
-      <Letter x={48} y={55} c={c}>B</Letter>
-      <Letter x={82} y={32} c={c}>C</Letter>
-    </Frame>
+      <Rect x={2} y={2} width={92} height={16} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
+      <Rect x={22} y={18} width={52} height={32} fill={k.floor} />
+      <HouseLabel x={48} y={12} />
+      <NewWall d="M22 18 V50 H74 V18" c={k.wall} />
+      <Letter x={12} y={37} c={k.letter}>A</Letter>
+      <Letter x={48} y={62} c={k.letter}>B</Letter>
+      <Letter x={84} y={37} c={k.letter}>C</Letter>
+    </Plan>
+  );
+}
+
+/**
+ * A patio cover from above, with a dot for every post it stands on (user,
+ * 2026-10-11). The rep sets two counts on a gable, and the diagram is what
+ * makes "posts down each side, not counting the front corners" unambiguous:
+ * the dots ARE the pier footings, and they move as the counts do.
+ */
+export function CoverPostPlan({
+  sub,
+  front,
+  side,
+  width = 168,
+}: {
+  sub: "gable" | "studio";
+  front: number;
+  side: number;
+  width?: number;
+}) {
+  const VW = 120;
+  const VH = 96;
+  const x0 = 18;
+  const x1 = 102;
+  const yHouse = 16;
+  const yFront = 78;
+  const spots: [number, number][] = [];
+  for (let i = 0; i < front; i++)
+    spots.push([x0 + ((x1 - x0) * i) / Math.max(1, front - 1), yFront]);
+  if (sub === "gable")
+    for (const x of [x0, x1])
+      for (let i = 1; i <= side; i++)
+        spots.push([x, yFront - ((yFront - yHouse) * i) / side]);
+  const mid = (x0 + x1) / 2;
+  return (
+    <Svg width={width} height={(width * VH) / VW} viewBox={`0 0 ${VW} ${VH}`}>
+      <Rect x={2} y={2} width={VW - 4} height={yHouse - 2} fill={HOUSE} stroke={HOUSE_LINE} strokeWidth={1} />
+      <HouseLabel x={VW / 2} y={12} />
+      <Rect x={x0} y={yHouse} width={x1 - x0} height={yFront - yHouse} fill={Colors.primaryTint} />
+      <Path
+        d={`M${x0} ${yHouse} V${yFront} H${x1} V${yHouse}`}
+        stroke={Colors.primary}
+        strokeWidth={1.4}
+        fill="none"
+      />
+      {sub === "gable" && (
+        <Line
+          x1={mid}
+          y1={yHouse}
+          x2={mid}
+          y2={yFront}
+          stroke={Colors.primary}
+          strokeWidth={1}
+          strokeDasharray="3 3"
+          opacity={0.6}
+        />
+      )}
+      {spots.map(([x, y], i) => (
+        <Rect key={i} x={x - 3.6} y={y - 3.6} width={7.2} height={7.2} rx={1.2} fill={Colors.primary} />
+      ))}
+      <Letter x={mid} y={92} c={Colors.text.tertiary}>B</Letter>
+      {sub === "gable" && (
+        <>
+          <Letter x={8} y={50} c={Colors.text.tertiary}>A</Letter>
+          <Letter x={112} y={50} c={Colors.text.tertiary}>C</Letter>
+        </>
+      )}
+    </Svg>
   );
 }
