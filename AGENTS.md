@@ -144,6 +144,8 @@ python tests/test_prompt_builder.py     # the older long-prompt builder
 python tests/test_restore_unchanged.py  # refine edits stay where asked
 python tests/test_mask_opacity.py       # the re-lock may never blend a drawn pixel,
                                         # and must hold a member the model misplaces
+python tests/test_roof_only_posts.py    # a cover's posts as the worker derives them
+                                        # from a draft (front row + each side)
 python tests/test_gpt_ratio.py          # gpt-image-2 still takes our ratios (NEEDS NETWORK)
 
 # 3D renderer — run from sunroom-backend/sunroom-3d/
@@ -164,6 +166,8 @@ node tests/test_cover_edges.js          # roof only: studio rake boards and thei
                                         # slope, the rise going DOWN for a studio and
                                         # UP for a gable, and a solid gable being one
                                         # unbroken sheet
+node tests/test_cover_posts.js          # roof only: the posts the camera SEES, and
+                                        # an odd row across the gable end (frontPosts)
 
 # Frontend — run from sunroom-app/
 node tests/units.test.mjs
@@ -721,24 +725,34 @@ on the workstation) predates it and does not describe it yet.
 | --- | --- |
 | `utils/appFonts.web.ts` | **Barlow**, bundled, on the web. The four names at the front of react-native-web's "System" stack (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`) are declared as `@font-face` aliases of Barlow, so every Text gets it without a `fontFamily` anywhere, and anything that names its own family (the Feather icon font, the PDF markup) is untouched. Native keeps the platform font (`appFonts.ts` is a no-op twin) |
 | `utils/webStyles.web.ts` | the brand-blue focus ring that replaces the browser's black one |
-| `constants/Colors.ts` | adds `chrome` (the app bar's deep brand blue, per `Brand`), `borderStrong` (control outlines), `primaryWash` (the pale selected wash, derived from the brand tint) |
+| `constants/Colors.ts` | adds `chrome` (the brand frame: app bar, quote cover, login panel; it IS `Brand.primary`, Champion blue or the demo's teal), `stage` / `stageDeep` (the neutral near-black behind a photo), `borderStrong` (control outlines), `primaryWash` (the pale selected wash, derived from the brand tint) |
 | `constants/Typography.ts` | every size one point up: Barlow is narrower than the system faces |
 | `constants/Theme.ts` | radii tightened to 6 / 9 / 14; pills only for round things |
 | `components/AppHeader.tsx` | THE app bar, set as the Stack's `header`. A renderer for the `headerLeft` / `headerTitle` / `headerRight` options screens already set, so the per-key merge in `app/_layout.tsx` still works. `headerBrand: true` (home) shows the wordmark at every width. A screen opened from a link gets a Home back button, except flow screens, which have ExitToHome and its leave warning |
 | `components/FlowNav.tsx` | inline tabs Photo / Configure / Design / Quote from 640px up, the old menu below that. Same `go()`, same gating |
 | `components/configure/StepRail.tsx` | the configurator's steps: a text tab rail, or from 1080px a sidebar showing what is chosen on each step and what it adds. Replaced StepIndicator (the 1-9 bubbles). A step shows "needs info" only once the rep has moved past it |
 | `components/ui/OptionChip.tsx` | choice tiles mark the pick with a RADIO and an outline, not a blue fill; `art` takes a drawing |
-| `components/ui/Pictogram.tsx` | line drawings for the roof styles and the wall layouts (react-native-svg) |
+| `components/ui/Pictogram.tsx` | the wall-count plans on Setup, the patio cover's post plan on the Roof step, and the login panel's drawing (react-native-svg). The roof styles have NO drawings (user, 2026-10-11): reps know them by name |
+| `components/ui/Stepper.tsx` | minus / count / plus, for small counts nudged from a default (a cover's posts); `step` keeps an odd count odd |
 | `components/ui/ListGroup.tsx` | one surface with hairline rows: line items, roof and wall add-ons |
 | `components/ui/Segmented.tsx` | one switch with N positions (home filters, deal status, before/after) |
 | `components/ui/RatioImage.tsx` | an image sized to its own ratio (session detail, quote photos) |
 | `components/ui/StatusBadge.tsx` | small square tags; only the moving statuses keep an icon |
 
 Rules it followed, worth keeping: red is the wordmark's rule, the current flow
-tab and destructive actions, nothing else; no tracked-capital labels over
-sections (sentence case, weight does the work); a selected thing gets an outline
-plus a mark (radio, check), never a fill alone; one dark colour family for the
-photo stages (editor, camera, generating), `#08142A`.
+tab, the quote cover's bottom rule and destructive actions, nothing else; no
+tracked-capital labels over sections (sentence case, weight does the work); a
+selected thing gets an outline plus a mark (radio, check), never a fill alone;
+one neutral near-black for the photo stages (editor, camera, generating),
+`Colors.stage`.
+
+**The frame is Champion blue, not navy** (user, 2026-10-11). The first version
+put a deep navy (`#0B2142`) on the app bar, the quote cover and the photo stages,
+and it read as someone else's brand. `Colors.chrome` is now `Brand.primary`
+itself, so the demo build gets its teal without a second field to keep in step.
+The blue also carries the quote's section headings and rules and the current
+configurator step; the red rule under the quote's blue cover is how Champion's
+own printed quotes open.
 
 **Looking at the UI without the backend.** `node scripts/mock-api.mjs` serves
 a catalog (the test fixture), a dozen sample sessions in every state with drawn
@@ -1500,7 +1514,8 @@ Get either backwards and the ceiling floats through the roof.
 > it read wrong is not there. If it comes back as a stripe, the fix is
 > `buildCover`'s band and not `buildRoof`'s.
 
-**Post count** (`roofOnlyPostCountFor`, user 2026-09-04): `ceil(widthFt / 8) + 1`,
+**Post count** (`roofOnlyPostCountFor`, user 2026-09-04; superseded twice, see
+"Two post counts" below): `ceil(widthFt / 8) + 1`,
 floored at 2. A beam spans up to 8ft and N posts make N-1 bays, so 8ft is 2 posts
 and one 8ft bay, 8.1ft is 3, 16ft is 3, 24ft is 4. A GABLE is forced ODD and
 floored at 3, because its middle post carries the peak and an even count puts a
@@ -1556,15 +1571,32 @@ one was verified against a render, not reasoned about:
 | **Gable rise grows UP from the clicked line** | `wallH` arriving at the roofOnly block is the fitted height of the line the rep CLICKED. For a studio that line is the LEDGER, so the eave drops one rise below it. For a gable the eave is level all round and what meets the house at those points IS the eave — so leave `wallH` alone and let the peak grow up. Subtracting there dropped the whole frame a rise below the clicks and put only the ridge back on them. `test_cover_edges.js` pins the direction. |
 | **Solid gable at the FRONT face**, and no king post | Reverses the 2026-09-02 "the king post and the cross beam stay drawn in front of it": the post ran floor-to-peak down the middle and split the solid material in two. The panel now sits on the outer face — but that put its front face on exactly the post's front plane, and coplanar surfaces z-fight, which showed as faint vertical streaks of the post through the panel. The post is skipped entirely when the gable is filled. Same rule as the solid kneewall's buried stiles: don't draw what the panel covers. |
 
-**Post count is now shape-dependent, and it lives in three places.**
-`roofOnlyPostCountFor(widthIn, depthIn, subStyle, override)` — a studio follows
-the WIDTH (one run across the front), a gable follows the PROJECTION and the
-number is PER SIDE. Neither is forced odd any more: that rule existed to put a
-post under the peak when the count laid posts across the gable END, and a side
-run has no peak to carry (the centre post does, and it is unconditional). Both
-floor at 2. Mirrored in `_draft_post_count` (tasks.py) and in
-`tests/roof_only.test.mjs`, which also pins that the two dimensions cannot be
-swapped — a 40x10 gable takes 3 from the shallow side.
+**Two post counts, and a gable's total is always odd** (user, 2026-10-11).
+`roofOnlyPostLayout(widthIn, depthIn, subStyle, frontOv, sideOv)` returns
+`{front, side, total}`:
+
+| | front (the B wall, corners included) | side (each of A and C, front corner NOT counted) |
+| --- | --- | --- |
+| studio | `ceil(widthFt / 8) + 1`, at least 2 | none |
+| gable | 3, ODD always, at least 3: the middle post carries the peak and the rest pair up either side of it. The gable-end beam carries no rafters, so the span rule is not its | `ceil(projectionFt / 8)`, at least 1, the last one at the house |
+
+`total = front + 2 x side` is the pier footing count, and on a gable it is odd
+whatever the rep enters, because the front rounds UP to odd and the sides come in
+pairs. The defaults reproduce the single count they replaced exactly (`2n + 1`),
+so no saved quote changes price by being reopened. The rep sets each count with a
+`Stepper` (a gable's front steps in twos) beside a plan that draws every post.
+
+State is `roofOnlyFrontPosts` / `roofOnlySidePosts` ("" = auto). A draft saved
+with the old single `roofOnlyPostCount` is mapped at hydrate
+(`legacyPostOverrides`): the front on a studio; on a gable it meant positions down
+each side INCLUDING both corners, so `side = n - 1`.
+
+The payload keeps `postCount` in the meaning the renderer has always read (a
+studio's front; a gable's positions down each side, both corners included, which
+is `side + 1`) and adds `frontPosts`. A renderer that predates it draws three
+across the gable end and everything else right. Mirrored in `_draft_post_count`
+(tasks.py, `tests/test_roof_only_posts.py`) and `tests/roof_only.test.mjs`;
+`test_cover_posts.js` pins the drawn row.
 
 #### `roofOnlyOpts` — one JSON field, not seven
 
