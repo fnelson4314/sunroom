@@ -52,9 +52,19 @@ const WALL_ORDER = [
   '4" White G1 Insulated', '4" Tan/Bronze G1 Insulated',
   '6" White All-Season Vinyl', '6" Tan All-Season Vinyl',
 ];
+// Roof types are the same: Step6Roof treats sort_order 1-8 as the ROOF TYPE
+// and anything above as an add-on, so without this every roof type landed under
+// Roof Add-Ons and the Roof Type grid sat empty. The live catalog's order.
+const ROOF_ORDER = [
+  'Roof 4" White Studio', 'Roof 4" White Gable',
+  'Roof 6" White Studio', 'Roof 6" White Gable',
+  'Roof 4" Tan Studio', 'Roof 4" Tan Gable',
+  'Roof 6" Tan Studio', 'Roof 6" Tan Gable',
+];
 for (const o of catalog.options) {
   if (o.sort_order != null) continue;
-  const i = WALL_ORDER.indexOf(o.name);
+  const order = o.category === "roof_type" ? ROOF_ORDER : WALL_ORDER;
+  const i = order.indexOf(o.name);
   o.sort_order = i >= 0 ? i + 1 : 50;
 }
 
