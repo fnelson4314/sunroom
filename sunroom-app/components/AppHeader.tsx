@@ -21,7 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  * Examples pill, a blue dropdown pill and a red-ringed home circle, three
  * shapes in two brand colours fighting over the top of the page.
  *
- * Now the frame is one dark band in the brand's own deep blue, with white type:
+ * Now the frame is one band in the brand's own blue (Colors.chrome), white type:
  * the same frame on every screen, so the work below it is what changes. It is a
  * RENDERER for the options screens already set, not a new API. `headerLeft`,
  * `headerTitle` and `headerRight` keep working exactly as before, because the

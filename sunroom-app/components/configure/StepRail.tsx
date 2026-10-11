@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: Colors.text.secondary,
   },
-  tabTextOn: { color: Colors.text.primary, fontWeight: "600" },
+  tabTextOn: { color: Colors.primary, fontWeight: "600" },
   tabRule: {
     position: "absolute",
     left: Space.md,

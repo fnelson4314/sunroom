@@ -1795,6 +1795,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.xl,
     paddingTop: Space.xxl,
     paddingBottom: Space.xl,
+    // Blue band over a red rule: how Champion's own printed quotes open.
+    borderBottomWidth: 4,
+    borderBottomColor: Colors.accent,
   },
   company: {
     fontSize: FontSize.display,
@@ -1803,8 +1806,7 @@ const styles = StyleSheet.create({
     color: Colors.white,
     letterSpacing: 2,
   },
-  // The one place Champion red is spent on the cover: the same slanted rule
-  // the app bar's wordmark carries.
+  // The slanted rule under the wordmark, the same one the app bar carries.
   companyRule: {
     width: 44,
     height: 4,
@@ -1841,12 +1843,12 @@ const styles = StyleSheet.create({
     marginBottom: Space.lg,
     paddingTop: Space.xl,
     borderTopWidth: 2,
-    borderTopColor: Colors.text.primary,
+    borderTopColor: Colors.primary,
   },
   chapterTitle: {
     fontSize: FontSize.title,
     fontWeight: "700",
-    color: Colors.text.primary,
+    color: Colors.primary,
     letterSpacing: -0.3,
   },
 
@@ -2049,11 +2051,12 @@ const styles = StyleSheet.create({
     color: Colors.text.tertiary,
     marginBottom: 2,
   },
-  // Headings over a block of the document.
+  // Headings over a block of the document, in the brand's blue: the colour the
+  // customer associates with the company, carried down from the cover.
   sectionHead: {
     fontSize: FontSize.heading,
     fontWeight: "700",
-    color: Colors.text.primary,
+    color: Colors.primary,
     letterSpacing: -0.2,
     marginBottom: Space.md,
   },
@@ -2120,7 +2123,7 @@ const styles = StyleSheet.create({
 
   priceTable: {
     borderTopWidth: 2,
-    borderTopColor: Colors.text.primary,
+    borderTopColor: Colors.primary,
   },
   priceTableHeader: {
     flexDirection: "row",

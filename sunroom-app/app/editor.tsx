@@ -606,10 +606,10 @@ export default function EditorScreen() {
   );
 }
 
-// The stage: the brand's deep blue taken nearly to black, so the render sits on
-// the same dark as the app bar above it rather than on a second, unrelated one.
-const STAGE = "#08142A";
-const STAGE_DEEP = "#050E1F";
+// The stage: the app's one neutral near-black (Colors.stage), shared with the
+// camera and the generating screen, so the render is judged against no colour.
+const STAGE = Colors.stage;
+const STAGE_DEEP = Colors.stageDeep;
 
 const styles = StyleSheet.create({
   // Dark surround so the render reads as a photograph on a mount, not a form

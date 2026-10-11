@@ -7,10 +7,17 @@ import { Brand } from "./Brand";
 // Only the brand families and the chrome move. Backgrounds, borders, text and
 // the status colours are the product's own and stay put in both builds.
 //
-// THE JOBS, one each (2026-10 redesign):
-//   chrome   the dark frame: app bar, quote cover. White type on it.
-//   primary  "you can press this" and "this is selected". Nothing decorative.
-//   accent   the brand mark's red, and destructive actions. Never a 2nd accent.
+// THE JOBS, one each (2026-10 redesign, recoloured 2026-10-11):
+//   chrome   the brand frame: app bar, quote cover, login panel. It IS the
+//            brand's primary (Champion blue; the demo's teal), white type on it.
+//            It was a deep navy for a day and read as someone else's brand.
+//   primary  "you can press this" and "this is selected", and the headings of
+//            the customer's quote. Nothing decorative.
+//   accent   the brand mark's red: the wordmark's rule, the current flow tab,
+//            the quote cover's bottom rule, destructive actions.
+//   stage    the near-black behind a photo (camera, editor, generating).
+//            Neutral on purpose: the customer judges the render against it,
+//            and a coloured surround tints how the picture reads.
 //   ink      text, in three steps. Secondary text is a real grey, not a tint.
 //
 // Neutrals are one cool family (a hair of blue, the same hue as the brand) so a
@@ -28,9 +35,12 @@ export const Colors = {
   accentDark: Brand.accentDark, // pressed
   accentTint: Brand.accentTint, // light wash
 
-  chrome: Brand.chrome, // app bar
-  chromeLine: "rgba(255,255,255,0.14)", // hairlines on the chrome
-  chromeText: "rgba(255,255,255,0.72)", // unselected text on the chrome
+  chrome: Brand.primary, // app bar, quote cover, login panel
+  chromeLine: "rgba(255,255,255,0.22)", // hairlines on the chrome
+  chromeText: "rgba(255,255,255,0.82)", // unselected text on the chrome
+
+  stage: "#0F1215", // behind a photo: camera, editor, generating
+  stageDeep: "#0A0C0F", // the thumbnail strip under the editor's photo
 
   background: "#EEF1F4", // the canvas behind the work
   surface: "#FFFFFF", // the work itself: lists, panels, sheets

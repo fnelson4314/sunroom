@@ -825,7 +825,7 @@ const styles = StyleSheet.create({
   // page, so the app never reads as two different products.
   container: {
     flex: 1,
-    backgroundColor: "#08142A",
+    backgroundColor: Colors.stage,
   },
   backgroundPhoto: {
     position: "absolute",

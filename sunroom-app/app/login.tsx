@@ -57,7 +57,7 @@ export default function LoginScreen() {
     }
   };
 
-  // 2026-10 redesign: the brand gets a panel of its own, the deep blue of the
+  // 2026-10 redesign: the brand gets a panel of its own, in the brand blue of the
   // app bar with the wordmark and a line drawing of what this app makes,
   // beside the form on a tablet or above it on a phone. It used to be one
   // white card in the middle of grey, which is the login every template has.

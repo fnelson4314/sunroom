@@ -241,7 +241,7 @@ const styles = StyleSheet.create({
     color: Colors.chromeText,
   },
   tabTextCurrent: { color: Colors.white, fontWeight: "600" },
-  tabTextLocked: { color: "rgba(255,255,255,0.32)" },
+  tabTextLocked: { color: "rgba(255,255,255,0.42)" },
   // The one red thing in the bar: where you are.
   tabRule: {
     position: "absolute",

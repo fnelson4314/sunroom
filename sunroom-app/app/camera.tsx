@@ -1805,7 +1805,7 @@ const overCamera = {
 
 const styles = StyleSheet.create({
   // The photo's surround: the stage colour the editor uses, not pure black.
-  container: { flex: 1, backgroundColor: "#08142A" },
+  container: { flex: 1, backgroundColor: Colors.stage },
   centered: {
     flex: 1,
     backgroundColor: Colors.background,
