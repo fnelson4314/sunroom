@@ -60,13 +60,20 @@ export function demoName(name: string): string {
 
 export function demoPrices(catalog: any) {
   if (!catalog) return catalog;
+  // /catalog/full answers with `product_lines`. This used to rewrite a
+  // `products` key the endpoint never sends, so every demo build showed the
+  // REAL product-line base prices and names while the options were scrubbed.
+  const line = (p: any) => ({
+    ...p,
+    name: typeof p.name === "string" ? demoName(p.name) : p.name,
+    product_name:
+      typeof p.product_name === "string" ? demoName(p.product_name) : p.product_name,
+    base_price: DEMO_LINE_PRICE[p.wall_system] ?? 20000,
+  });
   return {
     ...catalog,
-    products: (catalog.products ?? []).map((p: any) => ({
-      ...p,
-      name: typeof p.name === "string" ? demoName(p.name) : p.name,
-      base_price: DEMO_LINE_PRICE[p.wall_system] ?? 20000,
-    })),
+    product_lines: (catalog.product_lines ?? []).map(line),
+    ...(catalog.products ? { products: catalog.products.map(line) } : {}),
     options: (catalog.options ?? []).map((o: any) => ({
       ...o,
       name: typeof o.name === "string" ? demoName(o.name) : o.name,

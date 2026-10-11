@@ -16,7 +16,34 @@ assert.ok(!/[\x00-\x08]/.test(body[1]), "control character in demoName (a heredo
 const demoName = new Function("name", body[1]);
 
 const catalog = JSON.parse(read("tests/fixtures/catalog.json"));
-const names = [...(catalog.products ?? []), ...(catalog.options ?? [])].map((o) => demoName(o.name));
+const names = [...(catalog.product_lines ?? []), ...(catalog.options ?? [])]
+  .map((o) => o.name ?? o.product_name)
+  .filter((n) => typeof n === "string")
+  .map(demoName);
+
+// THE PRICES. Lift demoPrices too and run it on the shape /catalog/full really
+// sends (`product_lines`, not `products`): it used to rewrite a key the
+// endpoint never returns, so the demo showed real product-line prices.
+{
+  const tables = api.slice(api.indexOf("const DEMO_LINE_PRICE"), api.indexOf("/**\n * Champion's own product names"));
+  const fn = api.match(/export function demoPrices\(catalog: any\) \{\n([\s\S]*?)\n\}/);
+  assert.ok(fn, "demoPrices not found in services/api.ts");
+  const demoPrices = new Function("demoName",
+    tables.replace(/: Record<string, number>/g, "") + "\nreturn function (catalog) {\n" + fn[1].replace(/\(p: any\)/g, "(p)").replace(/\(o: any\)/g, "(o)") + "\n};",
+  )(demoName);
+  const real = new Set([
+    ...catalog.product_lines.map((p) => p.base_price),
+  ]);
+  const out = demoPrices(catalog);
+  assert.equal(out.product_lines.length, catalog.product_lines.length, "the product lines must survive");
+  for (const p of out.product_lines)
+    assert.ok([15000, 22000, 29000, 20000].includes(p.base_price),
+      `a real product-line price reached the demo: ${p.wall_system} ${p.base_price}`);
+  assert.ok(catalog.product_lines.some((p) => !out.product_lines.some((q) => q.base_price === p.base_price)) || real.size === 0,
+    "the demo line prices must differ from the real ones");
+  for (const o of out.options)
+    assert.ok([450, 45, 30, 250].includes(o.unit_price), `a real option price reached the demo: ${o.name}`);
+}
 
 for (const n of names) {
   assert.ok(!/champion|cambridge|\bG1\b|21-LE/i.test(n), `brand word survives in demo: ${n}`);
