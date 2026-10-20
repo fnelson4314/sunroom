@@ -1,6 +1,10 @@
 import AppHeader from "@/components/AppHeader";
 import DialogHost from "@/components/DialogHost";
-import ExitToHome from "@/components/ExitToHome";
+import ExitToHome, { type FlowScreen } from "@/components/ExitToHome";
+import LivePresence from "@/components/LivePresence";
+import NotificationBell from "@/components/NotificationBell";
+import WatchBar from "@/components/WatchBar";
+import { PhotosButton } from "@/components/PhotosSheet";
 import { Colors } from "@/constants/Colors";
 import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
 import { DesignSessionProvider } from "@/contexts/DesignSession";
@@ -10,6 +14,7 @@ import { installAppFonts } from "@/utils/appFonts";
 import { installWebStyles } from "@/utils/webStyles";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import { useEffect } from "react";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
 
@@ -50,6 +55,22 @@ initObservability();
 // face and then re-flowed in Barlow is a visible jump. Web only (no-op native).
 installAppFonts();
 installWebStyles();
+
+// Every flow screen's right-hand tools: this design's photos, the manager
+// chat bell, and the way home (user, 2026-10-15).
+// On a phone the screens with the step menu (FlowNav) carry Photos in that
+// menu instead: four controls do not fit a phone's bar beside it.
+function FlowTools({ screen }: { screen: FlowScreen }) {
+  const phone = useIsPhone();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {!(phone && screen !== "preview") && <PhotosButton />}
+      <NotificationBell />
+      <ExitToHome screen={screen} />
+    </View>
+  );
+}
+const flowTools = (screen: FlowScreen) => () => <FlowTools screen={screen} />;
 
 export default function RootLayout() {
   return (
@@ -92,7 +113,18 @@ function RootNavigator() {
 
   return (
     <DesignSessionProvider>
+      <LivePresence />
+      {/* A watching manager's bar sits above the REAL flow screens (2026-10-17). */}
+      <WatchBar />
       <Stack
+        // Every screen BODY is marked, so watch mode's read-only guard
+        // (services/watchMode) can swallow presses there and nowhere else:
+        // headers, dialogs and the chat stay usable.
+        screenLayout={({ children }) => (
+          <View style={{ flex: 1 }} {...({ dataSet: { watchGuard: "1" } } as any)}>
+            {children}
+          </View>
+        )}
         screenOptions={{
           // One app bar for every screen; it renders the same
           // headerLeft/headerTitle/headerRight options the screens set.
@@ -113,28 +145,28 @@ function RootNavigator() {
             differs by screen (see leaveCopy in ExitToHome). */}
         <Stack.Screen
           name="camera"
-          options={{ title: "Take Photo", headerRight: () => <ExitToHome screen="camera" /> }}
+          options={{ title: "Take Photo", headerRight: flowTools("camera") }}
         />
         <Stack.Screen
           name="configure"
           options={{
             title: "Configure",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome screen="configure" />,
+            headerRight: flowTools("configure"),
           }}
         />
         {/* Preview keeps its back arrow on purpose: going back returns to the
             still-mounted configurator with all state intact. */}
         <Stack.Screen
           name="preview"
-          options={{ title: "Preview", headerRight: () => <ExitToHome screen="preview" /> }}
+          options={{ title: "Preview", headerRight: flowTools("preview") }}
         />
         <Stack.Screen
           name="generate"
           options={{
             title: "Generating",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome screen="generate" />,
+            headerRight: flowTools("generate"),
           }}
         />
         <Stack.Screen
@@ -142,15 +174,20 @@ function RootNavigator() {
           options={{
             title: "Design Editor",
             headerLeft: () => null,
-            headerRight: () => <ExitToHome screen="editor" />,
+            headerRight: flowTools("editor"),
           }}
         />
         <Stack.Screen
           name="quote"
-          options={{ title: "Quote", headerRight: () => <ExitToHome screen="quote" /> }}
+          options={{ title: "Quote", headerRight: flowTools("quote") }}
         />
-        <Stack.Screen name="session/[id]" options={{ title: "Session" }} />
+        <Stack.Screen
+          name="session/[id]"
+          options={{ title: "Session", headerRight: () => <NotificationBell sessionId={null} /> }}
+        />
+        <Stack.Screen name="watch/[id]" options={{ title: "Watching" }} />
         <Stack.Screen name="admin" options={{ title: "Team stats" }} />
+        <Stack.Screen name="feedback" options={{ title: "Feedback" }} />
         {/* Rendered by AuthGate, never navigated to. Declared here only so
             expo-router does not warn about an undeclared route file. */}
         <Stack.Screen name="login" options={{ headerShown: false }} />

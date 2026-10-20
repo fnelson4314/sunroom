@@ -109,17 +109,16 @@ export default function InstructionBanner({
       existingRoof === "gable"
         ? `Top ${ends.left} → up to the PEAK → Top ${ends.right}, then Done Tracing.`
         : `Top ${ends.left} → along the eave → Top ${ends.right}, then Done Tracing.`;
-  } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
-    subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
-  } else if (!needsRoofTrace && wallCount === 3 && pointsPlaced === 0) {
+  } else if (wallCount === 3 && pointsPlaced === 0) {
     subLine =
       "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +
       "up on a siding course. Then the two ground flags, right then left." +
       (underExisting
         ? " Top A and Top C go where the roof's underside meets the house." +
-          " Last, points 7-8 on the roof's OUTER fascia at each front corner," +
-          " out past the posts — not the ceiling above the flags."
+          " Then trace the roofline."
         : "");
+  } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
+    subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
     subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the green one on the ground at the near corner.`;
   } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {

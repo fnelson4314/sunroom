@@ -137,6 +137,12 @@ const SRC = readFileSync(new URL("./app/camera.tsx", APP_ROOT), "utf8");
   );
 }
 
+// Roof-trace points DRAG (user, 2026-10-20): a touch on one picks it up
+// instead of cutting the trace back to it, and the move handler moves it.
+assert.ok(/if \(nearT !== -1\) \{\s*setDragTrace\(nearT\);/.test(SRC), "a touch on a trace point picks it up");
+assert.ok(!/prev\.slice\(0, nearT\)/.test(SRC), "touching a trace point must not truncate the trace");
+assert.ok(/i === dragTrace \? at : p/.test(SRC), "the move handler drags the trace point");
+
 console.log(
   "camera: a pinch never plots a point, and nothing can be selected mid-drag",
 );

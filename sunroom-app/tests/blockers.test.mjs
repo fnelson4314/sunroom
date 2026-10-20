@@ -653,3 +653,36 @@ assert.ok(
 );
 
 console.log("...and the summary screen is wired to it, wall tab and all");
+
+// ── Engineering refuses Generate, never a free LOOK (user, 2026-10-14) ──────
+// Structural, because the way this breaks is one gate left on the wrong
+// predicate: a preview locked again, or worse, a Generate let through from the
+// preview screen, which used to trust that the configurator had checked.
+{
+  const hook = readFileSync(new URL("./hooks/useConfigureState.ts", APP_ROOT), "utf8");
+  const cfg = readFileSync(new URL("./app/configure.tsx", APP_ROOT), "utf8");
+  const prev = readFileSync(new URL("./app/preview.tsx", APP_ROOT), "utf8");
+  assert.ok(
+    /if \(!forPreview\)\s*for \(const f of engineeringFlags\(state\)\)/.test(hook),
+    "only the engineering refusals are skipped for a preview",
+  );
+  assert.ok(
+    /generateBlockers\(wallCorners, true\)\.length === 0/.test(hook),
+    "canPreview is the same list with the refusals skipped",
+  );
+  assert.ok(
+    cfg.includes('(dest === "generate" ? configure.canGenerate : configure.canPreview)'),
+    "runGenerate gates a generate on canGenerate and a preview on canPreview",
+  );
+  assert.equal(
+    (cfg.match(/handleGenerate\("(preview|scene)"\)\}\s*disabled=\{!configure\.canPreview/g) || []).length,
+    2,
+    "both free-look buttons use canPreview",
+  );
+  assert.ok(cfg.includes("engBlocked: JSON.stringify("), "the refusals ride to the preview");
+  assert.ok(
+    prev.includes("disabled={engBlocked.length > 0 ||"),
+    "the preview's own Generate stays shut while engineering refuses",
+  );
+}
+console.log("engineering refusals block Generate everywhere and no preview");

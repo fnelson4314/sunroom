@@ -33,6 +33,7 @@ new Function(
       grab("const GABLE_OPTION_NAMES"),
       grab("function gableOptionIds"),
       grab("export function inToCeilFt"),
+      src.slice(src.indexOf("type FramedWall ="), src.indexOf("/**", src.indexOf("export function builtUnitWidthsIn"))),
       grab("export function billedWallWidthIn"),
       grab("export function isScreenRoomLine"),
       grab("export function wallAddOnLines"),

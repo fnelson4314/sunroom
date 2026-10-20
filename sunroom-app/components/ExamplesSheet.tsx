@@ -89,8 +89,9 @@ function useGalleryIndex() {
 }
 
 // ── Header button ──────────────────────────────────────────────────────────
-export function ExamplesButton() {
-  const [open, setOpen] = useState(false);
+/** What the Examples button and the phone menu both show: the design's own
+ *  filter and how many photos match it. */
+export function useExamples() {
   const design = useDesignState();
   const { rows } = useGalleryIndex();
   const defaults = useMemo(() => defaultChoice(design), [design]);
@@ -101,6 +102,12 @@ export function ExamplesButton() {
     () => (rows ? rankExamples(rows, featuresFromChoice(defaults)).total : null),
     [rows, defaults],
   );
+  return { defaults, count };
+}
+
+export function ExamplesButton() {
+  const [open, setOpen] = useState(false);
+  const { defaults, count } = useExamples();
   return (
     <>
       <Pressable

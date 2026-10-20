@@ -95,6 +95,81 @@ assert.equal(shown(a), PRICE_MASK);
 assert.equal(shown(b), PRICE_MASK, "one switch, every price");
 act(() => toggleHidePrices());
 
+// ── The total, or the options, on their own ────────────────────────────────
+// (user, 2026-10-14). Holding the total hides the total everywhere it shows;
+// holding ANY option's price hides EVERY option and leaves the total. What
+// fails silently here is a key that leaks between the two groups, or a line
+// keyed on its own so only that one line hides (the first build did that and
+// the user corrected it the same day).
+{
+  const { toggleHidePrice } = mod.exports;
+  let total1, total2, line, other, plain;
+  act(() => {
+    total1 = create(React.createElement(Money, { text: "$9", hideKey: "total" }));
+    total2 = create(React.createElement(Money, { text: "$9", hideKey: "total" }));
+    line = create(React.createElement(Money, { text: "$4", hideKey: "lines" }));
+    other = create(React.createElement(Money, { text: "$5", hideKey: "lines" }));
+    plain = create(React.createElement(Money, { text: "$6" }));
+  });
+  act(() => toggleHidePrice("total"));
+  assert.equal(shown(total1), PRICE_MASK, "pressing the total hides it");
+  assert.equal(shown(total2), PRICE_MASK, "...everywhere the total shows");
+  assert.equal(shown(line), "$4", "...and leaves the options");
+  assert.equal(shown(plain), "$6", "...and every other price");
+
+  act(() => toggleHidePrice("lines"));
+  assert.equal(shown(line), PRICE_MASK, "pressing an option hides it");
+  assert.equal(shown(other), PRICE_MASK, "...and every other option with it");
+
+  act(() => toggleHidePrice("total"));
+  assert.equal(shown(total1), "$9", "pressing the total again brings it back");
+  assert.equal(shown(line), PRICE_MASK, "...without bringing the options back");
+
+  // The whole-screen switch still masks a keyed price: a rep who blanked the
+  // configurator must not arrive at a summary with a live total on it.
+  act(() => toggleHidePrices());
+  assert.equal(shown(total1), PRICE_MASK, "the whole-screen switch masks keyed prices too");
+  // ...and a press on that masked total brings the prices back, the way any
+  // held price always has. Options the rep hid on purpose stay hidden.
+  act(() => toggleHidePrice("total"));
+  assert.equal(shown(total1), "$9");
+  assert.equal(shown(plain), "$6");
+  assert.equal(shown(line), PRICE_MASK);
+  act(() => toggleHidePrice("lines"));
+  assert.equal(shown(line), "$4");
+
+  // Every option shares ONE key on both screens.
+  for (const f of ["./components/configure/steps/Step9Summary.tsx", "./app/quote.tsx"]) {
+    const src = read(f);
+    assert.ok(src.includes('hideKey="lines"'), `${f}: options keyed "lines"`);
+    assert.ok(!src.includes("hideKey={`line:"), `${f}: no option is keyed on its own`);
+    assert.ok(src.includes('hideKey="total"'), `${f}: the total keyed "total"`);
+  }
+  for (const f of ["./app/configure.tsx", "./app/session/[id].tsx", "./app/(tabs)/index.tsx"])
+    assert.ok(read(f).includes('hideKey="total"'), `${f}: the total keyed "total"`);
+
+  // EVERYWHERE the total shows (user, 2026-10-14), including the places it
+  // shows under another name: the quote's investment lines equal the total
+  // whenever no discount is typed, so leaving them live printed the hidden
+  // number one row down. And the saved versions in the editor, which printed
+  // their totals as raw text with no switch at all.
+  const quote = read("./app/quote.tsx");
+  for (const v of ["factoryDirectInvestment", "totalInvestment", "amountFinanced"])
+    assert.ok(
+      new RegExp(`hideKey="total"[^>]*text=\\{money\\(${v}\\)\\}`).test(quote),
+      `quote: ${v} hides with the total`,
+    );
+  // The monthly payments go with it (user, 2026-10-14): payment x term is the
+  // total, so a live one gives it away.
+  assert.equal((quote.match(/hideKey="total" text=\{monthlyFor\(/g) || []).length, 2,
+    "quote: both monthly payments hide with the total");
+  const strip = read("./components/CheckpointStrip.tsx");
+  assert.ok(!/^\s*\{savedPrice\(/m.test(strip), "a version's price must go through <Money>");
+  assert.equal((strip.match(/hideKey="total" text=\{savedPrice/g) || []).length, 2,
+    "both version prices hide with the total");
+  assert.ok(strip.includes('useHidePrices("total")'), "the version price difference masks too");
+}
+
 // ── The gesture ─────────────────────────────────────────────────────────────
 // Driven through the props the component actually renders, because the gesture
 // IS the feature -- there is no other control, and asserting that a prop is

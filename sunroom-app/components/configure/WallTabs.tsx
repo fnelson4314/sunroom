@@ -36,7 +36,7 @@ export default function WallTabs<Id extends string>({
 }) {
   if (walls.length < 2) return null;
   return (
-    <View style={styles.row}>
+    <View style={styles.row} {...({ dataSet: { watchAllow: "1" } } as any)}>
       {walls.map((w) => {
         const active = activeWallId === w.id;
         const needs = wallNeedsDims(w);

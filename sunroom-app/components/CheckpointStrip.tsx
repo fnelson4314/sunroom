@@ -1,4 +1,5 @@
 import Icon from "@/components/ui/Icon";
+import Money, { PRICE_MASK, useHidePrices } from "@/components/ui/Money";
 import { comparisonPrice, savedPrice, designHighlights } from "@/utils/designComparison";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -295,7 +296,7 @@ export default function CheckpointStrip({
                   </Text>
                 )}
                 <Text style={styles.chipMeta} numberOfLines={1}>
-                  {savedPrice(cp.total_price)}
+                  <Money hideKey="total" text={savedPrice(cp.total_price)} />
                   {cp.created_at ? ` · ${timeOf(cp.created_at)}` : ""}
                 </Text>
               </Pressable>
@@ -382,7 +383,11 @@ function CompareModal({
   const { width } = useWindowDimensions();
   const narrow = width < 700;
 
-  const deltaText = comparisonPrice(left, right);
+  // The difference IS a price, inside a sentence, so it masks with the total.
+  const totalHidden = useHidePrices("total");
+  const deltaText = totalHidden
+    ? `Price difference: ${PRICE_MASK}`
+    : comparisonPrice(left, right);
 
   const side = (cp: Checkpoint | undefined, onPick: (id: string) => void) => (
     <View style={styles.cmpCol}>
@@ -401,7 +406,7 @@ function CompareModal({
         {cp?.id === activeId ? `Current · ${cp.label}` : cp?.label ?? "-"}
       </Text>
       <Text style={styles.cmpPrice}>
-        {savedPrice(cp?.total_price)}
+        <Money hideKey="total" text={savedPrice(cp?.total_price)} />
       </Text>
       {/* flexGrow 0, or the ScrollView competes with the image for the column's
           spare height and the picture ends up smaller than the chips under it. */}

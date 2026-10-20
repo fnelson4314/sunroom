@@ -24,6 +24,16 @@ import {
  *   customer as "not worked out yet", which is what the rep wants it to say,
  *   and it keeps the row's shape so nothing re-flows on the way back.
  *
+ * ONE PRICE AT A TIME, on the quote and the summary (user, 2026-10-14: "press
+ * just on the total ... and have that go away but leave everything else", or
+ * press any added option and hide ALL the options, total kept). A price given
+ * a `hideKey` hides by that key alone: "total" is shared by every place the SUM
+ * TOTAL shows (the configurator footer, the summary, the quote, session
+ * detail), and "lines" by every option's price on the summary and the quote.
+ * A price with no key is the old whole-screen switch. A press always flips what
+ * is under the finger: on a price masked by the whole-screen switch it turns
+ * that switch off, since that is how the rep brings prices back.
+ *
  * ONE GLOBAL KEY, deliberately not per-account like the rep scope. That one is
  * keyed by email because showing the wrong rep's SESSIONS is a data-visibility
  * problem; this is a display preference, and its worst case on a shared iPad is
@@ -34,8 +44,10 @@ import {
  * price on a printed quote is a bug, not a feature.
  */
 const KEY = "sunroom.hidePrices";
+const KEYS_KEY = "sunroom.hiddenPrices";
 
 let hidden = false;
+let keys = new Set<string>();
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 
@@ -52,6 +64,15 @@ AsyncStorage.getItem(KEY)
     }
   })
   .catch(() => {});
+AsyncStorage.getItem(KEYS_KEY)
+  .then((v) => {
+    const list = v ? JSON.parse(v) : null;
+    if (Array.isArray(list) && list.length) {
+      keys = new Set(list.filter((k) => typeof k === "string"));
+      emit();
+    }
+  })
+  .catch(() => {});
 
 export function toggleHidePrices(): void {
   hidden = !hidden;
@@ -59,14 +80,24 @@ export function toggleHidePrices(): void {
   AsyncStorage.setItem(KEY, hidden ? "1" : "0").catch(() => {});
 }
 
-export function useHidePrices(): boolean {
+/** Flip ONE price. Masked by the whole-screen switch -> that switch goes off. */
+export function toggleHidePrice(key: string): void {
+  if (hidden) return toggleHidePrices();
+  keys = new Set(keys);
+  if (!keys.delete(key)) keys.add(key);
+  emit();
+  AsyncStorage.setItem(KEYS_KEY, JSON.stringify([...keys])).catch(() => {});
+}
+
+export function useHidePrices(hideKey?: string): boolean {
+  const snap = () => hidden || (!!hideKey && keys.has(hideKey));
   return useSyncExternalStore(
     (f) => {
       subs.add(f);
       return () => subs.delete(f);
     },
-    () => hidden,
-    () => hidden,
+    snap,
+    snap,
   );
 }
 
@@ -84,9 +115,11 @@ export const HOLD_MS = 500;
 export default function Money({
   text,
   style,
+  hideKey,
   ...rest
-}: { text: string } & TextProps) {
-  const isHidden = useHidePrices();
+}: { text: string; hideKey?: string } & TextProps) {
+  const isHidden = useHidePrices(hideKey);
+  const toggle = () => (hideKey ? toggleHidePrice(hideKey) : toggleHidePrices());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clear = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -105,7 +138,7 @@ export default function Money({
     onStartShouldSetResponder: () => true,
     onResponderGrant: () => {
       clear();
-      timer.current = setTimeout(toggleHidePrices, HOLD_MS);
+      timer.current = setTimeout(toggle, HOLD_MS);
     },
     onResponderRelease: clear,
     onResponderTerminate: clear,

@@ -97,6 +97,7 @@ export default function Step9Summary({ configure, allOptions }: Props) {
               {!!item.detail && <Text style={styles.summaryDetail}>{item.detail}</Text>}
             </View>
             <Money
+              hideKey="lines"
               style={styles.summaryLineValue}
               text={`$${item.amount.toLocaleString()}`}
             />
@@ -105,7 +106,7 @@ export default function Step9Summary({ configure, allOptions }: Props) {
 
         <View style={styles.grandTotalRow}>
           <Text style={styles.grandTotalLabel}>Estimated Total</Text>
-          <Money style={styles.grandTotalValue} text={`$${grandTotal.toLocaleString()}`} />
+          <Money hideKey="total" style={styles.grandTotalValue} text={`$${grandTotal.toLocaleString()}`} />
         </View>
       </View>
 

@@ -8,7 +8,7 @@ from app.observability import init_sentry
 import os
 
 from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
-from app.routers import catalog, sessions, generate, share, gallery
+from app.routers import catalog, sessions, generate, share, gallery, feedback, messages
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,8 @@ app.include_router(generate.router, prefix="/generate", tags=["Generate"])
 # app/routers/share.py for the rules it keeps.
 app.include_router(share.router, prefix="/share", tags=["Share"])
 app.include_router(gallery.router, prefix="/gallery", tags=["Gallery"])
+app.include_router(feedback.router, prefix="/feedback", tags=["Feedback"])
+app.include_router(messages.router, prefix="/messages", tags=["Messages"])
 
 @app.get("/")
 def health_check():

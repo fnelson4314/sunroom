@@ -94,6 +94,15 @@ async def start_generation(
     # else's data and someone else's money.
     load_owned_session(body.session_id, me, "id")
 
+    # A generate is the rep committing to the design: a row the camera made
+    # automatically (auto_created) becomes a real session, which Home's
+    # "Discard & leave" will no longer delete. Never fatal.
+    try:
+        supabase.table("configurations").update({"auto_created": False})\
+            .eq("id", body.session_id).eq("auto_created", True).execute()
+    except Exception as e:
+        logger.warning(f"could not clear auto_created: {e}")
+
     try:
         # Never knock a RUNNING job back to "queued": the generate screen
         # re-sends a job that looks lost, and if the original was claimed in the

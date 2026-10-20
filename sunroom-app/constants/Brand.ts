@@ -92,6 +92,14 @@ type BrandSpec = {
   accent: string;
   accentDark: string;
   accentTint: string;
+  /**
+   * The frame: app bar, quote cover, login panel, the PDF's header band.
+   * Champion's is its primary blue; the demo's is the navy Champion wore for a
+   * day before the user switched it (2026-10-11) and wanted it back here.
+   */
+  chrome: string;
+  /** Under the wordmark on the PDF. Champion's is what Champion sells. */
+  tagline: string;
 };
 
 const CHAMPION: BrandSpec = {
@@ -107,23 +115,29 @@ const CHAMPION: BrandSpec = {
   accent: "#E1251B",
   accentDark: "#B81B14",
   accentTint: "#FCE9E8",
+  chrome: "#0A4A9F",
+  tagline: "Windows • Sunrooms • Home Exteriors",
 };
 
-// Neutral placeholder identity. Swap `company` for the LLC's name once one is
-// registered; nothing else here needs to change.
+// The demo identity. SIGHTLINE is the LLC's own name (Sightline Design LLC),
+// and it fits the product: the app shows a customer the room from where they
+// stand before it is built. Navy frame, a brighter blue for what you press,
+// copper for the mark (user, 2026-10-11: the teal it had read as ugly).
 const DEMO: BrandSpec = {
-  company: "SUNROOM",
+  company: "SIGHTLINE",
   promoName: "Seasonal Promotion",
   investName: "Promotional Investment",
   financeName: "Same-Day Program",
   factorLong: 0.011,
   factorShort: 0.02,
-  primary: "#1D5E63",
-  primaryDark: "#164A4E",
-  primaryTint: "#E4F0F0",
+  primary: "#28579A",
+  primaryDark: "#1E4479",
+  primaryTint: "#E7EEF7",
   accent: "#B4562A",
   accentDark: "#8E421F",
   accentTint: "#FBEDE5",
+  chrome: "#0B2142",
+  tagline: "Sunrooms • Screen Rooms • Patio Covers",
 };
 
 export const Brand: BrandSpec = IS_DEMO ? DEMO : CHAMPION;

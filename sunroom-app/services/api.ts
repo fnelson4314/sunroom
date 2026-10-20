@@ -313,6 +313,42 @@ export const hideGalleryPhoto = async (id: string): Promise<void> => {
   galleryIndex = null; // the next open re-reads the list without it
 };
 
+// ─── Rep feedback ─────────────────────────────────────────────────────────────
+export type FeedbackKind = "bug" | "change" | "feature";
+export type FeedbackStatus = "new" | "approved" | "denied" | "done";
+export type Feedback = {
+  id: string;
+  created_at: string;
+  kind: FeedbackKind;
+  description: string;
+  prompt: string | null;
+  status: FeedbackStatus;
+  submitter_email: string | null;
+  submitter_name: string | null;
+  session_id: string | null;
+  context: Record<string, unknown> | null;
+};
+
+/** Any rep. Who sent it is taken from the token, server side. */
+export const submitFeedback = async (data: {
+  kind: FeedbackKind;
+  description: string;
+  session_id?: string | null;
+  context?: Record<string, unknown>;
+}): Promise<void> => {
+  await api.post("/feedback/", data);
+};
+
+/** Admin only. */
+export const listFeedback = async (): Promise<Feedback[]> =>
+  (await api.get("/feedback/")).data ?? [];
+
+/** Admin only. */
+export const updateFeedback = async (
+  id: string,
+  data: { prompt?: string; status?: FeedbackStatus },
+): Promise<Feedback> => (await api.patch(`/feedback/${id}`, data)).data;
+
 export const getSession = async (sessionId: string) => {
   const response = await api.get(`/sessions/${sessionId}`);
   return response.data;
@@ -344,6 +380,8 @@ export const saveDraft = async (data: {
   // the backend only writes the column when it is truthy, so an offline save
   // cannot blank a url an earlier save managed to store.
   house_photo_url?: string;
+  // The camera's live row (see startLiveSession), not a save the rep asked for.
+  auto_created?: boolean;
 }): Promise<{ id: string; status: string; session_name: string }> => {
   const response = await api.post("/sessions/draft/save", data);
   return response.data;
@@ -355,6 +393,8 @@ export const updateDraft = async (
     session_name?: string;
     draft_state?: Record<string, unknown>;
     house_photo_url?: string;
+    // An explicit Save: the row stops being a live auto-created one.
+    confirm?: boolean;
   },
 ): Promise<{ id: string }> => {
   const response = await api.patch(`/sessions/draft/save/${draftId}`, data);
@@ -381,9 +421,99 @@ export const loadDraft = async (
   house_photo_url?: string | null;
   active_checkpoint?: string | null;
   active_render_key?: string | null;
+  // So the Home button's Discard can put the total back too: the quote screen
+  // persists a recomputed total, which follows the config the rep is about to
+  // throw away. Absent from an older API, and then simply not restored.
+  total_price?: number | null;
+  auto_created?: boolean | null;
 }> => {
   const response = await api.get(`/sessions/draft/load/${draftId}`);
   return response.data;
+};
+
+// ─── Live sessions + manager chat (2026-10-15) ──────────
+
+export type LiveState = {
+  screen: string;
+  step?: number;
+  furthest?: number;
+  wall?: string;
+  /** Points being plotted on the camera, 0-1 photo space. */
+  capture?: number[][];
+  /** Server time of the last heartbeat. */
+  at?: string;
+};
+
+export type ExtraPhoto = { url: string; at: string };
+
+/** The rep's heartbeat. Owner only; the server ignores anyone else. */
+export const postLive = async (sessionId: string, live: LiveState) => {
+  await api.post(`/sessions/${sessionId}/live`, live);
+};
+
+export type WatchRow = {
+  id: string;
+  session_name: string | null;
+  customer_name: string | null;
+  salesperson_id: string | null;
+  salesperson_name: string | null;
+  status: string | null;
+  draft_state: Record<string, unknown> | null;
+  house_photo_url: string | null;
+  render_url: string | null;
+  render_urls: string[] | null;
+  total_price: number | null;
+  live: LiveState | null;
+  extra_photos: ExtraPhoto[] | null;
+  auto_created: boolean | null;
+};
+
+/** When a manager last overrode this design (watch screen), or null. The
+ *  rep's configurator polls it as the fallback for the "override" ping. */
+export const getOverrideMark = async (sessionId: string): Promise<string | null> =>
+  (await api.get(`/sessions/${sessionId}/override`)).data?.override_at ?? null;
+
+/** Admin only. An unchanged row comes back as {unchanged: true}. */
+export const watchSession = async (
+  sessionId: string,
+  etag?: string,
+): Promise<{ etag: string; unchanged?: boolean; row?: WatchRow }> =>
+  (await api.get(`/sessions/${sessionId}/watch`, { params: etag ? { etag } : {} })).data;
+
+export type ChatMessage = {
+  id: string;
+  created_at: string;
+  session_id: string;
+  sender_id: string;
+  sender_name: string | null;
+  to_rep: boolean;
+  body: string;
+  read_at: string | null;
+  mine?: boolean;
+};
+
+export type UnreadThread = {
+  session_id: string;
+  count: number;
+  last_body: string;
+  last_at: string;
+  last_sender: string;
+  session_name?: string | null;
+  customer_name?: string | null;
+  rep_name?: string | null;
+};
+
+export const getUnread = async (): Promise<UnreadThread[]> =>
+  (await api.get("/messages/unread")).data ?? [];
+
+export const getThread = async (sessionId: string): Promise<ChatMessage[]> =>
+  (await api.get(`/messages/${sessionId}`)).data ?? [];
+
+export const sendMessage = async (sessionId: string, body: string): Promise<ChatMessage> =>
+  (await api.post(`/messages/${sessionId}`, { body })).data;
+
+export const markThreadRead = async (sessionId: string): Promise<void> => {
+  await api.post(`/messages/${sessionId}/read`);
 };
 
 // ─── Generation ──────────────────────────────────────────

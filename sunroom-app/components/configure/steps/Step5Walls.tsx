@@ -173,6 +173,7 @@ export default function Step5Walls({
             configure.setUnitDoorStyle(wallId, unitIndex, style, allOptions)
           }
           onToggleSlideDir={configure.toggleUnitSlideDir}
+          onSwapUnits={configure.swapUnits}
           onSplitTransomChange={configure.setSplitTransom}
           onSplitKneewallChange={configure.setSplitKneewall}
           onGableGlassChange={(wallId, config) =>
@@ -189,6 +190,7 @@ export default function Step5Walls({
           onSolidStyleChange={configure.setSolidStyle}
           onWallUnitWidthChange={configure.setWallUnitWidth}
           onWallFrameWidthChange={configure.setWallFrameWidth}
+          onToggleFrameKeep={configure.toggleWallFrameKeep}
         />
       )}
     </View>

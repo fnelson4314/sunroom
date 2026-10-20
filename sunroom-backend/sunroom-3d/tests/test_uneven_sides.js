@@ -1,90 +1,100 @@
-// The two side walls of a 3-wall room may be DIFFERENT lengths (user,
-// 2026-09-15).
+// SIDE WALLS OF DIFFERENT LENGTHS: THE HOUSE WALL JOGS (user, 2026-10-20).
 //   node tests/test_uneven_sides.js
 //
-// The configurator used to REFUSE that, because the drawn footprint is one
-// rectangle and wall C at its own length runs past the front wall, which reads
-// as the walls being detached. A house is never square and a rep should be able
-// to type what they measured, so the refusal moved into the renderer as a
-// normalization instead: every 3-wall payload draws both sides at the DEEPER of
-// the two, and the box always closes.
+// When A and C differ, the front wall stays parallel to the house with square
+// front corners, and the SHORTER side starts where the house sticks out
+// further. Until this, server.js stretched both sides to the deeper run, so on
+// 5d4f7c79 a 29in wall A was drawn 65in deep and its 8in keep bay at the AB
+// corner came out ~18in -- "a random big gap" in the 3D view.
 //
-// Two guards, because this bug cannot be caught any other way. The
-// normalization happens inside the /render handler with a full payload (photo,
-// capture, camera solve), so this mirrors the rule AND pins the two lines in
-// server.js that carry it — a reverted gate leaves an open box in a render
-// nobody re-measures.
+// This drives the REAL solveScene on a synthetic capture of a jogged house
+// (wall A's house corners plotted 4ft out from the house plane) and checks
+// three things: each side keeps its own length, its units keep their inches
+// (scaled only by auto-fit, never stretched to the other side), and the camera
+// solve actually USES the jog -- a solve that still assumed a flat house would
+// miss the clicks it was given.
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
+const { solveScene } = require("../server.js");
+const pnp = require("../pnp.js");
+// server.js swallows uncaught errors at import; a failed assert must fail.
+process.removeAllListeners("uncaughtException");
+process.removeAllListeners("unhandledRejection");
+process.on("uncaughtException", (e) => { console.error(e); process.exit(1); });
+process.on("unhandledRejection", (e) => { console.error(e); process.exit(1); });
 
-// ── Mirror of server.js: the footprint depth, then the rescale ──────────────
-const depthOf = (walls) => {
-  const byId = (id) => walls.find((w) => w.wall_id === id);
-  const a = byId("A"), c = byId("C");
-  return Math.max(a?.width_in || 0, c?.width_in || 0) ||
-    (a || c || walls[1])?.width_in || 144;
-};
-const rescale = (wall, newWidthIn) => {
-  if (!wall || !wall.width_in) return;
-  const f = newWidthIn / wall.width_in;
-  wall.width_in = newWidthIn;
-  for (const u of wall.units || []) u.width_in *= f;
-};
-const normalize = (walls) => {
-  const depth = depthOf(walls);
-  for (const id of ["A", "C"]) rescale(walls.find((w) => w.wall_id === id), depth);
-  return walls;
-};
+const W = 1280, H = 960, WIDE = 20, DEPTH = 12, A_LEN = 8, HGT = 8, FOVY = 50;
+const JOG = DEPTH - A_LEN; // wall A's house end sits this far out from z=0
 
-const wall = (id, widthIn, units = 2) => ({
-  wall_id: id,
-  width_in: widthIn,
-  units: Array.from({ length: units }, () => ({ width_in: widthIn / units })),
+const nrm = (v) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const EYE = [WIDE / 2 - 8, 5.5, DEPTH + 22];
+const CENTER = [WIDE / 2, HGT / 2, DEPTH / 2];
+const zc = nrm(EYE.map((v, i) => v - CENTER[i]));
+const xc = nrm(crs([0, 1, 0], zc));
+const yc = crs(zc, xc);
+const Rc = [[xc[0], yc[0], zc[0]], [xc[1], yc[1], zc[1]], [xc[2], yc[2], zc[2]]];
+// Same order camera.tsx stores: house TL, TR, BR, BL, then the BC and AB flags.
+// The LEFT (wall A) house points are out on the bump-out, at z = JOG.
+const PTS = [
+  [0, HGT, JOG], [WIDE, HGT, 0], [WIDE, 0, 0], [0, 0, JOG],
+  [WIDE, 0, DEPTH], [0, 0, DEPTH],
+].map((p) => {
+  const [u, v] = pnp.projectPoint(EYE, Rc, FOVY, W / H, W, H, p);
+  return [u / W, v / H];
 });
 
-// The first real 3-wall capture: A 132in, C 144in. Both must come out at 144.
-{
-  const walls = normalize([wall("A", 132), wall("B", 216), wall("C", 144)]);
-  const a = walls[0], c = walls[2];
-  assert.strictEqual(a.width_in, 144, `A must take the deeper run: ${a.width_in}`);
-  assert.strictEqual(c.width_in, 144, `C must take the deeper run: ${c.width_in}`);
-  assert.strictEqual(walls[1].width_in, 216, "the front wall is untouched");
-  // Units scale with the frame, or the panels overflow past the resized wall.
-  assert.ok(Math.abs(a.units.reduce((s, u) => s + u.width_in, 0) - 144) < 0.01,
-    `A's units must fill the resized wall: ${a.units.map((u) => u.width_in)}`);
-}
+const wall = (id, widthFt, widths, types) => ({
+  id,
+  widthIn: String(widthFt * 12),
+  heightIn: String(HGT * 12),
+  panelTypes: types,
+  unitWidths: widths.map(String),
+  unitDoorStyles: types.map(() => "sliding"),
+});
 
-// The DEEPER side wins in either order — the rule must not depend on which of
-// A or C happens to come first in the array.
-for (const [aw, cw] of [[132, 144], [144, 132], [120, 120]]) {
-  const walls = normalize([wall("A", aw), wall("B", 216), wall("C", cw)]);
-  const want = Math.max(aw, cw);
-  assert.strictEqual(walls[0].width_in, want, `A: ${aw}/${cw}`);
-  assert.strictEqual(walls[2].width_in, want, `C: ${aw}/${cw}`);
-}
+(async () => {
+  const scene = await solveScene({
+    photoBase64: null, photoW: W, photoH: H, pts: PTS,
+    threeWall: true, wallCombo: "ABC",
+    wallData: JSON.stringify([
+      // Wall A: an 8in existing bay at its FRONT (AB) end, like 5d4f7c79.
+      wall("A", A_LEN, [A_LEN * 12 - 8, 8], ["fixed_glass", "existing"]),
+      wall("B", WIDE, [80, 80, 80], ["fixed_glass", "fixed_glass", "fixed_glass"]),
+      wall("C", DEPTH, [72, 72], ["fixed_glass", "fixed_glass"]),
+    ]),
+    wallSystem: "4_inch", wallColor: "white", roofStyle: "studio",
+    mountHeight: String((HGT + 2) * 12), includeGableWings: true, repaintMode: "gpt",
+  });
+  const byId = (id) => scene.payload.walls.find((w) => w.wall_id === id);
+  const a = byId("A"), c = byId("C");
 
-// A 2-wall L has one side wall and must still resolve a depth from it.
-assert.strictEqual(depthOf([wall("A", 132), wall("B", 216)]), 132);
-assert.strictEqual(depthOf([wall("B", 216), wall("C", 132)]), 132);
-console.log("uneven sides: both side walls draw at the deeper run, units scale with them");
+  // 1. Each side keeps its OWN length (in proportion, if auto-fit scaled the
+  //    depth): A is 8/12 of C, not stretched to match it.
+  const ratio = a.width_in / c.width_in;
+  assert.ok(Math.abs(ratio - A_LEN / DEPTH) < 0.01, `A/C must stay ${A_LEN}/${DEPTH}, got ${ratio.toFixed(3)}`);
+  assert.ok(Math.abs(c.width_in - scene.dims.wallW_B * 12) < 0.5, "the deeper side IS the room's depth");
 
-// ── STRUCTURAL: the two lines in server.js that carry the rule ──────────────
-const src = fs.readFileSync(path.resolve(__dirname, "..", "server.js"), "utf8");
+  // 2. The keep bay keeps its inches (the reported gap): 8in, times only the
+  //    auto-fit factor C's own length moved by.
+  const fit = c.width_in / (DEPTH * 12);
+  const bay = a.units.find((u) => u.panel_type === "existing");
+  assert.ok(Math.abs(bay.width_in - 8 * fit) < 0.5, `keep bay must stay ~8in, got ${bay.width_in.toFixed(1)}`);
 
-// 1. The rescale must run on EVERY 3-wall payload, not only when auto-fit
-//    fired. Gated on fittedDims alone it does not fire when the typed dims
-//    already match the flags, so unequal sides that happen to fit draw wall C
-//    running past the front wall — silently, in a finished render.
-assert.ok(
-  /if \(!body\.singleWall && \(camParams\.fittedDims \|\| combo === "ABC"\)\)/.test(src),
-  'the footprint rescale must run for combo "ABC" regardless of fittedDims',
-);
+  // 3. The solve used the jog. With the house treated as flat, A's two house
+  //    clicks are 4ft off and the error is tens of px; with it, near zero.
+  assert.ok(scene.camParams.meanReprojErr < 2, `solve must fit the jogged house: ${scene.camParams.meanReprojErr.toFixed(2)}px`);
+  const flat = pnp.solveCameraThreeWallAutoHeight(PTS, { wallW_B: DEPTH, wallW_C: WIDE, wallH: HGT }, W, H);
+  assert.ok(flat.meanReprojErr > scene.camParams.meanReprojErr + 3, "a flat-house solve must miss these clicks (else this test proves nothing)");
 
-// 2. The depth is the MAX of A and C. Reading wall A alone (what it used to do)
-//    draws a room shallower than wall C, and C pokes out past the front.
-assert.ok(
-  /Math\.max\(sideA\?\.width_in \|\| 0, sideC\?\.width_in \|\| 0\)/.test(src),
-  "the 3-wall footprint depth must be the deeper of walls A and C",
-);
-console.log("uneven sides: server.js still normalizes every 3-wall footprint");
+  // 4. scene.html sets each side wall back by its jog, off its own length.
+  const src = fs.readFileSync(path.resolve(__dirname, "..", "scene.html"), "utf8");
+  assert.ok(/wallB\.position\.set\(0, 0, jogFt\(bSpec\)\)/.test(src), "wall A is placed at its jog");
+  assert.ok(/wallD\.position\.set\(wallW_C, 0, jogFt\(dSpec\)\)/.test(src), "wall C is placed at its jog");
+
+  console.log(
+    `uneven sides: A ${a.width_in.toFixed(0)}in, C ${c.width_in.toFixed(0)}in (house jogs), ` +
+      `keep bay ${bay.width_in.toFixed(1)}in, solve ${scene.camParams.meanReprojErr.toFixed(2)}px vs flat ${flat.meanReprojErr.toFixed(1)}px`,
+  );
+})();

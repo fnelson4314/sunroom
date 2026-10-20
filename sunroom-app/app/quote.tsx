@@ -1,6 +1,9 @@
 import Money from "@/components/ui/Money";
 import RatioImage from "@/components/ui/RatioImage";
 import { escapeHtml } from "@/utils/escapeHtml";
+import { openProposalWindow, printHtmlWeb, takePendingPrint } from "@/utils/printWindow";
+import { photoWithPoints } from "@/utils/pointsImage";
+import { pointsFromCorners } from "@/components/PointsPhoto";
 import FlowNav from "@/components/FlowNav";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
@@ -20,6 +23,7 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import type { Option } from "@/hooks/useConfigureState";
 import { useConfigureState, PANEL_TYPE_FEATURE_MAP } from "@/hooks/useConfigureState";
 import { useAuth } from "@/contexts/Auth";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import {
   createShareLink,
   getFullCatalog,
@@ -29,6 +33,7 @@ import {
   updateSession,
 } from "@/services/api";
 import { Brand, IS_DEMO } from "@/constants/Brand";
+import { getWatch } from "@/services/watchMode";
 // STATIC imports, and that is the whole point. A dynamic import() makes Metro
 // split these into a lazy chunk — measured at 746KB — and there is NO service
 // worker on this deployment, so that chunk is a live network fetch at the
@@ -80,44 +85,6 @@ import {
 
 type LineItem = { name: string; amount: number; detail: string };
 
-// On web, expo-print falls back to printing the live app page (browser chrome,
-// no background colors, the app's own buttons). Instead open a clean window with
-// ONLY the quote HTML and print that — colors print via print-color-adjust and
-// the base64 images embed reliably. Returns true if it handled the print.
-function openProposalWindow(): Window | null {
-  if (Platform.OS !== "web" || typeof window === "undefined") return null;
-  const win = window.open("", "_blank", "width=900,height=1200");
-  if (!win) throw new Error("The proposal window was blocked. Allow popups for this app and try again.");
-  win.document.title = "Preparing proposal";
-  win.document.body.textContent = "Preparing your proposal…";
-  return win;
-}
-
-async function printHtmlWeb(html: string, win: Window | null): Promise<boolean> {
-  if (!win) return false;
-  if (win.closed) throw new Error("The proposal window was closed. Please try again.");
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      Promise.all(Array.from(win.document.images, (img) => img.decode())),
-      new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error("Photo loading timed out")), 20000);
-      }),
-    ]);
-  } catch {
-    throw new Error("The proposal photos could not finish loading. Check your connection and try again.");
-  } finally {
-    clearTimeout(timeout);
-  }
-  if (win.closed) throw new Error("The proposal window was closed. Please try again.");
-  win.focus();
-  win.print();
-  return true;
-}
-
 // Convert any image URI (local file, blob, or remote URL) to a base64 data URI
 // so it embeds reliably in PDF HTML across native and web.
 async function toBase64DataUri(uri: string): Promise<string> {
@@ -168,6 +135,7 @@ async function toBase64DataUri(uri: string): Promise<string> {
 }
 
 export default function QuoteScreen() {
+  const phone = useIsPhone();
   const { sessionId, renderUrl, totalPrice, priceBreakdown } =
     useLocalSearchParams<{
       sessionId: string;
@@ -431,6 +399,8 @@ export default function QuoteScreen() {
     // Demo prices are placeholders. Writing one onto a row would replace a
     // real customer's quoted total with a made-up number.
     if (IS_DEMO) return;
+    // A watching manager only looks: the rep's own quote screen does this.
+    if (getWatch()) return;
     if (!(rebuiltTotal > 0)) return;
     const stored = parseFloat(session.total_price || "0");
     if (Math.abs(stored - rebuiltTotal) < 0.5) return;
@@ -496,7 +466,7 @@ export default function QuoteScreen() {
       <View style={styles.financeCard}>
         <Text style={styles.finTerm}>Option 2 · 6.99%, 5 years</Text>
         <Text style={styles.finAmt}>
-          <Money text={monthlyFor(principal, OPT2_FACTOR)} />
+          <Money hideKey="total" text={monthlyFor(principal, OPT2_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
@@ -509,7 +479,7 @@ export default function QuoteScreen() {
       <View style={styles.financeCard}>
         <Text style={styles.finTerm}>Option 3 · 9.99%, 180 months</Text>
         <Text style={styles.finAmt}>
-          <Money text={monthlyFor(principal, OPT3_FACTOR)} />
+          <Money hideKey="total" text={monthlyFor(principal, OPT3_FACTOR)} />
           <Text style={styles.finAmtUnit}> /mo</Text>
         </Text>
         {FIN_FEATS.map((f) => (
@@ -628,15 +598,22 @@ export default function QuoteScreen() {
     font-size: 12.5px;
     line-height: 1.5;
     padding: 28px 34px;
+    /* The page's own width, so the print window lays page 1 out exactly as
+       the printer will and fitProposalPages can measure it before printing. */
+    width: 210mm;
   }
+  /* A continuation page made by fitProposalPages: the same top margin page 1
+     gets from the body padding, which @page margin 0 gives no other page. */
+  .page-cont { break-before: page; page-break-before: always; height: 28px; }
+  tr, .footer, .notes-box { break-inside: avoid; page-break-inside: avoid; }
   .header {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    background: #0A4A9F;
+    background: ${Brand.chrome};
     color: #fff;
     border-radius: 10px;
-    border-bottom: 4px solid #E1251B;
+    border-bottom: 4px solid ${Brand.accent};
     padding: 22px 26px;
     margin-bottom: 20px;
   }
@@ -648,7 +625,7 @@ export default function QuoteScreen() {
   .meta-date { font-size: 11px; color: rgba(255,255,255,0.8); margin-top: 1px; }
   .two-col { display: flex; gap: 36px; margin-bottom: 18px; }
   .col { flex: 1; }
-  .label { font-size: 10px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: #0A4A9F; margin-bottom: 8px; }
+  .label { font-size: 10px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase; color: ${Brand.primary}; margin-bottom: 8px; }
   .customer-name { font-size: 19px; font-weight: 700; color: #1b232e; }
   .customer-email { font-size: 12px; color: #6b7280; margin-top: 2px; }
   .specs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
@@ -658,7 +635,7 @@ export default function QuoteScreen() {
   .photos-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 4px; }
   .photo-card img { width: 100%; height: 175px; object-fit: contain; border-radius: 8px; border: 1px solid #e5e7eb; display: block; }
   .photo-label { font-size: 9.5px; font-weight: 700; letter-spacing: 1.2px; color: #6b7280; margin-bottom: 6px; text-transform: uppercase; }
-  .photo-label.after { color: #E1251B; }
+  .photo-label.after { color: ${Brand.accent}; }
   table { width: 100%; border-collapse: collapse; }
   thead th {
     font-size: 9.5px; font-weight: 700; letter-spacing: 1px;
@@ -685,10 +662,10 @@ export default function QuoteScreen() {
     padding-top: 13px; font-weight: 800; font-size: 14px;
     text-transform: uppercase; letter-spacing: 0.4px;
   }
-  .total-row td:last-child { font-size: 22px; color: #0A4A9F; letter-spacing: 0; }
+  .total-row td:last-child { font-size: 22px; color: ${Brand.primary}; letter-spacing: 0; }
   .notes-box {
     background: #f6f8fb; border-radius: 8px;
-    border-left: 3px solid #0A4A9F; padding: 14px 18px; margin-bottom: 24px;
+    border-left: 3px solid ${Brand.primary}; padding: 14px 18px; margin-bottom: 24px;
   }
   .notes-box p { color: #4b5563; font-size: 12px; line-height: 1.7; }
   .footer {
@@ -696,21 +673,21 @@ export default function QuoteScreen() {
     color: #6b7280; font-size: 10.5px; line-height: 1.7; text-align: center;
   }
   .validity {
-    display: inline-block; background: #0A4A9F; color: #fff; border-radius: 20px;
+    display: inline-block; background: ${Brand.primary}; color: #fff; border-radius: 20px;
     padding: 4px 14px; font-size: 10px; font-weight: 600; letter-spacing: 0.4px; margin-top: 8px;
   }
   .finance-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-  .finance-card { border: 1px solid #e5e7eb; border-top: 3px solid #0A4A9F; border-radius: 8px; padding: 13px 14px; }
-  .fin-term { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: #0A4A9F; }
+  .finance-card { border: 1px solid #e5e7eb; border-top: 3px solid ${Brand.primary}; border-radius: 8px; padding: 13px 14px; }
+  .fin-term { font-size: 10px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: ${Brand.primary}; }
   .fin-amt { font-size: 23px; font-weight: 800; color: #1b232e; margin: 7px 0; }
   .fin-amt span { font-size: 11px; font-weight: 600; color: #6b7280; }
   .fin-headline { font-size: 11px; font-weight: 600; color: #1b232e; line-height: 1.5; }
   .fin-feats { list-style: none; }
   .fin-feats li { font-size: 10.5px; color: #4b5563; padding-left: 13px; position: relative; line-height: 1.65; }
-  .fin-feats li:before { content: "\\2713"; position: absolute; left: 0; color: #0A4A9F; font-weight: 700; }
+  .fin-feats li:before { content: "\\2713"; position: absolute; left: 0; color: ${Brand.primary}; font-weight: 700; }
   .fin-note { font-size: 9px; color: #9ca3af; line-height: 1.5; margin-bottom: 18px; }
   /* ── Page 2: investment detail ── */
-  .page2 { page-break-before: always; padding-top: 6px; }
+  .page2 { page-break-before: always; break-before: page; padding-top: 28px; }
   .msrp-line {
     display: flex; justify-content: space-between; align-items: baseline;
     background: #f6f8fb; border-radius: 10px; padding: 16px 20px; margin-bottom: 4px;
@@ -726,24 +703,25 @@ export default function QuoteScreen() {
   .invest-line span:first-child { font-weight: 600; color: #1b232e; }
   .invest-line .amt { font-size: 17px; font-weight: 800; color: #1b232e; }
   .invest-line.strong {
-    border: 1.5px solid #0A4A9F; border-radius: 10px; background: #f6f8fb;
+    border: 1.5px solid ${Brand.primary}; border-radius: 10px; background: #f6f8fb;
     padding: 12px 16px; margin-top: 10px;
   }
-  .invest-line.strong span:first-child { color: #0A4A9F; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; font-size: 13px; }
+  .invest-line.strong span:first-child { color: ${Brand.primary}; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; font-size: 13px; }
   .invest-line.strong .amt { font-size: 22px; color: #1C6B45; }
   .fin-basis { font-size: 10.5px; font-weight: 600; color: #6b7280; margin: 12px 0 8px; }
   /* YES! Program — the same-day close, in Champion red and set larger than the
      sections around it. Mirrors styles.yesLabel on screen; page 2 of this
      template and that screen are hand-synced. */
-  .label.yes { font-size: 15px; letter-spacing: 0.5px; color: #E1251B; }
+  .label.yes { font-size: 15px; letter-spacing: 0.5px; color: ${Brand.accent}; }
 </style>
 </head>
 <body>
+<div class="page1">
 
 <div class="header">
   <div>
     <div class="company">${escapeHtml(Brand.company)}</div>
-    <div class="tagline">Windows &bull; Sunrooms &bull; Home Exteriors</div>
+    <div class="tagline">${escapeHtml(Brand.tagline)}</div>
   </div>
   <div class="meta-right">
     <div class="meta-kicker">Sunroom Proposal</div>
@@ -816,6 +794,7 @@ ${
   This proposal is an estimate based on the selected configuration and is subject to site inspection.<br/>
   Final pricing may vary based on structural requirements, permits, and site conditions.<br/>
   <span class="validity">Valid for 30 days · ${escapeHtml(today)}</span>
+</div>
 </div>
 
 <div class="page2">
@@ -1269,6 +1248,58 @@ ${
     }
   };
 
+  // ─── Print all (from the session summary page) ───────────────────────────
+  // The quote, then the house photo with the rep's final points on it, then
+  // every extra photo, one to a page (user, 2026-10-15). The plain before
+  // photo is left out on purpose: the pointed copy replaces it. The window
+  // was opened by the summary page during its tap (utils/printWindow).
+  const handlePrintAll = async (win: Window) => {
+    if (outputBusyRef.current) return;
+    outputBusyRef.current = true;
+    setPrinting(true);
+    try {
+      const meta = (session?.draft_state?._meta ?? {}) as Record<string, string>;
+      const extras = ((session?.extra_photos ?? []) as { url: string }[]).map((p) => p.url);
+      const [afterB64, pointed, ...extraB64] = await Promise.all([
+        toBase64DataUri(afterUrl),
+        // The camera screen as the rep saw it (lines, keep objects, roofline).
+        // Sessions plotted before that existed get the points drawn instead.
+        session?.capture_image_url
+          ? toBase64DataUri(session.capture_image_url)
+          : photoWithPoints(beforeUrl, pointsFromCorners(meta.wall_corners)),
+        ...extras.map((u) => toBase64DataUri(u)),
+      ]);
+      const page = (title: string, src: string) =>
+        src
+          ? `<div class="page-cont"></div><div class="xpage">
+  <div class="label" style="margin-bottom:10px">${escapeHtml(title)}</div>
+  <img src="${escapeHtml(src)}" style="width:100%;max-height:250mm;object-fit:contain;border-radius:6px;" />
+</div>`
+          : "";
+      const pages =
+        page("House photo with plotted points", pointed) +
+        extras.map((u, i) => page(`Photo ${i + 1} of ${extras.length}`, extraB64[i] || u)).join("");
+      // No plain before photo in this printout: the pointed copy stands in.
+      const html = buildQuoteHTML("", afterB64 || afterUrl).replace("</body>", `${pages}
+</body>`);
+      await printHtmlWeb(html, win);
+    } catch (e: any) {
+      win.close();
+      notice(e?.message || "The printout could not be prepared. Please try again.", "Could not print");
+    } finally {
+      outputBusyRef.current = false;
+      setPrinting(false);
+    }
+  };
+
+  // Claim a print window the summary page parked, once the price is ready.
+  const ready = !loading && !pricingPending && !loadError && !pricingError;
+  useEffect(() => {
+    if (!ready) return;
+    const w = takePendingPrint();
+    if (w) void handlePrintAll(w);
+  }, [ready]);
+
   if (loading || pricingPending) {
     return (
       <View style={styles.container}>
@@ -1469,7 +1500,7 @@ ${
                     { minWidth: 80, textAlign: "right" },
                   ]}
                 >
-                  <Money text={`$${item.amount.toLocaleString()}`} />
+                  <Money hideKey="lines" text={`$${item.amount.toLocaleString()}`} />
                 </Text>
               </View>
             ))
@@ -1487,14 +1518,14 @@ ${
                   { minWidth: 80, textAlign: "right" },
                 ]}
               >
-                <Money text={totalFormatted} />
+                <Money hideKey="total" text={totalFormatted} />
               </Text>
             </View>
           )}
 
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Estimated Total Investment</Text>
-            <Money style={styles.totalValue} text={totalFormatted} />
+            <Money hideKey="total" style={styles.totalValue} text={totalFormatted} />
           </View>
         </View>
         {/* ─── end "Quote Summary" — everything above mirrors PDF page 1 ─── */}
@@ -1549,6 +1580,7 @@ ${
         <View style={styles.investRow}>
           <Text style={styles.investLabel}>{Brand.investName}</Text>
           <Money
+            hideKey="total"
             style={styles.investValue}
             text={money(factoryDirectInvestment)}
           />
@@ -1583,7 +1615,7 @@ ${
         </View>
         <View style={[styles.investRow, styles.investRowStrong]}>
           <Text style={styles.investLabelStrong}>Total investment</Text>
-          <Money style={styles.investValueStrong} text={money(totalInvestment)} />
+          <Money hideKey="total" style={styles.investValueStrong} text={money(totalInvestment)} />
         </View>
         <View style={styles.promoRow}>
           <Text style={styles.depositLabel}>Deposit (optional)</Text>
@@ -1607,7 +1639,7 @@ ${
             <Text style={styles.investLabel}>
               Amount financed (after deposit)
             </Text>
-            <Money style={styles.investValue} text={money(amountFinanced)} />
+            <Money hideKey="total" style={styles.investValue} text={money(amountFinanced)} />
           </View>
         ) : null}
         <Text style={styles.finBasis}>
@@ -1671,8 +1703,11 @@ ${
           proposal PDF as the primary. It was two rows of equal-weight
           buttons, six boxes the same size. */}
       <StickyFooter>
-        <View style={styles.footerRow}>
-          <View style={styles.footerGroup}>
+        {/* On a phone the two groups dissolve into one wrapping row, so six
+            buttons sit in two tidy lines instead of four running off the
+            right edge (user, 2026-10-15). */}
+        <View style={[styles.footerRow, phone && styles.footerRowPhone]}>
+          <View style={[styles.footerGroup, phone && styles.footerGroupPhone]}>
             <Button
               label="Design"
               icon="arrow-left"
@@ -1692,7 +1727,7 @@ ${
               }
             />
           </View>
-          <View style={[styles.footerGroup, styles.footerGroupEnd]}>
+          <View style={[styles.footerGroup, styles.footerGroupEnd, phone && styles.footerGroupPhone]}>
             {/* A customer link needs a row on the server. Offline there isn't
                 one yet, and a button that silently does nothing is worse than an
                 absent one - the PDF is the offline way to leave something behind. */}
@@ -1713,7 +1748,7 @@ ${
             {/* Not in demo mode: it is Champion's own form, name and all. */}
             {!IS_DEMO && (
               <Button
-                label="Export contract"
+                label={phone ? "Contract" : "Export contract"}
                 icon="file-text"
                 variant="secondary"
                 onPress={handleExportContract}
@@ -1722,7 +1757,7 @@ ${
               />
             )}
             <Button
-              label="Export PDF"
+              label={phone ? "PDF" : "Export PDF"}
               icon="download"
               onPress={handleExportPDF}
               loading={exporting}
@@ -2233,4 +2268,6 @@ const styles = StyleSheet.create({
   },
   footerGroup: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
   footerGroupEnd: { justifyContent: "flex-end", flexGrow: 1 },
+  footerRowPhone: { justifyContent: "center" },
+  footerGroupPhone: { display: "contents" } as any,
 });

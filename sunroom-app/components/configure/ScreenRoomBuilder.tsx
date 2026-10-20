@@ -2,7 +2,7 @@ import Money from "@/components/ui/Money";
 import WallTabs from "@/components/configure/WallTabs";
 import FrameWidthBox from "@/components/configure/FrameWidthBox";
 import LimitNote from "@/components/ui/LimitNote";
-import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
+import { fillPx, fitCanvasToBox, kingPostPx } from "@/components/configure/wallCanvasMath";
 import FtInInput from "@/components/ui/FtInInput";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
@@ -25,12 +25,14 @@ import {
   handrailLinFt,
   railOnWall,
   unitCountFor,
+  evenUnitsWall,
   MAX_UNIT_IN,
   inToCeilFt,
   inToFtLabel,
   screenGableFlatIn,
   BLOCKER_ANCHORS,
 } from "@/hooks/useConfigureState";
+import { usePhoneCanvasBox } from "@/hooks/useIsPhone";
 import React, { useEffect } from "react";
 import {
   Pressable,
@@ -41,15 +43,17 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import * as look from "./canvasLook";
+import { GableMullion, RakeFrame } from "./RakeFrame";
 import { SolidFill, SolidStylePicker } from "./solids";
 
 // ─── Visual constants ─────────────────────────────────────────────────────────
 
-const SCREEN_COLOR = "#707070"; // dark grey mesh
 const DOOR_COLOR = "#585858"; // slightly darker for door
-const KNEEWALL_BG = "#e0e0e0"; // light solid panel
-const SCREEN_FRAME = "#b0b0b0"; // aluminum frame
-const CHAIRRAIL_COLOR = SCREEN_FRAME;
+const KNEEWALL_BG = look.SOLID; // warm white, like the glass rooms' panels
+// The SAME white as a glass room's frame (getFrameColor), so one room colour
+// looks like one colour in both builders. It was a darker #b0b0b0 here.
+const SCREEN_FRAME = "#d0d0d0";
 
 const FRAME_COLORS = {
   white: { frame: SCREEN_FRAME, swatch: "#e8e8e8", label: "White" },
@@ -63,7 +67,6 @@ export function getDynamicFrame(wallColor: "white" | "tan" | "bronze" | null): s
   if (!wallColor || wallColor === "white") return SCREEN_FRAME;
   return FRAME_COLORS[wallColor].frame;
 }
-const HANDRAIL_BG = "#d8d8d8"; // handrail zone
 const SOLID_WHITE = "#e8e8e8";
 const DOOR_MAX_IN = 84; // 7 ft max door height
 const CANVAS_MAX_W = 680;
@@ -83,7 +86,9 @@ function ScreenGableShape({
   wallHeightIn,
   frameColor,
   paneWidth,
+  framePerimeterPx,
   dividerXPositions = [],
+  dividerExtraPx = [],
   kingDivIdx = -1,
   transomEnabled = false,
   transomHeightIn = "",
@@ -98,7 +103,11 @@ function ScreenGableShape({
   wallHeightIn: string;
   frameColor: string;
   paneWidth: number;
+  /** The canvas padding: the frame round the wall's edge. */
+  framePerimeterPx: number;
   dividerXPositions?: number[];
+  /** A typed frame's extra width at each divider (see WallBuilder). */
+  dividerExtraPx?: number[];
   kingDivIdx?: number;
   transomEnabled?: boolean;
   transomHeightIn?: string;
@@ -128,45 +137,60 @@ function ScreenGableShape({
   const E =
     shapeHeight > 0 ? ((triangleH / shapeHeight) * 100).toFixed(1) : "0";
 
-  let clipPath: string;
-  if (wallId === "B") {
-    clipPath =
-      flatSectionPx === 0
-        ? "polygon(50% 0%, 100% 100%, 0% 100%)"
-        : `polygon(50% 0%, 100% ${E}%, 100% 100%, 0% 100%, 0% ${E}%)`;
-  } else if (wallId === "A") {
-    if (roofStyle === "studio") {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(0% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% ${E}%, 100% 100%, 0% 100%, 0% 0%)`;
-    } else {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(100% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% 0%, 100% 100%, 0% 100%, 0% ${E}%)`;
-    }
-  } else {
-    if (roofStyle === "studio") {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(100% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% 0%, 100% 100%, 0% 100%, 0% ${E}%)`;
-    } else {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(0% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% ${E}%, 100% 100%, 0% 100%, 0% 0%)`;
-    }
-  }
+  // One point list feeds the clip AND the rake frame drawn along it.
+  const { clipPath, px } = look.polygon(
+    look.gablePoints(wallId, roofStyle, flatSectionPx === 0, Number(E)),
+    innerWidth,
+    shapeHeight,
+  );
 
   const isSolid = config.glassType === "solid";
+  const rake = {
+    clipPath,
+    px,
+    width: innerWidth,
+    height: shapeHeight,
+    // The wall's visible perimeter frame plus the 1px edge line.
+    member: framePerimeterPx + 1,
+    color: frameColor,
+    edge: look.EDGE,
+    overhang: 0,
+  };
+  rake.overhang = look.eaveOverhang(pxPerFt, rake.member);
+  // Room above for the roof member, which sits ON the slope (RakeFrame).
+  const eaveTop = look.eaveBands(px, rake.width, rake.height, rake.member, rake.overhang).top;
+
+  // A gable's or wing's pane dividers, over the wall's dividers.
+  const mullions = Array.from({ length: config.count - 1 }).map((_, i) => {
+    const xPx =
+      dividerXPositions[i] ??
+      Math.round(((i + 1) / config.count) * innerWidth);
+    // +2: the 1px edge line on each face, the same edge the wall's
+    // screen panels carry, so the visible frame matches the divider.
+    const w =
+      (i === kingDivIdx ? kingPostPx(paneWidth).width : paneWidth) +
+      2 +
+      (dividerExtraPx[i] ?? 0);
+    return (
+      <GableMullion
+        key={i}
+        // Whole pixels, so it lines up with the divider below.
+        left={Math.round(xPx - w / 2)}
+        width={w}
+        color={frameColor}
+        edge={look.EDGE}
+      />
+    );
+  });
 
   return (
     <View
       style={{
         width: innerWidth,
         height: shapeHeight,
+        marginTop: eaveTop,
+        // Above the wall: the roof band laps over its top corner.
+        zIndex: 1,
         backgroundColor: "transparent",
       }}
     >
@@ -189,56 +213,37 @@ function ScreenGableShape({
               width={innerWidth}
               height={shapeHeight}
               material={config.solidStyle ?? "panel"}
-              areaHeightIn={String(Math.round(riseFt * 12))}
+              // The whole shape, flat base included (see WallBuilder's gable).
+              areaHeightIn={String(Math.round((shapeHeight / pxPerFt) * 12))}
               baseColor={KNEEWALL_BG}
             />
-            {/* Pane dividers for solid — same positions as screen dividers */}
-            {Array.from({ length: config.count - 1 }).map((_, i) => {
-              const xPx =
-                dividerXPositions[i] ??
-                Math.round(((i + 1) / config.count) * innerWidth);
-              const w = i === kingDivIdx ? Math.round(paneWidth * 1.7) : paneWidth;
-              return (
-                <View
-                  key={i}
-                  style={{
-                    position: "absolute",
-                    left: xPx,
-                    top: 0,
-                    bottom: 0,
-                    width: w,
-                    backgroundColor: frameColor,
-                    transform: [{ translateX: -(w / 2) }],
-                  }}
-                />
-              );
-            })}
+            <RakeFrame {...rake} layer="edge" />
+            {/* A SOLID GABLE is one sheet (scene.html's buildGable draws
+                mullions on glass only); a solid WING keeps its panes, as
+                buildWing draws them (user, 2026-10-19). */}
+            {wallId !== "B" && mullions}
           </View>
         ) : (
-          <View style={{ flex: 1, backgroundColor: SCREEN_COLOR }}>
-            {Array.from({ length: config.count - 1 }).map((_, i) => {
-              const xPx =
-                dividerXPositions[i] ??
-                Math.round(((i + 1) / config.count) * innerWidth);
-              const w = i === kingDivIdx ? Math.round(paneWidth * 1.7) : paneWidth;
-              return (
-                <View
-                  key={i}
-                  style={{
-                    position: "absolute",
-                    left: xPx,
-                    top: 0,
-                    bottom: 0,
-                    width: w,
-                    backgroundColor: frameColor,
-                    transform: [{ translateX: -(w / 2) }],
-                  }}
-                />
-              );
-            })}
+          <View style={{ flex: 1 }}>
+            {/* The mesh is a background SIBLING of the mullions, never their
+                parent: absolute children sit inside a parent's border, so
+                its 1px outline shifted every mullion 1px off its divider. */}
+            <View
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                ...look.mesh(),
+              }}
+            />
+            <RakeFrame {...rake} layer="edge" />
+            {mullions}
           </View>
         )}
       </View>
+      <RakeFrame {...rake} />
     </View>
   );
 }
@@ -330,7 +335,7 @@ function ScreenUnitCell({
                 left: 0,
                 right: 0,
                 height: transomPx,
-                backgroundColor: SCREEN_COLOR,
+                ...look.mesh(),
               }}
             />
           )}
@@ -342,7 +347,7 @@ function ScreenUnitCell({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: DOOR_COLOR,
+              ...look.mesh(DOOR_COLOR),
             }}
           >
             {/* Door frame rails + stiles use resolvedFrameColor (the wall's
@@ -417,7 +422,7 @@ function ScreenUnitCell({
               left: 0,
               right: 0,
               bottom: screenBottom,
-              backgroundColor: SCREEN_COLOR,
+              ...look.mesh(),
             }}
           />
 
@@ -430,7 +435,8 @@ function ScreenUnitCell({
                 right: 0,
                 bottom: kneewallPx,
                 height: handrailPx,
-                backgroundColor: HANDRAIL_BG,
+                // The screen runs on behind the railing.
+                ...look.mesh(),
                 overflow: "hidden",
               }}
             >
@@ -441,7 +447,7 @@ function ScreenUnitCell({
                   left: 0,
                   right: 0,
                   height: 3,
-                  backgroundColor: SCREEN_FRAME,
+                  backgroundColor: resolvedFrameColor,
                 }}
               />
               <View
@@ -451,7 +457,7 @@ function ScreenUnitCell({
                   left: 0,
                   right: 0,
                   height: 3,
-                  backgroundColor: SCREEN_FRAME,
+                  backgroundColor: resolvedFrameColor,
                 }}
               />
               {Array.from({ length: barCount }).map((_, i) => (
@@ -462,8 +468,11 @@ function ScreenUnitCell({
                     left: Math.round((i + 1) * barSpacingPx),
                     top: 3,
                     bottom: 3,
-                    width: 2,
-                    backgroundColor: SCREEN_FRAME,
+                    // A border, so every baluster snaps to the same whole
+                    // number of device pixels (see SolidFill's seams).
+                    width: 0,
+                    borderLeftWidth: 2,
+                    borderLeftColor: resolvedFrameColor,
                   }}
                 />
               ))}
@@ -479,8 +488,9 @@ function ScreenUnitCell({
                 right: 0,
                 bottom: Math.max(chairrailFromBottom, kneewallPx),
                 height: 3,
-                backgroundColor: CHAIRRAIL_COLOR,
-                opacity: 0.7,
+                // Full strength and the room's own colour, like every other
+                // rail (it was a faded fixed grey, user 2026-10-15).
+                backgroundColor: resolvedFrameColor,
               }}
             />
           )}
@@ -515,10 +525,13 @@ function ScreenUnitCell({
         <View
           style={{
             position: "absolute",
-            top: transomPx - 2,
+            // 3px like every other rail, and starting AT the line, so over a
+            // door it lies exactly on the door's own 3px top rail instead of
+            // stacking into a thicker bar.
+            top: transomPx,
             left: 0,
             right: 0,
-            height: 4,
+            height: 3,
             backgroundColor: resolvedFrameColor,
           }}
         />
@@ -668,8 +681,11 @@ export function ScreenWallCanvas({
   const availableForUnits = canvasWidth - 2 * PADDING_PX - dividerTotal;
   const pxPerIn = availableForUnits / (totalUnitIn + framesIn);
   const framePx = frames.map((f) => Math.round(f * pxPerIn));
-  const unitPixelWidths = unitWidths.map((_, i) =>
-    Math.max(12, Math.round((built[i] || 48) * pxPerIn)),
+  // Whole pixels that fill the row EXACTLY (fillPx, see WallBuilder).
+  const unitPixelWidths = fillPx(
+    unitWidths.map((_, i) => built[i] || 48),
+    availableForUnits - framePx.reduce((a, b) => a + b, 0),
+    12,
   );
 
   // Compute gable divider positions aligned with canvas unit dividers
@@ -679,7 +695,7 @@ export function ScreenWallCanvas({
     for (let i = 0; i < unitPixelWidths.length - 1; i++) {
       cumX += unitPixelWidths[i];
       const gap = DIVIDER_PX + (framePx[i + 1] ?? 0);
-      gableDivXPositions.push(Math.round(cumX + gap / 2));
+      gableDivXPositions.push(cumX + gap / 2);
       cumX += gap;
     }
   }
@@ -697,7 +713,13 @@ export function ScreenWallCanvas({
           0,
         )
       : -1;
-
+  // The king post widens about its own centre (kingPostPx), so the units
+  // either side give up the extra and nothing right of the peak moves.
+  const king = kingPostPx(DIVIDER_PX);
+  if (kingDivIdx >= 0) {
+    unitPixelWidths[kingDivIdx] -= king.half;
+    unitPixelWidths[kingDivIdx + 1] -= king.half;
+  }
 
   return (
       <View style={{ alignItems: "center" }}>
@@ -716,7 +738,9 @@ export function ScreenWallCanvas({
               wallHeightIn={wall.heightIn}
               frameColor={frameColor}
               paneWidth={DIVIDER_PX}
+              framePerimeterPx={PADDING_PX}
               dividerXPositions={gableDivXPositions}
+              dividerExtraPx={framePx.slice(1, unitWidths.length)}
               kingDivIdx={kingDivIdx}
               transomEnabled={gableFlatIn > 0}
               transomHeightIn={String(gableFlatIn)}
@@ -727,13 +751,8 @@ export function ScreenWallCanvas({
             style={{
               width: canvasWidth,
               height: wallCanvasHeight,
-              backgroundColor: frameColor,
-              borderTopLeftRadius:
-                canHaveGableScreen && wall.gableGlass ? 0 : 8,
-              borderTopRightRadius:
-                canHaveGableScreen && wall.gableGlass ? 0 : 8,
-              borderBottomLeftRadius: 8,
-              borderBottomRightRadius: 8,
+              // A gable or wing sits on this frame: no line along the top.
+              ...look.frameBody(frameColor, !!(canHaveGableScreen && wall.gableGlass)),
               marginTop:
                 canHaveGableScreen && wall.gableGlass ? -1 : 0,
               overflow: "hidden",
@@ -759,9 +778,8 @@ export function ScreenWallCanvas({
                       <View
                         style={{
                           width:
-                            (i - 1 === kingDivIdx
-                              ? Math.round(DIVIDER_PX * 1.7)
-                              : DIVIDER_PX) + (framePx[i] ?? 0),
+                            (i - 1 === kingDivIdx ? king.width : DIVIDER_PX) +
+                            (framePx[i] ?? 0),
                           height: wallCanvasInner,
                           backgroundColor: frameColor,
                         }}
@@ -810,7 +828,9 @@ export function ScreenWallCanvas({
                 >
                   <Text
                     style={{
-                      color: SCREEN_FRAME,
+                      // On the frame itself, so not the frame's own colour
+                      // (it was, and the hint was invisible on a white room).
+                      color: Colors.text.secondary,
                       fontSize: FontSize.small,
                     }}
                   >
@@ -913,6 +933,7 @@ export default function ScreenRoomBuilder({
   handrailOption,
   extraDoorOption,
 }: ScreenRoomBuilderProps) {
+  const phoneCanvas = usePhoneCanvasBox();
   const walls = screenRoom.walls;
   const activeWall = walls.find((w) => w.id === activeWallId) ?? walls[0];
   // See WallBuilder: drawn only when the wall type sells more than one colour.
@@ -990,8 +1011,13 @@ export default function ScreenRoomBuilder({
   const autoUnitCount = unitCountFor(
     activeWall ? unitSpaceIn(activeWall) : 0,
     (activeWall?.unitTypes ?? []).filter((t) => t === "door").length,
+    undefined,
+    activeWall ? evenUnitsWall(activeWall) : false,
   );
   const countOverridden = (parseInt(activeWall?.unitCount || "", 10) || 0) > 0;
+  const gableEven = activeWall ? evenUnitsWall(activeWall) : false;
+  const countStep = gableEven ? 2 : 1;
+  const countMin = gableEven ? 2 : 1;
   // BUILT widths, not stored ones -- a pinned value the app has since re-laid
   // is stale, the same miss engineeringFlags had (user, 2026-10-08).
   const builtWidths = activeWall ? builtUnitWidthsIn(activeWall) : [];
@@ -1289,7 +1315,9 @@ export default function ScreenRoomBuilder({
                           <Icon name="check" size={14} color={Colors.white} />
                         )}
                       </View>
-                      <View>
+                      {/* Shrinks so the caption wraps on a phone instead of
+                          running past the card. */}
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
                         <Text
                           style={{
                             fontSize: FontSize.body,
@@ -1339,6 +1367,7 @@ export default function ScreenRoomBuilder({
             <View style={{ padding: 14, gap: 8, alignItems: "center" }}>
               <ScreenWallCanvas
                 wall={activeWall}
+                {...phoneCanvas}
                 screenRoom={screenRoom}
                 roofStyle={roofStyle}
                 mountHeight={mountHeight}
@@ -1362,14 +1391,14 @@ export default function ScreenRoomBuilder({
                   <View
                     style={[
                       styles.legendSwatch,
-                      { backgroundColor: SCREEN_COLOR },
+                      look.mesh(),
                     ]}
                   />
                   <Text style={styles.legendText}>Screen</Text>
                   <View
                     style={[
                       styles.legendSwatch,
-                      { backgroundColor: DOOR_COLOR, marginLeft: 8 },
+                      { ...look.mesh(DOOR_COLOR), marginLeft: 8 },
                     ]}
                   />
                   <Text style={styles.legendText}>
@@ -1391,21 +1420,27 @@ export default function ScreenRoomBuilder({
                 <View style={{ width: "100%", gap: 4 }}>
                   <Text style={styles.dimLabel}>Panels across this wall</Text>
                   <View style={styles.panelCountRow}>
+                    {/* On the gable wall the count is EVEN (evenUnitsWall), so
+                        the buttons step 2 from the count actually BUILT and
+                        stop at 2. Stepping 1 asked for odd counts the wall
+                        rounded straight back up: 4 -> 5 (built 6) -> 7, and
+                        minus from 4 asked for 3 and stayed on 4 (user,
+                        2026-10-17). */}
                     <TouchableOpacity
                       style={styles.panelCountStep}
                       onPress={() =>
                         onUnitCountChange(
                           activeWall.id,
-                          String(Math.max(1, unitWidths.length - 1)),
+                          String(Math.max(countMin, unitWidths.length - countStep)),
                         )
                       }
-                      disabled={unitWidths.length <= 1}
+                      disabled={unitWidths.length <= countMin}
                     >
                       <Icon
                         name="minus"
                         size={14}
                         color={
-                          unitWidths.length <= 1
+                          unitWidths.length <= countMin
                             ? Colors.text.tertiary
                             : Colors.text.primary
                         }
@@ -1420,6 +1455,12 @@ export default function ScreenRoomBuilder({
                       onChangeText={(v) =>
                         onUnitCountChange(activeWall.id, v.replace(/[^0-9]/g, ""))
                       }
+                      // Typed raw (a box that rounds every keystroke cannot
+                      // take "12"); on leaving it shows what is built.
+                      onBlur={() => {
+                        if (countOverridden && activeWall.unitCount !== String(unitWidths.length))
+                          onUnitCountChange(activeWall.id, String(unitWidths.length));
+                      }}
                       placeholder={String(autoUnitCount)}
                       placeholderTextColor={Colors.text.tertiary}
                       keyboardType="number-pad"
@@ -1429,7 +1470,7 @@ export default function ScreenRoomBuilder({
                       onPress={() =>
                         onUnitCountChange(
                           activeWall.id,
-                          String(unitWidths.length + 1),
+                          String(unitWidths.length + countStep),
                         )
                       }
                     >

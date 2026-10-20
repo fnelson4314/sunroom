@@ -172,7 +172,39 @@ assert.strictEqual(
     );
 }
 
+// ── WINGS: walls at the header, roof higher at the house (2026-10-19) ──────
+// b19fc1b5: solid wings on A and C, roof traced at 8.4ft over the house and
+// 7.0ft at the front. A level cut at the header threw both wings away in 3D.
+// solveScene sets houseRoofHeight ONLY when the walls were not raised, so the
+// cut slopes exactly where the wings are and nowhere else.
+{
+  const wing = { ...cam, solvedHeight: 7, houseRoofHeight: 8.4 };
+  const pl = underExistingClipPlane(wing, dims);
+  assert.strictEqual(pl.level, false, "a wing room's cut follows the roof");
+  assert.strictEqual(pl.normal[0], 0, "no x component: the slope runs house to front");
+  const D = dims.wallW_B;
+  // Kept just under the roof at both ends, gone just above it.
+  assert.ok(signed(pl, [0, 8.35, 0]) > 0, "the wing top at the house is kept");
+  assert.ok(signed(pl, [0, 8.45, 0]) < 0, "nothing above the roof at the house");
+  assert.ok(signed(pl, [0, 6.95, D]) > 0, "the front wall is kept to the header");
+  assert.ok(signed(pl, [0, 7.05, D]) < 0, "and cut at it");
+  // A house height at or under the header is no wing: level, as before.
+  assert.strictEqual(underExistingClipPlane({ ...cam, solvedHeight: 7, houseRoofHeight: 6.9 }, dims).level, true);
+}
+
+// The noise band: roof-edge taps fitted level with the house tops read back
+// a few hundredths off the header, and raising the walls on that turns
+// UE_FILL off, which is the only thing that draws an under-existing wing.
+{
+  const src = fs.readFileSync(path.resolve(__dirname, "..", "server.js"), "utf8");
+  assert.ok(/h > solved \* 1\.03 && h < solved \* 1\.5/.test(src),
+    "a roof edge within 3% above the header is agreement, not a raise");
+  assert.ok(/!wallsToRoofEdge &&[\s\S]{0,200}houseTops/.test(src),
+    "houseRoofHeight is only read when the walls stayed at the header");
+}
+
 console.log("clip plane: ONE level cut at the built wall height, and it fails safe");
+console.log("clip plane: a wing room's cut follows the roof from the house to the front");
 console.log("clip plane: wallsToRoofEdge raises the wall AND the cut together");
 
 // ── STRUCTURAL: the composite path must not read any of this ────────────────

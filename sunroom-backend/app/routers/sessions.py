@@ -80,6 +80,11 @@ class UpdateSessionRequest(BaseModel):
     width_ft: Optional[float] = None
     depth_ft: Optional[float] = None
     height_ft: Optional[float] = None
+    # [{url, at}]: the photos taken beyond the main one. The whole list is sent
+    # each time (only the rep's device writes it).
+    extra_photos: Optional[List[Dict[str, Any]]] = None
+    # The camera screen as the rep saw it at Confirm (Print all).
+    capture_image_url: Optional[str] = None
 
     class Config:
         extra = "forbid"
@@ -96,6 +101,11 @@ class SaveDraftRequest(BaseModel):
     # a second rep showed no photo at all, and it goes stale on the same device
     # too once the OS empties the cache directory.
     house_photo_url: Optional[str] = None
+    # True when the camera made this row the moment the main photo was taken,
+    # so a manager can watch from the start. Not a save the rep asked for:
+    # cleared by an explicit save (UpdateDraftRequest.confirm) or a generate,
+    # and Home's "Discard & leave" deletes a row that still carries it.
+    auto_created: Optional[bool] = None
 
     class Config:
         extra = "forbid"
@@ -113,6 +123,8 @@ class UpdateDraftRequest(BaseModel):
     draft_state: Optional[Dict[str, Any]] = None
     # See SaveDraftRequest.
     house_photo_url: Optional[str] = None
+    # The rep pressed Save: the row stops being a live auto-created one.
+    confirm: Optional[bool] = None
 
     class Config:
         extra = "forbid"
@@ -177,6 +189,8 @@ def save_draft(
             "customer_name": body.draft_state.get("customerName"),
             "customer_email": body.draft_state.get("customerEmail"),
         }
+        if body.auto_created:
+            row["auto_created"] = True
         # Only when we actually have one: an offline save has no uploaded photo
         # yet, and writing null would wipe a url a later save had managed to set.
         if body.house_photo_url:
@@ -217,6 +231,8 @@ def update_draft(
         # (no signal) must leave an existing photo alone rather than clear it.
         if body.house_photo_url:
             updates["house_photo_url"] = body.house_photo_url
+        if body.confirm:
+            updates["auto_created"] = False
 
         if not updates:
             raise HTTPException(status_code=400, detail="No fields to update")
@@ -261,8 +277,12 @@ def load_draft(
             me,
             "id, session_name, draft_state, created_at, salesperson_id, "
             "render_url, render_urls, house_photo_url, active_checkpoint, "
-            "checkpoints",
+            "checkpoints, total_price, auto_created",
         )
+        # total_price: the Home button's "Discard changes" writes the design back
+        # the way it was opened, and the quote screen persists a recomputed
+        # total that follows the config being discarded. The frontend reads it
+        # as optional, so an API without it still discards, minus the total.
         # The render columns are here so the CONFIGURATOR can re-seed its flow
         # context. DesignSession is in-memory only, so a browser refresh on
         # /configure wipes draftId, lastRender and furthestStep; the config
@@ -522,6 +542,88 @@ def revoke_share_link(
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
+# ─── Live: presence from the rep, a watch view for managers ──────────────────
+# (user, 2026-10-15: a sales manager watches an appointment as it happens.)
+# Polled, not pushed: every table here is RLS-on with no policies, so the only
+# reader is this backend, and a 2s poll from a manager or two is nothing.
+
+
+class LiveRequest(BaseModel):
+    screen: str
+    step: Optional[int] = None
+    furthest: Optional[int] = None
+    wall: Optional[str] = None
+    # Points being plotted on the camera, 0-1 photo space. Small (<= ~20).
+    capture: Optional[List[List[float]]] = None
+
+    class Config:
+        extra = "forbid"
+
+
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+@router.post("/{session_id}/live")
+def post_live(session_id: str, body: LiveRequest,
+              me: Identity = Depends(require_identity)):
+    """The rep's heartbeat: which screen and step they are on right now.
+
+    Only the OWNER's device reports. An admin opening someone else's session
+    would otherwise overwrite where the rep is with where the admin is.
+    """
+    validate_uuid(session_id)
+    row = load_owned_session(session_id, me, "id")
+    if row.get("salesperson_id") != me.salesperson_id:
+        return {"ok": False}
+    live = body.dict(exclude_none=True)
+    if body.capture is not None:
+        live["capture"] = body.capture[:40]
+    live["at"] = _now_iso()
+    supabase.table("configurations").update({"live": live}).eq("id", session_id).execute()
+    return {"ok": True}
+
+
+@router.get("/{session_id}/override")
+def override_mark(session_id: str, me: Identity = Depends(require_identity)):
+    """When a manager last overrode this design from the watch screen.
+
+    The rep's configurator polls this every few seconds as the fallback for the
+    Realtime "override" ping (2026-10-17: with the socket down the rep never
+    saw the change). One jsonb path, so a poll costs bytes, not the draft.
+    """
+    validate_uuid(session_id)
+    row = load_owned_session(session_id, me, "id, override_at:draft_state->_meta->>overrideAt")
+    return {"override_at": row.get("override_at")}
+
+
+_WATCH_COLUMNS = (
+    "id, session_name, customer_name, salesperson_id, salesperson_name, status, "
+    "draft_state, house_photo_url, render_url, render_urls, total_price, live, "
+    "extra_photos, auto_created"
+)
+
+
+@router.get("/{session_id}/watch")
+def watch_session(session_id: str, etag: Optional[str] = None,
+                  me: Identity = Depends(require_admin)):
+    """Everything the manager's mirror needs, in one poll. Admin only.
+
+    `etag` is the hash this endpoint returned last time; an unchanged row comes
+    back as {"unchanged": true}, so a 2s poll does not re-send a large
+    draft_state to a manager on a phone connection.
+    """
+    import hashlib
+    import json as _json
+    validate_uuid(session_id)
+    row = load_owned_session(session_id, me, _WATCH_COLUMNS)
+    tag = hashlib.md5(_json.dumps(row, sort_keys=True, default=str).encode()).hexdigest()
+    if etag == tag:
+        return {"unchanged": True, "etag": tag}
+    return {"etag": tag, "row": row}
+
+
 # ─── Standard session routes ──────────────────────────────────────────────────
 
 @router.post("/")
@@ -563,7 +665,10 @@ _LIST_COLUMNS_LEGACY = (
     # the editor's before/after slider had no "before" to show.
     "width_ft, depth_ft, created_at, salesperson_id, house_photo_url"
 )
-_LIST_COLUMNS = _LIST_COLUMNS_LEGACY + ", archived, deal_status, share_token"
+_LIST_COLUMNS = (
+    _LIST_COLUMNS_LEGACY
+    + ", archived, deal_status, share_token, auto_created, live, salesperson_name"
+)
 
 
 def _shared_flag(rows):

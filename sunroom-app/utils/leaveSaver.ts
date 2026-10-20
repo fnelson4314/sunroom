@@ -45,3 +45,30 @@ export async function saveBeforeLeaving(): Promise<void> {
     // autoSaveDraft already parks a failed write; nothing to add here.
   }
 }
+
+// The configurator's design AS IT IS ON SCREEN, for the Home button's "has
+// anything changed since it was opened?" check (ExitToHome). Same rule as the
+// saver: read only when the configure screen is the one showing.
+export type DesignNow = { stateJson: string; corners: string };
+let designNowFn: (() => DesignNow) | null = null;
+
+export function setDesignNow(fn: () => DesignNow): () => void {
+  designNowFn = fn;
+  return () => {
+    if (designNowFn === fn) designNowFn = null;
+  };
+}
+
+export function designNow(): DesignNow | null {
+  return designNowFn ? designNowFn() : null;
+}
+
+// HELD while "Discard changes" writes the opened copy back. The configurator
+// saves 3s after an edit, and a save landing after the restore would put the
+// discarded changes straight back on the row. Released by the next configure
+// mount, or by the discard itself when it fails and the rep stays.
+let held = false;
+export const holdAutoSave = (on: boolean) => {
+  held = on;
+};
+export const autoSaveHeld = () => held;

@@ -140,6 +140,43 @@ type DesignSessionValue = {
   // and made its Photo jump call resetSession (camera treats a missing draftId
   // as a brand-new capture). Seeds the whole thing from the row instead.
   enterSavedSession: (row: SavedSessionRow) => void;
+  // The saved design as it was when the rep OPENED it this time, so the Home
+  // button can offer to discard what changed since (user, 2026-10-11). Kept
+  // because the configurator saves to the row as the rep edits: by the time
+  // they press Home the changes are already on the row, and "discard" can only
+  // mean writing this copy back. See ExitToHome.
+  baseline: Baseline | null;
+  /** Keeps the FIRST copy for a design; a later load of the same row (which
+   *  already holds the rep's edits) never replaces it. */
+  rememberBaseline: (b: Baseline) => void;
+  clearBaseline: () => void;
+  // The row was made by the camera the moment the main photo was taken
+  // (startLiveSession), so a manager can watch from the start. Until the rep
+  // saves or generates it is NOT a save they asked for: Home's leave dialog
+  // still says "Leave without saving?" and Discard deletes the row.
+  liveAuto: boolean;
+  setLiveAuto: (v: boolean) => void;
+};
+
+export type Baseline = {
+  id: string;
+  /** Raw from the row, for writing back. */
+  draftState: Record<string, unknown>;
+  sessionName: string;
+  housePhotoUrl: string | null;
+  activeCheckpoint: string | null;
+  /** Every render url the design had when opened, to tell a NEW render (a
+   *  generation, or a version switched to) from a touch-up or a picked
+   *  variation, which keep these. */
+  renders: string[];
+  /** Undefined when the API does not return it; then it is not restored. */
+  totalPrice?: number | null;
+  /** The configurator's own serialization right after hydrating, for the
+   *  "anything changed?" comparison. Not the raw row: hydrating fills in
+   *  defaults an older draft lacks, and those are not the rep's changes. */
+  stateJson: string;
+  /** The plotted points, which live in _meta and not in the state. */
+  corners: string;
 };
 
 export type SavedSessionRow = {
@@ -152,6 +189,7 @@ export type SavedSessionRow = {
   // endpoint does not select these; that path degrades to an empty key.
   checkpoints?: { id: string; render_key?: string }[] | null;
   active_checkpoint?: string | null;
+  auto_created?: boolean | null;
 };
 
 const DesignSessionContext = createContext<DesignSessionValue>({
@@ -172,6 +210,11 @@ const DesignSessionContext = createContext<DesignSessionValue>({
   setQuoteDraft: () => {},
   resetSession: () => {},
   enterSavedSession: () => {},
+  baseline: null,
+  rememberBaseline: () => {},
+  clearBaseline: () => {},
+  liveAuto: false,
+  setLiveAuto: () => {},
 });
 
 /** A stable client-side id for a design that may not have a server id yet. */
@@ -192,6 +235,11 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     totalPrice: string;
     priceBreakdown: string;
   } | null>(null);
+  const [baseline, setBaseline] = useState<Baseline | null>(null);
+  const rememberBaseline = (b: Baseline) =>
+    setBaseline((prev) => (prev && prev.id === b.id ? prev : b));
+  const clearBaseline = () => setBaseline(null);
+  const [liveAuto, setLiveAuto] = useState(false);
 
   const reachStep = (step: number) =>
     setFurthestStep((prev) => (step > prev ? step : prev));
@@ -225,6 +273,8 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
             (snap.quoteDraft as { totalPrice: string; priceBreakdown: string } | null) ??
               null,
           );
+          setBaseline((snap.baseline as Baseline | null) ?? null);
+          setLiveAuto(!!snap.liveAuto);
         }
       } finally {
         clearTimeout(cap);
@@ -256,9 +306,11 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
           lastRender,
           draftState,
           quoteDraft,
+          baseline,
+          liveAuto,
         });
     }, 500);
-  }, [restored, draftId, localId, photoUri, capture, furthestStep, lastRender, draftState, quoteDraft]);
+  }, [restored, draftId, localId, photoUri, capture, furthestStep, lastRender, draftState, quoteDraft, baseline, liveAuto]);
 
   const enterSavedSession = (row: SavedSessionRow) => {
     // Already the active design — mid-flow (editor → quote) this fires with the
@@ -266,11 +318,13 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     // carries a real renderKey with one keyed "", losing Generate's reuse check.
     if (row.id === draftId) return;
     setDraftId(row.id);
+    setLiveAuto(!!row.auto_created);
     // A different design: its own queue identity, and none of the previous
     // one's config or price left behind to be quoted by mistake.
     setLocalId(newLocalId());
     setDraftState(null);
     setQuoteDraft(null);
+    setBaseline(null);
     // Assigned, not merged: the persistent Supabase URL when the row has one,
     // otherwise CLEARED so configure falls back to the draft's own stored photo
     // — never left holding the previous design's.
@@ -317,6 +371,8 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     setLocalId(newLocalId());
     setDraftState(null);
     setQuoteDraft(null);
+    setBaseline(null);
+    setLiveAuto(false);
   };
 
   return (
@@ -339,6 +395,11 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
         setQuoteDraft,
         resetSession,
         enterSavedSession,
+        baseline,
+        rememberBaseline,
+        clearBaseline,
+        liveAuto,
+        setLiveAuto,
       }}
     >
       {restored ? children : null}

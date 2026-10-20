@@ -8,7 +8,12 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { getFullCatalog, getSession } from "@/services/api";
+import PhotosSheet from "@/components/PhotosSheet";
+import { publishLive, startLiveSession } from "@/services/livePresence";
+import { onLivePing } from "@/services/livePing";
+import { useWatch } from "@/services/watchMode";
+import { queueCaptureShot, shotOfCapture } from "@/utils/captureShot";
+import { getFullCatalog, getOverrideMark, getSession } from "@/services/api";
 import { reportError } from "@/services/observability";
 import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
@@ -56,19 +61,11 @@ function getPointCount(wallCount: WallCount, isUnderExisting = false): number {
   //            and a 3-wall capture is taken standing square-on to that plane,
   //            which is the ill-conditioned case. Measured in
   //            sunroom-3d/test_pnp_synth.js — dropping them costs ~40x.
-  //  3 walls UNDER EXISTING — two more: the existing roof's OUTER edge (the
-  //            fascia/gutter line, out past the posts) at each front corner. The build cuts the overhang off flush with the new
-  //            wall, so the structure's top IS that edge, and the six solve
-  //            points cannot know where it is: they fix the header at the HOUSE,
-  //            and how far the roof sticks out past the front is measured
-  //            nowhere. Without them the composite stops at the header and
-  //            leaves a strip of shaded ceiling between the room and the roof —
-  //            0px at the house, 13px at the front on a real capture (user,
-  //            2026-09-02). The 2-wall L gets the same information from its
-  //            roofline trace; this is that trace, reduced to the two taps that
-  //            actually carry it.
   if (wallCount === 1) return 4;
-  if (wallCount === 3) return isUnderExisting ? 8 : 6;
+  // 3 walls under existing: still the six. Since 2026-10-17 the roof is a
+  //            free TRACE after them, the same as a 2-wall build, instead of
+  //            two fixed taps (user: a studio wing could not be followed).
+  if (wallCount === 3) return 6;
   return 5;
 }
 
@@ -157,15 +154,7 @@ function getPointLabels(
       "Bottom A",
       "Bottom BC",
       "Bottom AB",
-      // The only two that keep a qualifier. "Above the flag" is what the first
-      // version said, and a point straight above the flag is the CEILING at the
-      // post line — the header again, which the six points already have. The
-      // roof's outer edge is further OUT than the post and higher up the photo,
-      // and that is the line the walls are cut to. Naming the fascia is what
-      // stops that mis-click, so it stays.
-      "Roof edge BC — outer fascia, not the ceiling",
-      "Roof edge AB — outer fascia, not the ceiling",
-    ].slice(0, isUnderExisting ? 8 : 6);
+    ];
   }
   // 2-wall: the angled 5-point L (the front wall + the visible side wall).
   // Capture order is top-left, top-right, bottom-right, bottom-left, front corner.
@@ -224,9 +213,7 @@ function pointsFromWallCorners(
   wc: Record<string, number[][]> | null | undefined,
 ): number[][] {
   if (!wc) return [];
-  // The roof-edge taps are points 7-8 of an under-existing 3-wall capture, so
-  // they go back on screen with the rest of them.
-  if (wc._6pt) return [...wc._6pt, ...(wc._roofpts ?? [])];
+  if (wc._6pt) return wc._6pt;
   return wc._5pt ?? wc.B ?? [];
 }
 
@@ -236,53 +223,16 @@ function pointsFromWallCorners(
 // the points they are drawn over: restoring six 3-wall points under a wallCount
 // still sitting at its default of 2 drew the 2-wall pattern and put diagonals
 // straight across the photo.
-// The free-form roofline TRACE, for restoring roofTrace. Empty on a capture
-// that carries _roofpts: there the roofline is DERIVED from points 7-8 (which
-// pointsFromWallCorners already put back), so reading it into roofTrace as well
-// would draw and emit every roof point twice.
-/**
- * The clip polyline for an under-existing 3-wall capture, from the four points
- * that describe the existing roof's edge over the room: the two house tops and
- * the two roof-edge corners above the front.
- *
- * They are NOT in left-to-right order, and cannot be put in one by hand: which
- * of them is leftmost depends on where the rep stood. applyUnderExisting walks
- * the polyline as a monotone left→right chain (it closes the polygon by
- * extrapolating flat off each end), so an out-of-order list makes it
- * self-intersect and clip the wrong side.
- *
- * The four points are the corners of the roof's edge plane, which is a
- * rectangle — so their projection is a CONVEX quad and the room's top
- * silhouette is exactly that quad's upper boundary. Taking the upper hull sorts
- * them and drops the ones hidden behind nearer geometry in one step: on the
- * capture this was built from, the house top-left sits 80px below the line from
- * the front-left corner to the front-right one, because the front wall is in
- * front of it.
- */
-function upperSilhouette(pts: PlacedPoint[]): PlacedPoint[] {
-  const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-  const hull: PlacedPoint[] = [];
-  for (const p of sorted) {
-    // Keep the last point only while it stands ABOVE the line through its
-    // neighbours. Screen y grows DOWNWARD, which flips the usual sign: for
-    // a=(0,10) b=(5,0) p=(10,10) — b clearly the peak — the cross product is
-    // POSITIVE, so positive is the keep case and anything else pops.
-    while (hull.length >= 2) {
-      const a = hull[hull.length - 2];
-      const b = hull[hull.length - 1];
-      const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-      if (cross > 0) break;
-      hull.pop();
-    }
-    hull.push(p);
-  }
-  return hull;
-}
-
+// The free-form roofline TRACE, for restoring roofTrace: [top0, ...taps, top1].
 function rooflineForTrace(
   wc: Record<string, number[][]> | null | undefined,
 ): number[][] {
-  if (!wc || wc._roofpts) return [];
+  if (!wc) return [];
+  // A 3-wall capture from before 2026-10-17 stored two roof-edge taps
+  // (_roofpts, BC then AB) instead of a trace. Reopened, they become the
+  // trace, left to right, between the two house tops.
+  if (wc._roofpts && wc._6pt && wc._roofpts.length === 2)
+    return [wc._6pt[0], wc._roofpts[1], wc._roofpts[0], wc._6pt[1]];
   return wc._roofline ?? [];
 }
 
@@ -332,14 +282,6 @@ function buildWallCorners(
   if (wallCount === 3) {
     return {
       _6pt: [p(0), p(1), p(2), p(3), p(4), p(5)],
-      // Under-existing adds the two roof-EDGE corners. They are kept OUT of
-      // _6pt: solveCameraThreeWall maps each index of that array to a fixed
-      // world point, so an 8-long _6pt would be fed to the solver as two
-      // correspondences it has no world points for. Their own key also survives
-      // a reopen, which _roofline (a derived, re-ordered polyline) cannot.
-      ...(pts.length > 6
-        ? { _roofpts: pts.slice(6).map((_, i) => p(6 + i)) }
-        : {}),
     };
   }
 
@@ -389,16 +331,6 @@ function GuideLines({
       [2, 4], // house bottom-right → right flag  (wall C footprint)
       [3, 5], // house bottom-left  → left flag   (wall A footprint)
       [4, 5], // right flag → left flag           (wall B footprint)
-      // Under-existing only — these draw once points 7-8 (the roof edge above
-      // each flag) are placed; every other capture stops at 6 and the index
-      // guard below skips them. They close the two front corners into visible
-      // posts, so a roof-edge tap that is not actually above its flag leans and
-      // shows it, and add wall A's top edge — the one run the silhouette drops,
-      // because point 1 sits behind the front wall and never appears in the
-      // clip line.
-      [4, 6], // right flag → roof edge above it  (the right corner post)
-      [5, 7], // left flag  → roof edge above it  (the left corner post)
-      [7, 0], // left roof edge → house top-left  (wall A's top edge)
     ];
   } else {
     // 2-wall: house wall rectangle + lines to front corner
@@ -669,6 +601,8 @@ export default function CameraScreen() {
   } | null>(null);
   const cameraRef = useRef<CameraPaneHandle>(null);
   const overlayRef = useRef<View>(null);
+  // The photo + overlay together, screenshotted at Confirm for Print all.
+  const photoAreaRef = useRef<View>(null);
   // Drawn only when there is somewhere to flip TO. A laptop with one lid webcam
   // gets no control rather than a dead one; see CameraPane.
   const [cameraCount, setCameraCount] = useState(0);
@@ -695,6 +629,9 @@ export default function CameraScreen() {
   // `points.slice(0, i)`, throwing that point away along with every one after
   // it, so nudging point 1 meant re-tapping the whole capture.
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  // The roof-trace point under the finger (user, 2026-10-20: trace points
+  // drag like the corner points do).
+  const [dragTrace, setDragTrace] = useState<number | null>(null);
   // KEEP regions: finished outlines, the one being traced (null = not tracing
   // one), and which vertex the finger is moving. r === -1 is the draft.
   const [keepRegions, setKeepRegions] = useState<PlacedPoint[][]>([]);
@@ -745,7 +682,28 @@ export default function CameraScreen() {
     setPhotoUri: setSessionPhoto,
     capture: sessionCapture,
     setCapture: setSessionCapture,
+    setDraftId: setSessionDraftId,
+    setLiveAuto,
+    localId,
   } = useDesignSession();
+  const [photosOpen, setPhotosOpen] = useState(false);
+
+  // LIVE FROM THE FIRST PHOTO (user, 2026-10-15): a brand-new design gets its
+  // row the moment the main photo is taken, so a manager can watch the whole
+  // appointment. Only when there is no row yet -- a re-take on a design that
+  // has one keeps it. The configurator's auto-save keeps the row up to date
+  // from there. No signal = no row, and the design carries on as before.
+  const liveStarting = useRef(false);
+  const ensureLiveRow = (uri: string) => {
+    if (draftId || liveStarting.current) return;
+    liveStarting.current = true;
+    void startLiveSession(uri, localId).then((id) => {
+      liveStarting.current = false;
+      if (!id) return;
+      setSessionDraftId(id);
+      setLiveAuto(true);
+    });
+  };
   // A draftId to carry forward: the one we were opened with (returning to edit
   // points) or the shared session's.
   const draftId = params.draftId || sessionDraftId || "";
@@ -941,6 +899,76 @@ export default function CameraScreen() {
     };
   }, [mode, overlaySize]);
 
+  // WATCHING (2026-10-17): a manager on this screen sees the rep's points as
+  // the rep places them (presence carries them mid-plot), or the saved ones,
+  // on this same overlay. Not while they are overriding: then the points on
+  // screen are the manager's own edit, saved by Confirm like the rep's.
+  const watch = useWatch();
+  const watchRow = watch && watch.id === draftId ? watch.row : null;
+  const watchKey = watchRow
+    ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
+    : "";
+  useEffect(() => {
+    if (!watchRow || watch?.override) return;
+    const meta = (watchRow.draft_state?._meta ?? {}) as Record<string, string>;
+    const photo = watchRow.house_photo_url || "";
+    if (photo && photo !== photoUri) setPhotoUri(photo);
+    if (photo) setMode("review");
+    let wc: Record<string, number[][]> | null = null;
+    try {
+      wc = meta.wall_corners ? JSON.parse(meta.wall_corners) : null;
+    } catch {
+      wc = null;
+    }
+    const mid = watchRow.live?.screen === "camera" ? watchRow.live?.capture : null;
+    const pts = mid?.length ? mid : pointsFromWallCorners(wc);
+    const count = wallCountFromWallCorners(wc);
+    if (count) setWallCount(count);
+    setSavedCapture({ pts, roofline: mid?.length ? [] : rooflineForTrace(wc), keep: keepFromWallCorners(wc) });
+  }, [watchKey, watch?.override]);
+
+  // THE REP'S SIDE: a manager moved the points (Override, then Confirm) while
+  // this screen is open. Same signal the configurator listens for: the
+  // "override" ping, and the overrideAt stamp polled as its fallback.
+  const seenCamOverride = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!params.draftId || watch) return;
+    let busy = false;
+    const reload = async (mark?: string | null) => {
+      if (busy) return;
+      busy = true;
+      try {
+        const sess = await getSession(params.draftId!);
+        const meta = (sess?.draft_state?._meta ?? {}) as Record<string, string>;
+        seenCamOverride.current = meta.overrideAt ?? mark ?? null;
+        const wc = meta.wall_corners ? (JSON.parse(meta.wall_corners) as Record<string, number[][]>) : null;
+        const pts = pointsFromWallCorners(wc);
+        if (pts.length) setSavedCapture({ pts, roofline: rooflineForTrace(wc), keep: keepFromWallCorners(wc) });
+        if (meta.wall_corners)
+          setSessionCapture({ wallCorners: meta.wall_corners, wallCount, wallCombo, buildType, existingRoof });
+      } catch {
+        // The next tick tries again.
+      } finally {
+        busy = false;
+      }
+    };
+    const off = onLivePing((p) => p.id === params.draftId && p.kind === "override" && void reload());
+    const t = setInterval(async () => {
+      try {
+        const mark = await getOverrideMark(params.draftId!);
+        // The first answer is the baseline: only a NEW stamp reloads.
+        if (seenCamOverride.current === undefined) seenCamOverride.current = mark;
+        else if (mark && mark !== seenCamOverride.current) void reload(mark);
+      } catch {
+        // No signal.
+      }
+    }, 3000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, [params.draftId, !!watch]);
+
   // Put a reopened design's points back on the overlay. Waits for BOTH the
   // measured overlay and the photo's real aspect, because the photo→overlay
   // mapping needs both; runs once and clears itself so a later re-measure (a
@@ -967,6 +995,23 @@ export default function CameraScreen() {
     setSavedCapture(null);
   }, [savedCapture, overlaySize, photoSize]);
 
+  // The points mid-plot, for a watching manager (0-1 photo space, the same
+  // transform confirmPoints uses). Sent by <LivePresence/>.
+  useEffect(() => {
+    if (!overlaySize || !photoSize) return;
+    const { displayedW, displayedH, offsetX, offsetY } = photoBox(
+      overlaySize.w,
+      overlaySize.h,
+      photoSize.w / photoSize.h,
+    );
+    publishLive({
+      capture: points.map((p) => [
+        Math.round(((p.x - offsetX) / displayedW) * 1000) / 1000,
+        Math.round(((p.y - offsetY) / displayedH) * 1000) / 1000,
+      ]),
+    });
+  }, [points, overlaySize, photoSize]);
+
   // Keep a dragged point inside the PHOTO, not merely inside the overlay: the
   // bars either side are not part of the image, and a marker parked in one
   // normalizes outside 0–1, which is the old "floating structure" bug.
@@ -984,14 +1029,10 @@ export default function CameraScreen() {
   };
 
   const isUnderExisting = buildType === "under_existing";
-  // A 3-wall capture's two top points are BOTH on the house wall, so a trace
-  // between them describes the header AT THE HOUSE, not the existing roof's
-  // edge — and the renderer clips the structure to that line. The front and
-  // side walls stand nearer the camera, so their tops project HIGHER in the
-  // photo and get sliced off (measured on a real 6-point capture: the front
-  // corner was cut 90px short, which read as a dark gap under the roof). The
-  // six points already pin the header height, so there is nothing to trace.
-  const needsRoofTrace = isUnderExisting && wallCount !== 3;
+  // Every under-existing capture traces the roof edge after its points, 3
+  // walls included (user, 2026-10-17). The renderer reads a 3-wall trace for
+  // its own left-to-right line and front corners (threeWallTrace, server.js).
+  const needsRoofTrace = isUnderExisting;
   const totalPoints = getPointCount(wallCount, isUnderExisting);
   // Taps beyond the required set are accepted up to maxPoints (the optional
   // corner top) — but the capture is complete, and Confirm live, at totalPoints.
@@ -1000,7 +1041,14 @@ export default function CameraScreen() {
   // After the 5 points are placed, under-existing enters the roofline-trace phase
   // until the user taps "Done Tracing".
   const inTracePhase = needsRoofTrace && allPlaced && !traceComplete;
-  const readyToConfirm = allPlaced && (!needsRoofTrace || traceComplete);
+  // The trace is REQUIRED (user, 2026-10-20): without it the clip line and the
+  // 3D cut fall back to the house tops and the room comes out skewed. A 3-wall
+  // trace needs a tap over each front corner (threeWallTrace reads its roof
+  // edge there); the 1- and 2-wall eave needs at least one.
+  const minTraceTaps = wallCount === 3 ? 2 : 1;
+  const traceEnough = !needsRoofTrace || roofTrace.length >= minTraceTaps;
+  const readyToConfirm =
+    allPlaced && (!needsRoofTrace || traceComplete) && traceEnough;
   // Keep regions are offered once the capture itself is finished, and only
   // under an existing roof, where the room is built around what is already
   // standing there.
@@ -1063,6 +1111,7 @@ export default function CameraScreen() {
         setSessionCapture(null);
         setMode("review");
         resetCapture();
+        ensureLiveRow(photo.uri);
       }
     } catch (e) {
       console.error("Failed to take photo:", e);
@@ -1082,6 +1131,7 @@ export default function CameraScreen() {
         setSessionCapture(null);
         setMode("review");
         resetCapture();
+        ensureLiveRow(result.assets[0].uri);
       }
     } catch (e) {
       console.error("Failed to pick image:", e);
@@ -1109,16 +1159,6 @@ export default function CameraScreen() {
     if (needsRoofTrace && points.length >= 2) {
       const chain = [points[0], ...roofTrace, points[1]];
       wallCorners._roofline = chain.map((p) => [p.x, p.y]);
-    } else if (isUnderExisting && wallCount === 3 && points.length >= 8) {
-      // Points 7-8 are the roof edge above the two front corners; points 1-2
-      // are where the same roof meets the house. Together they are the edge the
-      // walls are cut to.
-      wallCorners._roofline = upperSilhouette([
-        points[0],
-        points[6],
-        points[7],
-        points[1],
-      ]).map((p) => [p.x, p.y]);
     }
 
     const photoAspect = photoSize
@@ -1196,6 +1236,20 @@ export default function CameraScreen() {
       ),
     );
 
+    // THE SCREEN AS THE REP SEES IT, for Print all: lines, keep objects,
+    // roofline and numbered markers, cropped to the photo. Capped at 4s so a
+    // slow device never holds up Confirm; a miss falls back to drawn points.
+    const shot = await Promise.race([
+      shotOfCapture(photoAreaRef.current, {
+        x: offsetX,
+        y: offsetY,
+        w: displayedW,
+        h: displayedH,
+      }),
+      new Promise<null>((r) => setTimeout(() => r(null), 4000)),
+    ]).catch(() => null);
+    if (shot) queueCaptureShot(shot, draftId || null);
+
     // The photo and the points go through the shared session, NOT route params
     // — on web the photo is a multi-MB data: URI and expo-router puts every
     // param in the URL. Keeping the points here too is what lets the rep walk
@@ -1237,7 +1291,9 @@ export default function CameraScreen() {
     };
     // Re-plotting an existing design: replace so we don't stack a second capture
     // screen. A brand-new capture pushes as before.
-    if (draftId) {
+    // Keyed on the PARAM: a brand-new design now has a row from its first
+    // photo (the live row), but it is still a forward step, not a re-plot.
+    if (params.draftId) {
       router.replace({ pathname: "/configure", params: configureParams });
     } else {
       router.push({ pathname: "/configure", params: configureParams });
@@ -1245,6 +1301,18 @@ export default function CameraScreen() {
   };
 
   // ─── Camera mode ───────────────────────────────────────────────────────────
+
+  // A watching manager has no business opening THEIR camera: the photo is
+  // the rep's to take, and it shows here the moment it is uploaded.
+  if (mode === "camera" && watch) {
+    return (
+      <View style={[styles.container, { alignItems: "center", justifyContent: "center", padding: 24 }]}>
+        <Text style={{ color: "#fff", fontSize: 16, textAlign: "center" }}>
+          Waiting for the rep to take the photo.
+        </Text>
+      </View>
+    );
+  }
 
   if (mode === "camera") {
     return (
@@ -1431,7 +1499,7 @@ export default function CameraScreen() {
           (top) and footer (bottom). Previously both filled the whole screen and
           the footer covered the bottom of the photo, so the ground couldn't be
           tapped — points landed high and the structure floated. */}
-      <View style={styles.photoArea}>
+      <View ref={photoAreaRef} style={styles.photoArea}>
         <Image
           source={{ uri: photoUri! }}
           style={styles.photo}
@@ -1503,11 +1571,15 @@ export default function CameraScreen() {
                 (p) =>
                   Math.hypot(p.x - locationX, p.y - locationY) < POINT_RADIUS,
               );
+              // Touching a trace point picks it up (it used to cut the trace
+              // back to it; Undo removes the last tap instead).
               if (nearT !== -1) {
-                setRoofTrace((prev) => prev.slice(0, nearT));
+                setDragTrace(nearT);
                 return;
               }
               setRoofTrace((prev) => [...prev, { x: locationX, y: locationY }]);
+              // Tap roughly, slide onto the eave: one gesture, like a corner.
+              setDragTrace(roofTrace.length);
               return;
             }
             if (traceComplete) return; // locked; use "Edit Trace" to reopen
@@ -1526,6 +1598,7 @@ export default function CameraScreen() {
             pinchedRef.current = true;
             setDragIndex(null);
             setDragKeep(null);
+            setDragTrace(null);
             const before = beforeGesture.current;
             if (before) {
               setPoints(before.points);
@@ -1551,6 +1624,10 @@ export default function CameraScreen() {
                 );
               return;
             }
+            if (dragTrace !== null) {
+              setRoofTrace((prev) => prev.map((p, i) => (i === dragTrace ? at : p)));
+              return;
+            }
             if (dragIndex === null) return;
             setPoints((prev) =>
               prev.map((p, i) => (i === dragIndex ? at : p)),
@@ -1559,12 +1636,14 @@ export default function CameraScreen() {
           onResponderRelease={() => {
             setDragIndex(null);
             setDragKeep(null);
+            setDragTrace(null);
             pinchedRef.current = false;
             beforeGesture.current = null;
           }}
           onResponderTerminate={() => {
             setDragIndex(null);
             setDragKeep(null);
+            setDragTrace(null);
             pinchedRef.current = false;
             beforeGesture.current = null;
           }}
@@ -1578,30 +1657,6 @@ export default function CameraScreen() {
               trace={roofTrace}
             />
           )}
-          {/* The roof edge the walls get cut to, drawn from the 7th tap so the
-              rep can see it taking shape against the real eave. It draws the
-              SILHOUETTE, not the tap order: point 7 is above the right flag and
-              8 above the left, so the raw chain 1→7→8→2 zigzags back and forth
-              across the photo. This is the same polyline confirm sends, so what
-              the rep sees is what the walls get cut to. */}
-          {isUnderExisting &&
-            wallCount === 3 &&
-            points.length > 6 &&
-            (() => {
-              const chain = upperSilhouette([
-                points[0],
-                points[1],
-                ...points.slice(6),
-              ]);
-              return chain.length >= 2 ? (
-                <RoofTraceLines
-                  top0={chain[0]}
-                  top1={chain[chain.length - 1]}
-                  trace={chain.slice(1, -1)}
-                />
-              ) : null;
-            })()}
-
           {dragIndex !== null && points[dragIndex] && (
             <Crosshair at={points[dragIndex]} />
           )}
@@ -1660,9 +1715,23 @@ export default function CameraScreen() {
         cornerTopOpen={allPlaced && points.length < maxPoints}
       />
 
-      {canKeep && !inKeepPhase && (
+      {((canKeep && !inKeepPhase) || (readyToConfirm && !inKeepPhase)) && (
         <View style={styles.keepBar}>
-          {keepRegions.map((_, r) => (
+          {readyToConfirm ? (
+            // Optional extra photos once the main one is plotted (user,
+            // 2026-10-15). A floating pill like Upload, NOT one of the footer
+            // buttons: it is a side trip, not a step (user: it read as one).
+            <Pressable
+              style={({ pressed }) => [styles.uploadPill, styles.addPhotosPill, pressed && styles.flipButtonPressed]}
+              onPress={() => setPhotosOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Add photos"
+            >
+              <Icon name="plus" size="sm" color="#fff" />
+              <Text style={styles.uploadButtonText}>Add photos</Text>
+            </Pressable>
+          ) : null}
+          {canKeep && keepRegions.map((_, r) => (
             <Pressable
               key={r}
               style={styles.keepChip}
@@ -1676,15 +1745,17 @@ export default function CameraScreen() {
               <Icon name="x" size={14} color="#fff" />
             </Pressable>
           ))}
-          <Pressable
-            style={styles.keepChip}
-            onPress={() => setKeepDraft([])}
-            accessibilityRole="button"
-            accessibilityLabel="Outline something in the photo to keep"
-          >
-            <Icon name="plus" size={14} color="#fff" />
-            <Text style={styles.keepChipText}>Keep object</Text>
-          </Pressable>
+          {canKeep ? (
+            <Pressable
+              style={styles.keepChip}
+              onPress={() => setKeepDraft([])}
+              accessibilityRole="button"
+              accessibilityLabel="Outline something in the photo to keep"
+            >
+              <Icon name="plus" size={14} color="#fff" />
+              <Text style={styles.keepChipText}>Keep object</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
 
@@ -1748,18 +1819,27 @@ export default function CameraScreen() {
         </Pressable>
         {inTracePhase ? (
           <Button
-            label="Done tracing"
-            iconRight="arrow-right"
+            label={
+              traceEnough
+                ? "Done tracing"
+                : `Trace the roof edge (${roofTrace.length} of ${minTraceTaps})`
+            }
+            iconRight={traceEnough ? "arrow-right" : undefined}
             size="lg"
             onPress={() => setTraceComplete(true)}
+            disabled={!traceEnough}
             style={styles.button}
           />
         ) : (
+          <>
           <Button
             label={
               readyToConfirm
                 ? "Confirm"
-                : allPlaced
+                : allPlaced && traceComplete && !traceEnough
+                  ? // A capture saved before the trace was required.
+                    "Edit trace: trace the roof edge"
+                  : allPlaced
                   ? // Every point is down but under-existing still wants the
                     // roofline traced. Without this the button read "5 of 5
                     // points" and stayed grey, which looks broken rather than
@@ -1773,10 +1853,17 @@ export default function CameraScreen() {
             disabled={!readyToConfirm}
             style={styles.button}
           />
+          </>
         )}
         </>
         )}
       </View>
+      <PhotosSheet
+        visible={photosOpen}
+        onClose={() => setPhotosOpen(false)}
+        sessionId={draftId || null}
+        mainPhoto={photoUri}
+      />
     </View>
   );
 }
@@ -2040,6 +2127,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderRadius: 23,
     backgroundColor: "rgba(255,255,255,0.18)",
+  },
+  addPhotosPill: {
+    backgroundColor: "rgba(10,18,30,0.62)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.5)",
   },
   uploadButtonText: {
     color: "#fff",

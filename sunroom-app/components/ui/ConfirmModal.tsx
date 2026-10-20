@@ -60,8 +60,11 @@ export default function ConfirmModal({
           {altLabel && onAlt ? (
             <Button label={altLabel} variant="primary" onPress={onAlt} fill />
           ) : null}
+          {/* With a third action all three STACK, full width, cancel last: side
+              by side the two lower ones get ~13 characters each, and "Discard
+              changes & go home" is the label the rep needs to read whole. */}
           <View style={[styles.buttons, altLabel && onAlt ? styles.buttonsUnderAlt : null]}>
-            {cancelLabel === null ? null : (
+            {cancelLabel === null || (altLabel && onAlt) ? null : (
               <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
             )}
             <Button
@@ -70,6 +73,9 @@ export default function ConfirmModal({
               onPress={onConfirm}
               fill
             />
+            {cancelLabel !== null && altLabel && onAlt ? (
+              <Button label={cancelLabel} variant="secondary" onPress={onCancel} fill />
+            ) : null}
           </View>
         </View>
       </View>
@@ -122,5 +128,5 @@ const styles = StyleSheet.create({
     lineHeight: leading(FontSize.callout, LineHeight.body),
   },
   buttons: { flexDirection: "row", gap: Space.md, marginTop: Space.xs },
-  buttonsUnderAlt: { marginTop: 0 },
+  buttonsUnderAlt: { marginTop: 0, flexDirection: "column" },
 });

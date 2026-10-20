@@ -1,0 +1,61 @@
+// A 3-WALL UNDER-EXISTING CAPTURE TRACES THE ROOFLINE, LIKE A 2-WALL ONE
+// (user, 2026-10-17). It used to be two fixed taps on the roof edge above the
+// front corners, which could not follow a studio wing. The trace is stored like
+// the 2-wall one, [Top A, ...taps, Top C], and server.js's threeWallTrace turns
+// it into the two things the old taps gave: a left-to-right clip chain, and the
+// front wall's two top corners for the camera fit (test_roof_edge_fit.js).
+//
+//   node tests/test_three_wall_trace.js
+const assert = require("node:assert");
+// Requiring server.js installs handlers that SWALLOW a failed assert (see
+// CLAUDE.md); put a failing one back.
+const { threeWallTrace } = require("../server.js");
+process.removeAllListeners("uncaughtException");
+process.on("uncaughtException", (e) => { console.error(e); process.exit(1); });
+
+// 19ac65d7's real capture (test_roof_edge_fit.js), its two roof-edge clicks
+// now arriving as a TRACE between the house tops, the way camera.tsx stores it.
+const six = [[0.2328, 0.3194], [0.6513, 0.4011], [0.6520, 0.6446], [0.2212, 0.7034],
+  [0.7917, 0.6797], [0.3670, 0.7549]];
+const bc = [0.7917, 0.3930], ab = [0.3762, 0.2598];
+
+{
+  const { chain, roofPts } = threeWallTrace([six[0], ab, bc, six[1]], six);
+  assert.deepStrictEqual(roofPts, [bc, ab], "the taps above each flag are the front corners, BC then AB");
+  for (let i = 1; i < chain.length; i++) assert.ok(chain[i][0] > chain[i - 1][0], "the clip chain runs left to right");
+  // The SAME line the old two taps were clipped to (upperSilhouette, camera.tsx
+  // before 2026-10-17): shot from the left, Top A extends the left end, and
+  // Top C sits inside the BC corner, hidden behind the front wall, so it drops.
+  assert.deepStrictEqual(chain, [six[0], ab, bc], "an old capture re-traced clips exactly as before");
+}
+
+// A studio wing over wall C: extra taps up the slope to the house. All kept,
+// in x order, and the corners still found.
+{
+  const wing = [[0.85, 0.30], [0.95, 0.18]];
+  const { chain, roofPts } = threeWallTrace([six[0], ab, bc, ...wing, six[1]], six);
+  assert.deepStrictEqual(roofPts, [bc, ab]);
+  for (const w of wing) assert.ok(chain.includes(w), "every traced wing point is in the clip line");
+  for (let i = 1; i < chain.length; i++) assert.ok(chain[i][0] > chain[i - 1][0]);
+}
+
+// Taps out of order still give a monotone chain; a trace with nothing near a
+// flag leaves the fit alone rather than guessing a corner.
+{
+  const { chain } = threeWallTrace([six[0], bc, [0.55, 0.22], ab, six[1]], six);
+  for (let i = 1; i < chain.length; i++) assert.ok(chain[i][0] > chain[i - 1][0]);
+  assert.strictEqual(threeWallTrace([six[0], [0.55, 0.22], six[1]], six).roofPts, null);
+}
+
+// b19fc1b5's real capture (2026-10-19): solid wings, the roof traced above
+// Top A at the house. That tap is the wing's height at the house (the 3D cut
+// needs it); the two front-corner taps are NOT house tops.
+{
+  const pts = [[0.2729, 0.3213], [0.5397, 0.354], [0.5397, 0.5762], [0.2736, 0.6003], [0.8059, 0.646], [0.4654, 0.7192]];
+  const trace = [pts[0], [0.272, 0.2662], [0.4695, 0.2275], [0.81, 0.3069], pts[1]];
+  const { roofPts, houseTops } = threeWallTrace(trace, pts);
+  assert.deepStrictEqual(roofPts, [[0.81, 0.3069], [0.4695, 0.2275]]);
+  assert.deepStrictEqual(houseTops, [[0.272, 0.2662]], "the tap over Top A, and no front corner");
+}
+
+console.log("3-wall trace: clip chain left to right, front corners found, wing points kept");

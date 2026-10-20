@@ -13,6 +13,12 @@ import { FontSize, Numeric } from "@/constants/Typography";
 import { DEAL_STATUSES } from "@/constants/Status";
 import { createCheckpoint, getSession, updateSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
+import PhotosSheet from "@/components/PhotosSheet";
+import { useAuth } from "@/contexts/Auth";
+import { PHONE_MAX } from "@/hooks/useIsPhone";
+import { isLiveNow } from "@/services/livePresence";
+import { notice } from "@/utils/confirm";
+import { openProposalWindow, setPendingPrint } from "@/utils/printWindow";
 import { useEffect, useRef, useState } from "react";
 import {
   ScrollView,
@@ -26,11 +32,15 @@ import {
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { enterSavedSession } = useDesignSession();
+  const { isAdmin, userId } = useAuth();
+  const [photosOpen, setPhotosOpen] = useState(false);
 
   const [session, setSession] = useState<any>(null);
   const [view, setView] = useState<"after" | "before">("after");
   const { width: screenW } = useWindowDimensions();
   const wide = screenW >= 980;
+  // Two lg buttons share a phone's footer, ~170px each: the long labels cut off.
+  const phone = screenW < PHONE_MAX;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -193,6 +203,55 @@ export default function SessionDetailScreen() {
     });
   };
 
+  // PRINT ALL (user, 2026-10-15): the quote, the house photo with its final
+  // points, and every extra photo. The print window is opened HERE, inside the
+  // tap, or the browser blocks it; the quote screen builds the pages and
+  // prints into it (utils/printWindow).
+  const printAll = () => {
+    try {
+      setPendingPrint(openProposalWindow());
+    } catch (e: any) {
+      notice(e?.message ?? "The print window was blocked.", "Could not print");
+      return;
+    }
+    openQuote();
+  };
+
+  const watchable = isAdmin && !!session.salesperson_id && session.salesperson_id !== userId;
+  const extraCount = (session.extra_photos ?? []).length;
+
+  // Secondary tools under the picture rather than in the footer, which has
+  // no room for five buttons on a phone.
+  const tools = (
+    <View style={styles.tools}>
+      {watchable && (
+        <Button
+          label={isLiveNow(session.live) ? "Watch live" : "Watch"}
+          icon="eye"
+          variant="tinted"
+          size="sm"
+          onPress={() => router.push({ pathname: "/watch/[id]", params: { id: session.id } } as any)}
+        />
+      )}
+      <Button
+        label={`Photos${extraCount ? ` (${extraCount + (session.house_photo_url ? 1 : 0)})` : ""}`}
+        icon="image"
+        variant="secondary"
+        size="sm"
+        onPress={() => setPhotosOpen(true)}
+      />
+      {session.draft_state && (
+        <Button
+          label="Print all info & photos"
+          icon="printer"
+          variant="secondary"
+          size="sm"
+          onPress={printAll}
+        />
+      )}
+    </View>
+  );
+
   const actions = (
     <View style={[styles.actions, wide && styles.actionsWide]}>
       {/* Only show quote button if complete */}
@@ -202,7 +261,7 @@ export default function SessionDetailScreen() {
       {/* Show retry if failed */}
       {session.status === "failed" && (
         <Button
-          label="Go back to reconfigure"
+          label={phone ? "Reconfigure" : "Go back to reconfigure"}
           icon="refresh-cw"
           variant="tinted"
           size="lg"
@@ -212,7 +271,7 @@ export default function SessionDetailScreen() {
       )}
       {session.draft_state && (
         <Button
-          label="Edit configuration"
+          label={phone ? "Edit design" : "Edit configuration"}
           icon="sliders"
           variant="secondary"
           size="lg"
@@ -253,6 +312,7 @@ export default function SessionDetailScreen() {
           <Text style={styles.noImageText}>No image available</Text>
         </View>
       )}
+      {tools}
     </View>
   );
 
@@ -289,6 +349,7 @@ export default function SessionDetailScreen() {
         <View style={[styles.section, styles.sectionRule]}>
           <Text style={styles.label}>Estimated total</Text>
           <Money
+            hideKey="total"
             style={styles.priceValue}
             text={`$${Number(session.total_price).toLocaleString()}`}
           />
@@ -363,6 +424,13 @@ export default function SessionDetailScreen() {
       </ScrollView>
 
       {!wide ? <StickyFooter>{actions}</StickyFooter> : null}
+      <PhotosSheet
+        visible={photosOpen}
+        onClose={() => setPhotosOpen(false)}
+        sessionId={session.id}
+        mainPhoto={session.house_photo_url}
+        readOnly={session.salesperson_id !== userId && isAdmin}
+      />
     </View>
   );
 }
@@ -523,6 +591,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   actions: { flexDirection: "row", gap: Space.sm },
+  tools: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, marginTop: Space.sm },
   actionsWide: { flexDirection: "column", paddingTop: Space.sm, paddingBottom: Space.md },
   sessionId: {
     ...Numeric,

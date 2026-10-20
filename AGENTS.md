@@ -728,7 +728,7 @@ on the workstation) predates it and does not describe it yet.
 | `constants/Colors.ts` | adds `chrome` (the brand frame: app bar, quote cover, login panel; it IS `Brand.primary`, Champion blue or the demo's teal), `stage` / `stageDeep` (the neutral near-black behind a photo), `borderStrong` (control outlines), `primaryWash` (the pale selected wash, derived from the brand tint) |
 | `constants/Typography.ts` | every size one point up: Barlow is narrower than the system faces |
 | `constants/Theme.ts` | radii tightened to 6 / 9 / 14; pills only for round things |
-| `components/AppHeader.tsx` | THE app bar, set as the Stack's `header`. A renderer for the `headerLeft` / `headerTitle` / `headerRight` options screens already set, so the per-key merge in `app/_layout.tsx` still works. `headerBrand: true` (home) shows the wordmark at every width. A screen opened from a link gets a Home back button, except flow screens, which have ExitToHome and its leave warning |
+| `components/AppHeader.tsx` | THE app bar, set as the Stack's `header`. A renderer for the `headerLeft` / `headerTitle` / `headerRight` options screens already set, so the per-key merge in `app/_layout.tsx` still works. `headerBrand: true` (home) shows the wordmark at every width. A screen opened from a link gets a Home back button, except flow screens, which have ExitToHome and its leave warning. On a saved design that changed since it was opened, that dialog offers Save changes / Discard changes / Stay (2026-10-11): discard writes back DesignSession's `baseline`, the row as opened, because the configurator has already auto-saved the edits. CLAUDE.md has the rules |
 | `components/FlowNav.tsx` | inline tabs Photo / Configure / Design / Quote from 640px up, the old menu below that. Same `go()`, same gating |
 | `components/configure/StepRail.tsx` | the configurator's steps: a text tab rail, or from 1080px a sidebar showing what is chosen on each step and what it adds. Replaced StepIndicator (the 1-9 bubbles). A step shows "needs info" only once the rep has moved past it |
 | `components/ui/OptionChip.tsx` | choice tiles mark the pick with a RADIO and an outline, not a blue fill; `art` takes a drawing |
@@ -748,9 +748,11 @@ one neutral near-black for the photo stages (editor, camera, generating),
 
 **The frame is Champion blue, not navy** (user, 2026-10-11). The first version
 put a deep navy (`#0B2142`) on the app bar, the quote cover and the photo stages,
-and it read as someone else's brand. `Colors.chrome` is now `Brand.primary`
-itself, so the demo build gets its teal without a second field to keep in step.
-The blue also carries the quote's section headings and rules and the current
+and it read as someone else's brand. Champion's `Brand.chrome` is its primary
+blue. **That navy is the DEMO's frame** (user, same day: the demo's teal "looks
+really ugly", bring the old navy back there), so `chrome` is a per-brand field
+again: demo = navy `#0B2142` frame, `#28579A` blue for what you press, copper
+accent, named SIGHTLINE (the LLC). The blue also carries the quote's section headings and rules and the current
 configurator step; the red rule under the quote's blue cover is how Champion's
 own printed quotes open.
 
@@ -1780,6 +1782,11 @@ Three rules this follows:
   that, a demo run leaves placeholder prices in the cache a real appointment
   falls back to offline, which would quote a customer $15,000 for a room that
   costs three times that.
+
+**The proposal PDF takes its colours and tagline from `Brand` too.** Its CSS
+hard-coded Champion blue, red and "Windows - Sunrooms - Home Exteriors", so a
+demo PDF printed Champion's identity under the demo's name. Champion's values
+are unchanged, so its PDF is identical.
 
 What the demo build does NOT change: it still talks to the same backend and the
 same Supabase project, so sessions it creates are real rows. For a pitch that is

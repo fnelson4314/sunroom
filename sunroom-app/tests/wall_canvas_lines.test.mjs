@@ -1,0 +1,186 @@
+// The 2D wall drawings line up (audit, 2026-10-15): the king post widens about
+// its own centre, gable mullions sit on whole pixels over the dividers below,
+// and siding is whole, evenly spaced boards.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+
+const APP_ROOT = new URL("../", import.meta.url);
+const read = (p) => readFileSync(new URL(p, APP_ROOT), "utf8");
+const mod = { exports: {} };
+new Function("module", "exports", ts.transpileModule(read("./components/configure/wallCanvasMath.ts"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText)(mod, mod.exports);
+const { kingPostPx, fillPx } = mod.exports;
+
+for (const fw of [4, 7, 11]) {
+  const k = kingPostPx(fw);
+  assert.equal(k.width - fw, 2 * k.half, `fw ${fw}: the extra splits evenly either side`);
+  assert.ok(Math.abs(k.width - fw * 1.7) <= 1.5, `fw ${fw}: still about 1.7x a plain divider`);
+}
+
+for (const [f, fw] of [
+  ["./components/configure/WallBuilder.tsx", "frameWidth"],
+  ["./components/configure/ScreenRoomBuilder.tsx", "DIVIDER_PX"],
+]) {
+  const s = read(f);
+  // The widening is paid for by the two units beside the post, so nothing
+  // right of the peak moves. Without this every later unit slid 5px.
+  assert.ok(
+    /unitPixelWidths\[kingDivIdx\] -= king\.half;\s*unitPixelWidths\[kingDivIdx \+ 1\] -= king\.half;/.test(s),
+    `${f}: the king post takes its width from both neighbours`,
+  );
+  assert.ok(s.includes(`const king = kingPostPx(${fw})`), `${f}: one king width`);
+  assert.ok(!/Math\.round\(\w+ \* 1\.7\)/.test(s), `${f}: no second king width`);
+  // Half-pixel mullions render blurred and fatter than the divider below.
+  assert.ok(!/translateX: -\(?\w+\.?\w* \/ 2\)?/.test(s), `${f}: mullions on whole pixels`);
+  assert.ok(!/push\(Math\.round\(cumX \+ gap \/ 2\)\)/.test(s), `${f}: exact divider centres`);
+  // Solid gables space their siding over the whole shape, not the rise alone.
+  assert.ok(/areaHeightIn=\{String\(Math\.round\(\(shapeHeight \/ pxPerFt\) \* 12\)\)\}/.test(s), `${f}: gable siding over the full shape`);
+}
+
+const solids = read("./components/configure/solids.tsx");
+assert.ok(/const boards = Math\.max\(1, Math\.round\(areaH \/ boardIn\)\)/.test(solids), "whole boards");
+assert.ok(/top: Math\.round\(\(\(i \+ 1\) \/ boards\) \* \(height - 2\)\)/.test(solids), "evenly spaced seams");
+
+// Thin lines are BORDERS: a 1.5px box rounds to 1 or 2 device pixels
+// depending on where it lands at a fractional zoom, so identical seams drew
+// at different weights (measured 0.78 vs 1.55 at 1x). Border widths snap.
+assert.ok(/borderTopWidth: 1\.5,\s*borderTopColor: lineColor/.test(solids), "siding seams are borders");
+assert.ok(!/height: 1\.5/.test(solids), "no box-drawn seams");
+assert.ok(/borderLeftWidth: 2,\s*borderLeftColor: resolvedFrameColor/.test(read("./components/configure/ScreenRoomBuilder.tsx")), "balusters are borders");
+
+// The gable/wing frame is the SAME visible width as the wall frame under it
+// (user, 2026-10-15: it read thinner). Glass: the perimeter is the canvas
+// padding plus the unit's 3px border; a mullion carries both units' borders.
+const wbs = read("./components/configure/WallBuilder.tsx");
+assert.ok(wbs.includes("member: CANVAS_PADDING + UNIT_BORDER + 1,"), "glass rake = wall perimeter");
+assert.ok(wbs.includes("const pad = 2 * UNIT_BORDER + 2;"), "glass gable mullion = divider + unit borders");
+const srs = read("./components/configure/ScreenRoomBuilder.tsx");
+assert.ok(srs.includes("member: framePerimeterPx + 1,") && srs.includes("framePerimeterPx={PADDING_PX}"), "screen rake = wall perimeter");
+// The rake is clipped to the SAME polygon, or its outer half spills off
+// the slope and the outline lands mid-member.
+assert.ok(/const rake = \{\s*clipPath,/.test(wbs) && /const rake = \{\s*clipPath,/.test(srs), "rake clipped to the shape");
+// The edge line goes UNDER the mullions and the band OVER them, so a mullion
+// runs into the rake instead of stopping at a line (user, iPhone screenshot).
+for (const [f, src] of [["WallBuilder", wbs], ["ScreenRoomBuilder", srs]]) {
+  const edge = src.indexOf('<RakeFrame {...rake} layer="edge" />');
+  const band = src.indexOf("<RakeFrame {...rake} />");
+  assert.ok(edge > 0 && band > edge, `${f}: edge layer before the band`);
+  // The mullions themselves, or the variable that holds them, between the two.
+  const m = Math.min(...["kingPostPx(", "mullions}"].map((k) => { const i = src.indexOf(k, edge); return i < 0 ? Infinity : i; }));
+  assert.ok(m < band, `${f}: mullions drawn between the two layers`);
+}
+
+// The wall and its gable/wing read as ONE frame (user, 2026-10-15: "no lines
+// separating them"): the wall's outline is inset like the rake's, open at the
+// top under a gable, and the wall tucks 1px under the gable's soft clip edge.
+{
+  const m = { exports: {} };
+  new Function("module", "exports", ts.transpileModule(read("./components/configure/canvasLook.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText)(m, m.exports);
+  const open = m.exports.frameBody("#d0d0d0", true).boxShadow;
+  const shut = m.exports.frameBody("#d0d0d0", false).boxShadow;
+  assert.ok(!/inset 0 1px 0/.test(open), "no line along the top under a gable");
+  assert.ok(/inset 0 1px 0/.test(shut), "a plain wall keeps its top line");
+  assert.ok(!/(^|, )0 0 0 1px/.test(shut), "the outline is inset, never an outer ring");
+  // ONE glass gradient per wall (user, 2026-10-15: per-pane gradients read as
+  // stripes). Where one pane's slice ends, the next one down starts.
+  const end = (st) => st.backgroundImage.match(/(#[0-9a-f]{6}) 100%\)$/)[1];
+  const start = (st) => st.backgroundImage.match(/\(180deg, (#[0-9a-f]{6}) 0%/)[1];
+  for (const [a, b, c] of [[0, 0.2, 0.5], [0.3, 0.55, 0.9], [0.6, 0.8, 1]])
+    assert.equal(end(m.exports.glassSlice(a, b)), start(m.exports.glassSlice(b, c)), `glass continuous at ${b}`);
+  const unit = wbs.slice(wbs.indexOf("function PanelUnit("), wbs.indexOf("function HeightOverrideBlock("));
+  assert.ok(!/look\.glass(?!Slice)/.test(unit), "every pane takes its slice of the wall's gradient");
+  {
+    // Every unit (and the drag ghost) takes its props from unitProps.
+    const up = wbs.slice(wbs.indexOf("const unitProps = "), wbs.indexOf("const swapping = "));
+    assert.ok(/\n\s*glassSpan,\s*\n/.test(up) && wbs.includes("glassTotalPx={glassSpan.total}"), "units and gable share one span");
+  }
+  assert.ok(wbs.includes("look.frameBody(frameColor, !!wall.gableGlass)"), "glass wall opens its top");
+  assert.ok(wbs.includes("...(wall.gableGlass ? { marginTop: -1 } : {})"), "glass wall tucks under the gable");
+  assert.ok(srs.includes("look.frameBody(frameColor, !!(canHaveGableScreen && wall.gableGlass))"), "screen wall opens its top");
+}
+
+// THE ROOF MEMBER SITS ON THE SLOPE AND OVERHANGS THE LOW CORNER (user,
+// 2026-10-17: the rake ate the wing's thin end and stopped at the corner).
+{
+  const m = { exports: {} };
+  new Function("module", "exports", ts.transpileModule(read("./components/configure/canvasLook.ts"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText)(m, m.exports);
+  const L = m.exports;
+  const W = 400, H = 100, M = 15, OH = 30;
+  const px = (wallId, roof, tri, e = 60) => L.polygon(L.gablePoints(wallId, roof, tri, e), W, H).px;
+  // Studio wing A: tall at the house (left). One band, from the house out past
+  // the right corner, never back past the house.
+  let e = L.eaveBands(px("A", "studio", true), W, H, M, OH);
+  assert.equal(e.bands.length, 1);
+  assert.equal(e.bands[0].x0, 0, "a wing stops at the house");
+  assert.equal(e.bands[0].y0, M / 2, "dropped half a frame onto the panel, so it laps the wall corner instead of meeting it at a point");
+  assert.equal(e.bands[0].x1, W + OH, "and overhangs the low corner");
+  assert.ok(e.bands[0].y1 > H, "the overhang carries the slope on down past the wall top");
+  assert.ok(e.bands[0].d > M, "the band is the frame's width measured SQUARE to the slope");
+  // Wing C mirrors it.
+  e = L.eaveBands(px("C", "studio", false), W, H, M, OH);
+  assert.deepEqual([e.bands[0].x0, e.bands[0].x1], [-OH, W]);
+  // A gable: two bands meeting at the peak, both low ends overhanging; the
+  // peak is a joint (no cut line), the eave tips are cut.
+  for (const tri of [true, false]) {
+    e = L.eaveBands(px("B", "gable", tri), W, H, M, OH);
+    assert.equal(e.bands.length, 2);
+    const xs = e.bands.map((b) => [b.x0, b.x1]).sort((a, b) => a[0] - b[0]);
+    assert.deepEqual(xs, [[-OH, W / 2], [W / 2, W + OH]]);
+    for (const b of e.bands) assert.equal(b.cut0 && b.cut1, false, "the peak end is not cut");
+    assert.ok(e.left === OH && e.right === OH && e.top > 0, "the extent covers the overhangs and the band above the peak");
+  }
+  // Only SLOPED edges become the member: the vertical sides stay the posts.
+  assert.ok(L.eaveOverhang(40, 15) >= 15 * 1.25 && L.eaveOverhang(400, 15) <= Math.round(15 * 2.5), "overhang reads as an eave, never a shelf");
+  const rf = read("./components/configure/RakeFrame.tsx");
+  assert.ok(/e\.bands\.sort\(\(a, b\) => a\.x0 - b\.x0\);\s*const joined =/.test(rf) && rf.includes("{!joined && <Polygon"),
+    "a gable's two slopes are drawn as ONE shape (two left a white sliver at the peak)");
+  assert.ok(/if \(a\[0\] !== b\[0\]\) continue;/.test(rf), "the clipped rake draws vertical edges only");
+  for (const src of [wbs, srs])
+    assert.ok(src.includes("rake.overhang = look.eaveOverhang(pxPerFt, rake.member);") && src.includes("marginTop: eaveTop,"),
+      "both builders overhang the eave and make room above it");
+}
+
+// The units fill the row EXACTLY, so both side frames are the padding.
+// Rounding each unit alone dumped the error into the right-hand frame
+// (12/13/16px against 14 on the left), and a gable side stepped over it.
+for (const [ws, target] of [[[72, 72, 72], 600], [[90, 30, 54, 60], 517], [[43.2, 43.2, 43.2, 43.2, 43.2], 631], [[11, 96], 303]]) {
+  const px = fillPx(ws, target, 1);
+  assert.equal(px.reduce((a, b) => a + b, 0), target, `fillPx ${ws} sums to ${target}`);
+  assert.ok(px.every((p, i) => Math.abs(p - (ws[i] * target) / ws.reduce((a, b) => a + b, 0)) <= 1), "each within a pixel of its share");
+}
+assert.ok(/fillPx\(/.test(wbs) && /fillPx\(/.test(srs), "both builders fill the row exactly");
+// A typed frame carries up into the gable mullion over it.
+assert.ok(wbs.includes("(dividerExtraPx[i] ?? 0)") && wbs.includes("? framePx.slice(1, wall.units)"), "glass gable mullion takes the typed frame");
+assert.ok(srs.includes("(dividerExtraPx[i] ?? 0)") && srs.includes("dividerExtraPx={framePx.slice(1, unitWidths.length)}"), "screen gable mullion takes the typed frame");
+// The mesh is a sibling of the screen gable's mullions, never their parent:
+// absolute children sit inside a parent's border, and its 1px outline put
+// every mullion 1px off its divider.
+assert.ok(!srs.includes("<View style={{ flex: 1, ...look.mesh() }}>"), "mullions are not children of the bordered mesh");
+// Mullions are built like dividers: edge lines as borders on the glass side.
+assert.ok(/<GableMullion/.test(wbs) && /<GableMullion/.test(srs), "both gables use GableMullion");
+
+// A SOLID GABLE is one sheet (scene.html's buildGable draws mullions on glass
+// only). A solid WING keeps its panes, because buildWing draws them whatever
+// the material and the rep's pane count has to show (user, 2026-10-19).
+assert.ok(/\{\(!isSolid \|\| wallId !== "B"\) && \(\(\) => \{/.test(wbs), "glass builder: panes on a solid wing, none on a solid gable");
+{
+  const solidBranch = srs.slice(srs.indexOf("{isSolid ? ("), srs.indexOf(") : (", srs.indexOf("{isSolid ? (")));
+  assert.ok(/\{wallId !== "B" && mullions\}/.test(solidBranch), "screen builder: panes on a solid wing, none on a solid gable");
+}
+const scene = readFileSync(new URL("../sunroom-backend/sunroom-3d/scene.html", APP_ROOT), "utf8");
+const wing = scene.slice(scene.indexOf("function buildWing("), scene.indexOf("function camAboveRoofPlane("));
+assert.ok(/const wingMx = gablePaneDividers\(/.test(wing) && !/if \(isGlass[^)]*\)\s*\{?\s*const wingMx/.test(wing), "the render draws wing panes for every material");
+
+// A solid split transom/kneewall must split the unit's INNER width around the
+// divider like the flex:1 glass halves do; half the OUTER width put the split
+// ~6px off the operable's meeting stile above it (user, 2026-10-20).
+assert.ok(/const halfInnerW = \(innerW - frameWidth\) \/ 2;/.test(wbs) && /innerW = \(unitWidthPx \?\? 80\) - 2 \* UNIT_BORDER/.test(wbs), "solid halves sized from the inner width");
+assert.ok(!/width=\{\(unitWidthPx \?\? 80\) \/ 2\}/.test(wbs), "no solid half sized from the outer width");
+
+console.log("wall canvas lines: king post centred, mullions on whole pixels, even siding");

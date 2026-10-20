@@ -652,6 +652,10 @@ function solveCamera(pts, dims, photoW, photoH) {
 // tops to be the softest part of the solve.
 function solveCameraThreeWall(pts, dims, photoW, photoH) {
   const { wallW_B: D, wallW_C: Wb, wallH } = dims;
+  // A JOGGING house (server.js, 3-wall dims): the shorter side's house corner
+  // sits forward of z=0 by that fraction of the depth. Left = wall A.
+  const zA = (dims.jogAr || 0) * D;
+  const zC = (dims.jogCr || 0) * D;
 
   // Points 7-8, when the caller passes them, are an UNDER-EXISTING capture's
   // roof-edge clicks: the front wall's two TOP corners, BC then AB (camera.tsx
@@ -667,10 +671,10 @@ function solveCameraThreeWall(pts, dims, photoW, photoH) {
   // them, the miss between wall A's drawn slope and the clicked roofline fell
   // from 172px total to 53px.
   const worldPts = [
-    [0, wallH, 0],
-    [Wb, wallH, 0],
-    [Wb, 0, 0],
-    [0, 0, 0],
+    [0, wallH, zA],
+    [Wb, wallH, zC],
+    [Wb, 0, zC],
+    [0, 0, zA],
     [Wb, 0, D],
     [0, 0, D],
     [Wb, wallH, D],
@@ -888,6 +892,7 @@ function solveCameraAutoFit(pts, dims, photoW, photoH) {
   for (const fs of factors) {
     for (const ff of factors) {
       const d = {
+        ...dims,
         wallW_B: dims.wallW_B * fs,
         wallW_C: dims.wallW_C * ff,
         wallH: dims.wallH,
@@ -965,6 +970,7 @@ function solveCameraThreeWallAutoFit(pts, dims, photoW, photoH) {
   for (const fs of depthFactors) {
     for (const ff of frontFactors) {
       const d = {
+        ...dims,
         wallW_B: dims.wallW_B * fs,
         wallW_C: dims.wallW_C * ff,
         wallH: dims.wallH,

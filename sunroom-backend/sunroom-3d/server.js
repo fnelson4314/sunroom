@@ -433,10 +433,12 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
         : combo === "B"
           ? { B: "front" }
           : { B: "side", C: "front" };
+  // `from`: where the wall's local 0 is along its run. A side wall stops
+  // short of the house by its jog.
   const plane = {
-    side: { axis: 0, at: 0, along: 2 },
-    far: { axis: 0, at: dims.wallW_C, along: 2 },
-    front: { axis: 2, at: dims.wallW_B, along: 0 },
+    side: { axis: 0, at: 0, along: 2, from: (dims.jogAr || 0) * dims.wallW_B },
+    far: { axis: 0, at: dims.wallW_C, along: 2, from: (dims.jogCr || 0) * dims.wallW_B },
+    front: { axis: 2, at: dims.wallW_B, along: 0, from: 0 },
   };
 
   for (const wall of walls || []) {
@@ -457,7 +459,7 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
         if (Math.abs(d[pl.axis]) < 1e-9) continue;
         const s = (pl.at - eye[pl.axis]) / d[pl.axis];
         if (!(s > 0)) continue;
-        const a = (eye[pl.along] + s * d[pl.along]) * 12;
+        const a = (eye[pl.along] + s * d[pl.along] - pl.from) * 12;
         lo = Math.min(lo, a);
         hi = Math.max(hi, a);
       }
@@ -561,12 +563,14 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
           : { B: "side", C: "front" };
   const h = camParams.solvedHeight || dims.wallH || 8;
   // A point at distance `t` along a wall, in world coords.
+  // A side wall runs from its jog (house end) to the front.
+  const sideZ = (jr, t) => dims.wallW_B * ((jr || 0) + (1 - (jr || 0)) * t);
   const along = (slot, t) =>
     slot === "front"
       ? [dims.wallW_C * t, h / 2, dims.wallW_B]
       : slot === "side"
-        ? [0, h / 2, dims.wallW_B * t]
-        : [dims.wallW_C, h / 2, dims.wallW_B * t];
+        ? [0, h / 2, sideZ(dims.jogAr, t)]
+        : [dims.wallW_C, h / 2, sideZ(dims.jogCr, t)];
 
   // The structure's horizontal extent in the picture, over the VISIBLE walls
   // only — a hidden wall must not stretch the frame the door is measured in.
@@ -899,6 +903,26 @@ async function getBrowser() {
 function underExistingClipPlane(camParams, dims) {
   const cutH = camParams.solvedHeight || dims.wallH;
   if (!isFinite(cutH) || cutH <= 0) return null;
+  // WINGS (user, 2026-10-19, session b19fc1b5). When the walls stop at the
+  // header and the traced roof is HIGHER at the house, the side walls carry a
+  // wing up to it, and a level cut at the header threw every wing away. Then
+  // the cut follows the roof: houseRoofHeight at the house (z = 0) falling to
+  // the header at the front (z = wallW_B). Only set by solveScene when the
+  // walls were NOT raised to the roof edge, so the taper above cannot return:
+  // on the raised path the walls ARE level at the roof edge and so is this.
+  const hh = camParams.houseRoofHeight;
+  const D = dims.wallW_B;
+  if (isFinite(hh) && hh > cutH && D > 0) {
+    const m = (cutH - hh) / D; // keep y <= hh + m z: room on the positive side
+    const len = Math.hypot(1, m);
+    return {
+      normal: [0, -1 / len, m / len],
+      constant: hh / len,
+      level: false,
+      cutFt: r1(cutH),
+      houseFt: r1(hh),
+    };
+  }
   return { normal: [0, -1, 0], constant: cutH, level: true, cutFt: r1(cutH) };
 }
 const r1 = (n) => Math.round(n * 10) / 10;
@@ -914,7 +938,64 @@ const r1 = (n) => Math.round(n * 10) / 10;
  * showing the same structure — a second solve would be a second answer to
  * "where is the camera and how big is the room".
  */
+/**
+ * A 3-wall under-existing capture's FREE roofline trace (user, 2026-10-17):
+ * the same trace a 2-wall build takes, any number of taps along the eave, so a
+ * studio wing or a gable over a side wall can be followed. Stored like the
+ * 2-wall one, [Top A, ...taps, Top C].
+ *
+ * Two things the old two fixed taps gave that a trace has to be read for:
+ *
+ *  - The CLIP needs a left-to-right chain, and from the yard the house tops sit
+ *    INSIDE the front corners in the photo (the side walls recede), so
+ *    [Top A, ...taps, Top C] doubles back. The taps sorted by x are the line;
+ *    a house top is kept only where it extends an END, the way upperSilhouette
+ *    dropped a hidden one.
+ *  - The FIT wants the front wall's two top corners (roofFit). They are the
+ *    tap nearest in x to each ground flag (pts[4] = BC, pts[5] = AB), the same
+ *    rule the 2-wall path uses to lift its corner top out of its trace. A
+ *    corner with no tap near it is left out of the fit.
+ */
+function threeWallTrace(roofline, pts) {
+  const taps = roofline.slice(1, -1);
+  const top0 = roofline[0];
+  const top1 = roofline[roofline.length - 1];
+  const chain = [...taps].sort((a, b) => a[0] - b[0]);
+  for (const t of [top0, top1]) {
+    if (t[0] < chain[0][0]) chain.unshift(t);
+    else if (t[0] > chain[chain.length - 1][0]) chain.push(t);
+  }
+  const near = (flag, from = taps) => {
+    let best = null;
+    for (const v of from) if (!best || Math.abs(v[0] - flag[0]) < Math.abs(best[0] - flag[0])) best = v;
+    return best && Math.abs(best[0] - flag[0]) < 0.08 ? best : null;
+  };
+  const bc = pts?.[4] ? near(pts[4]) : null;
+  const ab = pts?.[5] ? near(pts[5]) : null;
+  const roofPts = bc && ab && bc !== ab ? [bc, ab] : null;
+  // The roof edge ABOVE each house corner: the tap nearest Top A / Top C that
+  // is not a front corner. It is how high a wing reaches at the house, which
+  // the 3D cut needs (underExistingClipPlane). Absent on a level roof.
+  const rest = taps.filter((v) => v !== bc && v !== ab);
+  const houseTops = [top0, top1].map((t) => near(t, rest)).filter(Boolean);
+  return { chain, roofPts, houseTops };
+}
+
 async function solveScene(body) {
+  // A free 3-wall trace (no _roofpts) becomes the clip chain and the two
+  // front-corner points; an older capture that stored _roofpts is untouched.
+  if (
+    body.threeWall &&
+    !body.roofPts &&
+    Array.isArray(body.roofline) &&
+    body.roofline.length >= 3
+  ) {
+    const { chain, roofPts, houseTops } = threeWallTrace(body.roofline, body.pts);
+    console.log(
+      `[render] 3-wall roofline trace: ${chain.length} points, front corners ${roofPts ? "found" : "not found"}`,
+    );
+    body = { ...body, roofline: chain, roofPts, houseTops };
+  }
   const { photoBase64, photoW, photoH } = body;
   let { pts } = body;
   const spec = parseConfig(body);
@@ -957,21 +1038,27 @@ async function solveScene(body) {
     const sideA = spec.walls.find((w) => w.wall_id === "A");
     const sideC = spec.walls.find((w) => w.wall_id === "C");
     const side = sideA || sideC || spec.walls[1];
-    // A and C are separate fields and may be typed DIFFERENT lengths — a house
-    // is never square, and the configurator stopped refusing that on
-    // 2026-09-15. The drawn footprint is one rectangle either way, so take the
-    // DEEPER side: the front wall has to reach both of them, and drawing the
-    // shallower one makes the room look smaller than it is priced. The rescale
-    // below then normalizes BOTH side specs to this, which is the only thing
-    // keeping the box shut.
+    // A and C may be typed DIFFERENT lengths, and when they are THE HOUSE
+    // WALL JOGS (user, 2026-10-20): the front wall stays parallel to the house
+    // with square front corners, and the SHORTER side starts at a part of the
+    // house that sticks out further. So the room is the DEEPER run, and the
+    // shorter side's house end sits forward of the house plane by the
+    // difference. They used to be normalized to one depth, which stretched a
+    // 29in wall A to 65in on 5d4f7c79 and its 8in keep bay with it. The jog
+    // travels as a FRACTION of the depth so auto-fit's depth scan keeps it in
+    // proportion, and the solver puts the rep's house clicks on that side out
+    // at the bump-out, which is where they were plotted.
     const depthIn =
       Math.max(sideA?.width_in || 0, sideC?.width_in || 0) ||
       side?.width_in ||
       144;
+    const jogR = (w) => (w?.width_in > 0 ? Math.max(0, 1 - w.width_in / depthIn) : 0);
     dims = {
       wallW_C: (front?.width_in || 168) / 12, // front wall, across the house
-      wallW_B: depthIn / 12,                  // side walls = how far it projects
+      wallW_B: depthIn / 12,                  // the deeper side = the room's depth
       wallH: (front?.height_in || 96) / 12,
+      jogAr: jogR(sideA),
+      jogCr: jogR(sideC),
     };
     // Auto-fit, not just auto-height: the flags are the ground truth for how
     // far the room projects, and a depth typed into the form that disagrees
@@ -1057,8 +1144,10 @@ async function solveScene(body) {
       for (const u of wall.units || []) u.width_in *= f;
       if (wall.frame_widths_in) wall.frame_widths_in = wall.frame_widths_in.map((v) => v * f);
     };
-    rescale(sideWall, dims.wallW_B * 12);
-    rescale(farSideWall, dims.wallW_B * 12); // no-op unless 3-wall
+    // Each side to its OWN length: the deeper one is the room's depth, the
+    // other stops short of the house by its jog (see the 3-wall dims).
+    rescale(sideWall, dims.wallW_B * 12 * (1 - (dims.jogAr || 0)));
+    rescale(farSideWall, dims.wallW_B * 12 * (1 - (dims.jogCr || 0))); // no-op unless 3-wall
     rescale(frontWall, dims.wallW_C * 12);
   }
 
@@ -1145,7 +1234,13 @@ async function solveScene(body) {
     // A roof edge BELOW the header, or more than half again above it, is a
     // mis-click (the ceiling behind the fascia, or a tap up on the roof
     // itself). Keep the header and say so rather than drawing a tower.
-    if (h && h > solved && h < solved * 1.5) {
+    // Within 3% ABOVE is agreement too, the mirror of the 3% below: the fit
+    // puts these clicks level with the house tops, so they read back a few
+    // hundredths over or under the header at random (7.02 vs 7.00 on
+    // b19fc1b5). Raising on that noise switched UE_FILL off, which is the
+    // ONLY thing that draws an under-existing wing, so wings came and went
+    // with which side of the header the noise landed (user, 2026-10-19).
+    if (h && h > solved * 1.03 && h < solved * 1.5) {
       console.log(
         `[render] under-existing: walls to the roof edge, ` +
           `${h.toFixed(2)}ft (header solved at ${solved.toFixed(2)}ft)`,
@@ -1174,6 +1269,29 @@ async function solveScene(body) {
           `against a ${solved.toFixed(2)}ft header — ignoring them and building ` +
           `to the header. Points 7-8 go on the roof's OUTER edge, out past the ` +
           `posts, not on the ceiling behind it.`,
+      );
+    }
+  }
+
+  // A wing room: walls at the header, roof higher at the house. Read that
+  // height off the trace for the 3D cut (underExistingClipPlane). Not on the
+  // raised path, whose walls already stand level at the roof edge.
+  if (
+    !wallsToRoofEdge &&
+    spec.roof.style === "under_existing" &&
+    Array.isArray(body.houseTops) &&
+    body.houseTops.length
+  ) {
+    const hs = body.houseTops
+      .map(([nx, ny]) => heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, 0))
+      .filter((h) => typeof h === "number" && isFinite(h));
+    const hh = hs.length ? Math.max(...hs) : null;
+    const solved = camParams.solvedHeight || dims.wallH;
+    if (hh && hh > solved * 1.03 && hh < solved * 2) {
+      camParams.houseRoofHeight = hh;
+      console.log(
+        `[render] under-existing wings: roof at the house ${hh.toFixed(2)}ft, ` +
+          `header ${solved.toFixed(2)}ft`,
       );
     }
   }
@@ -1516,8 +1634,11 @@ app.post("/scene", async (req, res) => {
         : null;
     if (clipPlane)
       console.log(
-        `[scene] under-existing clip: level at ${clipPlane.cutFt}ft, the height ` +
-          `the walls were built to`,
+        clipPlane.level
+          ? `[scene] under-existing clip: level at ${clipPlane.cutFt}ft, the height ` +
+              `the walls were built to`
+          : `[scene] under-existing clip: ${clipPlane.houseFt}ft at the house ` +
+              `falling to ${clipPlane.cutFt}ft at the front (wings)`,
       );
     res.json({ ...rest, viewer: true, clipPlane });
   } catch (e) {
@@ -1627,4 +1748,5 @@ module.exports = {
   snapExistingToKeep,
   solveScene,
   underExistingClipPlane,
+  threeWallTrace,
 };

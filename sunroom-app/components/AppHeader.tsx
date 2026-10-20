@@ -1,4 +1,5 @@
 import Icon from "@/components/ui/Icon";
+import { useLeaveHome, type FlowScreen } from "@/components/ExitToHome";
 import { Brand } from "@/constants/Brand";
 import { goHome } from "@/utils/goHome";
 import { Colors } from "@/constants/Colors";
@@ -28,13 +29,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  * flow screens set them through `navigation.setOptions` and two of them depend
  * on the per-key merge (see the note above the Stack in app/_layout.tsx).
  */
+// The screens that carry ExitToHome (app/_layout.tsx): their logo has to warn too.
+const FLOW_SCREENS = new Set(["camera", "configure", "preview", "generate", "editor", "quote"]);
+
 export default function AppHeader({
   options,
   navigation,
+  route,
   back,
 }: {
   options: any;
   navigation: any;
+  route?: { name: string };
   back?: { title?: string } | undefined;
 }) {
   const insets = useSafeAreaInsets();
@@ -73,7 +79,15 @@ export default function AppHeader({
     <View style={[styles.bar, { paddingTop: insets.top }]}>
       <View style={styles.row}>
         {left ? <View style={styles.left}>{left}</View> : null}
-        {showMark ? <BrandMark divider={!!title} /> : null}
+        {showMark ? (
+          route && FLOW_SCREENS.has(route.name) ? (
+            <FlowBrandMark screen={route.name as FlowScreen} divider={!!title} />
+          ) : (
+            // Home is already home; everywhere else the logo goes there, the
+            // way it does on most sites (user, 2026-10-17).
+            <BrandMark divider={!!title} onPress={options.headerBrand ? undefined : goHome} />
+          )
+        ) : null}
         <View style={styles.title_}>{title}</View>
         {right ? <View style={styles.right}>{right}</View> : null}
       </View>
@@ -81,22 +95,33 @@ export default function AppHeader({
   );
 }
 
-/** The company name, set as a wordmark. Static: Home is the house icon. */
+/** A flow screen's logo: home, through the same leave warning as its Home button. */
+function FlowBrandMark({ screen, divider }: { screen: FlowScreen; divider: boolean }) {
+  const leave = useLeaveHome(screen);
+  return <BrandMark divider={divider} onPress={leave} />;
+}
+
+/** The company name, set as a wordmark. Pressing it goes home where given onPress. */
 export function BrandMark({
+  onPress,
   onLongPress,
   divider = true,
 }: {
+  onPress?: () => void;
   onLongPress?: () => void;
   /** The rule between the mark and the title. Off when there is no title. */
   divider?: boolean;
 }) {
   return (
     <Pressable
+      onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={1500}
-      disabled={!onLongPress}
-      style={[styles.mark, !divider && styles.markBare, { userSelect: "none" } as any]}
-      accessibilityRole="header"
+      disabled={!onPress && !onLongPress}
+      hitSlop={6}
+      style={({ pressed }) => [styles.mark, !divider && styles.markBare, pressed && onPress && { opacity: 0.7 }, { userSelect: "none" } as any]}
+      accessibilityRole={onPress ? "link" : "header"}
+      accessibilityLabel={onPress ? `${Brand.company}, go to the home screen` : undefined}
     >
       <Text style={styles.markText}>{Brand.company}</Text>
       <View style={styles.markRule} />

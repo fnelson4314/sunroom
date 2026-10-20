@@ -82,7 +82,7 @@ function Rail({
   const index = steps.findIndex((s) => s.step === current);
 
   return (
-    <View style={styles.railWrap}>
+    <View style={styles.railWrap} {...({ dataSet: { watchAllow: "1" } } as any)}>
       <ScrollView
         ref={scroll}
         horizontal
@@ -141,6 +141,9 @@ function Sidebar({
       style={styles.side}
       contentContainerStyle={styles.sideList}
       accessibilityRole="tablist"
+      // A watching manager may step through the design without Override,
+      // on the tablet sidebar as on the phone strip (user, 2026-10-20).
+      {...({ dataSet: { watchAllow: "1" } } as any)}
     >
       <Text style={styles.sideTitle} numberOfLines={2}>
         {title || "New design"}

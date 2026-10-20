@@ -128,10 +128,13 @@ const main = async () => {
     SCREENS,
   );
 
+  const pdfProblems = await proposalPages(browser);
   await browser.close();
   server.close();
 
-  let bad = 0;
+  let bad = pdfProblems.length;
+  for (const p of pdfProblems) console.log(`FAIL   proposal PDF: ${p}`);
+  if (!bad) console.log("ok     proposal PDF pages (fits, shrinks, splits)");
   for (const [name, r] of Object.entries(results)) {
     if (r.status === "ok") console.log(`ok     ${name} (module ${r.id})`);
     else if (r.status === "marker-missing" || r.status === "no-module-id") {
@@ -152,5 +155,54 @@ const main = async () => {
   );
   process.exit(bad === 0 ? 0 : 1);
 };
+
+/**
+ * The proposal PDF's page 1 must never spill a sliver onto its own page
+ * (2026-10-11: a 13-item quote printed the disclaimer alone on page 2, then
+ * a blank rest of page, then financing). Prints the REAL template, lifted out
+ * of quote.tsx, through Chrome's own print engine after the REAL
+ * fitProposalPages. It lives here because this is the one check that already
+ * has a browser, locally and in CI.
+ */
+async function proposalPages(browser) {
+  const ts = createRequire(import.meta.url)("typescript");
+  const tx = (code) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  const src = readFileSync("app/quote.tsx", "utf8");
+  const a = src.indexOf("  const financeCardsHTML = ");
+  const b = src.indexOf("  const handleShare = ");
+  if (a < 0 || b < a) return ["could not find buildQuoteHTML in app/quote.tsx — update proposalPages()"];
+  const tpl = tx(src.slice(a, b));
+  const fit = tx(readFileSync("utils/proposalPages.ts", "utf8")).replace(/^export /gm, "");
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+  const photo = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200"><rect width="1600" height="1200" fill="#89a"/></svg>');
+  const vars = {
+    Brand: { company: "BRAND", tagline: "t", promoName: "Promo", investName: "Invest", financeName: "Finance",
+      primary: "#28579A", accent: "#B4562A", chrome: "#0B2142", factorLong: 0.011, factorShort: 0.02 },
+    escapeHtml: esc, totalFormatted: "$77,705", quoteNumber: "Q-1", today: "October 11, 2026",
+    customerName: "Terry and Melissa Dixon", customerEmail: "", customerPhone: "", widthFt: 10, depthFt: 10,
+    heightFt: 7, notes: "", fdPct: 20, yesPct: 10, deposit: 0, money: (n) => `$${Math.round(n)}`, fdSavings: 1,
+    factoryDirectInvestment: 1, yesSavings: 1, totalInvestment: 1, amountFinanced: 1, fmtMoney: (n) => n.toFixed(2),
+    OPT2_FACTOR: 0.02, OPT3_FACTOR: 0.011,
+  };
+  // rows -> [pages expected, how page 1 should get there]
+  const cases = { 5: [2, "fits"], 13: [2, "shrinks"], 30: [3, "splits"] };
+  const problems = [];
+  for (const [rows, [want, how]] of Object.entries(cases)) {
+    vars.breakdown = Array.from({ length: +rows }, (_, i) => (
+      { name: `Wall A ${i + 1}`, detail: `120" x 84" -> 10 x 7 ft (70 sq ft)`, amount: 1000 + i }));
+    const build = new Function(...Object.keys(vars), tpl + ";return buildQuoteHTML;")(...Object.values(vars));
+    const page = await browser.newPage();
+    await page.setContent(build(photo, photo), { waitUntil: "load" });
+    const got = await page.evaluate(fit + `;fitProposalPages(document);
+      document.querySelector(".page-cont") ? "splits"
+        : document.querySelector(".page1").style.zoom ? "shrinks" : "fits"`);
+    const pdf = Buffer.from(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+    const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
+    if (pages !== want || got !== how)
+      problems.push(`${rows} line items printed ${pages} pages (${got}); expected ${want} (${how})`);
+    await page.close();
+  }
+  return problems;
+}
 
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -1,3 +1,4 @@
+import { finishOverride, getWatch, stopWatch } from "@/services/watchMode";
 import Money from "@/components/ui/Money";
 import Button, { IconButton } from "@/components/ui/Button";
 import ConfirmModal from "@/components/ui/ConfirmModal";
@@ -7,7 +8,7 @@ import Segmented from "@/components/ui/Segmented";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { Colors } from "@/constants/Colors";
-import { Hairline, Radius, Space } from "@/constants/Theme";
+import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
 import {
   FontSize,
   LineHeight,
@@ -20,6 +21,7 @@ import {
   pendingCount,
   pendingGenerations,
 } from "@/services/offlineQueue";
+import FeedbackSheet from "@/components/FeedbackSheet";
 import RepFilterSheet, {
   loadRepScope,
   repLabel,
@@ -36,6 +38,10 @@ import {
 } from "@/services/api";
 import { useAuth } from "@/contexts/Auth";
 import { notice } from "@/utils/confirm";
+import NotificationBell from "@/components/NotificationBell";
+import { headerBtn } from "@/components/PhotosSheet";
+import { isDiscarded, isLiveNow } from "@/services/livePresence";
+import { onLivePing } from "@/services/livePing";
 import { promptDemoToggle } from "@/utils/demoMode";
 import { router, useFocusEffect, useNavigation } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -43,6 +49,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -75,6 +82,21 @@ type Session = {
   // link, so without this an archived deal kept a public page with a stale
   // price and nothing on screen said so.
   shared?: boolean | null;
+  // LIVE SESSIONS (2026-10-15). auto_created: the camera made this row from
+  // the first photo. live: the rep's last heartbeat ({screen, furthest, at}).
+  auto_created?: boolean | null;
+  live?: { screen?: string; furthest?: number; at?: string } | null;
+  salesperson_name?: string | null;
+};
+
+// Where a live rep is, in words a manager reads at a glance.
+const LIVE_SCREEN: Record<string, string> = {
+  camera: "Photo",
+  configure: "Configuring",
+  preview: "Preview",
+  generate: "Generating",
+  editor: "Design",
+  quote: "Quote",
 };
 
 const GRID_PAD = "__grid_pad__";
@@ -87,8 +109,8 @@ const FILTERS = [
 ] as const;
 
 export default function HomeScreen() {
-  const { enterSavedSession, resetSession } = useDesignSession();
-  const { required: authRequired, isAdmin, email, signOut } = useAuth();
+  const { enterSavedSession, resetSession, clearBaseline } = useDesignSession();
+  const { required: authRequired, isAdmin, email, signOut, userId } = useAuth();
   const navigation = useNavigation();
   const { width: screenW } = useWindowDimensions();
   // Two columns of pictures from a portrait iPad up; a list below that.
@@ -104,6 +126,7 @@ export default function HomeScreen() {
   const loadedScope = useRef<RepScope | null>(null);
   const listRequest = useRef(0);
   const [repPickerOpen, setRepPickerOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [reps, setReps] = useState<Record<string, string>>({});
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,21 +200,22 @@ export default function HomeScreen() {
     navigation.setOptions({
       headerBrand: true,
       headerTitle: () => null,
-      headerRight: authRequired
-        ? () => (
-            <AccountControls
+      // ALWAYS drawn, signed in or not: with sign-in off (local development,
+      // the test link) the bar used to come up empty, with no bell and no way
+      // to Feedback (user, 2026-10-15). Sign out only exists with an account.
+      headerRight: () => (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <NotificationBell sessionId={null} />
+            <AccountMenu
               email={email}
               isAdmin={isAdmin}
-              repScope={repScope}
-              reps={reps}
-              onPickRep={() => setRepPickerOpen(true)}
-              signOut={signOut}
-              compact={screenW < 640}
+              onFeedback={() => setFeedbackOpen(true)}
+              signOut={authRequired ? signOut : undefined}
             />
-          )
-        : undefined,
+            </View>
+          ),
     } as any);
-  }, [navigation, authRequired, email, isAdmin, repScope, reps, signOut, screenW]);
+  }, [navigation, authRequired, email, isAdmin, signOut]);
 
   const fetchSessions = useCallback(async (sync = true) => {
     const request = ++listRequest.current;
@@ -277,10 +301,37 @@ export default function HomeScreen() {
   // its own spinner via `refreshing`.
   useFocusEffect(
     useCallback(() => {
+      // Back on Home by ANY route ends the visit, so the copy of the design as
+      // it was opened goes (DesignSession's baseline). Kept, the next visit to
+      // the same design -- which enterSavedSession leaves alone when it is
+      // still the active one -- would offer to discard back past changes the
+      // rep already chose to save.
+      clearBaseline();
+      // ...and ends a manager's watch, however they got here (browser back):
+      // left on, its follow would pull them straight back to the rep.
+      if (getWatch()) void finishOverride().then(stopWatch);
       fetchSessions();
       pendingCount().then(setPending).catch(() => {});
       pendingGenerations().then(setPendingRenders).catch(() => {});
-    }, [fetchSessions]),
+      // A manager watching the team sees a new appointment appear, and the
+      // Live badges stay current, without pulling to refresh.
+      // Any device's write refreshes this list at once (services/livePing),
+      // coalesced so a burst of pings is one fetch; the timer is the fallback.
+      let soon: ReturnType<typeof setTimeout> | null = null;
+      const off = onLivePing(() => {
+        if (soon) return;
+        soon = setTimeout(() => {
+          soon = null;
+          fetchSessions(false);
+        }, 250);
+      });
+      const t = setInterval(() => fetchSessions(false), isAdmin ? 10_000 : 20_000);
+      return () => {
+        off();
+        if (soon) clearTimeout(soon);
+        clearInterval(t);
+      };
+    }, [fetchSessions, isAdmin]),
   );
 
   // Names only. A rep looking for "the Hendersons" types a name; matching on
@@ -295,6 +346,14 @@ export default function HomeScreen() {
         repScope === "mine" ||
         repScope === "all" ||
         (s.salesperson_id ?? "") === repScope,
+    )
+    // A live row the camera made that never got past the photo is not work
+    // the rep chose to keep: hidden from their own list (a manager still sees
+    // it, which is the point of making it).
+    .filter(
+      (s) =>
+        !(repScope === "mine" && s.auto_created && (s.live?.furthest ?? 0) < 1) &&
+        !isDiscarded(s.id),
     )
     .filter(
       (s) =>
@@ -449,6 +508,12 @@ export default function HomeScreen() {
 
   const openSession = (item: Session) => {
     if (deletingId === item.id) return;
+    // A manager tapping someone else's LIVE design watches it rather than
+    // opening it for editing (user, 2026-10-15).
+    if (isAdmin && isLiveNow(item.live) && item.salesperson_id && item.salesperson_id !== userId) {
+      router.push({ pathname: "/watch/[id]", params: { id: item.id } } as any);
+      return;
+    }
     if (item.status === "saved_draft") {
       handleContinueDraft(item);
     } else {
@@ -500,15 +565,21 @@ export default function HomeScreen() {
       </View>
     );
 
+    const watchesIt =
+      isAdmin && isLiveNow(item.live) && !!item.salesperson_id && item.salesperson_id !== userId;
     const actions = (
       <View style={styles.cardActions}>
-        {isSavedDraft && !item.archived && (
+        {/* Watch shows on a LIVE completed design too: a rep reopening a
+            finished session is still an appointment (user, 2026-10-20). */}
+        {(isSavedDraft || watchesIt) && !item.archived && (
           <Button
-            label="Continue"
+            label={watchesIt ? "Watch" : "Continue"}
             iconRight="arrow-right"
             variant="ghost"
             size="sm"
-            onPress={() => handleContinueDraft(item)}
+            // A manager never opens a rep's LIVE design for editing: their
+            // auto-save would fight the rep's on the same row.
+            onPress={() => (watchesIt ? openSession(item) : handleContinueDraft(item))}
           />
         )}
         {isDeleting ? (
@@ -570,6 +641,7 @@ export default function HomeScreen() {
               </Text>
               {item.total_price ? (
                 <Money
+                  hideKey="total"
                   style={styles.price}
                   text={`$${item.total_price.toLocaleString()}`}
                 />
@@ -602,7 +674,19 @@ export default function HomeScreen() {
             <View style={styles.tagLine}>
               {/* Two tags, two different facts: how the render went, and
                   where the deal stands. */}
-              <StatusBadge status={item.status} />
+              {isLiveNow(item.live) ? (
+                <View style={styles.livePill}>
+                  <View style={styles.liveDot} />
+                  <Text style={styles.liveText}>
+                    {`Live${item.live?.screen && LIVE_SCREEN[item.live.screen] ? ` · ${LIVE_SCREEN[item.live.screen]}` : ""}`}
+                  </Text>
+                </View>
+              ) : null}
+              {isLiveNow(item.live) ? null : item.auto_created ? (
+                <Text style={styles.unsaved}>Not saved</Text>
+              ) : (
+                <StatusBadge status={item.status} />
+              )}
               {item.deal_status ? <StatusBadge status={item.deal_status} /> : null}
               {/* A live customer link. Shown on EVERY card, not only archived
                   ones: archiving does not revoke a link, and a lost deal
@@ -701,9 +785,21 @@ export default function HomeScreen() {
       <View style={[styles.toolbar, { maxWidth: listMax }]}>
         <View style={styles.titleRow}>
           <View style={styles.titleBlock}>
-            <Text style={styles.pageTitle}>
-              {repScope === "mine" ? "Your designs" : repLabel(repScope, reps)}
-            </Text>
+            {/* For an admin the TITLE is the rep picker: it already names whose
+                sessions are on screen, and it is the list it filters, so it
+                belongs here rather than in the app bar (user, 2026-10-17). */}
+            <Pressable
+              disabled={!isAdmin}
+              onPress={() => setRepPickerOpen(true)}
+              accessibilityRole={isAdmin ? "button" : "header"}
+              accessibilityLabel={isAdmin ? `Showing ${repLabel(repScope, reps)}. Choose whose sessions to view.` : undefined}
+              style={({ pressed }) => [styles.titlePick, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={styles.pageTitle}>
+                {repScope === "mine" ? "Your designs" : repLabel(repScope, reps)}
+              </Text>
+              {isAdmin ? <Icon name="chevron-down" size="md" color={Colors.text.secondary} /> : null}
+            </Pressable>
             <Text style={styles.pageSub}>
               {counts.all} active{counts.drafts ? `, ${counts.drafts} in draft` : ""}
             </Text>
@@ -816,6 +912,20 @@ export default function HomeScreen() {
         </StickyFooter>
       ) : null}
 
+      <FeedbackSheet
+        visible={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        isAdmin={isAdmin}
+        recent={[...sessions]
+          .filter((x) => !x.archived)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, 6)
+          .map((x) => ({
+            id: x.id,
+            label: x.customer_name || x.session_name || "Untitled design",
+          }))}
+      />
+
       <RepFilterSheet
         visible={repPickerOpen}
         value={repScope}
@@ -868,94 +978,104 @@ export default function HomeScreen() {
 }
 
 /**
- * The account controls, on the app bar (2026-10 redesign). They used to be a
- * white strip across the top of the list, a second header under the first.
- * Only rendered when the server asks for a login: with auth off there is no
- * account to show and nothing to sign out of.
+ * The account menu, on the app bar: one button at every width (user,
+ * 2026-10-17: "everything else just kind of crammed on the right side"). What
+ * a rep needs mid-appointment stays out (the bell); what they reach for once a
+ * day goes in here. Whose sessions are showing is the page title's picker.
  */
-function AccountControls({
+function AccountMenu({
   email,
   isAdmin,
-  repScope,
-  reps,
-  onPickRep,
+  onFeedback,
   signOut,
-  compact,
 }: {
   email: string | null;
   isAdmin: boolean;
-  repScope: RepScope;
-  reps: Record<string, string>;
-  onPickRep: () => void;
-  signOut: () => void;
-  compact: boolean;
+  onFeedback: () => void;
+  /** Absent with sign-in off: there is no account to sign out of. */
+  signOut?: () => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const pick = (fn: () => void) => () => {
+    setMenuOpen(false);
+    fn();
+  };
+  const rows: { icon: any; label: string; onPress: () => void }[] = [
+    ...(isAdmin ? [{ icon: "bar-chart-2", label: "Team stats", onPress: () => router.push("/admin") }] : []),
+    { icon: "message-square", label: "Feedback", onPress: onFeedback },
+    ...(signOut ? [{ icon: "log-out", label: "Sign out", onPress: signOut }] : []),
+  ];
   return (
-    <View style={styles.account}>
-      {isAdmin ? (
-        <Button
-          label={compact ? "" : "Stats"}
-          icon="bar-chart-2"
-          variant="ghost"
-          size="sm"
-          onDark
-          onPress={() => router.push("/admin")}
-          accessibilityLabel="Team stats"
-        />
-      ) : null}
-      {isAdmin ? (
-        <Button
-          // Reads as STATE, not as the action: the label names whose sessions
-          // are on screen. It OPENS A PICKER rather than toggling, because a
-          // two-state switch could only ever say "mine" or "everyone".
-          label={repLabel(repScope, reps)}
-          icon={repScope === "mine" ? "user" : "users"}
-          iconRight="chevron-down"
-          variant="secondary"
-          size="sm"
-          onDark
-          accessibilityLabel={`Showing ${repLabel(repScope, reps)}. Choose whose sessions to view.`}
-          onPress={onPickRep}
-        />
-      ) : null}
-      {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
-      {!compact ? (
-        <Pressable
-          style={[styles.accountWho, { userSelect: "none" } as any]}
-          onLongPress={promptDemoToggle}
-          delayLongPress={1500}
-        >
-          <Text style={styles.accountEmail} numberOfLines={1}>
-            {email ?? "Signed in"}
-          </Text>
+    <>
+      <Pressable
+        onPress={() => setMenuOpen(true)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Menu"
+        style={({ pressed }) => [headerBtn.button, pressed && headerBtn.pressed]}
+      >
+        <Icon name="menu" size="md" color={Colors.white} />
+      </Pressable>
+      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)}>
+          <View style={styles.menu}>
+            {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
+            <Pressable
+              style={[styles.menuWho, { userSelect: "none" } as any]}
+              onLongPress={pick(promptDemoToggle)}
+              delayLongPress={1500}
+            >
+              <Text style={styles.menuEmail} numberOfLines={1}>{email ?? (signOut ? "Signed in" : "Not signed in")}</Text>
+            </Pressable>
+            {rows.map((r) => (
+              <Pressable
+                key={r.label}
+                style={({ pressed }) => [styles.menuItem, pressed && { backgroundColor: Colors.surfaceAlt }]}
+                onPress={pick(r.onPress)}
+                accessibilityRole="button"
+              >
+                <Icon name={r.icon} size="sm" color={Colors.text.secondary} />
+                <Text style={styles.menuItemText} numberOfLines={1}>{r.label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </Pressable>
-      ) : null}
-      <Button
-        label={compact ? "" : "Sign out"}
-        icon="log-out"
-        variant="ghost"
-        size="sm"
-        onDark
-        onPress={signOut}
-        accessibilityLabel="Sign out"
-      />
-    </View>
+      </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  account: { flexDirection: "row", alignItems: "center", gap: Space.xs },
-  accountWho: {
-    flexShrink: 1,
-    paddingHorizontal: Space.sm,
-    maxWidth: 220,
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(11,26,48,0.45)",
+    paddingTop: 64,
+    paddingHorizontal: Space.md,
+    alignItems: "flex-end",
   },
-  accountEmail: {
-    flexShrink: 1,
-    fontSize: FontSize.small,
-    color: Colors.chromeText,
+  menu: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.lg,
+    paddingVertical: Space.xs,
+    minWidth: 240,
+    maxWidth: "100%",
+    ...Shadow.lift,
   },
-
+  menuWho: {
+    paddingHorizontal: Space.lg,
+    paddingVertical: Space.sm,
+    borderBottomWidth: Hairline.base,
+    borderBottomColor: Colors.border,
+  },
+  menuEmail: { fontSize: FontSize.small, color: Colors.text.secondary },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.md,
+    paddingHorizontal: Space.lg,
+    paddingVertical: 14,
+  },
+  menuItemText: { flex: 1, fontSize: FontSize.callout, fontWeight: "500", color: Colors.text.primary },
   syncBar: {
     flexDirection: "row",
     alignItems: "center",
@@ -993,6 +1113,7 @@ const styles = StyleSheet.create({
     gap: Space.lg,
   },
   titleBlock: { flexShrink: 1, gap: 2 },
+  titlePick: { flexDirection: "row", alignItems: "center", gap: Space.xs, alignSelf: "flex-start" },
   pageTitle: {
     fontSize: FontSize.title,
     fontWeight: "700",
@@ -1108,6 +1229,18 @@ const styles = StyleSheet.create({
     minHeight: 36,
   },
   linkLive: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: 2 },
+  livePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: "#E3F4EC",
+  },
+  unsaved: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.tertiary },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.status.complete },
+  liveText: { fontSize: FontSize.caption, fontWeight: "700", color: Colors.status.complete },
   linkLiveText: { fontSize: FontSize.caption, color: Colors.text.tertiary },
   cardActions: { flexDirection: "row", alignItems: "center", gap: 2 },
   quietBtn: { opacity: 0.85 },

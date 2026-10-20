@@ -1,10 +1,12 @@
-import { ExamplesButton } from "@/components/ExamplesSheet";
+import { ExamplesButton, ExamplesSheet, useExamples } from "@/components/ExamplesSheet";
+import PhotosSheet from "@/components/PhotosSheet";
 import { IS_DEMO } from "@/constants/Brand";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Radius, Shadow, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
+import { PHONE_MAX } from "@/hooks/useIsPhone";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -39,9 +41,12 @@ type Props = {
 };
 
 export default function FlowNav({ current, onBeforeNavigate }: Props) {
-  const { furthestStep, draftId, lastRender, quoteDraft } =
+  const { furthestStep, draftId, lastRender, quoteDraft, photoUri } =
     useDesignSession();
   const [open, setOpen] = useState(false);
+  // Phone only: the menu also carries Photos and Examples, whose pills do not
+  // fit a phone's bar beside the bell and home (they sat on top of each other).
+  const [sheet, setSheet] = useState<"photos" | "examples" | null>(null);
 
   const go = async (idx: number) => {
     setOpen(false);
@@ -114,7 +119,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   // one tap away, without opening a menu. Four short words fit a tablet bar; a
   // phone keeps the menu.
   const { width } = useWindowDimensions();
-  const inline = width >= 640;
+  const inline = width >= PHONE_MAX;
 
   const stateOf = (idx: number) => {
     const step = FLOW_STEPS[idx];
@@ -176,6 +181,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
             accessibilityRole="button"
             accessibilityLabel={`${currentLabel}. Go to another step`}
           >
+            <Icon name="menu" size="md" color={Colors.white} />
             <Text style={styles.triggerText} numberOfLines={1}>
               {currentLabel}
             </Text>
@@ -184,7 +190,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         )}
         <View style={styles.spacer} />
         {/* Not in demo mode: they are photos of real customers' finished jobs. */}
-        {!IS_DEMO && <ExamplesButton />}
+        {inline && !IS_DEMO && <ExamplesButton />}
       </View>
 
       <Modal
@@ -218,11 +224,44 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                 </Pressable>
               );
             })}
+            <View style={styles.divider} />
+            <Pressable
+              style={styles.item}
+              onPress={() => { setOpen(false); setSheet("photos"); }}
+              accessibilityRole="button"
+            >
+              <Icon name="camera" size="sm" color={Colors.text.secondary} />
+              <Text style={styles.itemText}>Photos</Text>
+            </Pressable>
+            {!IS_DEMO && <ExamplesRow onPress={() => { setOpen(false); setSheet("examples"); }} />}
           </View>
         </Pressable>
       </Modal>
+      <PhotosSheet
+        visible={sheet === "photos"}
+        onClose={() => setSheet(null)}
+        sessionId={draftId}
+        mainPhoto={photoUri || null}
+      />
+      {sheet === "examples" && <ExamplesFromMenu onClose={() => setSheet(null)} />}
     </>
   );
+}
+
+function ExamplesRow({ onPress }: { onPress: () => void }) {
+  const { count } = useExamples();
+  return (
+    <Pressable style={styles.item} onPress={onPress} accessibilityRole="button">
+      <Icon name="image" size="sm" color={Colors.text.secondary} />
+      <Text style={styles.itemText}>Examples</Text>
+      {count != null && count > 0 && <Text style={styles.itemCount}>{count}</Text>}
+    </Pressable>
+  );
+}
+
+function ExamplesFromMenu({ onClose }: { onClose: () => void }) {
+  const { defaults } = useExamples();
+  return <ExamplesSheet defaults={defaults} onClose={onClose} />;
 }
 
 const styles = StyleSheet.create({
@@ -300,6 +339,16 @@ const styles = StyleSheet.create({
   },
   itemTextCurrent: {
     fontWeight: "600",
+  },
+  itemCount: {
+    fontSize: FontSize.small,
+    fontWeight: "700",
+    color: Colors.text.secondary,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: Colors.border,
+    marginVertical: Space.xs,
   },
   itemTextDisabled: {
     color: Colors.text.tertiary,

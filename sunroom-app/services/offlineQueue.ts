@@ -202,6 +202,21 @@ export async function queueDraft(input: {
 }
 
 /**
+ * Forget a parked DRAFT for this design, after the rep discarded the changes
+ * it carries: replaying it once signal returns would put them straight back.
+ * A parked GENERATION is left alone, because it is a render the rep was told
+ * is coming.
+ */
+export async function dropParkedDraft(design: {
+  draftId: string | null;
+  localId: string;
+}): Promise<void> {
+  const items = await storage.get();
+  const kept = items.filter((i) => isGeneration(i) || !sameDesign(i, design));
+  if (kept.length !== items.length) await storage.set(kept);
+}
+
+/**
  * Park a whole generation: photo, config and render request.
  *
  * The photo is COPIED into permanent storage first. A camera capture lives in

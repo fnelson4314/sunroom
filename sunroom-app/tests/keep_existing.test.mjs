@@ -23,6 +23,7 @@ new Function(
     [
       grab("export function hasKeepRegions"),
       grab("export function inToCeilFt"),
+      hook.slice(hook.indexOf("type FramedWall ="), hook.indexOf("/**", hook.indexOf("export function builtUnitWidthsIn"))),
       grab("export function billedWallWidthIn"),
       "Object.assign(exports, { hasKeepRegions, inToCeilFt, billedWallWidthIn });",
     ]
@@ -55,6 +56,12 @@ assert.equal(billedWallWidthIn(wall(["fixed_tk", "existing"], ["48", "24"])), "4
 assert.equal(billedWallWidthIn(wall(["fixed_tk", "existing", "fixed_tk"], [])), "48");
 // Overrides that do not sum to the wall are normalised the way the wall is DRAWN.
 assert.equal(billedWallWidthIn(wall(["fixed_tk", "existing"], ["30", "10"], "80")), "60");
+// Session 50ed8f3e's real wall A: 36 + 36 around a 60in column bills 72in.
+assert.equal(billedWallWidthIn(wall(["fixed_tk", "existing", "fixed_tk"], ["36", "60", "36"], "132")), "72");
+// Still rounded UP to feet by every caller: 50in of units bills 5 ft.
+assert.equal(exports.inToCeilFt(billedWallWidthIn(wall(["fixed_tk", "existing"], ["50", "22"]))), 5);
+// Typed frames are built and still bill: wall less the column.
+assert.equal(billedWallWidthIn({ ...wall(["fixed_tk", "existing"], ["44", "24"], "72"), frameWidths: ["2", "0", "2"] }), "48");
 // A screen wall has no panelTypes and bills its full width.
 assert.equal(billedWallWidthIn({ widthIn: "96", unitWidths: ["48", "48"] }), "96");
 // Every sq-ft path goes through it. A path that reads widthIn raw bills the
@@ -72,6 +79,7 @@ assert.ok(
   /const billedIn = billedWallWidthIn\(wall\);\s*const wFt = inToCeilFt\(billedIn\);/.test(hook),
   "the price breakdown must bill the same width the total does",
 );
+assert.ok(hook.includes("existing not billed)"), "the quote line shows the units it adds up");
 assert.match(hook, /existing: \[\],/, "PANEL_TYPE_FEATURE_MAP must know the existing type");
 
 // ── the picker only offers it when allowed ──────────────────────────────────

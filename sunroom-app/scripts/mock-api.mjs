@@ -245,6 +245,9 @@ export async function handle(req, res) {
       return send(res, 200, list().filter((s) => s.salesperson_id === "dev-salesperson-1"));
     if (p === "/sessions/all") return send(res, 200, list());
     if (p === "/sessions/reps") return send(res, 200, reps);
+    // The Home bar is drawn without sign-in now: its bell and Feedback need an answer.
+    if (p === "/messages/unread") return send(res, 200, []);
+    if ((p === "/feedback" || p === "/feedback/") && m === "POST") return send(res, 200, { id: "mock-feedback" });
     if (p === "/gallery/index") return send(res, 200, []);
     if (p === "/gallery/urls") return send(res, 200, {});
 
@@ -276,6 +279,23 @@ export async function handle(req, res) {
     if ((match = p.match(/^\/sessions\/([^/]+)\/checkpoints/))) {
       return send(res, 200, sessions.get(match[1]) ?? {});
     }
+    // The rep's presence, so a watching manager can follow them.
+    if ((match = p.match(/^\/sessions\/([^/]+)\/live$/)) && m === "POST") {
+      const s = sessions.get(match[1]);
+      if (s) s.live = { ...(await readBody(req)), at: new Date().toISOString() };
+      return send(res, 200, { ok: true });
+    }
+    // The manager's mirror. No etag: always the whole row.
+    if ((match = p.match(/^\/sessions\/([^/]+)\/watch$/))) {
+      const s = sessions.get(match[1]);
+      return s ? send(res, 200, { etag: String(Date.now()), row: s }) : send(res, 404, { detail: "Not found" });
+    }
+    if ((match = p.match(/^\/sessions\/([^/]+)\/override$/)))
+      return send(res, 200, { override_at: sessions.get(match[1])?.draft_state?._meta?.overrideAt ?? null });
+    if ((match = p.match(/^\/messages\/([^/]+?)(\/read)?$/)))
+      return send(res, 200, m === "POST" && !match[2]
+        ? { id: `mock-${Date.now()}`, body: (await readBody(req)).body, created_at: new Date().toISOString() }
+        : m === "POST" ? { ok: true } : []);
     if ((match = p.match(/^\/sessions\/([^/]+)\/share$/))) {
       return send(res, 200, { token: "demo-share-token" });
     }

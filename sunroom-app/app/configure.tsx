@@ -1,3 +1,12 @@
+import { onLivePing, pingLive } from "@/services/livePing";
+import {
+  getWatch,
+  markOverrideChange,
+  onOverrideFlush,
+  useWatch,
+  watchOverriding,
+  watchReadOnly,
+} from "@/services/watchMode";
 import Money from "@/components/ui/Money";
 import SaveDraftModal from "@/components/configure/SaveDraftModal";
 import { renderStatus } from "@/utils/renderStatus";
@@ -16,10 +25,17 @@ import { FontSize, Numeric } from "@/constants/Typography";
 import FlowNav from "@/components/FlowNav";
 import { HeaderBack } from "@/components/AppHeader";
 import { publishExampleDesign } from "@/components/ExamplesSheet";
+import { publishLive } from "@/services/livePresence";
 import { FLOW_STEPS, renderKey, useDesignSession } from "@/contexts/DesignSession";
 import { confirmLeave, notice } from "@/utils/confirm";
-import { setLeaveSaver, setSaveDraftOpener } from "@/utils/leaveSaver";
-import type { Option } from "@/hooks/useConfigureState";
+import {
+  autoSaveHeld,
+  holdAutoSave,
+  setDesignNow,
+  setLeaveSaver,
+  setSaveDraftOpener,
+} from "@/utils/leaveSaver";
+import { engineeringFlags, type Option } from "@/hooks/useConfigureState";
 import {
   blockerTarget,
   hasKeepRegions,
@@ -28,6 +44,7 @@ import {
 } from "@/hooks/useConfigureState";
 import {
   getFullCatalog,
+  getOverrideMark,
   loadDraft,
   saveDraft,
   updateDraft,
@@ -93,13 +110,22 @@ export default function ConfigureScreen() {
     setLastRender,
     reachStep,
     setDraftId: setSessionDraftId,
+    draftId: sessionDraftId,
+    liveAuto,
+    setLiveAuto,
     photoUri,
     setPhotoUri,
     localId,
     draftState: sessionDraftState,
     setDraftState,
     setQuoteDraft,
+    rememberBaseline,
+    setCapture: setSessionCapture,
+    capture: sessionCapture,
   } = useDesignSession();
+  const captureRef = useRef(sessionCapture);
+  captureRef.current = sessionCapture;
+  const watch = useWatch();
 
   // Persists the active wall tab across step navigation so returning to step 5
   // always lands on the last wall the user was editing.
@@ -147,13 +173,24 @@ export default function ConfigureScreen() {
   }, [localId, configure.state]);
   useEffect(() => {
     autoSaveRef.current = autoSaveDraft;
+    designNowRef.current = () => ({
+      stateJson: JSON.stringify(configure.serializeForDraft()),
+      corners: wallCorners,
+    });
   });
   // The Home button saves through this before it leaves, so "your changes are
   // saved" is true there -- see utils/leaveSaver.ts.
   useEffect(() => setLeaveSaver(() => autoSaveRef.current()), []);
+  // ...and reads what is on screen through this, to tell whether anything
+  // changed since the design was opened (ExitToHome's Discard).
+  const designNowRef = useRef(() => ({ stateJson: "", corners: "" }));
+  useEffect(() => setDesignNow(() => designNowRef.current()), []);
   // And the Home dialog's "Save & exit" on a design with no row yet opens the
   // same save box the footer's "Save & exit" does.
   useEffect(() => setSaveDraftOpener(() => setShowSaveModal(true)), []);
+  // A discard that held auto-save on its way out is over once a configurator
+  // mounts again (see holdAutoSave).
+  useEffect(() => holdAutoSave(false), []);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -193,6 +230,17 @@ export default function ConfigureScreen() {
   useEffect(() => {
     if (draftId) setSessionDraftId(draftId);
   }, [draftId]);
+  // ...and the other way: the camera's live row can land AFTER the rep has
+  // already confirmed their points and arrived here (a slow upload). Adopt it,
+  // so the auto-save starts writing to it.
+  useEffect(() => {
+    if (!draftId && sessionDraftId) setDraftId(sessionDraftId);
+  }, [sessionDraftId]);
+
+  // Where the rep is, for a watching manager (services/livePresence).
+  useEffect(() => {
+    publishLive({ step: currentStep, wall: activeWallId });
+  }, [currentStep, activeWallId]);
 
   // ─── Visible step logic ────────────────────────────────────────────────────
   // Step 5 (wall config) is skipped for roof_only (no walls to configure).
@@ -325,6 +373,9 @@ export default function ConfigureScreen() {
     const fetchDraft = async () => {
       try {
         const draft = await loadDraft(params.draftId!);
+        loadedRowRef.current = draft;
+        seenOverrideRef.current =
+          ((draft.draft_state?._meta as Record<string, string> | undefined)?.overrideAt) ?? null;
         if (draft.draft_state) {
           const meta = draft.draft_state._meta as
             | Record<string, string>
@@ -344,7 +395,12 @@ export default function ConfigureScreen() {
           // came in as params (e.g. the user just re-plotted on the camera).
           if (meta?.wall_corners && !params.wall_corners)
             setWallCorners(meta.wall_corners);
-          configure.hydrateFromDraft(draft.draft_state, allOptions);
+          // A live row made by the camera carries _meta and nothing else.
+          // Hydrating it would overwrite this new design's defaults with
+          // "missing = an old draft" fallbacks (pier footings OFF, etc.).
+          if (Object.keys(draft.draft_state).some((k) => k !== "_meta"))
+            configure.hydrateFromDraft(draft.draft_state, allOptions);
+          if (draft.auto_created) setLiveAuto(true);
           // ...then re-apply the CAMERA's presets, for the same reason the
           // points above are skipped when fresh ones arrive: the rep may have
           // just changed the wall count on the photo screen, and the row still
@@ -470,6 +526,8 @@ export default function ConfigureScreen() {
     preset_existing_roof: configure.state.underExistingShape ?? "",
     // Which step the rep was on, so a refresh puts them back there.
     step: String(currentStep),
+    // A watching manager's override: what the rep's screen polls for.
+    ...(watchOverriding(draftId) ? { overrideAt: new Date().toISOString() } : {}),
   });
 
   // Silently persists the current configuration to the draft row, inferring a
@@ -482,7 +540,12 @@ export default function ConfigureScreen() {
   // to refuse the same thing. An auto-save is a convenience and must never be
   // able to replace a real configuration with a blank one - that destroyed two
   // completed sessions (8b59c26f, 89f67fd9).
+  // A PATIO COVER has no product line and no walls BY DESIGN, so it used to
+  // read as empty and was never auto-saved at all (user, 2026-10-15). Choosing
+  // Roof Only is itself a configuration. The camera's preset applies it before
+  // the row loads, which is what startReady is for.
   const looksEmptyConfig = (state: any) =>
+    state.roofStyle !== "roof_only" &&
     !state.selectedProductLine &&
     ((state.walls as unknown[]) || []).length === 0 &&
     (((state.screenRoom as { walls?: unknown[] }) || {}).walls || []).length === 0;
@@ -500,6 +563,8 @@ export default function ConfigureScreen() {
     { create = false }: { create?: boolean } = {},
   ): Promise<string | null> => {
     let activeDraftId = draftId;
+    // A WATCHING manager only looks until they press Override.
+    if (watchReadOnly(activeDraftId)) return activeDraftId;
     try {
       const state = configure.serializeForDraft();
 
@@ -545,6 +610,11 @@ export default function ConfigureScreen() {
           draft_state: draftState,
           ...(house_photo_url ? { house_photo_url } : {}),
         });
+        // A manager's override tells the rep's screen to reload it.
+        if (watchOverriding(activeDraftId)) {
+          pingLive(activeDraftId, "override");
+          markOverrideChange();
+        } else pingLive(activeDraftId, "design");
       } else {
         const result = await saveDraft({
           session_name: name,
@@ -591,26 +661,175 @@ export default function ConfigureScreen() {
   // that one is the baseline rather than a save -- otherwise every open
   // would rewrite the row it just read.
   const savedJsonRef = useRef<string | null>(null);
+  // A MANAGER'S OVERRIDE (watch screen, 2026-10-17): they wrote this row and
+  // pinged "override", so reload it in place. The state change that follows
+  // is theirs, already on the row: the window below keeps it from being
+  // saved straight back as if the rep had made it. Silent on purpose, like
+  // the bell: the manager's chat message says what changed.
+  const adoptUntilRef = useRef(0);
+  // The last override this screen has (the loaded row's, or one it adopted).
+  const seenOverrideRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!draftId) return;
+    let busy = false;
+    const adopt = async () => {
+      // The manager's own device: the watch row feed below does this job.
+      if (busy || getWatch()) return;
+      busy = true;
+      try {
+        const draft = await loadDraft(draftId);
+        if (!draft.draft_state) return;
+        seenOverrideRef.current =
+          ((draft.draft_state._meta as Record<string, string> | undefined)?.overrideAt) ?? seenOverrideRef.current;
+        adoptUntilRef.current = Date.now() + 500;
+        configure.hydrateFromDraft(draft.draft_state, allOptions);
+        setDraftState(draft.draft_state);
+        // The manager may have moved the points: this screen generates from
+        // wallCorners, and the camera restores from the session's capture.
+        const corners = (draft.draft_state._meta as Record<string, string> | undefined)?.wall_corners;
+        if (corners) {
+          setWallCorners(corners);
+          const c = captureRef.current;
+          if (c) setSessionCapture({ ...c, wallCorners: corners });
+        }
+      } catch (e) {
+        console.warn("Could not load the manager's change:", e);
+      } finally {
+        busy = false;
+      }
+    };
+    const off = onLivePing((p) => p.id === draftId && p.kind === "override" && void adopt());
+    // THE FALLBACK, and it is not optional (user, 2026-10-17: the rep only
+    // saw an override after a refresh). The ping rides a socket that can be
+    // down; every other live view also polls. One jsonb path every 3s.
+    const t = setInterval(async () => {
+      try {
+        const mark = await getOverrideMark(draftId);
+        if (mark && mark !== seenOverrideRef.current) void adopt();
+      } catch {
+        // No signal: the next tick tries again.
+      }
+    }, 3000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, [draftId, allOptions]);
+  // The row exactly as loadDraft returned it, for the Home button's Discard.
+  const loadedRowRef = useRef<Awaited<ReturnType<typeof loadDraft>> | null>(null);
   useEffect(() => {
     if (!startReady || !navigation.isFocused()) return;
     const state = configure.serializeForDraft();
     if (looksEmptyConfig(state)) return;
     const json = JSON.stringify([state, currentStep]);
-    if (draftId && savedJsonRef.current === null) {
+    // A live auto row has no "as opened" state worth keeping: Discard deletes
+    // it rather than writing a baseline back, and the first change must SAVE.
+    if (draftId && savedJsonRef.current === null && !liveAuto) {
+      savedJsonRef.current = json;
+      // THE DESIGN AS THE REP OPENED IT, so Home can offer to discard what
+      // changed since. Here and not in fetchDraft because the comparison needs
+      // the HYDRATED serialization: an older draft gains default keys on
+      // hydrate, and those are not the rep's changes. rememberBaseline keeps
+      // the first copy per row, so re-entering this screen mid-visit (Tweak and
+      // the flow menu both mount it fresh) never moves it.
+      const row = loadedRowRef.current;
+      if (row && row.id === draftId && row.draft_state) {
+        const meta = (row.draft_state._meta ?? {}) as Record<string, string>;
+        rememberBaseline({
+          id: row.id,
+          draftState: row.draft_state,
+          sessionName: row.session_name ?? "",
+          housePhotoUrl: row.house_photo_url ?? null,
+          activeCheckpoint: row.active_checkpoint ?? null,
+          renders: [
+            ...(row.render_urls ?? []),
+            ...(row.render_url ? [row.render_url] : []),
+            ...(lastRender?.renderUrls ?? []),
+          ],
+          totalPrice: row.total_price,
+          stateJson: JSON.stringify(state),
+          corners: meta.wall_corners ?? "",
+        });
+      }
+      return;
+    }
+    if (Date.now() < adoptUntilRef.current) {
       savedJsonRef.current = json;
       return;
     }
     if (json === savedJsonRef.current) return;
+    if (watchReadOnly(draftId)) {
+      savedJsonRef.current = json;
+      return;
+    }
     const t = setTimeout(
       () => {
-        if (!navigation.isFocused()) return;
+        pendingSaveRef.current = null;
+        if (!navigation.isFocused() || autoSaveHeld()) return;
         savedJsonRef.current = json;
         void autoSaveRef.current();
       },
-      draftId ? 3000 : 600,
+      // 1.5s to the row: a manager may be watching live (2026-10-15).
+      draftId ? 800 : 600,
     );
+    pendingSaveRef.current = { t, json };
     return () => clearTimeout(t);
   }, [configure.state, currentStep, draftId, startReady]);
+
+  // RE-PLOTTED POINTS SAVE AT ONCE (2026-10-17). Confirm on the camera lands
+  // here with params.wall_corners and an unchanged config, so the change-driven
+  // save above never fired: the row kept the old points until the next edit,
+  // and a watching manager (or the rep, after a manager's Override) never saw
+  // the move.
+  const savedCornersRef = useRef(false);
+  useEffect(() => {
+    if (!startReady || !draftId || !params.wall_corners || savedCornersRef.current) return;
+    const row = loadedRowRef.current;
+    if (!row || (row.draft_state?._meta as Record<string, string> | undefined)?.wall_corners === params.wall_corners) return;
+    savedCornersRef.current = true;
+    void autoSaveRef.current();
+  }, [startReady, draftId]);
+
+  // Done under Override must land the last edit before going read-only.
+  const pendingSaveRef = useRef<{ t: ReturnType<typeof setTimeout>; json: string } | null>(null);
+  useEffect(
+    () =>
+      onOverrideFlush(async () => {
+        const p = pendingSaveRef.current;
+        if (!p) return;
+        clearTimeout(p.t);
+        pendingSaveRef.current = null;
+        savedJsonRef.current = p.json;
+        await autoSaveRef.current();
+      }),
+    [],
+  );
+
+  // WATCHING (2026-10-17): the rep's row, live. The WatchBar polls it; adopt
+  // each new copy unless the manager has an edit of their own on its way.
+  // Following moves this screen to the rep's step and wall.
+  const adoptedRef = useRef("");
+  const watchRow = watch && watch.id === draftId ? watch.row : null;
+  useEffect(() => {
+    const ds = watchRow?.draft_state;
+    if (!ds || !Object.keys(ds).some((k) => k !== "_meta")) return;
+    if (pendingSaveRef.current) return;
+    const json = JSON.stringify(ds);
+    if (json === adoptedRef.current) return;
+    adoptedRef.current = json;
+    adoptUntilRef.current = Date.now() + 500;
+    configure.hydrateFromDraft(ds, allOptions);
+    // Not under Override: then the points here may be ones the manager just
+    // confirmed on the camera, newer than the row (they would save the old).
+    const corners = (ds._meta as Record<string, string> | undefined)?.wall_corners;
+    if (corners && !watch?.override) setWallCorners(corners);
+  }, [watchRow?.draft_state, allOptions]);
+  useEffect(() => {
+    const live = watchRow?.live;
+    if (!watch?.follow || live?.screen !== "configure") return;
+    if (live.step) setCurrentStep(live.step);
+    if (live.wall === "A" || live.wall === "B" || live.wall === "C") setActiveWallId(live.wall);
+  }, [watch?.follow, watchRow?.live?.step, watchRow?.live?.wall, watchRow?.live?.screen]);
 
   const savingDraftRef = useRef(false);
   const handleSaveDraft = async (name: string) => {
@@ -632,6 +851,8 @@ export default function ConfigureScreen() {
           session_name: name,
           draft_state: draftState,
           ...(house_photo_url ? { house_photo_url } : {}),
+          // The rep pressed Save: a live auto row becomes a real session.
+          confirm: true,
         });
       } else {
         const result = await saveDraft({
@@ -641,6 +862,8 @@ export default function ConfigureScreen() {
         });
         setDraftId(result.id);
       }
+      setLiveAuto(false);
+      pingLive(draftId, "design");
 
       setSessionName(name);
       setShowSaveModal(false);
@@ -790,7 +1013,7 @@ export default function ConfigureScreen() {
   };
 
   const runGenerate = async (dest: "preview" | "scene" | "generate") => {
-    if (!configure.canGenerate(wallCorners)) return;
+    if (!(dest === "generate" ? configure.canGenerate : configure.canPreview)(wallCorners)) return;
 
     // Only GENERATING may create a row, and only because the render needs one
     // to hang on. The preview is a free 3D composite that touches no session
@@ -799,6 +1022,8 @@ export default function ConfigureScreen() {
     // the work is published to the shared session, so the preview's own
     // Generate button still has the whole configuration behind it.
     const activeDraftId = await autoSaveDraft({ create: dest === "generate" });
+    // Generating commits the design: the server clears auto_created on start.
+    if (dest === "generate") setLiveAuto(false);
 
     const total = configure.calculateTotal(allOptions);
     const breakdown = configure.buildPriceBreakdown(allOptions);
@@ -855,6 +1080,12 @@ export default function ConfigureScreen() {
           draftId: activeDraftId ?? "",
           wall_corners: wallCorners,
           renderKey: key,
+          // What engineering refuses, so the preview's own Generate stays shut.
+          engBlocked: JSON.stringify(
+            engineeringFlags(configure.state)
+              .filter((f) => !f.override)
+              .map((f) => `Step ${f.step}: ${f.message}`),
+          ),
         },
       });
 
@@ -1094,13 +1325,13 @@ export default function ConfigureScreen() {
         <View style={[styles.footerRow, screenW < 380 && styles.footerRowStack]}>
           <View style={styles.footerTotal}>
             <Text style={styles.footerTotalLabel}>Total</Text>
-            <Money style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
+            <Money hideKey="total" style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
           </View>
 
           <View style={styles.footerActions}>
             {roomy && (
               <Button
-                label={draftId ? "Update draft & exit" : "Save & exit"}
+                label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
                 icon="bookmark"
                 variant="ghost"
                 size="lg"
@@ -1162,7 +1393,7 @@ export default function ConfigureScreen() {
                 variant="tinted"
                 fill={compact}
                 onPress={() => handleGenerate("preview")}
-                disabled={!configure.canGenerate(wallCorners) || isGenerating}
+                disabled={!configure.canPreview(wallCorners) || isGenerating}
               />
               {Platform.OS === "web" && (
                 <Button
@@ -1171,25 +1402,25 @@ export default function ConfigureScreen() {
                   variant="tinted"
                   fill={compact}
                   onPress={() => handleGenerate("scene")}
-                  disabled={!configure.canGenerate(wallCorners) || isGenerating}
+                  disabled={!configure.canPreview(wallCorners) || isGenerating}
                 />
               )}
             </View>
           </View>
         )}
 
-        {(!roomy || (configure.canGenerate(wallCorners) && !isLastStep)) && (
+        {(!roomy || (configure.canPreview(wallCorners) && !isLastStep)) && (
         <View style={styles.minorRow}>
           {!roomy && (
             <Button
-              label={draftId ? "Update draft & exit" : "Save & exit"}
+              label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
               icon="bookmark"
               variant="ghost"
               size="sm"
               onPress={() => setShowSaveModal(true)}
             />
           )}
-          {configure.canGenerate(wallCorners) && !isLastStep && (
+          {configure.canPreview(wallCorners) && !isLastStep && (
             <Button
               label="See it on the photo now"
               icon="image"

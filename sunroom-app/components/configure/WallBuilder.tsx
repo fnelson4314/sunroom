@@ -3,7 +3,7 @@ import ListGroup from "@/components/ui/ListGroup";
 import LineItemRow from "@/components/configure/LineItemRow";
 import WallTabs from "@/components/configure/WallTabs";
 import FrameWidthBox from "@/components/configure/FrameWidthBox";
-import { fitCanvasToBox } from "@/components/configure/wallCanvasMath";
+import { fillPx, fitCanvasToBox, kingPostPx } from "@/components/configure/wallCanvasMath";
 import Collapsible from "@/components/ui/Collapsible";
 import FtInInput from "@/components/ui/FtInInput";
 import LimitNote, { limitField } from "@/components/ui/LimitNote";
@@ -39,10 +39,14 @@ import {
   unitSlides,
   wallTypeColorLabel,
   BLOCKER_ANCHORS,
+  evenUnitsWall,
+  swapWallUnits,
 } from "@/hooks/useConfigureState";
-import React, { useEffect, useState } from "react";
+import { usePhoneCanvasBox } from "@/hooks/useIsPhone";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -51,6 +55,8 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import * as look from "./canvasLook";
+import { GableMullion, RakeFrame } from "./RakeFrame";
 import { SolidFill, SolidStylePicker } from "./solids";
 
 export type PanelSection =
@@ -170,7 +176,14 @@ const GLASS_BLUE = "#b8d9f0";
 // its own siding colour: solid vs glass is a MATERIAL difference, not a unit type.
 const OPER_BLUE = GLASS_BLUE;
 const DOOR_BLUE = GLASS_BLUE;
-const SOLID_COLOR = "#e8dfd0";
+// Warm white: most rooms' solid panels and siding are white, not tan (user).
+const SOLID_COLOR = look.SOLID;
+/** The transparent border round every unit, through which the frame shows. */
+const UNIT_BORDER = 3;
+/** How long a unit is held before it can be dragged to swap (WallCanvas). */
+const HOLD_MS = 350;
+/** The frame between the canvas edge and the units. */
+const CANVAS_PADDING = 12;
 // Stone grey, so a kept column reads as "not ours" beside the blue glass.
 const EXISTING_COLOR = "#9a958c";
 
@@ -268,6 +281,30 @@ function gableDividerXs(
   );
 }
 
+/** The gable/wing box's height, shared by the shape and the wall under it so
+ *  the glass gradient can run from the peak to the floor as one surface. */
+function gableHeightsPx(
+  wallHeightFt: string,
+  mountHeightFt: string,
+  transomHeightIn: string,
+  wallHasTransom: boolean,
+  canvasInnerHeight: number,
+) {
+  const wallH = parseFloat(wallHeightFt) || 0;
+  const mountH = parseFloat(mountHeightFt) || 0;
+  const transomH = (parseFloat(transomHeightIn) || 0) / 12;
+  const excessFt = Math.max(0, wallH - DOOR_HEIGHT_FT);
+  const transomAbsorbs = wallHasTransom && transomH > 0 && excessFt > 0;
+  const effectiveExcess = transomAbsorbs ? 0 : excessFt;
+  const pxPerFt =
+    wallH > 0 ? canvasInnerHeight / wallH : canvasInnerHeight / DOOR_HEIGHT_FT;
+  const riseFromMount = mountH > wallH ? mountH - wallH : 0;
+  const riseFt = riseFromMount > 0 ? riseFromMount : 2.5;
+  const triangleHeightPx = Math.round(riseFt * pxPerFt);
+  const flatSectionPx = Math.round(effectiveExcess * pxPerFt);
+  return { pxPerFt, triangleHeightPx, flatSectionPx, shapeHeight: triangleHeightPx + flatSectionPx };
+}
+
 function GableGlassShape({
   wallId,
   roofStyle,
@@ -281,7 +318,9 @@ function GableGlassShape({
   frameColor,
   canvasInnerHeight,
   dividerXPositions,
+  dividerExtraPx = [],
   kingDivIdx = -1,
+  glassTotalPx,
 }: {
   wallId: "A" | "B" | "C";
   roofStyle: string | null;
@@ -295,64 +334,51 @@ function GableGlassShape({
   frameColor: string;
   canvasInnerHeight: number;
   dividerXPositions?: number[];
+  /** A TYPED frame's extra width at each divider, so the mullion above a
+   *  widened post is widened with it. Only when the panes sit on the units. */
+  dividerExtraPx?: number[];
   kingDivIdx?: number;
+  /** Peak to floor: the span of the wall's one glass gradient. */
+  glassTotalPx?: number;
 }) {
-  const wallH = parseFloat(wallHeightFt) || 0;
-  const mountH = parseFloat(mountHeightFt) || 0;
-  const transomH = (parseFloat(transomHeightIn) || 0) / 12;
-  const excessFt = Math.max(0, wallH - DOOR_HEIGHT_FT);
-  const transomAbsorbs = wallHasTransom && transomH > 0 && excessFt > 0;
-  const effectiveExcess = transomAbsorbs ? 0 : excessFt;
-  const pxPerFt =
-    wallH > 0 ? canvasInnerHeight / wallH : canvasInnerHeight / DOOR_HEIGHT_FT;
-  const riseFromMount = mountH > wallH ? mountH - wallH : 0;
-  const riseFt = riseFromMount > 0 ? riseFromMount : 2.5;
-  const triangleHeightPx = Math.round(riseFt * pxPerFt);
-  const flatSectionPx = Math.round(effectiveExcess * pxPerFt);
-  const shapeHeight = triangleHeightPx + flatSectionPx;
+  const { pxPerFt, triangleHeightPx, flatSectionPx, shapeHeight } = gableHeightsPx(
+    wallHeightFt, mountHeightFt, transomHeightIn, wallHasTransom, canvasInnerHeight,
+  );
   const E =
     shapeHeight > 0 ? ((triangleHeightPx / shapeHeight) * 100).toFixed(1) : "0";
 
-  let clipPath: string;
-  if (wallId === "B") {
-    clipPath =
-      flatSectionPx === 0
-        ? "polygon(50% 0%, 100% 100%, 0% 100%)"
-        : `polygon(50% 0%, 100% ${E}%, 100% 100%, 0% 100%, 0% ${E}%)`;
-  } else if (wallId === "A") {
-    if (roofStyle === "studio") {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(0% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% ${E}%, 100% 100%, 0% 100%, 0% 0%)`;
-    } else {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(100% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% 0%, 100% 100%, 0% 100%, 0% ${E}%)`;
-    }
-  } else {
-    if (roofStyle === "studio") {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(100% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% 0%, 100% 100%, 0% 100%, 0% ${E}%)`;
-    } else {
-      clipPath =
-        flatSectionPx === 0
-          ? "polygon(0% 0%, 100% 100%, 0% 100%)"
-          : `polygon(100% ${E}%, 100% 100%, 0% 100%, 0% 0%)`;
-    }
-  }
+  // One point list feeds the clip AND the rake frame drawn along it.
+  const { clipPath, px } = look.polygon(
+    look.gablePoints(wallId, roofStyle, flatSectionPx === 0, Number(E)),
+    innerWidth,
+    shapeHeight,
+  );
 
   const isSolid = config.glassType === "solid";
-  const glassColor = isSolid ? SOLID_COLOR : GLASS_BLUE;
+  const rake = {
+    clipPath,
+    px,
+    width: innerWidth,
+    height: shapeHeight,
+    // The wall's visible perimeter frame (canvas padding + the unit
+    // border), plus the 1px edge line.
+    member: CANVAS_PADDING + UNIT_BORDER + 1,
+    color: frameColor,
+    edge: look.EDGE,
+    overhang: 0,
+  };
+  rake.overhang = look.eaveOverhang(pxPerFt, rake.member);
+  // Room above for the roof member, which sits ON the slope (RakeFrame).
+  const eaveTop = look.eaveBands(px, rake.width, rake.height, rake.member, rake.overhang).top;
 
   return (
     <View
       style={{
         width: innerWidth,
         height: shapeHeight,
+        marginTop: eaveTop,
+        // Above the wall: the roof band laps over its top corner.
+        zIndex: 1,
         backgroundColor: "transparent",
       }}
     >
@@ -375,7 +401,9 @@ function GableGlassShape({
             width={innerWidth}
             height={shapeHeight}
             material={config.solidStyle ?? "panel"}
-            areaHeightIn={String(Math.round(riseFt * 12))}
+            // The whole shape, flat base included: the rise alone stretched
+            // the boards whenever the shape has a flat section.
+            areaHeightIn={String(Math.round((shapeHeight / pxPerFt) * 12))}
             baseColor={SOLID_COLOR}
           />
         ) : (
@@ -386,7 +414,7 @@ function GableGlassShape({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: glassColor,
+              ...look.glassSlice(0, shapeHeight / (glassTotalPx || shapeHeight)),
             }}
           />
         )}
@@ -394,30 +422,41 @@ function GableGlassShape({
             lines up with the frame beneath it (user request). One per wall divider;
             the one nearest centre is the KING, the rest DECOR pane dividers. Mirrors
             buildGable in scene.html — keep the two in sync. */}
-        {(() => {
-          const KING = Math.round(frameWidth * 1.7);
-          const DECOR = Math.max(1, Math.round(frameWidth * 1.0));
+        {/* The rake's edge line goes UNDER the mullions (see RakeFrame). */}
+        <RakeFrame {...rake} layer="edge" />
+        {/* A SOLID GABLE is one sheet with no frames on it, as scene.html's
+            buildGable draws it (mullions are glass only there). A solid WING
+            keeps its panes: buildWing draws them whatever the material, and
+            the rep's pane count has to show (user, 2026-10-19). */}
+        {(!isSolid || wallId !== "B") && (() => {
+          // The SAME visible width as the divider under it: a wall divider
+          // shows its own width plus each unit's 3px border on either side
+          // (UNIT_BORDER), and the mullion carries the glass's 1px edge
+          // line on both faces. Drawn at the bare divider width, every gable
+          // mullion read thinner than the post it continues (user).
+          const pad = 2 * UNIT_BORDER + 2;
+          const KING = kingPostPx(frameWidth).width + pad;
+          const DECOR = frameWidth + pad;
           const divs = dividerXPositions ?? [];
           const mullions: { x: number; w: number }[] = divs.map((x, i) => ({
             x,
-            w: i === kingDivIdx ? KING : DECOR,
+            w: (i === kingDivIdx ? KING : DECOR) + (dividerExtraPx[i] ?? 0),
           }));
           return mullions.map((m, i) => (
-            <View
+            // Whole pixels: a centre rounded first and then shifted by half
+            // an odd width put both edges on .5 and drew the mullion blurred
+            // and fatter than the divider below it.
+            <GableMullion
               key={i}
-              style={{
-                position: "absolute",
-                left: m.x,
-                top: 0,
-                bottom: 0,
-                width: m.w,
-                backgroundColor: frameColor,
-                transform: [{ translateX: -m.w / 2 }],
-              }}
+              left={Math.round(m.x - m.w / 2)}
+              width={m.w}
+              color={frameColor}
+              edge={look.EDGE}
             />
           ));
         })()}
       </View>
+      <RakeFrame {...rake} />
     </View>
   );
 }
@@ -441,6 +480,9 @@ function PanelUnit({
   onPress,
   slideDir,
   onToggleSlide,
+  glassSpan,
+  onLongPress,
+  extraStyle,
 }: {
   panelTypeId: string;
   materials: UnitMaterials;
@@ -461,6 +503,13 @@ function PanelUnit({
   /** Set only on a unit that actually slides; absent hides the control. */
   slideDir?: SlideDir;
   onToggleSlide?: () => void;
+  /** Where this unit sits in the wall's one glass gradient: px of gable above
+   *  it, and the peak-to-floor total. */
+  glassSpan?: { offset: number; total: number };
+  /** Hold to pick the unit up (drag-to-swap, WallCanvas). */
+  onLongPress?: (e: any) => void;
+  /** The drag preview's translucency. */
+  extraStyle?: object;
 }) {
   const def = PANEL_TYPES.find((p) => p.id === panelTypeId) ?? PANEL_TYPES[0];
   if (panelTypeId === "existing") {
@@ -470,9 +519,13 @@ function PanelUnit({
           styles.unit,
           isSelected && styles.unitSelected,
           unitWidthPx !== undefined ? { flex: undefined, width: unitWidthPx } : {},
-          { backgroundColor: EXISTING_COLOR, alignItems: "center", justifyContent: "center" },
+          look.existing,
+          { alignItems: "center", justifyContent: "center" },
+          extraStyle,
         ]}
         onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={HOLD_MS}
         activeOpacity={0.75}
       >
         <Text style={styles.existingLabel} numberOfLines={1}>
@@ -501,12 +554,6 @@ function PanelUnit({
     canvasInnerHeight -
     (unitHasTransom ? transomPx + DIVIDER_H : 0) -
     (unitHasKneewall ? kneewallPx + DIVIDER_H : 0);
-  const glassSec: PanelSection = def.sections.includes("glass-op")
-    ? "glass-op"
-    : def.sections.includes("door")
-      ? "door"
-      : "glass";
-  const glassBg = SECTION_BG[glassSec];
   const showGlassDivider =
     isOperational || (isDoor && DOOR_STYLES_WITH_SPLIT.includes(doorStyle));
   // Which half is the moving one. The pane that does NOT move is dimmed, so
@@ -515,10 +562,22 @@ function PanelUnit({
   const movingSide = slideDir ? operableSideFor(slideDir) : null;
   // Where the glass band sits inside the unit, for the arrow that floats on it.
   const glassTop = unitHasTransom ? transomPx + DIVIDER_H : 0;
+  const kneeTop = glassTop + glassPx + DIVIDER_H;
+  // This pane's slice of the wall's one gradient (see look.glassSlice).
+  const span = glassSpan ?? { offset: 0, total: canvasInnerHeight };
+  const g = (top: number, h: number) =>
+    look.glassSlice((span.offset + top) / span.total, (span.offset + top + h) / span.total);
+  const transomGlass = g(0, transomPx);
+  const paneGlass = g(glassTop, glassPx);
+  const kneeGlass = g(kneeTop, kneewallPx);
+  // Solids take a fixed width, so it has to be the unit's INNER width (inside
+  // its transparent border), split around the divider exactly as the flex:1
+  // glass halves are. Half the OUTER width put a solid split ~6px right of the
+  // window's meeting stile above it.
+  const innerW = (unitWidthPx ?? 80) - 2 * UNIT_BORDER;
+  const halfInnerW = (innerW - frameWidth) / 2;
   // The screen builder's proportion, so the two doors look related.
   const handleH = Math.max(6, Math.round(glassPx * 0.14));
-  const transomBg = materials.transom === "solid" ? SOLID_COLOR : GLASS_BLUE;
-  const kneewallBg = materials.kneewall === "solid" ? SOLID_COLOR : GLASS_BLUE;
 
   return (
     <TouchableOpacity
@@ -528,8 +587,11 @@ function PanelUnit({
         unitWidthPx !== undefined
           ? { flex: undefined, width: unitWidthPx }
           : {},
+        extraStyle,
       ]}
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={HOLD_MS}
       activeOpacity={0.75}
     >
       {unitHasTransom && (
@@ -543,7 +605,7 @@ function PanelUnit({
             >
               {materials.transom === "solid" ? (
                 <SolidFill
-                  width={(unitWidthPx ?? 80) / 2}
+                  width={halfInnerW}
                   height={transomPx}
                   material={transomSolidStyle}
                   areaHeightIn={transomHeightIn || "18"}
@@ -551,7 +613,7 @@ function PanelUnit({
                 />
               ) : (
                 <View
-                  style={[styles.sectionHalf, { backgroundColor: transomBg }]}
+                  style={[styles.sectionHalf, transomGlass]}
                 />
               )}
               <View
@@ -559,7 +621,7 @@ function PanelUnit({
               />
               {materials.transom === "solid" ? (
                 <SolidFill
-                  width={(unitWidthPx ?? 80) / 2}
+                  width={halfInnerW}
                   height={transomPx}
                   material={transomSolidStyle}
                   areaHeightIn={transomHeightIn || "18"}
@@ -567,13 +629,13 @@ function PanelUnit({
                 />
               ) : (
                 <View
-                  style={[styles.sectionHalf, { backgroundColor: transomBg }]}
+                  style={[styles.sectionHalf, transomGlass]}
                 />
               )}
             </View>
           ) : materials.transom === "solid" ? (
             <SolidFill
-              width={unitWidthPx ?? 80}
+              width={innerW}
               height={transomPx}
               material={transomSolidStyle}
               areaHeightIn={transomHeightIn || "18"}
@@ -584,7 +646,7 @@ function PanelUnit({
               style={{
                 height: transomPx,
                 flexShrink: 0,
-                backgroundColor: transomBg,
+                ...transomGlass,
               }}
             />
           )}
@@ -595,17 +657,17 @@ function PanelUnit({
       )}
       {showGlassDivider ? (
         <View style={[styles.sectionSplit, { height: glassPx, flexShrink: 0 }]}>
-          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]}>
+          <View style={[styles.sectionHalf, paneGlass]}>
             {movingSide === "right" && <View style={styles.fixedPaneDim} />}
           </View>
           <View style={{ width: frameWidth, backgroundColor: frameColor }} />
-          <View style={[styles.sectionHalf, { backgroundColor: glassBg }]}>
+          <View style={[styles.sectionHalf, paneGlass]}>
             {movingSide === "left" && <View style={styles.fixedPaneDim} />}
           </View>
         </View>
       ) : (
         <View
-          style={{ height: glassPx, flexShrink: 0, backgroundColor: glassBg }}
+          style={{ height: glassPx, flexShrink: 0, ...paneGlass }}
         />
       )}
       {isDoor && doorStyle !== "sliding" && (
@@ -617,10 +679,14 @@ function PanelUnit({
           style={[
             styles.doorLeaf,
             {
-              top: glassTop + 2,
-              height: Math.max(0, glassPx - 4),
+              // FLUSH with the opening: an inset left a hairline of glass
+              // between the door's frame and the wall's (user, 2026-10-20).
+              top: glassTop,
+              height: Math.max(0, glassPx),
               borderColor: frameColor,
             },
+            // An entry door is a heavier leaf than a storm door's.
+            doorStyle === "entry" && { borderWidth: 6 },
           ]}
         >
           {doorStyle === "french" ? (
@@ -630,9 +696,21 @@ function PanelUnit({
               <View style={[styles.doorHandle, { height: handleH }]} />
               <View style={[styles.doorHandle, { height: handleH }]} />
             </View>
+          ) : doorStyle === "entry" ? (
+            // A round knob with a smaller deadbolt above it: a vertical pull
+            // is what a sliding door wears (user, 2026-10-20).
+            <View style={[styles.doorHandleEdge, styles.entryHardware]}>
+              <View style={[styles.doorKnob, styles.deadbolt]} />
+              <View style={styles.doorKnob} />
+            </View>
           ) : (
+            // Storm door: a short sideways lever, half the old pull's length.
             <View
-              style={[styles.doorHandle, styles.doorHandleEdge, { height: handleH }]}
+              style={[
+                styles.doorHandle,
+                styles.doorHandleEdge,
+                { height: 4, width: Math.max(5, Math.round(handleH / 2)) },
+              ]}
             />
           )}
         </View>
@@ -675,7 +753,7 @@ function PanelUnit({
             >
               {materials.kneewall === "solid" ? (
                 <SolidFill
-                  width={(unitWidthPx ?? 80) / 2}
+                  width={halfInnerW}
                   height={kneewallPx}
                   material={kneewallSolidStyle}
                   areaHeightIn={kneewallHeightIn || "24"}
@@ -683,7 +761,7 @@ function PanelUnit({
                 />
               ) : (
                 <View
-                  style={[styles.sectionHalf, { backgroundColor: kneewallBg }]}
+                  style={[styles.sectionHalf, kneeGlass]}
                 />
               )}
               <View
@@ -691,7 +769,7 @@ function PanelUnit({
               />
               {materials.kneewall === "solid" ? (
                 <SolidFill
-                  width={(unitWidthPx ?? 80) / 2}
+                  width={halfInnerW}
                   height={kneewallPx}
                   material={kneewallSolidStyle}
                   areaHeightIn={kneewallHeightIn || "24"}
@@ -699,13 +777,13 @@ function PanelUnit({
                 />
               ) : (
                 <View
-                  style={[styles.sectionHalf, { backgroundColor: kneewallBg }]}
+                  style={[styles.sectionHalf, kneeGlass]}
                 />
               )}
             </View>
           ) : materials.kneewall === "solid" ? (
             <SolidFill
-              width={unitWidthPx ?? 80}
+              width={innerW}
               height={kneewallPx}
               material={kneewallSolidStyle}
               areaHeightIn={kneewallHeightIn || "24"}
@@ -716,13 +794,29 @@ function PanelUnit({
               style={{
                 height: kneewallPx,
                 flexShrink: 0,
-                backgroundColor: kneewallBg,
+                ...kneeGlass,
               }}
             />
           )}
         </>
       )}
     </TouchableOpacity>
+  );
+}
+
+/** A KEEP gap on the wall drawing: the stone/column the room is built around,
+ *  in the same hatch an Existing unit used. Drawn over the gap's frame pixels,
+ *  so it never moves the units (the canvas is a scale drawing). */
+function KeepBlock({ style }: { style: object }) {
+  return (
+    <View
+      pointerEvents="none"
+      style={[{ position: "absolute", alignItems: "center", justifyContent: "center", overflow: "hidden" }, look.existing, style]}
+    >
+      <Text style={styles.keepLabel} numberOfLines={1}>
+        Keep
+      </Text>
+    </View>
   );
 }
 
@@ -816,8 +910,6 @@ function PanelPickerModal({
   onMaterialChange,
   onSolidStyleChange,
   onDoorStyleChange,
-  currentSlideDir,
-  onToggleSlideDir,
   onUnitTransomHeightChange,
   onUnitKneewallHeightChange,
   onClose,
@@ -843,8 +935,6 @@ function PanelPickerModal({
   onMaterialChange: (f: "transom" | "kneewall", m: "glass" | "solid") => void;
   onSolidStyleChange: (f: "transom" | "kneewall", m: SolidMaterial) => void;
   onDoorStyleChange: (s: DoorStyle) => void;
-  currentSlideDir: SlideDir;
-  onToggleSlideDir: (unitIndex: number) => void;
   onUnitTransomHeightChange: (v: string) => void;
   onUnitKneewallHeightChange: (v: string) => void;
   onClose: () => void;
@@ -1011,53 +1101,8 @@ function PanelPickerModal({
                     >
                       {DOOR_STYLE_LABELS[style]}
                     </Text>
-                    {DOOR_STYLES_WITH_SPLIT.includes(style) && (
-                      <Text style={styles.doorStyleSplitBadge}>split</Text>
-                    )}
                   </TouchableOpacity>
                 ))}
-              </View>
-            </View>
-          )}
-          {unitSlides(currentPanelTypeId, currentDoorStyle) && (
-            <View style={styles.doorStyleBlock}>
-              <Text style={styles.materialsTitle}>Which Way It Slides</Text>
-              <Text style={styles.materialsSub}>
-                As the customer sees it, standing outside
-              </Text>
-              <View style={styles.doorStyleRow}>
-                {(["left", "right"] as SlideDir[]).map((dir) => {
-                  const on = currentSlideDir === dir;
-                  return (
-                    <TouchableOpacity
-                      key={dir}
-                      style={[
-                        styles.doorStyleBtn,
-                        on && styles.doorStyleBtnActive,
-                      ]}
-                      onPress={() => {
-                        // A toggle behind two buttons: pressing the one already
-                        // chosen must do NOTHING, or the pair behaves like a
-                        // flip-flop and the rep cannot tell what they picked.
-                        if (!on) onToggleSlideDir(0);
-                      }}
-                    >
-                      <Icon
-                        name={dir === "left" ? "arrow-left" : "arrow-right"}
-                        size={14}
-                        color={on ? Colors.white : Colors.text.secondary}
-                      />
-                      <Text
-                        style={[
-                          styles.doorStyleBtnText,
-                          on && styles.doorStyleBtnTextActive,
-                        ]}
-                      >
-                        Slides {dir}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
               </View>
             </View>
           )}
@@ -1279,7 +1324,7 @@ export function canvasRoofStyle(
  * the contract renders the identical picture with nothing to press.
  */
 export function WallCanvas({
-  wall,
+  wall: wallIn,
   frameWidth,
   frameColor,
   roofStyle,
@@ -1295,6 +1340,7 @@ export function WallCanvas({
   selectedUnit = null,
   onUnitPress,
   onToggleSlide,
+  onSwapUnits,
 }: {
   wall: WallSelection;
   frameWidth: number;
@@ -1313,7 +1359,101 @@ export function WallCanvas({
   selectedUnit?: number | null;
   onUnitPress?: (i: number) => void;
   onToggleSlide?: (i: number) => void;
+  /** Turns on hold-and-drag to swap two units. Web only; absent = no drag
+   *  (the contract's worksheet draws this canvas too). */
+  onSwapUnits?: (a: number, b: number) => void;
 }) {
+  // DRAG TO SWAP. Hold a unit (HOLD_MS; the hold cancels if the finger moves
+  // first, so a page scroll never picks one up), then drag. The empty slot
+  // shows where it came from; over another unit the canvas draws the SWAPPED
+  // wall with both units translucent, so the rep sees the result before
+  // letting go. Released anywhere else, nothing changes.
+  const [drag, setDrag] = useState<{ from: number; over: number | null; x: number; y: number } | null>(null);
+  const dragRef = useRef<{ from: number; over: number | null; grabDX: number; slots: { l: number; r: number }[]; touchTarget: EventTarget | null } | null>(null);
+  const canvasRef = useRef<any>(null);
+  const wrapRef = useRef<any>(null);
+  const slotsRef = useRef<{ l: number; r: number }[]>([]);
+  const onSwapRef = useRef(onSwapUnits);
+  onSwapRef.current = onSwapUnits;
+  const wall = drag && drag.over !== null ? swapWallUnits(wallIn, drag.from, drag.over) : wallIn;
+  const dragging = !!drag;
+  useEffect(() => {
+    if (!dragging || typeof document === "undefined") return;
+    const finish = (commit: boolean) => {
+      const d = dragRef.current;
+      dragRef.current = null;
+      setDrag(null);
+      if (commit && d && d.over !== null) onSwapRef.current?.(d.from, d.over);
+    };
+    const moveTo = (cx: number, cy: number) => {
+      const d = dragRef.current;
+      const c = canvasRef.current?.getBoundingClientRect?.();
+      const w = wrapRef.current?.getBoundingClientRect?.();
+      if (!d || !c || !w) return;
+      const x = cx - c.left;
+      const near = cy > c.top - 40 && cy < c.bottom + 40 && x > -20 && x < c.width + 20;
+      // Bounds at the divider midpoints, so the gap between two units is
+      // never a dead zone. Measured on the layout BEFORE the drag, so the
+      // swapped preview (whose widths can differ) cannot make it flicker.
+      let over: number | null = null;
+      if (near) {
+        over = d.slots.findIndex((sl, i) => {
+          const lo = i === 0 ? -Infinity : (d.slots[i - 1].r + sl.l) / 2;
+          const hi = i === d.slots.length - 1 ? Infinity : (sl.r + d.slots[i + 1].l) / 2;
+          return x >= lo && x < hi;
+        });
+        if (over === d.from || over < 0) over = null;
+      }
+      d.over = over;
+      setDrag({ from: d.from, over, x: cx - w.left - d.grabDX, y: c.top - w.top });
+    };
+    const onMouseMove = (e: MouseEvent) => moveTo(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      // Non-passive, so the page does not scroll under the drag.
+      e.preventDefault();
+      const t = e.touches[0];
+      if (t) moveTo(t.clientX, t.clientY);
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finish(false);
+    };
+    // A touch keeps firing at the element the finger LANDED on, and the drag
+    // unmounts that element (it becomes the empty slot, or a different unit
+    // in the preview), after which its events never bubble to document. So
+    // touch is heard on that element itself (measured: on document the ghost
+    // never moved).
+    const tt: EventTarget = dragRef.current?.touchTarget ?? document;
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onUp);
+    tt.addEventListener("touchmove", onTouchMove as EventListener, { passive: false });
+    tt.addEventListener("touchend", onUp);
+    tt.addEventListener("touchcancel", onCancel);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onUp);
+      tt.removeEventListener("touchmove", onTouchMove as EventListener);
+      tt.removeEventListener("touchend", onUp);
+      tt.removeEventListener("touchcancel", onCancel);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [dragging]);
+  // ponytail: web only; a native build would need a PanResponder version.
+  const canDrag = !!onSwapUnits && Platform.OS === "web" && wallIn.units > 1;
+  const startDrag = (i: number, e: any) => {
+    const ne = e?.nativeEvent ?? {};
+    const cx = ne.clientX ?? ne.changedTouches?.[0]?.clientX ?? ne.touches?.[0]?.clientX ?? ne.pageX;
+    const c = canvasRef.current?.getBoundingClientRect?.();
+    const w = wrapRef.current?.getBoundingClientRect?.();
+    const slot = slotsRef.current[i];
+    if (cx == null || !c || !w || !slot) return;
+    const grabDX = cx - c.left - slot.l;
+    const touchTarget = ne.touches || ne.changedTouches ? ((ne.target as EventTarget) ?? null) : null;
+    dragRef.current = { from: i, over: null, grabDX, slots: slotsRef.current.map((sl) => ({ ...sl })), touchTarget };
+    setDrag({ from: i, over: null, x: cx - w.left - grabDX, y: c.top - w.top });
+  };
   const wallWIn = parseFloat(wall.widthIn || "0") || 0;
   const wallHIn = parseFloat(wall.heightIn || "0") || 0;
   const wallWFt = wallWIn / 12;
@@ -1334,7 +1474,6 @@ export function WallCanvas({
     PANEL_TYPES.find((p) => p.id === ptId)?.sections.includes("transom"),
   );
 
-  const CANVAS_PADDING = 12;
   const availableForUnits =
     canvasWidth - 2 * CANVAS_PADDING - (wall.units - 1) * frameWidth;
   // The BUILT widths -- the same numbers the engineering check judges and the
@@ -1348,8 +1487,12 @@ export function WallCanvas({
   const framesIn = frames.reduce((a, b) => a + b, 0);
   const pxPerIn = availableForUnits / (totalUnitIn + framesIn);
   const framePx = frames.map((f) => Math.round(f * pxPerIn));
-  const unitPixelWidths = Array.from({ length: wall.units }, (_, i) =>
-    Math.max(10, Math.round((built[i] || totalUnitIn / wall.units) * pxPerIn)),
+  // Whole pixels that fill the row EXACTLY, so both side frames are the
+  // canvas padding and nothing else (fillPx).
+  const unitPixelWidths = fillPx(
+    Array.from({ length: wall.units }, (_, i) => built[i] || totalUnitIn / wall.units),
+    availableForUnits - framePx.reduce((a, b) => a + b, 0),
+    10,
   );
 
   // Every between-unit divider x-position on the canvas (one per unit boundary),
@@ -1362,7 +1505,7 @@ export function WallCanvas({
       cumX += unitPixelWidths[i];
       if (i < unitPixelWidths.length - 1) {
         const gap = frameWidth + framePx[i + 1];
-        unitDivXPositions.push(Math.round(cumX + gap / 2));
+        unitDivXPositions.push(cumX + gap / 2);
         cumX += gap;
       }
     }
@@ -1400,9 +1543,68 @@ export function WallCanvas({
     gableKingIdx >= 0
       ? unitDivXPositions.indexOf(gableDivXPositions[gableKingIdx])
       : -1;
+  const king = kingPostPx(frameWidth);
+  if (kingDivIdx >= 0) {
+    unitPixelWidths[kingDivIdx] -= king.half;
+    unitPixelWidths[kingDivIdx + 1] -= king.half;
+  }
+
+  // Each unit's left/right in canvas px, for the drag's hit test.
+  const slots: { l: number; r: number }[] = [];
+  {
+    let x = CANVAS_PADDING + framePx[0];
+    for (let i = 0; i < wall.units; i++) {
+      if (i > 0) x += (i - 1 === kingDivIdx ? king.width : frameWidth) + framePx[i];
+      slots.push({ l: x, r: x + unitPixelWidths[i] });
+      x += unitPixelWidths[i];
+    }
+  }
+  if (!drag) slotsRef.current = slots;
+
+  // ONE glass gradient from the gable's peak to the floor: the gable's box,
+  // then the frame band under it, then the units.
+  const gableTransomIn = wall.unitTransomHeights[0] || defaultTransomHeightIn;
+  const gablePx = wall.gableGlass
+    ? gableHeightsPx(
+        wallHeightFtStr,
+        String((parseFloat(mountHeight) || 0) / 12),
+        gableTransomIn,
+        wallHasTransom,
+        canvasInnerHeight,
+      ).shapeHeight
+    : 0;
+  const glassOffset = gablePx ? gablePx + CANVAS_PADDING : 0;
+  const glassSpan = { offset: glassOffset, total: glassOffset + canvasInnerHeight };
+
+  const unitProps = (w: WallSelection, i: number) => {
+    const ptId = w.panelTypes[i];
+    const doorStyle: DoorStyle = w.unitDoorStyles[i] ?? "sliding";
+    return {
+      panelTypeId: ptId,
+      materials: w.unitMaterials[i] ?? { transom: "glass" as const, kneewall: "glass" as const },
+      splitTransom: w.splitTransom,
+      splitKneewall: w.splitKneewall,
+      doorStyle,
+      frameWidth,
+      frameColor,
+      wallHeightFt: wallHeightFtStr,
+      transomHeightIn: w.unitTransomHeights[i] || defaultTransomHeightIn,
+      kneewallHeightIn: w.unitKneewallHeights[i] || defaultKneewallHeightIn,
+      canvasInnerHeight,
+      glassSpan,
+      transomSolidStyle,
+      kneewallSolidStyle,
+      slideDir: unitSlides(ptId, doorStyle) ? (w.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR) : undefined,
+    };
+  };
+  const swapping = !!drag && drag.over !== null;
+  const ghostW = drag ? slotsRef.current[drag.from].r - slotsRef.current[drag.from].l : 0;
 
   return (
-    <View style={{ alignItems: "center" }}>
+    <View
+      ref={wrapRef}
+      style={[{ alignItems: "center" }, canDrag ? ({ userSelect: "none" } as object) : null]}
+    >
       {wall.gableGlass && (
         <GableGlassShape
           wallId={wall.id}
@@ -1410,9 +1612,7 @@ export function WallCanvas({
           wallHeightFt={wallHeightFtStr}
           // mountHeight state is INCHES; this prop parses as feet
           mountHeightFt={String((parseFloat(mountHeight) || 0) / 12)}
-          transomHeightIn={
-            wall.unitTransomHeights[0] || defaultTransomHeightIn
-          }
+          transomHeightIn={gableTransomIn}
           wallHasTransom={wallHasTransom}
           config={{ ...wall.gableGlass, solidStyle: wingSolidStyle }}
           innerWidth={canvasWidth}
@@ -1420,18 +1620,29 @@ export function WallCanvas({
           frameColor={frameColor}
           canvasInnerHeight={canvasInnerHeight}
           dividerXPositions={gableDivXPositions}
+          // Same array = the panes sit on the unit dividers, so each mullion
+          // continues a divider and takes its typed frame width too.
+          dividerExtraPx={
+            gableDivXPositions === unitDivXPositions
+              ? framePx.slice(1, wall.units)
+              : []
+          }
           kingDivIdx={gableKingIdx}
+          glassTotalPx={glassSpan.total}
         />
       )}
       <View
+        ref={canvasRef}
         style={{
           width: canvasWidth,
           height: canvasHeight,
-          backgroundColor: frameColor,
-          borderTopLeftRadius: wall.gableGlass ? 0 : 8,
-          borderTopRightRadius: wall.gableGlass ? 0 : 8,
-          borderBottomLeftRadius: 8,
-          borderBottomRightRadius: 8,
+          // A gable or wing sits on this frame: no line along the top, so
+          // the two frames read as one.
+          ...look.frameBody(frameColor, !!wall.gableGlass),
+          // Tuck 1px under the gable: its clip-path softens its own bottom
+          // row of pixels, which showed the page through as a white hairline
+          // along the joint. The screen builder has always done this.
+          ...(wall.gableGlass ? { marginTop: -1 } : {}),
           overflow: "hidden",
         }}
       >
@@ -1444,14 +1655,17 @@ export function WallCanvas({
             },
           ]}
         >
-          {wall.panelTypes.map((ptId, i) => {
-            const effectiveTransomH =
-              wall.unitTransomHeights[i] || defaultTransomHeightIn;
-            const effectiveKneewallH =
-              wall.unitKneewallHeights[i] ||
-              defaultKneewallHeightIn;
-            const doorStyle: DoorStyle =
-              wall.unitDoorStyles[i] ?? "sliding";
+          {/* KEEP at a wall END: the object runs out to the corner post. */}
+          {wall.frameKeep?.[0] && framePx[0] > 0 && (
+            <KeepBlock style={{ top: CANVAS_PADDING, bottom: CANVAS_PADDING, left: CANVAS_PADDING, width: framePx[0] }} />
+          )}
+          {wall.frameKeep?.[wall.units] && framePx[wall.units] > 0 && (
+            <KeepBlock style={{ top: CANVAS_PADDING, bottom: CANVAS_PADDING, right: CANVAS_PADDING, width: framePx[wall.units] }} />
+          )}
+          {wall.panelTypes.map((_ptId, i) => {
+            const p = unitProps(wall, i);
+            const picked = !!drag && i === drag.from;
+            const previewed = swapping && (i === drag!.from || i === drag!.over);
             return (
               <React.Fragment key={i}>
                 {i > 0 && (
@@ -1460,51 +1674,62 @@ export function WallCanvas({
                       styles.unitDivider,
                       {
                         width:
-                          (i - 1 === kingDivIdx
-                            ? Math.round(frameWidth * 1.7)
-                            : frameWidth) + framePx[i],
+                          (i - 1 === kingDivIdx ? king.width : frameWidth) +
+                          framePx[i],
                         backgroundColor: frameColor,
                       },
                     ]}
+                  >
+                    {wall.frameKeep?.[i] && framePx[i] > 0 && (
+                      // A KEEP gap: the object, with a post either side.
+                      <KeepBlock
+                        style={{
+                          top: 0,
+                          bottom: 0,
+                          left: (i - 1 === kingDivIdx ? king.width : frameWidth) / 2,
+                          width: framePx[i],
+                        }}
+                      />
+                    )}
+                  </View>
+                )}
+                {picked && !swapping ? (
+                  // Where the unit came from, empty until it lands somewhere.
+                  <View style={[styles.dragHole, { width: unitPixelWidths[i] }]} />
+                ) : (
+                  <PanelUnit
+                    {...p}
+                    isSelected={!drag && selectedUnit === i}
+                    unitWidthPx={unitPixelWidths[i]}
+                    onPress={() => onUnitPress?.(i)}
+                    onLongPress={canDrag ? (e) => startDrag(i, e) : undefined}
+                    onToggleSlide={() => onToggleSlide?.(i)}
+                    extraStyle={previewed ? styles.dragPreview : undefined}
                   />
                 )}
-                <PanelUnit
-                  panelTypeId={ptId}
-                  materials={
-                    wall.unitMaterials[i] ?? {
-                      transom: "glass",
-                      kneewall: "glass",
-                    }
-                  }
-                  isSelected={selectedUnit === i}
-                  splitTransom={wall.splitTransom}
-                  splitKneewall={wall.splitKneewall}
-                  doorStyle={doorStyle}
-                  frameWidth={frameWidth}
-                  frameColor={frameColor}
-                  wallHeightFt={wallHeightFtStr}
-                  transomHeightIn={effectiveTransomH}
-                  kneewallHeightIn={effectiveKneewallH}
-                  canvasInnerHeight={canvasInnerHeight}
-                  unitWidthPx={unitPixelWidths[i]}
-                  transomSolidStyle={transomSolidStyle}
-                  kneewallSolidStyle={kneewallSolidStyle}
-                  onPress={() => onUnitPress?.(i)}
-                  slideDir={
-                    unitSlides(ptId, doorStyle)
-                      ? (wall.unitSlideDirs?.[i] ??
-                        DEFAULT_SLIDE_DIR)
-                      : undefined
-                  }
-                  onToggleSlide={() =>
-                    onToggleSlide?.(i)
-                  }
-                />
               </React.Fragment>
             );
           })}
         </View>
       </View>
+      {drag && (
+        // The unit under the finger, drawn from the ORIGINAL wall at its own
+        // width, a little lifted.
+        <View
+          pointerEvents="none"
+          style={[
+            styles.dragGhost,
+            { left: drag.x, top: drag.y + 12, width: ghostW, height: canvasInnerHeight },
+          ]}
+        >
+          <PanelUnit
+            {...unitProps(wallIn, drag.from)}
+            isSelected
+            unitWidthPx={ghostW}
+            onPress={() => {}}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -1521,8 +1746,10 @@ interface WallBuilderProps {
    * picks the wall-height limit. Step 5 reads the real state.
    */
   limitFlags?: EngineeringFlag[];
-  /** Offer the "Existing (keep)" unit: under an existing roof, once a KEEP
-   *  object has been traced on the camera screen. */
+  /** Offer KEEP gaps (the frame label toggles Frame/Keep): under an existing
+   *  roof, once a KEEP object has been traced on the camera screen. The old
+   *  Existing UNIT is no longer offered for new picks (user, 2026-10-20: extra
+   *  units the rep never counted); a unit already set to it keeps showing. */
   allowExisting?: boolean;
   roofStyle: string | null;
   mountHeight: string;
@@ -1553,6 +1780,8 @@ interface WallBuilderProps {
   ) => void;
   /** Flip which way ONE unit's operable panel slides. */
   onToggleSlideDir: (wallId: "A" | "B" | "C", unitIndex: number) => void;
+  /** Drag-to-swap on the wall drawing. */
+  onSwapUnits?: (wallId: "A" | "B" | "C", a: number, b: number) => void;
   onWallUnitsChange: (wallId: "A" | "B" | "C", units: number) => void;
   onWallPanelTypeChange: (
     wallId: "A" | "B" | "C",
@@ -1612,6 +1841,8 @@ interface WallBuilderProps {
     gapIndex: number,
     value: string,
   ) => void;
+  /** Flip a gap between a frame and a KEEP object. */
+  onToggleFrameKeep?: (wallId: "A" | "B" | "C", gapIndex: number) => void;
 }
 
 const FRAME_COLORS = {
@@ -1648,6 +1879,7 @@ export default function WallBuilder({
   onSolidMaterialChange,
   onWallUnitWidthChange,
   onWallFrameWidthChange,
+  onToggleFrameKeep,
   onWallTypeSelect,
   onDimensionChange,
   onDefaultTransomHeightChange,
@@ -1659,6 +1891,7 @@ export default function WallBuilder({
   onUnitMaterialChange,
   onUnitDoorStyleChange,
   onToggleSlideDir,
+  onSwapUnits,
   onSplitTransomChange,
   onSplitKneewallChange,
   onGableGlassChange,
@@ -1669,10 +1902,13 @@ export default function WallBuilder({
   wingSolidStyle,
   onSolidStyleChange,
 }: WallBuilderProps) {
+  const phoneCanvas = usePhoneCanvasBox();
   const [modalUnitIndex, setModalUnitIndex] = useState<number | null>(null);
   const [panelDetailsOpen, setPanelDetailsOpen] = useState(true);
 
   const activeWall = walls.find((w) => w.id === activeWallId) ?? walls[0];
+  // The gable wall steps 2 at a time and never goes under 2 (evenUnitsWall).
+  const unitsMin = activeWall && evenUnitsWall(activeWall) ? 2 : 1;
   const frameWidth = DIVIDER_WIDTH[wallSystem ?? "4_inch"] ?? 7;
   const dynamicFrameColor = getFrameColor(wallColor);
 
@@ -1976,9 +2212,9 @@ export default function WallBuilder({
                 <TouchableOpacity
                   style={[
                     styles.unitsBtn,
-                    activeWall.units <= 1 && styles.unitsBtnOff,
+                    activeWall.units <= unitsMin && styles.unitsBtnOff,
                   ]}
-                  disabled={activeWall.units <= 1}
+                  disabled={activeWall.units <= unitsMin}
                   onPress={() =>
                     onWallUnitsChange(activeWall.id, activeWall.units - 1)
                   }
@@ -2312,6 +2548,7 @@ export default function WallBuilder({
           <View style={{ alignItems: "center" }}>
             <WallCanvas
               wall={activeWall}
+              {...phoneCanvas}
               frameWidth={frameWidth}
               frameColor={dynamicFrameColor}
               roofStyle={roofStyle}
@@ -2323,6 +2560,7 @@ export default function WallBuilder({
               wingSolidStyle={wingSolidStyle}
               selectedUnit={modalUnitIndex}
               onUnitPress={(i) => setModalUnitIndex(i)}
+              onSwapUnits={(a, b) => onSwapUnits?.(activeWall.id, a, b)}
               onToggleSlide={(i) => onToggleSlideDir(activeWall.id, i)}
             />
             <View style={styles.canvasFooter} />
@@ -2355,6 +2593,12 @@ export default function WallBuilder({
                           value={activeWall.frameWidths?.[g] ?? ""}
                           flagged={frameFlags.some((f) => f.frameIndex === g)}
                           onChange={(v) => onWallFrameWidthChange(activeWall.id, g, v)}
+                          keep={!!activeWall.frameKeep?.[g]}
+                          onToggleKeep={
+                            allowExisting || activeWall.frameKeep?.[g]
+                              ? () => onToggleFrameKeep?.(activeWall.id, g)
+                              : undefined
+                          }
                         />
                       );
                       if (g === activeWall.units) return frameBox;
@@ -2585,7 +2829,6 @@ export default function WallBuilder({
           unitIndex={modalUnitIndex}
           unitCount={activeWall.units}
           currentPanelTypeId={currentModalPanelTypeId}
-          allowExisting={allowExisting}
           currentMaterials={currentModalMaterials}
           currentDoorStyle={currentModalDoorStyle}
           currentUnitTransomHeight={currentModalTransomHeight}
@@ -2610,12 +2853,6 @@ export default function WallBuilder({
           onSolidStyleChange={(feature, m) => onSolidStyleChange(feature, m)}
           onDoorStyleChange={(style) =>
             onUnitDoorStyleChange(activeWall.id, modalUnitIndex, style)
-          }
-          currentSlideDir={
-            activeWall.unitSlideDirs?.[modalUnitIndex] ?? DEFAULT_SLIDE_DIR
-          }
-          onToggleSlideDir={() =>
-            onToggleSlideDir(activeWall.id, modalUnitIndex)
           }
           onUnitTransomHeightChange={(v) =>
             onUnitTransomHeightChange(activeWall.id, modalUnitIndex, v)
@@ -2860,10 +3097,9 @@ const styles = StyleSheet.create({
   // two stiles, a quarter of the JSX.
   doorLeaf: {
     position: "absolute",
-    left: 2,
-    right: 2,
+    left: 0,
+    right: 0,
     borderWidth: 3,
-    borderRadius: 2,
     justifyContent: "center",
   },
   doorHandlePair: { flexDirection: "row", justifyContent: "center", gap: 9 },
@@ -2878,6 +3114,15 @@ const styles = StyleSheet.create({
   // unit -- consistent and obviously a convention, instead of wrong half the
   // time and looking deliberate.
   doorHandleEdge: { alignSelf: "flex-end", marginRight: 5 },
+  // Big enough to read as hardware, not two dots (user, 2026-10-20).
+  entryHardware: { alignItems: "center", gap: 4 },
+  doorKnob: {
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: DOOR_HANDLE_COLOR,
+  },
+  deadbolt: { width: 7, height: 7, borderRadius: 3.5 },
   // The pane that does NOT move. A wash rather than a different colour, so it
   // works over glass, a tint or a solid without a second palette.
   fixedPaneDim: {
@@ -2885,19 +3130,44 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.10)",
   },
   unit: {
-    borderRadius: 3,
     overflow: "hidden",
     flexDirection: "column",
-    borderWidth: 3,
+    borderWidth: UNIT_BORDER,
     borderColor: "transparent",
   },
   unitSelected: { borderColor: "#e8621a" },
+  keepLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: Colors.white,
+    transform: [{ rotate: "-90deg" }],
+    width: 40,
+    textAlign: "center",
+  },
   existingLabel: {
     fontSize: FontSize.caption,
     fontWeight: "700",
     color: Colors.white,
   },
   sectionDivider: { height: 5, flexShrink: 0 },
+  dragHole: {
+    borderWidth: 2,
+    borderStyle: "dashed",
+    borderColor: Colors.primary,
+    backgroundColor: "rgba(255,255,255,0.45)",
+    borderRadius: 3,
+  },
+  dragPreview: { opacity: 0.5 },
+  dragGhost: {
+    position: "absolute",
+    opacity: 0.9,
+    transform: [{ scale: 1.04 }],
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    zIndex: 10,
+  },
   sectionSplit: { flexDirection: "row", overflow: "hidden" },
   sectionHalf: { flex: 1 },
   unitWidthLbl: { fontSize: FontSize.caption, color: Colors.text.tertiary },
@@ -3116,10 +3386,12 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
-  doorStyleRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  // One row whatever the count (3 on a 4", 4 on a 6"): stacked, a style read
+  // as a second question (user, 2026-10-20).
+  doorStyleRow: { flexDirection: "row", gap: 6 },
   doorStyleBtn: {
     flex: 1,
-    minWidth: "45%",
+    minWidth: 0,
     paddingVertical: 10,
     paddingHorizontal: 8,
     borderRadius: Radius.sm,
@@ -3139,13 +3411,6 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   doorStyleBtnTextActive: { color: Colors.primary },
-  doorStyleSplitBadge: {
-    fontSize: FontSize.micro,
-    fontWeight: "700",
-    color: Colors.text.tertiary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
   gridTitle: { fontSize: FontSize.body, fontWeight: "700", color: Colors.text.primary },
   modalGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   modalOption: {

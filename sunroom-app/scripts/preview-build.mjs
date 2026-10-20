@@ -43,11 +43,14 @@ if (!existsSync(at("services/config.ts"))) {
   console.log("wrote placeholder services/config.ts");
 }
 
+// --clear (below) is load-bearing: EXPO_PUBLIC_API_URL is inlined at build
+// time and Metro caches the bundle, so a preview built right after a
+// production export came out pointed at the REAL api (2026-10-15).
 const out = at("dist-preview");
 rmSync(out, { recursive: true, force: true });
 const exp = spawnSync(
   process.execPath,
-  [at("node_modules/expo/bin/cli"), "export", "-p", "web", "--output-dir", "dist-preview"],
+  [at("node_modules/expo/bin/cli"), "export", "-p", "web", "--output-dir", "dist-preview", "--clear"],
   {
     cwd: root,
     stdio: "inherit",

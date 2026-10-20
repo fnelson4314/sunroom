@@ -8,9 +8,10 @@ import { Brand } from "./Brand";
 // the status colours are the product's own and stay put in both builds.
 //
 // THE JOBS, one each (2026-10 redesign, recoloured 2026-10-11):
-//   chrome   the brand frame: app bar, quote cover, login panel. It IS the
-//            brand's primary (Champion blue; the demo's teal), white type on it.
-//            It was a deep navy for a day and read as someone else's brand.
+//   chrome   the brand frame: app bar, quote cover, login panel, white type on
+//            it. Champion's IS its primary blue: the navy it wore for a day
+//            read as someone else's brand. That navy is the DEMO's frame now
+//            (user, 2026-10-11), so it is a per-brand field again.
 //   primary  "you can press this" and "this is selected", and the headings of
 //            the customer's quote. Nothing decorative.
 //   accent   the brand mark's red: the wordmark's rule, the current flow tab,
@@ -35,7 +36,7 @@ export const Colors = {
   accentDark: Brand.accentDark, // pressed
   accentTint: Brand.accentTint, // light wash
 
-  chrome: Brand.primary, // app bar, quote cover, login panel
+  chrome: Brand.chrome, // app bar, quote cover, login panel
   chromeLine: "rgba(255,255,255,0.22)", // hairlines on the chrome
   chromeText: "rgba(255,255,255,0.82)", // unselected text on the chrome
 

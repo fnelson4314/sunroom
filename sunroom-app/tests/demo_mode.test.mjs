@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const read = (p) => readFileSync(join(APP_ROOT, p), "utf8");
+// Normalized: a Windows checkout is CRLF and the lifts below match on LF.
+const read = (p) => readFileSync(join(APP_ROOT, p), "utf8").replace(/\r\n/g, "\n");
 
 // LIFT demoName out of api.ts rather than mirroring it.
 const api = read("services/api.ts");
@@ -64,10 +65,12 @@ assert.ok(/l\.includes\("insulated"\)/.test(hook), "insulated wall types would l
 
 // Things that must not appear in demo mode at all.
 const quote = read("app/quote.tsx");
-assert.ok(/\{!IS_DEMO && \(\s*<Button\s+label="Export contract"/.test(quote), "contract button not gated");
-assert.ok(/if \(IS_DEMO\) return;\s*if \(!\(rebuiltTotal > 0\)\) return;/.test(quote),
+assert.ok(/\{!IS_DEMO && \(\s*<Button\s+label=\{phone \? "Contract" : "Export contract"\}/.test(quote), "contract button not gated");
+assert.ok(/if \(IS_DEMO\) return;[\s\S]{0,160}?if \(!\(rebuiltTotal > 0\)\) return;/.test(quote),
   "quote would write a placeholder total onto a real row");
-assert.ok(/\{!IS_DEMO && <ExamplesButton \/>\}/.test(read("components/FlowNav.tsx")), "Examples not gated");
+const nav = read("components/FlowNav.tsx");
+assert.ok(/\{inline && !IS_DEMO && <ExamplesButton \/>\}/.test(nav), "Examples not gated");
+assert.ok(/\{!IS_DEMO && <ExamplesRow/.test(nav), "phone menu's Examples not gated");
 assert.ok(/isAdmin: !IS_DEMO &&/.test(read("contexts/Auth.tsx")), "demo mode can still be admin");
 
 // The flag must be read AFTER its key is declared (a TDZ throw reads as "not demo").

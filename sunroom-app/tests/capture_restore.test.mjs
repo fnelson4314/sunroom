@@ -3,6 +3,7 @@
 // it here.
 //   node tests/capture_restore.test.mjs
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 
 function photoBox(overlayW, overlayH, photoAspect) {
   if (photoAspect > overlayW / overlayH) {
@@ -15,7 +16,7 @@ function photoBox(overlayW, overlayH, photoAspect) {
 
 function pointsFromWallCorners(wc) {
   if (!wc) return [];
-  if (wc._6pt) return [...wc._6pt, ...(wc._roofpts ?? [])];
+  if (wc._6pt) return wc._6pt;
   return wc._5pt ?? wc.B ?? [];
 }
 
@@ -32,7 +33,7 @@ const guidePairs = (wallCount) =>
   wallCount === 1
     ? [[0,1],[1,2],[2,3],[3,0]]
     : wallCount === 3
-      ? [[0,1],[1,2],[2,3],[3,0],[2,4],[3,5],[4,5],[4,6],[5,7],[7,0]]
+      ? [[0,1],[1,2],[2,3],[3,0],[2,4],[3,5],[4,5]]
       : [[0,1],[1,2],[2,3],[3,0],[3,4],[2,4],[4,5],[0,5],[1,5]];
 
 // ── 1. The mapping must round trip EXACTLY ───────────────────────────────────
@@ -104,13 +105,8 @@ for (const wc of [{ B: four }]) {
     `wallCount ${count}: every line should draw over its own capture`,
   );
 }
-// A 3-wall capture clips exactly the three lines that need the roof-edge taps
-// (the two corner posts and wall A's top edge), and draws them once it has them.
-assert.strictEqual(drawn(guidePairs(3), 6).length, guidePairs(3).length - 3);
-for (const pair of ["4,6", "5,7", "7,0"]) {
-  assert.ok(!drawn(guidePairs(3), 6).includes(pair), `no ${pair} without a roof edge`);
-  assert.ok(drawn(guidePairs(3), 8).includes(pair), `${pair} draws once it is placed`);
-}
+// A 3-wall capture draws every line from its six points.
+assert.strictEqual(drawn(guidePairs(3), 6).length, guidePairs(3).length);
 // A 2-wall L WITHOUT the corner top clips exactly the three lines that need it.
 assert.strictEqual(drawn(guidePairs(2), 5).length, guidePairs(2).length - 3);
 assert.ok(!drawn(guidePairs(2), 5).includes("0,5"), "no corner-top line without it");
@@ -278,81 +274,45 @@ const clampToPhoto = (x, y, ow, oh, pa) => {
 
 console.log("capture points: placed points drag immediately, adjusting never deletes");
 
-// ── 4. Under-existing 3-wall: the roof-edge taps ─────────────────────────────
-// Points 7-8 mark the EXISTING ROOF'S EDGE above the two front corners. The
-// build cuts the overhang off flush there, so that edge — not the header the
-// six solve points fix — is where the new walls stop.
-// Mirrors getPointCount / buildWallCorners / upperSilhouette in app/camera.tsx.
-const getPointCount = (wallCount, isUnderExisting = false) =>
-  wallCount === 1 ? 4 : wallCount === 3 ? (isUnderExisting ? 8 : 6) : 5;
+// ── 4. Under-existing 3-wall: a free roofline TRACE, like the 2-wall ─────────
+// (user, 2026-10-17). It used to be two fixed taps (points 7-8), which could
+// not follow a studio wing. LIFTED out of app/camera.tsx, not mirrored.
+{
+  const ts = (await import("typescript")).default;
+  const src = readFileSync(new URL("../app/camera.tsx", import.meta.url), "utf8");
+  const lift = (name) => {
+    const i = src.indexOf(`function ${name}(`);
+    assert.ok(i >= 0, name);
+    // Step over the parameter list (it can hold braces in a type), then match the body.
+    let j = src.indexOf("(", i), d = 0;
+    for (; ; j++) { if (src[j] === "(") d++; else if (src[j] === ")" && --d === 0) break; }
+    j = src.indexOf("{", j); d = 0;
+    let k = j;
+    for (; ; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) break; }
+    return src.slice(i, k + 1);
+  };
+  const code = ts.transpileModule(
+    ["getPointCount", "pointsFromWallCorners", "rooflineForTrace"].map(lift).join("\n") +
+      "\nreturn { getPointCount, pointsFromWallCorners, rooflineForTrace };",
+    { compilerOptions: { target: ts.ScriptTarget.ES2020 } },
+  ).outputText;
+  const real = new Function(code)();
 
-assert.strictEqual(getPointCount(3, false), 6, "a new-roof 3-wall stays at 6");
-assert.strictEqual(getPointCount(3, true), 8, "under-existing adds the roof edge");
-assert.strictEqual(getPointCount(2, true), 5, "the 2-wall L traces instead");
-
-// They are stored OUTSIDE _6pt: solveCameraThreeWall maps each index of that
-// array to a fixed world point, so an 8-long _6pt reaches the solver as two
-// correspondences it has no world point for.
-const buildWallCorners3 = (pts) => ({
-  _6pt: pts.slice(0, 6),
-  ...(pts.length > 6 ? { _roofpts: pts.slice(6) } : {}),
-});
-const eight = [[0.3,0.4],[0.7,0.3],[0.7,0.7],[0.3,0.6],[0.5,0.8],[0.2,0.7],[0.5,0.25],[0.2,0.37]];
-const wc8 = buildWallCorners3(eight);
-assert.strictEqual(wc8._6pt.length, 6, "the solver still gets exactly 6");
-assert.strictEqual(wallCountFromWallCorners(wc8), 3);
-// …and come back on reopen, in order, so the rep never re-taps them.
-assert.deepStrictEqual(pointsFromWallCorners(wc8), eight, "8 points round trip");
-// A 6-point capture (no roof edge) is unchanged.
-assert.deepStrictEqual(
-  pointsFromWallCorners(buildWallCorners3(eight.slice(0, 6))),
-  eight.slice(0, 6),
-);
-
-function upperSilhouette(pts) {
-  const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-  const hull = [];
-  for (const p of sorted) {
-    while (hull.length >= 2) {
-      const a = hull[hull.length - 2];
-      const b = hull[hull.length - 1];
-      const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-      if (cross > 0) break;
-      hull.pop();
-    }
-    hull.push(p);
-  }
-  return hull;
+  assert.strictEqual(real.getPointCount(3, true), 6, "3-wall under-existing is the six points, then a trace");
+  assert.strictEqual(real.getPointCount(3, false), 6);
+  const six = [[0.4,0.4],[0.6,0.4],[0.6,0.6],[0.4,0.6],[0.85,0.8],[0.15,0.8]];
+  const trace = [[0.4,0.4],[0.12,0.2],[0.5,0.15],[0.88,0.2],[0.6,0.4]];
+  const wc = { _6pt: six, _roofline: trace };
+  assert.deepStrictEqual(real.pointsFromWallCorners(wc), six);
+  assert.deepStrictEqual(real.rooflineForTrace(wc), trace, "the trace comes back whole, like a 2-wall one");
+  // A capture saved with the old two taps (BC then AB) reopens as a trace,
+  // left to right between the house tops, and no longer as points 7-8.
+  const old = { _6pt: six, _roofpts: [[0.88, 0.2], [0.12, 0.2]], _roofline: [[0.12, 0.2], [0.88, 0.2]] };
+  assert.deepStrictEqual(real.pointsFromWallCorners(old), six, "old roof taps are not capture points any more");
+  assert.deepStrictEqual(real.rooflineForTrace(old), [six[0], [0.12, 0.2], [0.88, 0.2], six[1]]);
+  // The camera must trace on every under-existing capture and never write _roofpts again.
+  assert.ok(/const needsRoofTrace = isUnderExisting;/.test(src), "3-wall under-existing traces");
+  assert.ok(!/_roofpts:/.test(src), "no capture stores _roofpts any more");
 }
-const P = (x, y) => ({ x, y });
-// The real capture this was built from (test5, 1280x720). House top-left sits
-// 80px BELOW the line between the two roof-edge corners because the front wall
-// is in front of it — the clip must not dip down to it.
-const houseL = P(485, 308), houseR = P(935, 237);
-const roofL = P(253, 267), roofR = P(656, 177);
-assert.deepStrictEqual(
-  upperSilhouette([houseL, roofR, roofL, houseR]),
-  [roofL, roofR, houseR],
-  "hidden house corner dropped; the rest ordered left to right",
-);
-// Left-to-right and strictly x-ordered, whatever order the taps arrive in:
-// applyUnderExisting walks the polyline as a monotone chain and would clip the
-// wrong side of a self-intersecting one.
-const out = upperSilhouette([houseR, roofL, houseL, roofR]);
-assert.deepStrictEqual(out, [roofL, roofR, houseR], "tap order does not matter");
-for (let i = 1; i < out.length; i++)
-  assert.ok(out[i].x > out[i - 1].x, "x strictly increasing");
-// A traced gable peak between the front corners is kept (it is above the line);
-// a point sagging below one is dropped.
-const peak = P(450, 120);
-assert.ok(upperSilhouette([roofL, peak, roofR, houseR]).includes(peak), "peak kept");
-assert.ok(!upperSilhouette([roofL, P(450, 260), roofR, houseR]).includes(P(450, 260)));
-// Straight-on: both house tops hide behind the front wall and the silhouette is
-// legitimately 2 points — which is why the renderer tests the roofline by
-// IDENTITY with the house tops, not by length.
-assert.strictEqual(
-  upperSilhouette([P(300, 200), P(900, 200), P(400, 300), P(800, 300)]).length,
-  2,
-);
 
-console.log("roof edge: 8 points for under-existing 3-wall, ordered silhouette");
+console.log("roof edge: 3-wall under-existing traces the roofline like a 2-wall");

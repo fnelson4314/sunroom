@@ -827,6 +827,14 @@ export type WallSelection = {
    * never moves the price -- pricing reads the wall width.
    */
   frameWidths?: string[];
+  /**
+   * KEEP gaps, same indexing as frameWidths (user, 2026-10-20). A gap marked
+   * keep is not a frame: its inches are a stone column or corner post the room
+   * is built around (the Existing unit's job, which added units the rep never
+   * counted). Not billed, not frame-flagged, and sent to the renderer AS an
+   * existing bay (keepGapsToUnits) so the 3D side needed no second model.
+   */
+  frameKeep?: boolean[];
   gableGlass: GableGlassConfig | null;
 };
 
@@ -932,6 +940,35 @@ function defaultUnitMaterials(): UnitMaterials {
   return { transom: "glass", kneewall: "glass" };
 }
 
+/**
+ * Wall with units `a` and `b` swapped: everything that belongs to a UNIT (its
+ * type, materials, heights, door style, slide direction, width and pin) moves
+ * with it. The frames stay put -- they belong to the GAPS, not the units.
+ * Arrays shorter than the unit count are filled with their defaults first, or a
+ * swap past the end would leave holes that serialize as null. Used by the
+ * setter AND the canvas's drag preview, so the preview is the result.
+ */
+export function swapWallUnits(w: WallSelection, a: number, b: number): WallSelection {
+  if (a === b || a < 0 || b < 0 || a >= w.units || b >= w.units) return w;
+  const sw = <T,>(arr: T[] | undefined, fill: () => T): T[] => {
+    const out = Array.from({ length: w.units }, (_, i) => arr?.[i] ?? fill());
+    [out[a], out[b]] = [out[b], out[a]];
+    return out;
+  };
+  return {
+    ...w,
+    panelTypes: sw(w.panelTypes, () => "fixed_glass"),
+    unitMaterials: sw(w.unitMaterials, defaultUnitMaterials),
+    unitTransomHeights: sw(w.unitTransomHeights, () => ""),
+    unitKneewallHeights: sw(w.unitKneewallHeights, () => ""),
+    unitDoorStyles: sw<DoorStyle>(w.unitDoorStyles, () => "sliding"),
+    unitSlideDirs: sw<SlideDir>(w.unitSlideDirs, () => DEFAULT_SLIDE_DIR),
+    // All-auto walls keep [] so nothing that read "no widths typed" changes.
+    unitWidths: w.unitWidths.length ? sw(w.unitWidths, () => "") : w.unitWidths,
+    unitLocked: w.unitLocked.length ? sw(w.unitLocked, () => false) : w.unitLocked,
+  };
+}
+
 function makeWall(id: "A" | "B" | "C"): WallSelection {
   return {
     id,
@@ -986,6 +1023,26 @@ export function unitCountFor(
   totalIn: number,
   doors: number,
   override?: string | number | null,
+  even = false,
+): number {
+  const n = baseUnitCount(totalIn, doors, override);
+  // THE GABLE WALL HAS AN EVEN NUMBER OF UNITS (user, 2026-10-17): its gable
+  // panes are always even (gablePaneCount), and 3 units under 4 panes put the
+  // mullions between the dividers below. One more, narrower, unit lines them up.
+  return even && n % 2 ? n + 1 : n;
+}
+
+/**
+ * On the gable wall (B carrying the gable infill) units come in even counts,
+ * the same as the panes above them.
+ */
+export const evenUnitsWall = (w: { id: string; gableGlass?: unknown }) =>
+  w.id === "B" && !!w.gableGlass;
+
+function baseUnitCount(
+  totalIn: number,
+  doors: number,
+  override?: string | number | null,
 ): number {
   // The rep's own number wins. The <=48in rule is what the wall needs at
   // minimum; how a porch is actually divided is a look, and the one in front of
@@ -1020,9 +1077,10 @@ export function relayoutScreenUnits(
   totalIn: number,
   types: ScreenUnitType[],
   unitCount?: string | number | null,
+  even = false,
 ): { unitTypes: ScreenUnitType[]; unitWidths: string[] } {
   const doors = types.filter((t) => t === "door").length;
-  const count = unitCountFor(totalIn, doors, unitCount);
+  const count = unitCountFor(totalIn, doors, unitCount, even);
 
   const slots: (ScreenUnitType | null)[] = Array.from(
     { length: count },
@@ -1072,6 +1130,7 @@ export function recalcScreenUnits(
   widthIn: string,
   existingTypes?: ScreenUnitType[],
   unitCount?: string | number | null,
+  even = false,
 ): {
   unitWidths: string[];
   unitTypes: ScreenUnitType[];
@@ -1083,6 +1142,7 @@ export function recalcScreenUnits(
     w,
     existingTypes ?? [],
     unitCount,
+    even,
   );
   const unitLocked: boolean[] = Array.from(
     { length: unitTypes.length },
@@ -1166,12 +1226,18 @@ export function inToCeilFt(inches: string): number {
 }
 
 /**
- * The width a glass wall BILLS at, in inches: its width minus every EXISTING
- * bay -- the customer's stone column or chimney that the room is built around.
- * Nothing is built there, so it is $0 and comes off the sq ft (user,
- * 2026-09-29). Unit widths are resolved the way the wall is DRAWN
- * (wallDataForBackend, sidingSqFt): overrides normalised onto the wall width,
- * else an even split.
+ * The width a glass wall BILLS at, in inches: every unit that is NOT an
+ * existing bay, added up (user, 2026-10-17: "add up all units that aren't the
+ * existing object, still round up, and price based off that"). The existing
+ * bay is the customer's stone column or chimney the room is built around;
+ * nothing is built there, so it is $0 (2026-09-29). Callers round UP to feet.
+ *
+ * Unit widths come from builtUnitWidthsIn, the ONE answer the drawing, the
+ * renderer and the engineering check already read. The first version
+ * normalised `unitWidths` itself and read an EMPTY box (the even share) as 0,
+ * so a wall with only its existing bay typed in billed as if the stone
+ * column were the whole wall. Typed FRAMES are built and still bill: this is
+ * the wall less the existing bays, which is the non-existing units plus frames.
  *
  * Takes any wall shape so every sq-ft caller can go through it; a screen wall
  * has no panelTypes and bills its full width, exactly as before.
@@ -1179,24 +1245,15 @@ export function inToCeilFt(inches: string): number {
 // One-line parameter type on purpose: the pricing tests lift this function
 // out of the file by matching up to the first closing brace at column 0.
 export function billedWallWidthIn(
-  wall: { widthIn: string; units?: number; unitWidths?: string[]; panelTypes?: string[] },
+  wall: { widthIn: string; units?: number; unitWidths?: string[]; frameWidths?: string[]; frameKeep?: boolean[]; panelTypes?: string[] },
 ): string {
   const totalIn = parseFloat(wall.widthIn) || 0;
   const types = wall.panelTypes ?? [];
-  if (!types.includes("existing") || totalIn <= 0) return wall.widthIn;
-  const n = wall.units || types.length;
-  const raw =
-    wall.unitWidths?.length === n
-      ? wall.unitWidths.map((w) => parseFloat(w) || 0)
-      : [];
-  const rawSum = raw.reduce((a, b) => a + b, 0);
-  const widthOf = (i: number) =>
-    rawSum > 0 ? (raw[i] * totalIn) / rawSum : totalIn / n;
-  const existing = types.reduce(
-    (s, pt, i) => (pt === "existing" && i < n ? s + widthOf(i) : s),
-    0,
-  );
-  return String(Math.max(0, totalIn - existing));
+  const keepIn = keepInOf({ ...wall, units: wall.units || types.length });
+  if ((!types.includes("existing") && keepIn <= 0) || totalIn <= 0) return wall.widthIn;
+  const built = builtUnitWidthsIn({ ...wall, units: wall.units || types.length });
+  const existing = built.reduce((s, w, i) => (types[i] === "existing" ? s + w : s), 0);
+  return String(Math.max(0, totalIn - existing - keepIn));
 }
 
 /**
@@ -1475,6 +1532,17 @@ export function frameWidthsOf(w: Omit<FramedWall, "widthIn">): number[] {
   );
 }
 
+/** Which gaps are KEEP gaps (WallSelection.frameKeep), length units + 1. */
+export function keepGapsOf(w: Omit<FramedWall, "widthIn"> & { frameKeep?: boolean[] }): boolean[] {
+  return Array.from({ length: unitCountOf(w as FramedWall) + 1 }, (_, i) => !!w.frameKeep?.[i]);
+}
+
+/** Inches of the wall that are KEEP gaps: built around, never billed. */
+export function keepInOf(w: Omit<FramedWall, "widthIn"> & { frameKeep?: boolean[] }): number {
+  const keep = keepGapsOf(w);
+  return frameWidthsOf(w).reduce((s, f, i) => (keep[i] ? s + f : s), 0);
+}
+
 /** What the units share: the wall less every typed frame. */
 export function unitSpaceIn(w: FramedWall): number {
   const frames = frameWidthsOf(w).reduce((a, b) => a + b, 0);
@@ -1505,6 +1573,74 @@ export function builtUnitWidthsIn(w: FramedWall): number[] {
   const raw = Array.from({ length: n }, (_, i) => parseFloat(w.unitWidths?.[i] ?? "") || space / n);
   const sum = raw.reduce((a, b) => a + b, 0);
   return sum > 0 ? raw.map((x) => (x * space) / sum) : raw;
+}
+
+/** resizeFrameWidths for the keep flags: the ends stay the ends. */
+function resizeFrameKeep(old: boolean[] | undefined, units: number): boolean[] | undefined {
+  if (!old || !old.some(Boolean)) return old;
+  const oldUnits = old.length - 1;
+  return Array.from({ length: units + 1 }, (_, i) =>
+    i === 0 ? !!old[0] : i === units ? !!old[oldUnits] : i < oldUnits ? !!old[i] : false,
+  );
+}
+
+/**
+ * The renderer payload for a wall with KEEP gaps: each one becomes an EXISTING
+ * unit of that width, with plain posts either side. Everything downstream
+ * (scene.html's existing bays and corner pillars, snapExistingToKeep, the
+ * prompt's bay count) already knows that unit, so a keep gap draws exactly
+ * what the old Existing unit drew. No keep gaps = the payload untouched.
+ */
+export function keepGapsToUnits<
+  P extends {
+    units: number;
+    panelTypes: string[];
+    unitMaterials: any[];
+    unitDoorStyles: any[];
+    unitSlideSides: any[];
+    unitWidths: string[];
+    unitTransomHeights: string[];
+    unitKneewallHeights: string[];
+    frameWidths?: number[];
+  },
+>(p: P, keep: boolean[], frames: number[], built: number[]): P {
+  if (!keep.some(Boolean)) return p;
+  const per = ["panelTypes", "unitMaterials", "unitDoorStyles", "unitSlideSides", "unitWidths", "unitTransomHeights", "unitKneewallHeights"] as const;
+  const out: Record<string, any[]> = Object.fromEntries(per.map((k) => [k, []]));
+  const outFrames: number[] = [];
+  const push = (vals: Record<string, any>) => per.forEach((k) => out[k].push(vals[k]));
+  for (let g = 0; g <= p.units; g++) {
+    if (keep[g]) {
+      outFrames.push(0);
+      push({
+        panelTypes: "existing",
+        unitMaterials: { ...(p.unitMaterials[0] ?? {}), transom: "glass", kneewall: "glass" },
+        unitDoorStyles: "sliding",
+        unitSlideSides: "left",
+        unitWidths: String(frames[g]),
+        unitTransomHeights: p.unitTransomHeights[0] ?? "",
+        unitKneewallHeights: p.unitKneewallHeights[0] ?? "",
+      });
+      outFrames.push(0);
+    } else outFrames.push(frames[g]);
+    if (g < p.units)
+      push({
+        panelTypes: p.panelTypes[g],
+        unitMaterials: p.unitMaterials[g],
+        unitDoorStyles: p.unitDoorStyles[g],
+        unitSlideSides: p.unitSlideSides[g],
+        unitWidths: String(Math.round((built[g] ?? 0) * 10) / 10),
+        unitTransomHeights: p.unitTransomHeights[g],
+        unitKneewallHeights: p.unitKneewallHeights[g],
+      });
+  }
+  // A keep gap's neighbours are plain posts (0), the old unit's jambs.
+  return {
+    ...p,
+    ...out,
+    units: out.panelTypes.length,
+    frameWidths: outFrames.some((v) => v > 0) ? outFrames : undefined,
+  };
 }
 
 /**
@@ -1554,6 +1690,28 @@ function applyGlassDim(
   return { ...sized, unitWidths: relayoutGlassWidths(sized) };
 }
 
+/**
+ * A screen wall that should be even (evenUnitsWall) and is not, re-laid at
+ * the next even count. Only an AUTO wall: a pinned width or a typed count is
+ * the rep's, and is left as they set it.
+ */
+function evenScreenWall(w: ScreenWallSelection): ScreenWallSelection {
+  const n = w.unitTypes?.length ?? 0;
+  if (!evenUnitsWall(w) || n === 0 || n % 2 === 0) return w;
+  if ((w.unitLocked ?? []).some(Boolean) || (parseInt(w.unitCount || "", 10) || 0) > 0) return w;
+  const relaid = relayoutScreenUnits(unitSpaceIn(w), w.unitTypes, w.unitCount, true);
+  return {
+    ...w,
+    frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
+    unitTypes: relaid.unitTypes,
+    unitWidths: relaid.unitWidths,
+    unitLocked: relaid.unitTypes.map(() => false),
+    gableGlass: w.gableGlass
+      ? { ...w.gableGlass, count: gablePaneCount(relaid.unitWidths.length, w.id) }
+      : null,
+  };
+}
+
 function applyScreenDim(
   w: ScreenWallSelection,
   field: "widthIn" | "heightIn",
@@ -1566,6 +1724,7 @@ function applyScreenDim(
     String(unitSpaceIn(resized)),
     w.unitTypes,
     w.unitCount,
+    evenUnitsWall(w),
   );
   return {
     ...w,
@@ -1887,6 +2046,7 @@ export function useConfigureState() {
             unitSpaceIn(w),
             w.unitTypes,
             value,
+            evenUnitsWall(w),
           );
           return {
             ...w,
@@ -1942,7 +2102,7 @@ export function useConfigureState() {
           // Nothing locked, so this is the auto-divide: the UNIT COUNT itself
           // has to move. Adding a 36in door to a 96in wall leaves 60in, which
           // is more than one panel may carry, so the wall becomes three units.
-          const relaid = relayoutScreenUnits(totalIn, newTypes, w.unitCount);
+          const relaid = relayoutScreenUnits(totalIn, newTypes, w.unitCount, evenUnitsWall(w));
           return {
             ...w,
             frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
@@ -2116,14 +2276,14 @@ export function useConfigureState() {
     setState((prev) => {
       const walls = prev.screenRoom.walls.map((w) => {
         if (w.id === wallId)
-          return {
+          return evenScreenWall({
             ...w,
             // A screen room's gable is the same shape as a glass one, so it
             // needs the same even-pane rule -- see gablePaneCount.
             gableGlass: config
               ? { ...config, count: gablePaneCount(config.count, wallId) }
               : null,
-          };
+          });
         // The wing MATERIAL is one choice for the whole room — pick solid on
         // A and C follows. Pane count stays per-wall (it tracks that wall's
         // own unit count). Walls with no wing config are left alone, so
@@ -2370,6 +2530,13 @@ export function useConfigureState() {
       }),
     }));
 
+  /** Swap two units on a wall: the configurator's drag-to-swap. */
+  const swapUnits = (wallId: "A" | "B" | "C", a: number, b: number) =>
+    setState((prev) => ({
+      ...prev,
+      walls: prev.walls.map((w) => (w.id === wallId ? swapWallUnits(w, a, b) : w)),
+    }));
+
   const setUnitDoorStyle = (
     wallId: "A" | "B" | "C",
     unitIndex: number,
@@ -2420,9 +2587,11 @@ export function useConfigureState() {
           }
         : null;
 
-      const updatedWalls = prev.walls.map((w) =>
-        w.id === wallId ? { ...w, gableGlass: resolved } : w,
-      );
+      const updatedWalls = prev.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const next = { ...w, gableGlass: resolved };
+        return evenUnitsWall(next) && next.units % 2 ? withUnits(next, next.units + 1) : next;
+      });
 
       const wallAddOns = { ...prev.wallAddOns };
       wallAddOns[wallId] = applyGableAddOn(
@@ -2438,10 +2607,17 @@ export function useConfigureState() {
   const setWallUnits = (wallId: "A" | "B" | "C", units: number) =>
     setState((prev) => ({
       ...prev,
-      walls: prev.walls.map((w) => {
-        if (w.id !== wallId) return w;
-        const clamped = Math.max(1, Math.min(12, units));
+      walls: prev.walls.map((w) => (w.id === wallId ? withUnits(w, units) : w)),
+    }));
+
+  // The gable wall steps 2 at a time: an odd count moves on in the direction
+  // the rep pressed (user, 2026-10-17), floored at 2.
+  const withUnits = (w: WallSelection, units: number): WallSelection => {
+        let clamped = Math.max(1, Math.min(12, units));
+        if (evenUnitsWall(w) && clamped % 2)
+          clamped = clamped > w.units ? Math.min(12, clamped + 1) : Math.max(2, clamped - 1);
         const frameWidths = resizeFrameWidths(w.frameWidths, clamped);
+        const frameKeep = resizeFrameKeep(w.frameKeep, clamped);
         const totalIn = unitSpaceIn({ ...w, units: clamped, frameWidths });
         const evenWidth =
           totalIn > 0 ? String(Math.round((totalIn / clamped) * 10) / 10) : "";
@@ -2504,6 +2680,7 @@ export function useConfigureState() {
           ...w,
           units: clamped,
           frameWidths,
+          frameKeep,
           unitWidths: relayoutGlassWidths(relaid),
           unitLocked: newLocked,
           panelTypes: newPanelTypes,
@@ -2514,8 +2691,7 @@ export function useConfigureState() {
           unitSlideDirs: newSlideDirs,
           gableGlass: newGable,
         };
-      }),
-    }));
+  };
 
   const setWallUnitWidth = (
     wallId: "A" | "B" | "C",
@@ -2600,6 +2776,19 @@ export function useConfigureState() {
           unitLocked: locked,
           unitWidths: relayoutGlassWidths({ ...framed, unitWidths }),
         };
+      }),
+    }));
+
+  /** Flip one gap between a FRAME and a KEEP object (frameKeep). The width
+   *  box keeps its number either way; only what it means changes. */
+  const toggleWallFrameKeep = (wallId: "A" | "B" | "C", gapIndex: number) =>
+    setState((prev) => ({
+      ...prev,
+      walls: prev.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const frameKeep = keepGapsOf(w);
+        frameKeep[gapIndex] = !frameKeep[gapIndex];
+        return { ...w, frameKeep };
       }),
     }));
 
@@ -3024,18 +3213,28 @@ export function useConfigureState() {
           const wFt = inToCeilFt(billedIn);
           const hFt = inToCeilFt(wall.heightIn);
           const cost = state.wallType!.unit_price * wFt * hFt;
-          // Say so when an EXISTING bay came off, or "144 x 113" over a
-          // 10 ft bill reads as a mistake.
-          const less =
-            billedIn !== wall.widthIn
-              ? ` (less ${Math.round((parseFloat(wall.widthIn) || 0) - (parseFloat(billedIn) || 0))}″ existing)`
-              : "";
+          // With an EXISTING bay the line shows the sum it bills: the other
+          // units added up, then rounded up (user, 2026-10-17). "144 x 113"
+          // over a 10 ft bill reads as a mistake.
+          const built = billedIn !== wall.widthIn ? builtUnitWidthsIn(wall) : [];
+          const r = (n: number) => String(Math.round(n * 10) / 10);
+          // KEEP gaps read as existing here: built around, not billed.
+          const sized = [
+            ...built.map((w, i) => ({ w, existing: wall.panelTypes[i] === "existing" })),
+            ...(built.length ? [{ w: keepInOf(wall), existing: true }] : []),
+          ];
+          const widthText = built.length
+            ? `${sized.filter((u) => !u.existing).map((u) => `${r(u.w)}″`).join(" + ")}${
+                Math.abs((parseFloat(billedIn) || 0) - sized.filter((u) => !u.existing).reduce((t, u) => t + u.w, 0)) > 0.05
+                  ? " + frames" : ""
+              } = ${r(parseFloat(billedIn) || 0)}″ (${r(sized.filter((u) => u.existing).reduce((t, u) => t + u.w, 0))}″ existing not billed)`
+            : `${wall.widthIn}″`;
           if (cost > 0)
             items.push({
           step: 5,
               name: `Wall ${wall.id} — ${state.wallType!.name}`,
               amount: cost,
-              detail: `${wall.widthIn}″${less} × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
+              detail: `${widthText} × ${wall.heightIn}″ → ${wFt} × ${hFt} ft (${wFt * hFt} sq ft)`,
             });
         });
       }
@@ -3204,7 +3403,18 @@ export function useConfigureState() {
   // summary screen can make each line a button that jumps to the field. A new
   // blocker written without one still renders, as plain text with no jump, and
   // tests/blockers.test.mjs fails on it.
-  const generateBlockers = (wallCorners?: string | null): string[] => {
+  //
+  // `forPreview` drops the engineering refusals (user, 2026-10-14: "still let
+  // them do a live preview"). Both previews are free and show the design as
+  // configured, and a rep locked out of even LOOKING over a rule he may not
+  // know how to fix is the frustration this avoids. Missing fields still block
+  // a preview: without them there is nothing to draw. Generate still refuses,
+  // and so does the preview screen's own Generate button (configure hands it
+  // the refusals as `engBlocked`).
+  const generateBlockers = (
+    wallCorners?: string | null,
+    forPreview = false,
+  ): string[] => {
     const out: string[] = [];
     // A patio cover has no walls, so it has no wall SYSTEM to choose — the
     // product line IS the wall system, and Step 1 hides that picker for this
@@ -3220,8 +3430,9 @@ export function useConfigureState() {
     // override", so they are red on the field and nothing more. The rest each
     // name an alternative the rep can take in one tap, which is what makes
     // refusing them cheaper than a job that comes back after it is sold.
-    for (const f of engineeringFlags(state))
-      if (!f.override) out.push(`Step ${f.step}: ${f.message}`);
+    if (!forPreview)
+      for (const f of engineeringFlags(state))
+        if (!f.override) out.push(`Step ${f.step}: ${f.message}`);
 
     // EVERY wall needs dimensions, not just B. Checking only B let a 3-wall room
     // generate with A/C blank (their tabs were never opened), and a blank height
@@ -3374,6 +3585,8 @@ export function useConfigureState() {
 
   const canGenerate = (wallCorners?: string | null): boolean =>
     generateBlockers(wallCorners).length === 0;
+  const canPreview = (wallCorners?: string | null): boolean =>
+    generateBlockers(wallCorners, true).length === 0;
 
   // ─── Build generate params ─────────────────────────────────────────────────
 
@@ -3421,7 +3634,8 @@ export function useConfigureState() {
     //   widthFt/heightFt — CEILED feet. Pricing rule + the human-readable prompt
     //     description ("10ft wide"); never used for geometry.
     // Also resolve per-unit heights with global defaults.
-    const wallDataForBackend = state.walls.map((wall) => ({
+    // KEEP gaps leave as existing units (keepGapsToUnits).
+    const wallDataForBackend = state.walls.map((wall) => keepGapsToUnits({
       id: wall.id,
       widthIn: wall.widthIn,
       heightIn: wall.heightIn,
@@ -3494,7 +3708,7 @@ export function useConfigureState() {
         const transomIn = transoms.length ? Math.max(...transoms) : 0;
         return Math.round(transomIn);
       })(),
-    }));
+    }, keepGapsOf(wall), frameWidthsOf(wall), builtUnitWidthsIn(wall)));
 
     // Screen rooms (2_inch) configure into state.screenRoom, NOT state.walls —
     // state.walls exists (setNumberOfWalls builds it) but stays dimensionless, so
@@ -3739,7 +3953,12 @@ export function useConfigureState() {
           // Drafts saved before the transom moved to a single structure-wide
           // setting have no screenRoom.transom — keep the default rather than
           // hydrating it away as undefined.
-          screenRoom: { ...prev.screenRoom, ...(saved.screenRoom ?? {}) },
+          screenRoom: (() => {
+            const sr = { ...prev.screenRoom, ...(saved.screenRoom ?? {}) };
+            // A draft saved before the gable wall's units went even (3 under
+            // 4 panes) re-lays on open, unless the rep pinned something.
+            return { ...sr, walls: (sr.walls ?? []).map(evenScreenWall) };
+          })(),
           // Drafts saved before shared solid styles existed have none — keep the
           // default rather than hydrating the whole object away as undefined.
           solidStyles: { ...prev.solidStyles, ...(saved.solidStyles ?? {}) },
@@ -3822,6 +4041,7 @@ export function useConfigureState() {
     setUnitMaterial,
     setUnitDoorStyle,
     toggleUnitSlideDir,
+    swapUnits,
     toggleWallAddOn,
     setWallAddOnQuantity,
     setRoofType,
@@ -3849,6 +4069,7 @@ export function useConfigureState() {
     setScreenKneewallSolidStyle,
     calculateTotal,
     canGenerate,
+    canPreview,
     generateBlockers,
     buildGenerateParams,
     serializeForDraft,
@@ -3858,6 +4079,7 @@ export function useConfigureState() {
     setDimsOnly,
     setWallUnitWidth,
     setWallFrameWidth,
+    toggleWallFrameKeep,
   };
 }
 
@@ -4018,12 +4240,13 @@ export type EngineeringFlag = {
  */
 /** A frame over 3 ft, on a glass OR a screen wall. Hard: the user said flag. */
 function pushFrameFlags(
-  w: FramedWall & { id: "A" | "B" | "C" },
+  w: FramedWall & { id: "A" | "B" | "C"; frameKeep?: boolean[] },
   out: EngineeringFlag[],
 ): void {
   const n = unitCountOf(w);
+  const keep = keepGapsOf(w);
   frameWidthsOf(w).forEach((f, gap) => {
-    if (f <= FRAME_WIDTH_MAX_IN) return;
+    if (f <= FRAME_WIDTH_MAX_IN || keep[gap]) return;
     const where =
       gap === 0 ? "left end" : gap === n ? "right end" : `between units ${gap} and ${gap + 1}`;
     out.push({

@@ -55,6 +55,7 @@ const load = (p, deps) => {
 
 const RN = {
   Modal: "Modal",
+  Platform: { OS: "ios" },
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   StyleSheet: { create: (s) => s, absoluteFillObject: {} },
@@ -75,6 +76,7 @@ const wb = load("./components/configure/WallBuilder.tsx", {
   "react/jsx-runtime": await import("react/jsx-runtime"),
   "react-native": RN,
   "hooks/useConfigureState": hook,
+  "hooks/useIsPhone": { usePhoneCanvasBox: () => ({}) },
   "configure/wallCanvasMath": math,
   "constants/Colors": { Colors: require_colors() },
   "constants/Brand": { IS_DEMO: false },
@@ -91,6 +93,8 @@ const wb = load("./components/configure/WallBuilder.tsx", {
   "ui/FtInInput": { default: () => React.createElement("FtIn") },
   "ui/LimitNote": { default: () => null, limitField: {} },
   "ui/OptionChip": { default: () => null },
+  // The real look, so the leaf/handle assertions run with it applied.
+  "./canvasLook": load("./components/configure/canvasLook.ts", {}),
   "./solids": stub(["SolidFill", "SolidStylePicker"]),
   "configure/WallTabs": { default: () => null },
 });
@@ -174,19 +178,29 @@ const styles = (root) =>
 const HANDLE = "#46505c";
 const handles = (root) =>
   styles(root).filter((s) => s && s.backgroundColor === HANDLE).length;
-const leaves = (root, frameColor) =>
-  styles(root).filter((s) => s && s.borderWidth === 3 && s.borderColor === frameColor)
+const hardware = (root) => styles(root).filter((s) => s && s.backgroundColor === HANDLE);
+const leaves = (root, frameColor, bw = 3) =>
+  styles(root).filter((s) => s && s.borderWidth === bw && s.borderColor === frameColor)
     .length;
 
 // ── The report: a hinged door is not a pane ──────────────────────────────
-for (const style of ["entry", "storm"]) {
-  const root = draw("door", style);
-  assert.strictEqual(handles(root), 1, `an ${style} door needs exactly one handle`);
-  assert.strictEqual(
-    leaves(root, getFrameColor("white")),
-    1,
-    `an ${style} door needs its leaf outline`,
-  );
+// And not a slider either (user, 2026-10-20): a vertical pull is what a
+// sliding door wears. Storm = a short SIDEWAYS lever; entry = a round knob
+// with a smaller deadbolt above it, in a leaf twice as heavy.
+{
+  const root = draw("door", "storm");
+  const h = hardware(root);
+  assert.strictEqual(h.length, 1, "a storm door has one lever");
+  assert.ok(h[0].width > h[0].height, "the storm lever is sideways");
+  assert.strictEqual(leaves(root, getFrameColor("white")), 1, "storm leaf outline");
+}
+{
+  const root = draw("door", "entry");
+  const h = hardware(root);
+  assert.strictEqual(h.length, 2, "an entry door has a knob and a deadbolt");
+  for (const k of h) assert.strictEqual(k.borderRadius * 2, k.width, "round, not a bar");
+  assert.ok(h[0].width < h[1].width, "the deadbolt (above) is the smaller circle");
+  assert.strictEqual(leaves(root, getFrameColor("white"), 6), 1, "entry leaf is double weight");
 }
 
 // ── A FRENCH door is two leaves, so it takes two handles ─────────────────
@@ -216,7 +230,7 @@ for (const pt of ["fixed_glass", "fixed_tk", "oper_tk", "solid_panel"])
 // ── A DOOR WITH A TRANSOM IS STILL A DOOR ────────────────────────────────
 // door_t puts a transom band above the leaf, so the hardware has to follow
 // the glass band down rather than sit at the top of the unit.
-assert.strictEqual(handles(draw("door_t", "entry")), 1, "door_t needs its handle too");
+assert.strictEqual(handles(draw("door_t", "storm")), 1, "door_t needs its handle too");
 
 // ── THE LEAF TAKES THE WALL'S OWN FRAME COLOUR ───────────────────────────
 // The screen builder's comment records this exact bug: its door frame was a
@@ -224,7 +238,7 @@ assert.strictEqual(handles(draw("door_t", "entry")), 1, "door_t needs its handle
 for (const colour of ["tan", "bronze"]) {
   const fc = getFrameColor(colour);
   assert.strictEqual(
-    leaves(draw("door", "entry", fc), fc),
+    leaves(draw("door", "storm", fc), fc),
     1,
     `a ${colour} room's door leaf must be ${colour}, not a hardcoded grey`,
   );

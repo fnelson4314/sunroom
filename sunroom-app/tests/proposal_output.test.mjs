@@ -47,7 +47,8 @@ fail=true; await run();
 assert.equal(notices[0][0],"Printer unavailable");
 assert.equal(outputBusyRef.current,false);
 assert.equal(printing,false);
-const web = source.match(/function openProposalWindow[\s\S]*?\n}/)[0];
+const printUtil = readFileSync(new URL("./utils/printWindow.ts", APP_ROOT), "utf8");
+const web = printUtil.match(/function openProposalWindow[\s\S]*?\n}/)[0];
 const webCode=ts.transpileModule(web,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
 const blocked=new Function("Platform","window",webCode+";return openProposalWindow;")({OS:"web"},{open:()=>null});
 assert.throws(()=>blocked("proposal"),/blocked/);
@@ -76,15 +77,18 @@ for (const name of ['handlePrint', 'handleExportPDF']) {
 }
 console.log("Proposal output: overlapping print requests blocked, failures reported, retry state reset, blocked popup cannot print app screen.");
 
-const printerSource = source.match(/async function printHtmlWeb[\s\S]*?\n}/)[0];
-const printer = new Function(ts.transpileModule(printerSource, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText + ';return printHtmlWeb;')();
+const printerSource = printUtil.match(/async function printHtmlWeb[\s\S]*?\n}/)[0];
+let fitted = 0;
+const printer = new Function('fitProposalPages', ts.transpileModule(printerSource, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText + ';return printHtmlWeb;')(() => { fitted++; });
 let ready, printed = 0;
 const photo = { decode: () => new Promise(resolve => { ready = resolve; }) };
 const popup = { closed: false, document: { open() {}, write() {}, close() {}, images: [photo] }, focus() {}, print() { printed++; } };
 const preparing = printer('proposal', popup);
 assert.equal(printed, 0);
+assert.equal(fitted, 0, 'Pages are fitted only once the photos have decoded');
 ready(); await preparing;
 assert.equal(printed, 1);
+assert.equal(fitted, 1, 'Page 1 is fitted before printing');
 popup.document.images = [{ decode: async () => { throw new Error('broken image'); } }];
 await assert.rejects(printer('proposal', popup), /photos could not finish loading/);
 assert.equal(printed, 1, 'Failed photos must not print an incomplete proposal');

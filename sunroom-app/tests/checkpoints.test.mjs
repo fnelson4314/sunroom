@@ -69,11 +69,12 @@ new Function('require','module','exports',code)((name)=>{
   if(name.includes('constants/')) return new Proxy({}, {get:()=>tokens});
   if(name.includes('ui/Button')) return {default:'Button'};
   if(name.includes('ui/Icon')) return {default:'Icon'};
+  if(name.includes('ui/Money')) return {default:({text})=>text,PRICE_MASK:'$ - - -',useHidePrices:()=>false};
   return require(name);
 },module,module.exports);
 let tree;
 await act(async()=>{tree=create(React.createElement(module.exports.default,{sessionId:'session',onActivated:()=>assert.fail('rename must never activate a design')}));});
-const text=()=>tree.root.findAllByType('Text').map(n=>n.props.children).flat().join(' ');
+const text=()=>tree.root.findAllByType('Text').map(n=>n.props.children).flat().map(c=>c?.props?.text ?? c).join(' '); // a <Money> child reads as its price
 assert.ok(text().includes('Saved designs could not be loaded'));
 assert.equal(tree.root.findAllByType('Pressable').length,0);
 failLoad=false;
@@ -124,13 +125,14 @@ new Function('require','module','exports',code)((name)=>{
   if(name.includes('constants/')) return new Proxy({}, {get:()=>tokens});
   if(name.includes('ui/Button')) return {default:'Button'};
   if(name.includes('ui/Icon')) return {default:'Icon'};
+  if(name.includes('ui/Money')) return {default:({text})=>text,PRICE_MASK:'$ - - -',useHidePrices:()=>false};
   return require(name);
 },mod2,mod2.exports);
 
 let tree2;
 await act(async()=>{tree2=create(React.createElement(mod2.exports.default,{sessionId:'session',onActivated:(urls,key,live)=>activations.push([urls,key,live])}));});
 const press=(label)=>tree2.root.findAllByType('Pressable').find(p=>p.props.accessibilityLabel===label);
-const text2=()=>tree2.root.findAllByType('Text').map(n=>n.props.children).flat().join(' ');
+const text2=()=>tree2.root.findAllByType('Text').map(n=>n.props.children).flat().map(c=>c?.props?.text ?? c).join(' '); // a <Money> child reads as its price
 assert.ok(text2().includes('Current · V2'));
 
 // A failed delete reports and changes nothing.
@@ -160,7 +162,7 @@ await act(async()=>tree3.root.findAllByType('Pressable').find(p=>p.props.accessi
 // editor opens on the survivor's first render while the home card, the quote
 // and the customer's page all show the one it actually restored.
 assert.deepEqual(activations3,[[['a'],'key-a','a']]);
-const text3=tree3.root.findAllByType('Text').map(n=>n.props.children).flat().join(' ');
+const text3=tree3.root.findAllByType('Text').map(n=>n.props.children).flat().map(c=>c?.props?.text ?? c).join(' '); // a <Money> child reads as its price
 assert.ok(text3.includes('Current · V1')&&!text3.includes('V2'));
 // One left, so the delete affordance is gone again.
 assert.equal(tree3.root.findAllByType('Pressable').filter(p=>String(p.props.accessibilityLabel).startsWith('Delete')).length,0);

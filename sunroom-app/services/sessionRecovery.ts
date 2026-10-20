@@ -32,6 +32,9 @@ export type RecoverySnapshot = {
   lastRender: unknown;
   draftState: Record<string, unknown> | null;
   quoteDraft: unknown;
+  /** The row as it was when the rep opened it (DesignSession's Baseline). */
+  baseline?: unknown;
+  liveAuto?: boolean;
 };
 
 const KEY = "sunroom.designInProgress.v1";

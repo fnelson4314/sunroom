@@ -1,4 +1,5 @@
 import BlockedNote from "@/components/ui/BlockedNote";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import SceneViewer from "@/components/SceneViewer";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
@@ -43,6 +44,8 @@ let photoCache: { uri: string; url: string } | null = null;
  * the exact params it received straight through to /generate.
  */
 export default function PreviewScreen() {
+  // Phone: the long labels truncated to "Ed..." and "Looks right, gene...".
+  const phone = useIsPhone();
   const params = useLocalSearchParams<Record<string, string>>();
   // view=3d: the OTHER free check. Same screen, because it already owns the
   // photo upload, the param -> config mapping and the viewer — the only
@@ -51,6 +54,16 @@ export default function PreviewScreen() {
   // configurator, so this screen is only ever seen while it loads or if it
   // fails.
   const only3d = params.view === "3d";
+  // Engineering refusals ride in from the configurator: the preview is free to
+  // look at, Generate is not. A missing or bad param blocks nothing.
+  const engBlocked: string[] = (() => {
+    try {
+      const v = JSON.parse(params.engBlocked || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  })();
   const { lastRender, photoUri } = useDesignSession();
   const [compositeUrl, setCompositeUrl] = useState<string | null>(null);
   const [fit, setFit] = useState<PreviewFit | null>(null);
@@ -346,17 +359,18 @@ export default function PreviewScreen() {
             broken FOREVER when the renderer failed - the error card is up the
             page and easy to scroll past on a phone. */}
         <BlockedNote
-          reasons={
-            compositeUrl || offline || only3d
+          reasons={[
+            ...engBlocked,
+            ...(compositeUrl || offline || only3d
               ? []
               : error
                 ? ["The 3D preview failed - fix the error above, then retry"]
-                : ["Waiting for the 3D preview to finish rendering"]
-          }
+                : ["Waiting for the 3D preview to finish rendering"]),
+          ]}
         />
         <View style={styles.footerRow}>
           <Button
-            label="Edit config"
+            label={phone ? "Edit" : "Edit config"}
             icon="arrow-left"
             variant="secondary"
             size="lg"
@@ -367,11 +381,11 @@ export default function PreviewScreen() {
               behind a preview the server cannot draw. It parks the design and
               the render happens later; the button says so. */}
           <Button
-            label={offline ? "Save and render later" : "Looks right, generate"}
+            label={offline ? (phone ? "Render later" : "Save and render later") : phone ? "Generate" : "Looks right, generate"}
             iconRight="arrow-right"
             size="lg"
             onPress={goGenerate}
-            disabled={!compositeUrl && !offline && !only3d}
+            disabled={engBlocked.length > 0 || (!compositeUrl && !offline && !only3d)}
             style={styles.generateButton}
           />
         </View>

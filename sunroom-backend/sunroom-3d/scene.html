@@ -4425,7 +4425,7 @@
             ];
             for (const hd of heads)
               for (const [r0, r1] of runsOutside(hd.len, hd.gaps || [])) {
-                const mid = (r0 + r1) / 2;
+                const mid = (hd.from || 0) + (r0 + r1) / 2;
                 if (hd.run === "z")
                   // A side wall follows the slope. Rotating a z-aligned bar by
                   // -atan(m) about X gives it exactly the plane's rise, and the
@@ -4911,7 +4911,13 @@
         }
         // Single wall: bSpec IS the front wall (its width faces the camera), with
         // a token depth so the interior occluder/shadow have thickness.
-        const wallW_B = singleWall ? 0.5 : (bSpec?.width_in || 216) / 12;
+        // A 3-wall room is as deep as its DEEPER side; the shorter one starts
+        // where the house juts out (a JOG, server.js) and is set forward by
+        // the difference (jogFt below). Elsewhere the side wall IS the depth.
+        const wallW_B = singleWall
+          ? 0.5
+          : Math.max((bSpec?.width_in || 216) / 12, dSpec ? (dSpec.width_in || 0) / 12 : 0);
+        const jogFt = (spec) => (spec ? Math.max(0, wallW_B - (spec.width_in || 0) / 12) : 0);
         const wallW_C = singleWall
           ? (bSpec?.width_in || 120) / 12
           : (cSpec?.width_in || 120) / 12;
@@ -5432,7 +5438,7 @@
               [false, pillarLeft],
             );
             wallB.rotation.y = -Math.PI / 2;
-            wallB.position.set(0, 0, 0);
+            wallB.position.set(0, 0, jogFt(bSpec));
             sunroom.add(wallB);
           }
 
@@ -5512,7 +5518,7 @@
             );
             wallD.rotation.y = Math.PI / 2;
             wallD.scale.x = -1;
-            wallD.position.set(wallW_C, 0, 0);
+            wallD.position.set(wallW_C, 0, jogFt(dSpec));
             sunroom.add(wallD);
           }
         }
@@ -5626,9 +5632,9 @@
             heads: singleWall
               ? [{ run: "x", at: 0, len: wallW_C, gaps: existingSpansFt(bSpec) }]
               : [
-                  bSpec && { run: "z", at: 0, len: wallW_B, gaps: existingSpansFt(bSpec) },
+                  bSpec && { run: "z", at: 0, from: jogFt(bSpec), len: wallW_B - jogFt(bSpec), gaps: existingSpansFt(bSpec) },
                   cSpec && { run: "x", at: wallW_B, len: wallW_C, gaps: existingSpansFt(cSpec) },
-                  dSpec && { run: "z", at: wallW_C, len: wallW_B, gaps: existingSpansFt(dSpec) },
+                  dSpec && { run: "z", at: wallW_C, from: jogFt(dSpec), len: wallW_B - jogFt(dSpec), gaps: existingSpansFt(dSpec) },
                 ].filter(Boolean),
           });
           return;

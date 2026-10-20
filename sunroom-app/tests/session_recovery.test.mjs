@@ -56,7 +56,7 @@ assert.ok(/if \(!photoUri && !draftState && !draftId\) void clearRecovery\(\)/.t
   "an emptied session (New design, discard) clears the copy");
 
 assert.ok(/await clearRecovery\(\);/.test(read("./contexts/Auth.tsx")), "sign-out clears it");
-assert.ok(/if \(!saved && screen !== "generate"\) resetSession\(null\);/.test(read("./components/ExitToHome.tsx")),
+assert.ok(/if \(!saved && screen !== "generate"\) \{[\s\S]{0,400}?resetSession\(null\);/.test(read("./components/ExitToHome.tsx")),
   "Discard & leave throws the design away for real");
 const home = read("./app/(tabs)/index.tsx");
 assert.ok(/resetSession\(null\);\s*router\.push\("\/camera"\);/.test(home), "New design starts clean");
@@ -81,7 +81,7 @@ const rowLoad = cfg.slice(cfg.indexOf("const fetchDraft = async"), cfg.indexOf("
 assert.strictEqual((rowLoad.match(/setStartReady\(true\)/g) || []).length, 1,
   "a failed row load never opens it");
 assert.ok(/void autoSaveRef\.current\(\);/.test(eff), "through the one autoSaveDraft (its guards included)");
-assert.ok(/draftId \? 3000 : 600/.test(eff), "debounced");
+assert.ok(/draftId \? 800 : 600/.test(eff), "debounced");
 assert.ok(/step: String\(currentStep\)/.test(cfg) && /if \(step >= 1\) setCurrentStep\(step\);/.test(cfg),
   "the step comes back too");
 
