@@ -5,7 +5,7 @@
 // because "the helper is right" and "the summary is right" are different
 // claims: the first version of this fix could have gated a function nothing on
 // the path actually called, and the rep would have reported the same bug again
-// (they did, for a different reason — see the restart table in AGENTS.md).
+// (they did, for a different reason — see the restart table in CLAUDE.md).
 //
 // Run against a checkout WITHOUT the fix and the switched-to screen room prints
 // $20,992 of glass transom and glass kneewall it does not have.
