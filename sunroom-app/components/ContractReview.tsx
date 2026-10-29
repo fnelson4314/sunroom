@@ -50,7 +50,7 @@ import {
 import { CONTRACT_PAGES, CONTRACT_PAGE_SHA } from "@/services/contract/contractPage";
 import { CONTRACT_SHA } from "@/services/contract/contractPdf";
 import { type FillResult } from "@/services/contract/contractFill";
-import { GATED_BY, SECTIONS, resolveTexts } from "@/services/contract/contractRows";
+import { SECTIONS, isVisible, resolveTexts } from "@/services/contract/contractRows";
 import { nodeToPng } from "@/services/contract/rasterize";
 import {
   applyMarks,
@@ -190,7 +190,15 @@ export default function ContractReview({
   /** The node Export rasterizes into the worksheet's box. */
   const layoutRef = useRef<View | null>(null);
   const [page, setPage] = useState(0);
-  const { width } = useWindowDimensions();
+  // Every page opens at its TOP (user, 2026-10-21: page 2 opened where page 1
+  // had been scrolled to, at the bottom).
+  const vScroll = useRef<ScrollView | null>(null);
+  const hScroll = useRef<ScrollView | null>(null);
+  useEffect(() => {
+    vScroll.current?.scrollTo({ y: 0, animated: false });
+    hScroll.current?.scrollTo({ x: 0, animated: false });
+  }, [page]);
+  const { width, height } = useWindowDimensions();
 
   /**
    * RE-SEED FROM THE RULES, THEN LAY THE REP'S OWN EDITS BACK OVER THE TOP.
@@ -238,11 +246,17 @@ export default function ContractReview({
     return () => clearTimeout(t);
   }, [fill, sessionId, checks, texts]);
 
-  // Fit the width where there is room, but never below the point where a 14 x
-  // 7pt target stops being aimable. Below that the rep zooms; a page squeezed
-  // onto a phone is legible and untappable, which is the worse failure.
+  // Opens with about HALF A PAGE on screen (user, 2026-10-21): the 1.7 px/pt
+  // floor opened "super zoomed in", a whole page was too small to read. Sized
+  // off the window HEIGHT (less the header and footer, ~140px), and never
+  // wider than the window, so it is the same on an iPad and a desktop.
+  // ONE scale for every page, taken off the TALLEST (user, 2026-10-25): sized
+  // off each page's own height, the 792pt pages opened 27% more zoomed in.
   const PAGE = PAGES[page];
-  const base = Math.max((width - Space.lg * 2) / PAGE.w, 1.7);
+  const base = Math.min(
+    (width - Space.lg * 2) / Math.max(...PAGES.map((p) => p.w)),
+    (2 * Math.max(height - 140, 300)) / Math.max(...PAGES.map((p) => p.h)),
+  );
   const s = base * zoom;
   const pageW = PAGE.w * s;
   const pageH = PAGE.h * s;
@@ -276,10 +290,7 @@ export default function ContractReview({
    * The nesting comes from contractRows, where it is already written as the
    * label indent -- see GATED_BY. There is no second list here.
    */
-  const on = (id: string) => {
-    const gate = GATED_BY[id];
-    return !gate || checks.has(gate);
-  };
+  const on = (id: string) => isVisible(id, (g) => checks.has(g));
 
   /**
    * WHAT IS ON THE PAGE: what the rep typed, plus every blank that repeats
@@ -401,8 +412,14 @@ export default function ContractReview({
 
         {/* Two scrollers, because the page pans in both directions once it is
             zoomed past the window. */}
-        <ScrollView style={styles.body} keyboardShouldPersistTaps="handled">
-          <ScrollView horizontal keyboardShouldPersistTaps="handled">
+        <ScrollView ref={vScroll} style={styles.body} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            ref={hScroll}
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            // Centred while it is narrower than the window; scrolls once wider.
+            contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}
+          >
             <View style={[styles.page, { width: pageW, height: pageH }]}>
               <Image
                 source={{ uri: PAGE_URI[page] }}

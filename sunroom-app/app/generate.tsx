@@ -11,6 +11,7 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import {
   cancelGeneration,
   createSession,
+  isRowGone,
   getGenerationStatus,
   startGeneration,
   updateSession,
@@ -68,7 +69,7 @@ const STATUS_HINTS: Record<GenerateStatus, string> = {
   uploading: "This only takes a moment",
   creating_session: "Almost there",
   queued: "Usually starts within 10 seconds",
-  generating: "This typically takes 3-4 minutes",
+  generating: "This typically takes 2-3 minutes",
   complete: "Tap below to view your design",
   failed: "Something went wrong. You can try again.",
   offline:
@@ -257,7 +258,9 @@ export default function GenerateScreen() {
     const sides = wallData.filter((w: any) => w.id === "A" || w.id === "C");
     const sideWall = sides.reduce(
       (deep: any, w: any) =>
-        parseFloat(w?.widthFt || "0") > parseFloat(deep?.widthFt || "0") ? w : deep,
+        parseFloat(w?.widthFt || "0") > parseFloat(deep?.widthFt || "0")
+          ? w
+          : deep,
       sides[0],
     );
     // CEILED feet — the same inToCeilFt rule the wall payload uses, so a cover's
@@ -312,9 +315,18 @@ export default function GenerateScreen() {
       // rowIdRef, not params.draftId: after a failure past this point the rep
       // taps Retry, which re-runs the whole pipeline. Reading the param again
       // there would insert a second row for a design that already has one.
-      const existingRow = rowIdRef.current;
+      // A row deleted under the rep (a discarded live row the configurator
+      // still named, 2026-10-28) answers 404 here for ever: insert instead.
+      let existingRow = rowIdRef.current;
       if (existingRow) {
-        await updateSession(existingRow, sharedFields);
+        try {
+          await updateSession(existingRow, sharedFields);
+        } catch (e) {
+          if (!isRowGone(e)) throw e;
+          existingRow = null;
+        }
+      }
+      if (existingRow) {
         newSessionId = existingRow;
       } else {
         // Arriving here with no draft row is now the NORMAL path (previewing
@@ -644,7 +656,11 @@ export default function GenerateScreen() {
             nothing about what step 3 is. */}
         <View style={styles.progressSteps} accessibilityRole="list">
           {progressItems.map((item) => (
-            <ProgressRow key={item.key} label={item.label ?? ""} state={item.state} />
+            <ProgressRow
+              key={item.key}
+              label={item.label ?? ""}
+              state={item.state}
+            />
           ))}
         </View>
 

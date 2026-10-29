@@ -1,7 +1,9 @@
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
 import { useRef, useState } from "react";
+import { selectAllOnFocus } from "@/utils/selectAll";
 import {
+  Platform,
   StyleProp,
   StyleSheet,
   Text,
@@ -124,11 +126,11 @@ export default function FtInInput({
         <TextInput
           style={[text, styles.num]}
           value={ft}
-          onFocus={() => setFtFocused(true)}
+          onFocus={(e) => { setFtFocused(true); selectAllOnFocus(e); }}
           onBlur={() => setFtFocused(false)}
           onChangeText={(v) => emit(v, inch)}
           keyboardType="decimal-pad"
-          selectTextOnFocus
+          selectTextOnFocus={Platform.OS !== "web"}
           placeholder={placeholder}
           placeholderTextColor={placeholderTextColor ?? Colors.text.tertiary}
         />
@@ -141,10 +143,10 @@ export default function FtInInput({
           style={[text, styles.num]}
           value={inch}
           onChangeText={(v) => emit(ft, v)}
-          onFocus={() => setInchFocused(true)}
+          onFocus={(e) => { setInchFocused(true); selectAllOnFocus(e); }}
           onBlur={() => setInchFocused(false)}
           keyboardType="decimal-pad"
-          selectTextOnFocus
+          selectTextOnFocus={Platform.OS !== "web"}
           placeholder={zeroInch ? "0" : undefined}
           placeholderTextColor={
             (text.color as string) ?? Colors.text.primary

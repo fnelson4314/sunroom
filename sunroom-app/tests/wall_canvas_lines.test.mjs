@@ -68,7 +68,7 @@ for (const [f, src] of [["WallBuilder", wbs], ["ScreenRoomBuilder", srs]]) {
   const band = src.indexOf("<RakeFrame {...rake} />");
   assert.ok(edge > 0 && band > edge, `${f}: edge layer before the band`);
   // The mullions themselves, or the variable that holds them, between the two.
-  const m = Math.min(...["kingPostPx(", "mullions}"].map((k) => { const i = src.indexOf(k, edge); return i < 0 ? Infinity : i; }));
+  const m = Math.min(...["kingPostPx(", "mullions}", "postRow}"].map((k) => { const i = src.indexOf(k, edge); return i < 0 ? Infinity : i; }));
   assert.ok(m < band, `${f}: mullions drawn between the two layers`);
 }
 
@@ -163,18 +163,40 @@ assert.ok(srs.includes("(dividerExtraPx[i] ?? 0)") && srs.includes("dividerExtra
 // every mullion 1px off its divider.
 assert.ok(!srs.includes("<View style={{ flex: 1, ...look.mesh() }}>"), "mullions are not children of the bordered mesh");
 // Mullions are built like dividers: edge lines as borders on the glass side.
-assert.ok(/<GableMullion/.test(wbs) && /<GableMullion/.test(srs), "both gables use GableMullion");
+assert.ok(/<GableMullion/.test(wbs), "the glass gable uses GableMullion");
+// A SCREEN gable is built the way the screen wall is (2026-10-28): a frame-
+// coloured row with ONE MESH PANE PER BAY, the posts being the gaps. Over one
+// mesh sheet, a post's antialiased edge on a fractional device pixel blended
+// frame with mesh and drew a device pixel narrower than the wall's post
+// (which blends frame with frame) at 1.25x. Then the posts again, above the
+// rake's edge line.
+{
+  const pane = srs.slice(srs.indexOf("const paneRow = bayRow("), srs.indexOf("const postRow ="));
+  assert.ok(/\.\.\.look\.mesh\(\)/.test(pane) && /frameColor,\s*\);/.test(pane), "screen gable: a mesh pane per bay, on frame colour");
+  assert.ok(!/<GableMullion/.test(srs), "screen gable posts are in flow, not laid over one mesh sheet");
+  // The side's inner line is the colour the wall's screen edge shows in that
+  // column; look.EDGE on the frame-coloured side came out 168 against 71.
+  assert.ok(srs.includes("edge: look.MESH_EDGE,"), "screen rake's inner edge is the mesh edge");
+  // The posts are frame-coloured boxes BETWEEN the panes, in the wall's paint
+  // order. An empty gap, or a second post layer on top, each left some post a
+  // device pixel off the wall's at 1.25x.
+  assert.ok(pane.includes("(width) => <View style={{ width, backgroundColor: frameColor }} />,"), "screen gable: frame posts between the panes");
+  const meshBranch = srs.slice(srs.indexOf(") : (", srs.indexOf("{isSolid ? (")), srs.indexOf("<RakeFrame {...rake} />"));
+  assert.ok(meshBranch.includes("{paneRow}") && !meshBranch.includes("{postRow}"), "screen gable: no second post layer over the mesh");
+}
 
-// A SOLID GABLE is one sheet (scene.html's buildGable draws mullions on glass
-// only). A solid WING keeps its panes, because buildWing draws them whatever
-// the material and the rep's pane count has to show (user, 2026-10-19).
-assert.ok(/\{\(!isSolid \|\| wallId !== "B"\) && \(\(\) => \{/.test(wbs), "glass builder: panes on a solid wing, none on a solid gable");
+// THE PANE COUNT SHOWS WHATEVER THE MATERIAL, on a gable and a wing (user,
+// 2026-10-19 for wings, 2026-10-20 for gables: a solid gable stayed one sheet
+// however the rep stepped the panes). 2D both builders, and the render.
+assert.ok(!/!isSolid \|\| wallId !== "B"/.test(wbs), "glass builder: a solid gable draws its panes");
 {
   const solidBranch = srs.slice(srs.indexOf("{isSolid ? ("), srs.indexOf(") : (", srs.indexOf("{isSolid ? (")));
-  assert.ok(/\{wallId !== "B" && mullions\}/.test(solidBranch), "screen builder: panes on a solid wing, none on a solid gable");
+  assert.ok(/\{postRow\}/.test(solidBranch) && !/wallId !== "B" && postRow/.test(srs), "screen builder: a solid gable draws its panes");
 }
 const scene = readFileSync(new URL("../sunroom-backend/sunroom-3d/scene.html", APP_ROOT), "utf8");
 const wing = scene.slice(scene.indexOf("function buildWing("), scene.indexOf("function camAboveRoofPlane("));
+const gableFn = scene.slice(scene.indexOf("function buildGable("), scene.indexOf("function buildWing("));
+assert.ok(gableFn.includes("if (gableGlass) {") && !gableFn.includes("if (isGlass) {\n          // Panes == units"), "the render draws gable panes for every material");
 assert.ok(/const wingMx = gablePaneDividers\(/.test(wing) && !/if \(isGlass[^)]*\)\s*\{?\s*const wingMx/.test(wing), "the render draws wing panes for every material");
 
 // A solid split transom/kneewall must split the unit's INNER width around the
@@ -182,5 +204,31 @@ assert.ok(/const wingMx = gablePaneDividers\(/.test(wing) && !/if \(isGlass[^)]*
 // ~6px off the operable's meeting stile above it (user, 2026-10-20).
 assert.ok(/const halfInnerW = \(innerW - frameWidth\) \/ 2;/.test(wbs) && /innerW = \(unitWidthPx \?\? 80\) - 2 \* UNIT_BORDER/.test(wbs), "solid halves sized from the inner width");
 assert.ok(!/width=\{\(unitWidthPx \?\? 80\) \/ 2\}/.test(wbs), "no solid half sized from the outer width");
+
+
+// The gable's sides are NOT shaved by the anti-aliased shape clip: their own
+// clip pushes the vertical edges out, or a side on a half pixel lost its 1px
+// outline (user, 2026-10-20: the line stopped short on the right side).
+{
+  const rake = read("./components/configure/RakeFrame.tsx");
+  assert.ok(/x <= 0 \? x - 8 : x >= width \? x \+ 8 : x/.test(rake) && /clipPath: sideClip/.test(rake), "gable sides use the widened clip");
+  assert.ok(/const w = member \+ \(isLeft \? ends\[0\] : ends\[1\]\);/.test(rake) && /width: w,/.test(rake), "gable sides widen with a typed end frame");
+  // The FOOT (2026-10-28): the shape ends on a half pixel inside the wall's
+  // top row, and there the panel's bottom edge under a side bled through the
+  // clip as a grey line across the post (208 -> 170 at 2x). The side clip
+  // runs 1px past the bottom and a frame-coloured foot, drawn BEFORE the side
+  // and starting 1px above the bottom, fills that row.
+  assert.ok(/y >= height \? y \+ 1 : y/.test(rake), "side clip runs 1px past the shape's bottom");
+  const foot = rake.indexOf("top: height - 1,"), sideBox = rake.indexOf("top: v.y0,");
+  assert.ok(foot > 0 && sideBox > foot && rake.includes("height: 2,"), "foot drawn behind the side, overlapping the joint row");
+  // A plumb cut sits half a pixel INSIDE the band's end, so it continues the
+  // side member's crisp outline instead of landing half outside it, faint.
+  assert.ok(rake.includes("[p0[0] + 0.5, p0[1]]") && rake.includes("[p1[0] - 0.5, p1[1]]"), "plumb cuts inset half a pixel");
+}
+// A typed END frame carries up the gable's sides, in both builders, and the
+// whole gable remounts on any change (the stale-streak fix).
+assert.ok(wbs.includes("endExtraPx={[framePx[0], framePx[wall.units]]}"), "glass builder passes its end frames up");
+assert.ok(srs.includes("endExtraPx={[framePx[0] ?? 0, framePx[unitWidths.length] ?? 0]}"), "screen builder passes its end frames up");
+for (const s of [wbs, srs]) assert.ok(/key=\{JSON\.stringify\(\[dividerXPositions, dividerExtraPx, endExtraPx/.test(s), "the whole gable remounts on change");
 
 console.log("wall canvas lines: king post centred, mullions on whole pixels, even siding");

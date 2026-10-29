@@ -1,5 +1,5 @@
 import { useDesignSession } from "@/contexts/DesignSession";
-import { onLiveChange, readLiveExtra, sendLive } from "@/services/livePresence";
+import { LEFT_SCREEN, onLiveChange, readLiveExtra, sendLive } from "@/services/livePresence";
 import { flushCaptureShot } from "@/utils/captureShot";
 import { usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +13,8 @@ const FLOW = new Set(["camera", "configure", "preview", "generate", "editor", "q
  *
  * On a change it sends within ~0.7s; otherwise a heartbeat every 15s keeps the
  * manager's "Live" badge lit. Off the flow screens (Home, session detail) it
- * sends nothing, and the badge goes grey after a minute.
+ * says it LEFT, once, so the badge goes grey at once rather than after the
+ * heartbeat goes stale (user, 2026-10-20).
  */
 export default function LivePresence() {
   const path = usePathname();
@@ -23,6 +24,20 @@ export default function LivePresence() {
   const last = useRef("");
 
   useEffect(() => onLiveChange(() => setTick((t) => t + 1)), []);
+
+  // The design this device was LIVE on. Leaving the flow (or switching to a
+  // different design) tells the server so at once. The server ignores anyone
+  // but the owner, so a watching manager leaving changes nothing.
+  const liveOn = useRef<string | null>(null);
+  useEffect(() => {
+    const here = draftId && FLOW.has(screen) ? draftId : null;
+    const was = liveOn.current;
+    if (was && was !== here) {
+      void sendLive(was, { screen: LEFT_SCREEN });
+      last.current = "";
+    }
+    liveOn.current = here;
+  }, [draftId, screen]);
 
   // A camera screenshot taken before the row existed goes up once it does.
   useEffect(() => {

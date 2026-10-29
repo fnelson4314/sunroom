@@ -1,3 +1,4 @@
+import { DefinitionsButton, DefinitionsSheet } from "@/components/DefinitionsSheet";
 import { ExamplesButton, ExamplesSheet, useExamples } from "@/components/ExamplesSheet";
 import PhotosSheet from "@/components/PhotosSheet";
 import { IS_DEMO } from "@/constants/Brand";
@@ -46,7 +47,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   const [open, setOpen] = useState(false);
   // Phone only: the menu also carries Photos and Examples, whose pills do not
   // fit a phone's bar beside the bell and home (they sat on top of each other).
-  const [sheet, setSheet] = useState<"photos" | "examples" | null>(null);
+  const [sheet, setSheet] = useState<"photos" | "examples" | "definitions" | null>(null);
 
   const go = async (idx: number) => {
     setOpen(false);
@@ -191,6 +192,8 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         <View style={styles.spacer} />
         {/* Not in demo mode: they are photos of real customers' finished jobs. */}
         {inline && !IS_DEMO && <ExamplesButton />}
+        {/* Champion's own worksheet, so not in demo mode either. */}
+        {inline && !IS_DEMO && <DefinitionsButton />}
       </View>
 
       <Modal
@@ -234,6 +237,16 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
               <Text style={styles.itemText}>Photos</Text>
             </Pressable>
             {!IS_DEMO && <ExamplesRow onPress={() => { setOpen(false); setSheet("examples"); }} />}
+            {!IS_DEMO && (
+              <Pressable
+                style={styles.item}
+                onPress={() => { setOpen(false); setSheet("definitions"); }}
+                accessibilityRole="button"
+              >
+                <Icon name="book-open" size="sm" color={Colors.text.secondary} />
+                <Text style={styles.itemText}>Definitions</Text>
+              </Pressable>
+            )}
           </View>
         </Pressable>
       </Modal>
@@ -244,6 +257,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         mainPhoto={photoUri || null}
       />
       {sheet === "examples" && <ExamplesFromMenu onClose={() => setSheet(null)} />}
+      {sheet === "definitions" && <DefinitionsSheet onClose={() => setSheet(null)} />}
     </>
   );
 }

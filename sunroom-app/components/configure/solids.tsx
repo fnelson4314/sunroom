@@ -9,6 +9,12 @@ import { solidEdge } from "./canvasLook";
 // Previously each file carried its own copy; the two had drifted only in
 // imperceptible cosmetics (seam opacity, 1px padding). This is the canonical one.
 
+// The house's siding colour when the rep matched it ("Match house siding?",
+// being tested). WallCanvas provides it, so every vinyl/hardieboard section in
+// the wall drawing (kneewall, transom, wing, gable) takes it, the same rule as
+// scene.html's kneewallHex. Panel stays the system's white.
+export const SidingColor = React.createContext<string | null>(null);
+
 const VINYL_LINE = "rgba(0,0,0,0.14)";
 const HARDI_LINE = "rgba(0,0,0,0.18)";
 
@@ -31,6 +37,8 @@ export function SolidFill({
   baseColor: string;
   defaultIn?: number;
 }) {
+  const siding = React.useContext(SidingColor);
+  if (siding && material !== "panel") baseColor = siding;
   if (material === "panel")
     return <View style={{ width, height, backgroundColor: baseColor, ...solidEdge }} />;
   const areaH = Math.max(1, parseFloat(areaHeightIn) || defaultIn);

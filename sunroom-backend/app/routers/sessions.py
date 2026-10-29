@@ -10,7 +10,6 @@ from app.auth import (
     require_identity,
 )
 from app import checkpoints as cp
-from app.routers.share import new_token
 import logging
 
 router = APIRouter()
@@ -224,13 +223,16 @@ def update_draft(
         if body.session_name is not None:
             updates["session_name"] = body.session_name
         if body.draft_state is not None:
+            _keep_own_meta_photo(session_id, body.draft_state)
+            _keep_dimensioned_walls(session_id, body.draft_state)
             updates["draft_state"] = body.draft_state
             updates["customer_name"] = body.draft_state.get("customerName")
             updates["customer_email"] = body.draft_state.get("customerEmail")
         # Truthy check, not `is not None`: an auto-save that could not upload
         # (no signal) must leave an existing photo alone rather than clear it.
-        if body.house_photo_url:
-            updates["house_photo_url"] = body.house_photo_url
+        own = _keep_own_photo(session_id, body.house_photo_url)
+        if own:
+            updates["house_photo_url"] = own
         if body.confirm:
             updates["auto_created"] = False
 
@@ -490,58 +492,6 @@ def delete_checkpoint(
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
-# ─── Sharing ──────────────────────────────────────────────────────────────────
-# Declared with the checkpoint routes, BEFORE the catch-all "/{session_id}".
-
-
-@router.post("/{session_id}/share")
-def create_share_link(
-    session_id: str,
-    me: Identity = Depends(require_identity),
-):
-    """Mint (or return) the customer-facing link for this session.
-
-    Idempotent: an existing token is returned unchanged, so re-tapping Share
-    cannot invalidate a link the customer already has open.
-    """
-    validate_uuid(session_id)
-    row = load_owned_session(session_id, me)
-    try:
-        token = row.get("share_token")
-        if not token:
-            token = new_token()
-            supabase.table("configurations")\
-                .update({"share_token": token})\
-                .eq("id", session_id).execute()
-        return {"share_token": token, "path": f"/share/{token}"}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Share link error: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail="Could not create a share link (has the share_token migration run?)",
-        )
-
-
-@router.delete("/{session_id}/share")
-def revoke_share_link(
-    session_id: str,
-    me: Identity = Depends(require_identity),
-):
-    """Kill the link. A share you cannot take back is a publication."""
-    validate_uuid(session_id)
-    load_owned_session(session_id, me)
-    try:
-        supabase.table("configurations")\
-            .update({"share_token": None})\
-            .eq("id", session_id).execute()
-        return {"share_token": None}
-    except Exception as e:
-        logger.error(f"Share revoke error: {str(e)}")
-        raise HTTPException(status_code=500, detail="An internal error occurred")
-
-
 # ─── Live: presence from the rep, a watch view for managers ──────────────────
 # (user, 2026-10-15: a sales manager watches an appointment as it happens.)
 # Polled, not pushed: every table here is RLS-on with no policies, so the only
@@ -667,25 +617,79 @@ _LIST_COLUMNS_LEGACY = (
 )
 _LIST_COLUMNS = (
     _LIST_COLUMNS_LEGACY
-    + ", archived, deal_status, share_token, auto_created, live, salesperson_name"
+    + ", archived, deal_status, auto_created, live, salesperson_name"
 )
 
 
-def _shared_flag(rows):
-    """Replace share_token with a BOOLEAN before the list leaves the server.
+def _keep_dimensioned_walls(session_id: str, new_state: Dict[str, Any]) -> None:
+    """A save may not blank EVERY wall of a design at once (user, 2026-10-20:
+    "a lot of sessions where the walls info just got completely wiped out").
 
-    The list needs to say whether a customer link is live — archiving does not
-    revoke one, so an archived deal can keep a public page with a stale price
-    and, until this flag existed, nothing on screen said so. But the token IS
-    the credential for that public page, and a list response is the widest
-    thing this API returns (every session, and /all spans the whole team), so
-    the token itself has no business travelling in it. The quote screen fetches
-    the single session when it needs the actual URL.
+    Two customer sessions came back with A, B and C reset to the factory
+    default (1 fixed pane, no width) in BOTH wall lists while every other
+    answer survived -- the shape of a client that held this row's id beside
+    another, fresh design's settings (see the photo guard above). When the
+    wall count and ids are unchanged, a save whose walls have no width at all
+    keeps the row's own walls instead, and says so in the log. A rep changing
+    the wall count, or making a cover, still clears them.
     """
-    for row in rows or []:
-        if "share_token" in row:
-            row["shared"] = bool(row.pop("share_token"))
-    return rows
+    if not isinstance(new_state, dict) or new_state.get("roofStyle") == "roof_only":
+        return
+    sized = lambda ws: any(isinstance(w, dict) and w.get("widthIn") for w in (ws or []))
+    ids = lambda ws: [w.get("id") for w in (ws or []) if isinstance(w, dict)]
+    new_g = new_state.get("walls")
+    new_s = (new_state.get("screenRoom") or {}).get("walls")
+    if not isinstance(new_g, list) or sized(new_g) or sized(new_s):
+        return
+    row = supabase.table("configurations").select("draft_state")        .eq("id", session_id).limit(1).execute()
+    old = (row.data[0].get("draft_state") if row.data else None) or {}
+    old_g = old.get("walls")
+    old_s = (old.get("screenRoom") or {}).get("walls")
+    if not (sized(old_g) or sized(old_s)):
+        return
+    if old.get("numberOfWalls") != new_state.get("numberOfWalls") or ids(old_g) != ids(new_g):
+        return
+    new_state["walls"] = old_g
+    if isinstance(new_state.get("screenRoom"), dict) and old_s is not None:
+        new_state["screenRoom"]["walls"] = old_s
+    step = (new_state.get("_meta") or {}).get("step")
+    logger.warning(f"kept walls on {session_id}: a save would have blanked every wall (step {step})")
+
+
+def _keep_own_photo(session_id: str, url: Optional[str]) -> Optional[str]:
+    """The photo to write, or None to leave the row's photo alone.
+
+    NO TWO SESSIONS SHARE A HOUSE PHOTO (user, 2026-10-20: a session kept its
+    points and showed another session's house, and it came back a minute after
+    being repaired). Every upload gets its own file name, so a url another row
+    already uses is ALWAYS a client holding the wrong design in memory -- a
+    stale refresh copy, an old tab -- and writing it is how the photo moved.
+    Refused here because there are five client paths that send the photo
+    (auto-save, generate, the offline queue, discard, the live row), and this
+    is the one place they all pass. The rest of the save still lands.
+    """
+    if not url:
+        return None
+    # ponytail: one lookup per save with a photo; index house_photo_url if
+    # the table grows past a few thousand rows.
+    other = supabase.table("configurations").select("id")        .eq("house_photo_url", url).neq("id", session_id).limit(1).execute()
+    if other.data:
+        logger.warning(
+            f"refused house photo for {session_id}: it belongs to {other.data[0]['id']}"
+        )
+        return None
+    return url
+
+
+def _keep_own_meta_photo(session_id: str, draft_state: Dict[str, Any]) -> None:
+    """Same rule for the copy inside draft_state, which generation falls back
+    to. A refused one is replaced with the row's own photo."""
+    meta = draft_state.get("_meta") if isinstance(draft_state, dict) else None
+    if not isinstance(meta, dict) or not meta.get("photoUri"):
+        return
+    if str(meta["photoUri"]).startswith("http") and not _keep_own_photo(session_id, meta["photoUri"]):
+        row = supabase.table("configurations").select("house_photo_url")            .eq("id", session_id).limit(1).execute()
+        meta["photoUri"] = (row.data[0].get("house_photo_url") if row.data else None) or ""
 
 
 def _list_sessions(salesperson_id: Optional[str] = None):
@@ -695,7 +699,7 @@ def _list_sessions(salesperson_id: Optional[str] = None):
             q = supabase.table("configurations").select(cols)
             if salesperson_id is not None:
                 q = q.eq("salesperson_id", salesperson_id)
-            return _shared_flag(q.order("created_at", desc=True).execute().data)
+            return q.order("created_at", desc=True).execute().data
         except Exception:
             if cols is _LIST_COLUMNS_LEGACY:
                 raise
@@ -787,6 +791,10 @@ def update_session(
     validate_uuid(session_id)
     try:
         update_data = body.dict(exclude_none=True)
+        if "house_photo_url" in update_data and not _keep_own_photo(
+            session_id, update_data["house_photo_url"]
+        ):
+            del update_data["house_photo_url"]
         if not update_data:
             raise HTTPException(status_code=400, detail="No fields to update")
 

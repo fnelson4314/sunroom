@@ -33,11 +33,11 @@ assert.ok(block.length > 200, "could not isolate the kneewall run block");
 // stopping on it still reads as a termination — which is what the 2026-08-22
 // fix was really buying, and what must not be lost by closing the gap.
 assert.ok(
-  /atWallStart \? endFw\[0\] :/.test(block),
+  /atWallStart\s*\?\s*endFw\[0\]\s*:/.test(block),
   "a run starting at the first unit must butt the corner post, not inset past it",
 );
 assert.ok(
-  /atWallEnd \? wallW - endFw\[1\] :/.test(block),
+  /atWallEnd\s*\?\s*wallW - endFw\[1\]\s*:/.test(block),
   "a run ending at the last unit must butt the far corner post",
 );
 

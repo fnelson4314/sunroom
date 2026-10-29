@@ -1122,6 +1122,15 @@ hasNone(
   assert.ok(isVisible("header.to", crossed()), "an ungated line always shows");
   assert.ok(isVisible("roof.slope", crossed()), "an ungated line always shows");
 
+  // "Other — what" shows only once OTHER is crossed (user, 2026-10-25), and
+  // still needs its row answered YES: a second indent level, gated through both.
+  for (const r of ["floor.tearout", "floor.capbottom"]) {
+    assert.strictEqual(GATED_BY[`${r}.othertext`], `${r}.other`);
+    assert.ok(!isVisible(`${r}.othertext`, crossed(`${r}.yes`)), `${r}: hidden until Other`);
+    assert.ok(isVisible(`${r}.othertext`, crossed(`${r}.yes`, `${r}.other`)), `${r}: shown with Other`);
+    assert.ok(!isVisible(`${r}.othertext`, crossed(`${r}.no`, `${r}.other`)), `${r}: NO hides it all`);
+  }
+
   // WALL HEIGHTS ARE NOT GATED, and that is deliberate: those three blanks
   // share a printed line with the under-existing row but ask their own
   // question, and the app derives them either way. Gate them and a room that
@@ -2091,4 +2100,16 @@ assert.strictEqual(roofThicknessOf("4 inch Studio"), "4in");
     "   the worksheet box carries the configurator's OWN wall canvas: " +
       "one component, contained not stretched, web-only by platform file",
   );
+}
+
+// The review screen opens with half a page showing, centred, and every page opens at its top
+// (user, 2026-10-21).
+{
+  const cr = readFileSync(new URL("./components/ContractReview.tsx", APP_ROOT), "utf8");
+  assert.match(cr, /\(2 \* Math\.max\(height - 140, 300\)\) \/ Math\.max\(\.\.\.PAGES\.map\(\(p\) => p\.h\)\)/,
+    "about half a page on screen, ONE scale for every page off the tallest (user, 2026-10-25)");
+  assert.ok(!/\/ PAGE\.[wh]\b/.test(cr), "no page sizes the zoom off its own height");
+  assert.match(cr, /contentContainerStyle=\{\{ flexGrow: 1, justifyContent: "center" \}\}/, "the page is centred");
+  assert.match(cr, /scrollTo\(\{ y: 0, animated: false \}\);[\s\S]{0,120}\}, \[page\]\);/, "a page change scrolls to the top");
+  assert.match(cr, /<ScrollView ref=\{vScroll\}/, "the vertical scroller is the one reset");
 }

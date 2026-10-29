@@ -21,7 +21,9 @@ const load = async (path) => {
 {
   const src = read("./services/livePresence.ts");
   const fn = src.match(/export function isLiveNow[\s\S]*?\n}/)[0];
+  const left = src.match(/export const LEFT_SCREEN = "[^"]+";/)[0].replace("export ", "");
   const isLiveNow = new Function(
+    left +
     ts.transpileModule(fn, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.replace("export ", "") +
       ";return isLiveNow;",
   )();
@@ -145,7 +147,7 @@ assert.ok(/!isDiscarded\(s\.id\)/.test(read("./app/(tabs)/index.tsx")), "Home hi
 assert.ok(/if \(!id\) return;[\s\S]{0,300}?listeners\.forEach\(\(l\) => l\(\{ id, kind \}\)\)/.test(read("./services/livePing.ts")),
   "pingLive tells this device's own listeners");
 assert.ok(/pingLive\(r\.id, "new"\)/.test(read("./services/livePresence.ts")), "a new live row appears on Home at once");
-assert.ok(/await updateDraft\(activeDraftId, \{[\s\S]{0,200}?\}\);[\s\S]{0,200}?pingLive\(activeDraftId, "override"\);[\s\S]{0,60}?else pingLive\(activeDraftId, "design"\)/.test(cfg),
+assert.ok(/await updateDraft\(activeDraftId, \{[\s\S]{0,200}?\}\);[\s\S]{0,700}?pingLive\(activeDraftId, "override"\);[\s\S]{0,60}?else pingLive\(activeDraftId, "design"\)/.test(cfg),
   "each design auto-save pings");
 assert.ok(/sendMessage\(open, body\);\s*pingLive\(open, "message"\)/.test(read("./components/ChatPanel.tsx")));
 assert.ok(/extra_photos: next \}\);\s*pingLive\(sessionId, "photos"\)/.test(read("./components/PhotosSheet.tsx")));

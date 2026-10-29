@@ -81,7 +81,7 @@ check(
 );
 check(
   "generate: Retry reuses the row this screen already created",
-  /const existingRow = rowIdRef\.current;\s*if \(existingRow\) \{/.test(generate) &&
+  /let existingRow = rowIdRef\.current;\s*if \(existingRow\) \{/.test(generate) &&
     !/if \(params\.draftId\) \{\s*await updateSession/.test(generate),
 );
 check(

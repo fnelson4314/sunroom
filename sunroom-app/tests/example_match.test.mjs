@@ -147,3 +147,39 @@ fm = map(featuresFromChoice({ ...defaultChoice(null), roof_style: "gable", wing:
 assert.equal(fm.wing, undefined, "a gable has no wing, so a stale wing choice must not filter");
 
 console.log("example match: all checks passed");
+
+// The viewer: no Hide button for anyone, and stepping through is immediate:
+// the thumbnail shows at once and the next photos are downloaded ahead
+// (user, 2026-10-25).
+{
+  const { readFileSync } = await import("node:fs");
+  const sheet = readFileSync(new URL("../components/ExamplesSheet.tsx", import.meta.url), "utf8");
+  assert.ok(!/label="Hide"|hideGalleryPhoto/.test(sheet), "no Hide in the viewer");
+  assert.match(sheet, /Image\.prefetch\(/, "full photos are downloaded ahead");
+  assert.match(sheet, /thumbs\[id\] && \(\s*<Image/, "the loaded thumbnail shows while the full photo arrives");
+}
+
+// ── IMPORTANT filters (user, 2026-10-28) ─────────────────────────────────────
+// Starred tan: every tan photo comes first, and among the tan ones the closer
+// design still leads. An unstarred tan is just one point among many.
+{
+  const want = (imp) => featuresFromChoice(
+    { ...Object.fromEntries(FILTERS.map((f) => [f.key, ANY])), roof_style: "studio", room_type: "glass",
+      frame_color: "tan", kneewall: "solid", transom: "glass", wing: "glass" },
+    imp,
+  );
+  const ph = [
+    photo("whiteClose", { frame_color: "white", kneewall: "solid", transom: "glass", wing: "glass" }),
+    photo("tanFar", { frame_color: "tan", kneewall: "none", transom: "none", wing: "none" }),
+    photo("tanClose", { frame_color: "tan", kneewall: "solid", transom: "glass", wing: "none" }),
+    photo("unknownClose", { frame_color: "unknown", kneewall: "solid", transom: "glass", wing: "glass" }),
+  ];
+  assert.deepEqual(rankExamples(ph, want({})).photos.map((p) => p.id)[0], "unknownClose",
+    "without a star, similarity decides");
+  assert.deepEqual(rankExamples(ph, want({ frame_color: true })).photos.map((p) => p.id),
+    ["tanClose", "tanFar", "unknownClose", "whiteClose"],
+    "starred: tan first, the closer tan first, an unknown colour before a wrong one");
+  assert.equal(rankExamples(ph, want({ frame_color: true })).exactCount, 0);
+  assert.ok(want({ roof_style: true }).every((f) => !f.important), "a hard category is never 'important'");
+  console.log("important: starred categories rank first, similarity orders within them");
+}

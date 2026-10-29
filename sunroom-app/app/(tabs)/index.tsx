@@ -81,7 +81,6 @@ type Session = {
   // server strips that before the list leaves. Archiving does not revoke a
   // link, so without this an archived deal kept a public page with a stale
   // price and nothing on screen said so.
-  shared?: boolean | null;
   // LIVE SESSIONS (2026-10-15). auto_created: the camera made this row from
   // the first photo. live: the rep's last heartbeat ({screen, furthest, at}).
   auto_created?: boolean | null;
@@ -688,15 +687,6 @@ export default function HomeScreen() {
                 <StatusBadge status={item.status} />
               )}
               {item.deal_status ? <StatusBadge status={item.deal_status} /> : null}
-              {/* A live customer link. Shown on EVERY card, not only archived
-                  ones: archiving does not revoke a link, and a lost deal
-                  quietly serving a public price is the case worth seeing. */}
-              {!!item.shared && (
-                <View style={styles.linkLive}>
-                  <Icon name="link" size="xs" color={Colors.text.tertiary} />
-                  <Text style={styles.linkLiveText}>Link live</Text>
-                </View>
-              )}
               <View style={styles.flexSpacer} />
               {actions}
             </View>
@@ -1228,7 +1218,6 @@ const styles = StyleSheet.create({
     marginRight: -Space.sm,
     minHeight: 36,
   },
-  linkLive: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: 2 },
   livePill: {
     flexDirection: "row",
     alignItems: "center",
@@ -1241,7 +1230,6 @@ const styles = StyleSheet.create({
   unsaved: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.tertiary },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.status.complete },
   liveText: { fontSize: FontSize.caption, fontWeight: "700", color: Colors.status.complete },
-  linkLiveText: { fontSize: FontSize.caption, color: Colors.text.tertiary },
   cardActions: { flexDirection: "row", alignItems: "center", gap: 2 },
   quietBtn: { opacity: 0.85 },
   // Destructive, but secondary: it reads as an accent only once pressed, which

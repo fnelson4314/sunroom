@@ -1,5 +1,6 @@
+import functools
 import httpx
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 import io
 import time
 import logging
@@ -269,9 +270,23 @@ def _fetch_photo(image_url: str) -> Image.Image:
     with httpx.Client(timeout=30) as client:
         resp = client.get(image_url)
         resp.raise_for_status()
-    return Image.open(io.BytesIO(resp.content), formats=PHOTO_FORMATS).convert("RGB")
+    # UPRIGHT, THE WAY THE REP SAW IT (2026-10-28). A phone JPEG often stores
+    # its pixels sideways plus an EXIF Orientation tag; the browser honours
+    # the tag, so the points were plotted on the upright photo, and Pillow
+    # does not. An iPhone 17 Pro Max original (5712x4284, Orientation 6)
+    # uploaded from Kevin's Surface rendered its preview rotated 90 degrees,
+    # while the same picture re-saved upright rendered fine for Foster.
+    img = Image.open(io.BytesIO(resp.content), formats=PHOTO_FORMATS)
+    return ImageOps.exif_transpose(img).convert("RGB")
 
 
+# CACHED BY URL (2026-10-26): it was 1.2s of the 3D viewer's 2.2s, paid again
+# on every open, to download and re-encode a photo that never changes -- every
+# upload has its own file name, and the one path that overwrites
+# (draft-<localId>.jpg) has never actually replaced its object. Bytes are
+# immutable, a failed fetch raises and is not cached, and 16 x ~0.5MB is the
+# whole cost. ponytail: per process, so the api and the worker each warm their own.
+@functools.lru_cache(maxsize=16)
 def prepare_photo(image_url: str, max_size: int = MAX_INPAINT_SIZE) -> bytes:
     """The resized house photo, as BYTES. No uploads, no round trip.
 

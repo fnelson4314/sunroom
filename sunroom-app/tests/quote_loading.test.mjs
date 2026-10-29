@@ -26,7 +26,7 @@ assert.equal(failed.state.setLoading, false);
 assert.equal(failed.state.setSession, null);
 assert.equal(failed.saved.current, null);
 
-const row = { id: 'saved', quote_inputs: { fd_pct: '15', yes_pct: '5', deposit: '1000' }, share_token: 'token' };
+const row = { id: 'saved', quote_inputs: { fd_pct: '15', yes_pct: '5', deposit: '1000' } };
 const retry = load('saved', async () => row);
 await tick();
 assert.equal(retry.state.setLoadError, false);

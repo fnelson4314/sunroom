@@ -120,13 +120,24 @@ function parseConfig(body) {
     // copy of that inversion. Absent = every wall saved before 2026-09-19, and
     // "left" is what every one of those was drawn with.
     const unitSlideSides = rw.unitSlideSides ?? [];
+    // A hinged door's HARDWARE side as seen from outside (app 2026-10-20).
+    // Absent = "right", where the 2D drawing always put it.
+    const unitHandleSides = rw.unitHandleSides ?? [];
     const n = panelTypes.length;
     // The rep's typed FRAME widths, inches, [left end, between..., right
     // end]. Only kept when one is non-zero and the length fits, so every
     // other wall renders exactly as before (see unitLayoutFt in scene.html).
-    const framesRaw = Array.isArray(rw.frameWidths) ? rw.frameWidths.map((v) => Math.max(0, parseFloat(v) || 0)) : [];
-    const frames = framesRaw.length === n + 1 && framesRaw.some((v) => v > 0) ? framesRaw : null;
-    const unitSpace = Math.max(1, widthIn - (frames ? frames.reduce((a, b) => a + b, 0) : 0));
+    const framesRaw = Array.isArray(rw.frameWidths)
+      ? rw.frameWidths.map((v) => Math.max(0, parseFloat(v) || 0))
+      : [];
+    const frames =
+      framesRaw.length === n + 1 && framesRaw.some((v) => v > 0)
+        ? framesRaw
+        : null;
+    const unitSpace = Math.max(
+      1,
+      widthIn - (frames ? frames.reduce((a, b) => a + b, 0) : 0),
+    );
 
     let unitWidths;
     if (unitWidthsRaw.length === n) {
@@ -149,11 +160,14 @@ function parseConfig(body) {
       width_in: unitWidths[i],
       door_style: unitDoorStyles[i] ?? "sliding",
       slide_side: unitSlideSides[i] === "right" ? "right" : "left",
+      handle_side: unitHandleSides[i] === "left" ? "left" : "right",
       transom_mat: (unitMaterials[i] ?? {}).transom ?? "glass",
       kneewall_mat: (unitMaterials[i] ?? {}).kneewall ?? "glass",
       // Structure-wide solid style per feature (panel/vinyl/hardieboard).
-      transom_solid_style: (unitMaterials[i] ?? {}).transomSolidStyle ?? "panel",
-      kneewall_solid_style: (unitMaterials[i] ?? {}).kneewallSolidStyle ?? "panel",
+      transom_solid_style:
+        (unitMaterials[i] ?? {}).transomSolidStyle ?? "panel",
+      kneewall_solid_style:
+        (unitMaterials[i] ?? {}).kneewallSolidStyle ?? "panel",
       transom_h_in: parseFloat(unitTransomH[i]) || 0,
       kneewall_h_in: parseFloat(unitKneewallH[i]) || 0,
     }));
@@ -214,9 +228,33 @@ function parseConfig(body) {
     roofOnlyPostFt = postIn / 12;
     walls.length = 0;
     walls.push(
-      { wall_id: "A", width_in: depthIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
-      { wall_id: "B", width_in: frontIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
-      { wall_id: "C", width_in: depthIn, height_in: ledgerIn, frame_width_in: frameW, units: [], gable_glass: null, gable_flat_in: 0 },
+      {
+        wall_id: "A",
+        width_in: depthIn,
+        height_in: ledgerIn,
+        frame_width_in: frameW,
+        units: [],
+        gable_glass: null,
+        gable_flat_in: 0,
+      },
+      {
+        wall_id: "B",
+        width_in: frontIn,
+        height_in: ledgerIn,
+        frame_width_in: frameW,
+        units: [],
+        gable_glass: null,
+        gable_flat_in: 0,
+      },
+      {
+        wall_id: "C",
+        width_in: depthIn,
+        height_in: ledgerIn,
+        frame_width_in: frameW,
+        units: [],
+        gable_glass: null,
+        gable_flat_in: 0,
+      },
     );
     console.log(
       `[server] roof only: ${frontIn}in along the house x ${depthIn}in out, ` +
@@ -225,8 +263,7 @@ function parseConfig(body) {
     );
   }
 
-  
-// Log the received combo verbatim — "MISSING" means the app didn't send it
+  // Log the received combo verbatim — "MISSING" means the app didn't send it
   // (stale frontend bundle / old Celery) and the renderer will infer a pair.
   console.log(
     "[server] walls:",
@@ -247,7 +284,14 @@ function parseConfig(body) {
     mount_height_in: (parseFloat(mountHeight) || 0) * 12,
   };
 
-  return { walls, roof, frameColour: wallColor, wallSystem, roofOnly, roofOnlyPostFt };
+  return {
+    walls,
+    roof,
+    frameColour: wallColor,
+    wallSystem,
+    roofOnly,
+    roofOnlyPostFt,
+  };
 }
 
 // ─── PnP dimensions extractor ─────────────────────────────────────────────────
@@ -395,10 +439,24 @@ function roofVisible(roofStyle, dims, camParams, roofRise, roofDrawn) {
  * would leave a neighbour narrower than a foot -> that wall is left exactly as
  * configured. Mutates `walls`; returns the ids it moved, for the log.
  */
-function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH) {
+function snapExistingToKeep(
+  walls,
+  combo,
+  dims,
+  camParams,
+  keep,
+  photoW,
+  photoH,
+) {
   const moved = [];
   const p = camParams && camParams.position;
-  if (!p || !camParams.target || !camParams.up || !Array.isArray(keep) || !keep.length)
+  if (
+    !p ||
+    !camParams.target ||
+    !camParams.up ||
+    !Array.isArray(keep) ||
+    !keep.length
+  )
     return moved;
   const eye = [p.x, p.y, p.z];
   const c = [camParams.target.x, camParams.target.y, camParams.target.z];
@@ -437,7 +495,12 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
   // short of the house by its jog.
   const plane = {
     side: { axis: 0, at: 0, along: 2, from: (dims.jogAr || 0) * dims.wallW_B },
-    far: { axis: 0, at: dims.wallW_C, along: 2, from: (dims.jogCr || 0) * dims.wallW_B },
+    far: {
+      axis: 0,
+      at: dims.wallW_C,
+      along: 2,
+      from: (dims.jogCr || 0) * dims.wallW_B,
+    },
     front: { axis: 2, at: dims.wallW_B, along: 0, from: 0 },
   };
 
@@ -463,7 +526,8 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
         lo = Math.min(lo, a);
         hi = Math.max(hi, a);
       }
-      if (isFinite(lo) && hi > lo && hi > 0 && lo < wall.width_in) spans.push([lo, hi]);
+      if (isFinite(lo) && hi > lo && hi > 0 && lo < wall.width_in)
+        spans.push([lo, hi]);
     }
     if (!spans.length) continue;
     // Units are laid from local x = 0, one after another (unitLayoutFt).
@@ -481,7 +545,11 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
       let best = -1;
       spans.forEach(([lo, hi], k) => {
         if (taken.has(k)) return;
-        if (best < 0 || Math.abs((lo + hi) / 2 - mid) < Math.abs((spans[best][0] + spans[best][1]) / 2 - mid))
+        if (
+          best < 0 ||
+          Math.abs((lo + hi) / 2 - mid) <
+            Math.abs((spans[best][0] + spans[best][1]) / 2 - mid)
+        )
           best = k;
       });
       if (best < 0) return;
@@ -498,8 +566,13 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
       const room = seg.x0 - cursor;
       const typed = between.reduce((s, u) => s + (u.width_in || 0), 0);
       if (between.length) {
-        if (room < 12 * between.length || typed <= 0) { ok = false; break; }
-        between.forEach((u, k) => (out[from + k] = ((u.width_in || 0) / typed) * room));
+        if (room < 12 * between.length || typed <= 0) {
+          ok = false;
+          break;
+        }
+        between.forEach(
+          (u, k) => (out[from + k] = ((u.width_in || 0) / typed) * room),
+        );
       } else if (Math.abs(room) > 0.5) {
         // Nothing between the previous edge and this anchor -- an existing bay
         // at either END of the wall: stretch the bay to the end rather than
@@ -508,7 +581,10 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
         else if (from > 0) out[from - 1] += room;
       }
       if (seg.i < units.length) {
-        if (seg.x1 - seg.x0 <= 0 || seg.x0 < cursor - 0.5) { ok = false; break; }
+        if (seg.x1 - seg.x0 <= 0 || seg.x0 < cursor - 0.5) {
+          ok = false;
+          break;
+        }
         out[seg.i] = seg.x1 - seg.x0;
       }
       cursor = seg.x1;
@@ -523,7 +599,8 @@ function snapExistingToKeep(walls, combo, dims, camParams, keep, photoW, photoH)
 
 function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
   const p = camParams && camParams.position;
-  if (!p || !camParams.target || !camParams.up || !Array.isArray(visible)) return [];
+  if (!p || !camParams.target || !camParams.up || !Array.isArray(visible))
+    return [];
   const eye = [p.x, p.y, p.z];
   const c = [camParams.target.x, camParams.target.y, camParams.target.z];
   const up = [camParams.up.x, camParams.up.y, camParams.up.z];
@@ -548,7 +625,11 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
     [xc[2], yc[2], zc[2]],
   ];
   const px = (x, y, z) =>
-    projectPoint(eye, Rc, camParams.fovY, photoW / photoH, photoW, photoH, [x, y, z])[0];
+    projectPoint(eye, Rc, camParams.fovY, photoW / photoH, photoW, photoH, [
+      x,
+      y,
+      z,
+    ])[0];
 
   // Which wall id sits in which slot — the same mapping visibleWalls() and
   // scene.html's bSpec/cSpec/dSpec pick use. side = x 0, front = z wallW_B,
@@ -697,9 +778,9 @@ function doorSpots(walls, combo, dims, camParams, visible, photoW, photoH) {
       // rounds of position, floor contrast and bay counting said nothing about
       // width at all. This is the fact that contradicts the prior, and it is
       // only ever stated when the geometry actually says so.
-      narrowest: narrowestPanel !== null && b.panel === narrowestPanel && b.wPx === minW,
-      widthRatio:
-        b.wPx && maxW ? Math.round((b.wPx / maxW) * 100) / 100 : null,
+      narrowest:
+        narrowestPanel !== null && b.panel === narrowestPanel && b.wPx === minW,
+      widthRatio: b.wPx && maxW ? Math.round((b.wPx / maxW) * 100) / 100 : null,
       // On the SPOT, not on the array. A property hung off an array is dropped
       // by JSON.stringify, so it would have reached the backend as undefined
       // and the clause would have silently degraded to the old wording -- the
@@ -750,8 +831,18 @@ function resolvePose(spec, wallCombo, pts, photoW, photoH) {
   }
   if (!combo) {
     // Ambiguous — try both mappings (configured dims), keep the better fit.
-    const camAB = solveCameraAutoHeight(pts, getPnPDims(spec, "AB"), photoW, photoH);
-    const camBC = solveCameraAutoHeight(pts, getPnPDims(spec, "BC"), photoW, photoH);
+    const camAB = solveCameraAutoHeight(
+      pts,
+      getPnPDims(spec, "AB"),
+      photoW,
+      photoH,
+    );
+    const camBC = solveCameraAutoHeight(
+      pts,
+      getPnPDims(spec, "BC"),
+      photoW,
+      photoH,
+    );
     const errAB = reprojectionError(camAB);
     const errBC = reprojectionError(camBC);
     combo = errAB < errBC ? "AB" : "BC";
@@ -967,7 +1058,9 @@ function threeWallTrace(roofline, pts) {
   }
   const near = (flag, from = taps) => {
     let best = null;
-    for (const v of from) if (!best || Math.abs(v[0] - flag[0]) < Math.abs(best[0] - flag[0])) best = v;
+    for (const v of from)
+      if (!best || Math.abs(v[0] - flag[0]) < Math.abs(best[0] - flag[0]))
+        best = v;
     return best && Math.abs(best[0] - flag[0]) < 0.08 ? best : null;
   };
   const bc = pts?.[4] ? near(pts[4]) : null;
@@ -990,7 +1083,10 @@ async function solveScene(body) {
     Array.isArray(body.roofline) &&
     body.roofline.length >= 3
   ) {
-    const { chain, roofPts, houseTops } = threeWallTrace(body.roofline, body.pts);
+    const { chain, roofPts, houseTops } = threeWallTrace(
+      body.roofline,
+      body.pts,
+    );
     console.log(
       `[render] 3-wall roofline trace: ${chain.length} points, front corners ${roofPts ? "found" : "not found"}`,
     );
@@ -1005,11 +1101,16 @@ async function solveScene(body) {
   // corner's TOP — a free 6th correspondence that pins the corner height.
   // Without it the pose family is ambiguous exactly there and the drawn
   // corner droops below the traced one.
-  if (Array.isArray(body.roofline) && body.roofline.length >= 2 && pts?.length === 5) {
+  if (
+    Array.isArray(body.roofline) &&
+    body.roofline.length >= 2 &&
+    pts?.length === 5
+  ) {
     const cornerX = pts[4][0];
     let bestV = null;
     for (const v of body.roofline) {
-      if (!bestV || Math.abs(v[0] - cornerX) < Math.abs(bestV[0] - cornerX)) bestV = v;
+      if (!bestV || Math.abs(v[0] - cornerX) < Math.abs(bestV[0] - cornerX))
+        bestV = v;
     }
     if (bestV && Math.abs(bestV[0] - cornerX) < 0.08) {
       pts = [...pts, bestV];
@@ -1052,10 +1153,11 @@ async function solveScene(body) {
       Math.max(sideA?.width_in || 0, sideC?.width_in || 0) ||
       side?.width_in ||
       144;
-    const jogR = (w) => (w?.width_in > 0 ? Math.max(0, 1 - w.width_in / depthIn) : 0);
+    const jogR = (w) =>
+      w?.width_in > 0 ? Math.max(0, 1 - w.width_in / depthIn) : 0;
     dims = {
       wallW_C: (front?.width_in || 168) / 12, // front wall, across the house
-      wallW_B: depthIn / 12,                  // the deeper side = the room's depth
+      wallW_B: depthIn / 12, // the deeper side = the room's depth
       wallH: (front?.height_in || 96) / 12,
       jogAr: jogR(sideA),
       jogCr: jogR(sideC),
@@ -1091,7 +1193,10 @@ async function solveScene(body) {
       Array.isArray(body.roofPts) &&
       body.roofPts.length === 2;
     camParams = solveCameraThreeWallAutoFit(
-      roofFit ? [...pts, ...body.roofPts] : pts, dims, photoW, photoH,
+      roofFit ? [...pts, ...body.roofPts] : pts,
+      dims,
+      photoW,
+      photoH,
     );
     if (camParams.fittedDims) {
       dims.wallW_B = camParams.fittedDims.wallW_B;
@@ -1108,7 +1213,13 @@ async function solveScene(body) {
     camParams = solveCameraFlatAutoHeight(pts, dims, photoW, photoH);
     combo = "B";
   } else {
-    ({ combo, dims, camParams } = resolvePose(spec, body.wallCombo, pts, photoW, photoH));
+    ({ combo, dims, camParams } = resolvePose(
+      spec,
+      body.wallCombo,
+      pts,
+      photoW,
+      photoH,
+    ));
   }
 
   // The footprint as CONFIGURED, read before auto-fit rewrites the specs below.
@@ -1129,11 +1240,19 @@ async function solveScene(body) {
   // configurator used to refuse outright.
   if (!body.singleWall && (camParams.fittedDims || combo === "ABC")) {
     const byId = (id) => spec.walls.find((w) => w.wall_id === id);
-    const sideWall = combo === "ABC" ? byId("A") : combo === "AB" ? byId("A") || spec.walls[0] : byId("B") || spec.walls[0];
+    const sideWall =
+      combo === "ABC"
+        ? byId("A")
+        : combo === "AB"
+          ? byId("A") || spec.walls[0]
+          : byId("B") || spec.walls[0];
     const farSideWall = combo === "ABC" ? byId("C") : null;
-    const frontWall = combo === "ABC" ? byId("B")
-      : combo === "AB" ? byId("B") || spec.walls[1]
-      : byId("C") || spec.walls[1];
+    const frontWall =
+      combo === "ABC"
+        ? byId("B")
+        : combo === "AB"
+          ? byId("B") || spec.walls[1]
+          : byId("C") || spec.walls[1];
     // Scale the wall frame AND its panel units by the same factor — the units
     // carry absolute widths from the config, and leaving them unscaled makes
     // the panels overflow past the resized frame.
@@ -1142,7 +1261,8 @@ async function solveScene(body) {
       const f = newWidthIn / wall.width_in;
       wall.width_in = newWidthIn;
       for (const u of wall.units || []) u.width_in *= f;
-      if (wall.frame_widths_in) wall.frame_widths_in = wall.frame_widths_in.map((v) => v * f);
+      if (wall.frame_widths_in)
+        wall.frame_widths_in = wall.frame_widths_in.map((v) => v * f);
     };
     // Each side to its OWN length: the deeper one is the room's depth, the
     // other stops short of the house by its jog (see the 3-wall dims).
@@ -1182,15 +1302,24 @@ async function solveScene(body) {
     const farSide = spec.walls.find((w) => w.wall_id === "C");
     if (farSide && Array.isArray(farSide.units)) farSide.units.reverse();
     // Its frames are in the same left-to-right order as its units.
-    if (farSide && Array.isArray(farSide.frame_widths_in)) farSide.frame_widths_in.reverse();
+    if (farSide && Array.isArray(farSide.frame_widths_in))
+      farSide.frame_widths_in.reverse();
   }
 
   // After the reversal, so every wall's units are in its own local-x order.
   const snapped = snapExistingToKeep(
-    spec.walls, combo, dims, camParams, body.keepRegions, photoW, photoH,
+    spec.walls,
+    combo,
+    dims,
+    camParams,
+    body.keepRegions,
+    photoW,
+    photoH,
   );
   if (snapped.length)
-    console.log(`[render] existing bays placed on the keep trace: ${snapped.join(", ")}`);
+    console.log(
+      `[render] existing bays placed on the keep trace: ${snapped.join(", ")}`,
+    );
 
   // ── Under-existing: build the walls to the ROOF EDGE, not to the header ──
   //
@@ -1217,7 +1346,14 @@ async function solveScene(body) {
   ) {
     const hs = body.roofPts
       .map(([nx, ny]) =>
-        heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, dims.wallW_B),
+        heightAtPlaneZ(
+          camParams,
+          nx * photoW,
+          ny * photoH,
+          photoW,
+          photoH,
+          dims.wallW_B,
+        ),
       )
       .filter((h) => typeof h === "number" && isFinite(h));
     // MAX, not the average. The two clicks rarely agree — the roof edge is a
@@ -1283,7 +1419,9 @@ async function solveScene(body) {
     body.houseTops.length
   ) {
     const hs = body.houseTops
-      .map(([nx, ny]) => heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, 0))
+      .map(([nx, ny]) =>
+        heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, 0),
+      )
       .filter((h) => typeof h === "number" && isFinite(h));
     const hh = hs.length ? Math.max(...hs) : null;
     const solved = camParams.solvedHeight || dims.wallH;
@@ -1337,7 +1475,11 @@ async function solveScene(body) {
   // 30px bar), fovY pinned at 40, camera 22ft off to the side, and a composite
   // with the room sheared sideways.
   const fovPinned =
-    camParams.fovY <= 40.5 ? "narrowest" : camParams.fovY >= 79.5 ? "widest" : null;
+    camParams.fovY <= 40.5
+      ? "narrowest"
+      : camParams.fovY >= 79.5
+        ? "widest"
+        : null;
   if (fovPinned) {
     console.warn(
       `[render] WARNING: camera solve pinned to the ${fovPinned} field of view ` +
@@ -1375,7 +1517,7 @@ async function solveScene(body) {
     // coords, left->right). The renderer clips walls to this line and draws a
     // header beam instead of a new roof. Null/absent for all other roof styles.
     roofline: Array.isArray(body.roofline) ? body.roofline : null,
-    // Under-existing: false = "walls only" (keep the existing gable above, run the
+    // Under-existing: false = "walls only" (keep the existing roof above, run the
     // walls up to it as a plain glass continuation); true/absent = add a new
     // gable/wing accent above the header. No effect on other roof styles.
     includeGableWings: body.includeGableWings !== false,
@@ -1421,6 +1563,24 @@ async function solveScene(body) {
     // photoreal glass with visible sky reflections — the model anchors to input
     // pixels. Canny wants the legacy low-reflection glass (frame edge contrast).
     repaintMode: typeof body.repaintMode === "string" ? body.repaintMode : null,
+    // The house's siding colour, "#RRGGBB", for vinyl/hardieboard solids,
+    // sent only when the rep matched it. Absent = today's fixed siding
+    // colours, byte for byte.
+    // The app sends it ON EACH WALL in wallData (so it rides every path that
+    // already carries wallData); a harness may send it top-level.
+    sidingHex: [
+      body.sidingHex,
+      (() => {
+        try {
+          const ws = typeof body.wallData === "string" ? JSON.parse(body.wallData) : body.wallData;
+          return (Array.isArray(ws) ? ws.find((w) => w && w.sidingHex) : null)?.sidingHex;
+        } catch {
+          return null;
+        }
+      })(),
+      // A patio cover has no walls; its colour rides in roofOnlyOpts.
+      body.roofOnlyOpts && body.roofOnlyOpts.sidingHex,
+    ].find((v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) ?? null,
   };
 
   // A nonzero dropFt is the ONLY thing that shifts the structure vertically in
@@ -1439,14 +1599,28 @@ async function solveScene(body) {
   // node --check cannot see it and no test that renders scene.html directly
   // ever runs. Anything render3D reads must come back through here.
   return {
-    payload, spec, combo, dims, camParams, photoW, photoH, reproErr,
+    payload,
+    spec,
+    combo,
+    dims,
+    camParams,
+    photoW,
+    photoH,
+    reproErr,
     configuredDims,
   };
 }
 
 async function render3D(body) {
   const {
-    payload, spec, combo, dims, camParams, photoW, photoH, reproErr,
+    payload,
+    spec,
+    combo,
+    dims,
+    camParams,
+    photoW,
+    photoH,
+    reproErr,
     configuredDims,
   } = await solveScene(body);
 
@@ -1505,7 +1679,10 @@ async function render3D(body) {
     // networkidle0 561ms median, domcontentloaded 18ms, and THREE is defined
     // at return in BOTH (a classic blocking <script src> has executed by
     // DOMContentLoaded), so nothing downstream can see the difference.
-    await page.goto(sceneURL, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.goto(sceneURL, {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
 
     // The scene sets window.__result = { composite, mask } when both render
     // passes finish, or window.__error on failure.
@@ -1525,7 +1702,15 @@ async function render3D(body) {
     // Strip data-URL prefixes → raw base64 strings.
     const strip = (d) => (d ? d.replace(/^data:image\/\w+;base64,/, "") : null);
     const vis = visibleWalls(combo, dims, camParams);
-    const spots = doorSpots(spec.walls, combo, dims, camParams, vis, photoW, photoH);
+    const spots = doorSpots(
+      spec.walls,
+      combo,
+      dims,
+      camParams,
+      vis,
+      photoW,
+      photoH,
+    );
     // The prompt is built from these two, and both degrade silently when they
     // are missing — so say them out loud. A renderer that has not been
     // restarted prints nothing here at all, which is the answer to "why did the
@@ -1626,7 +1811,9 @@ async function render3D(body) {
 // milliseconds of linear algebra and it is safe to call on every open.
 app.post("/scene", async (req, res) => {
   try {
-    const { payload, camParams, dims, photoW, photoH } = await solveScene(req.body);
+    const { payload, camParams, dims, photoW, photoH } = await solveScene(
+      req.body,
+    );
     const { photoDataUrl, ...rest } = payload;
     const clipPlane =
       payload.roof && payload.roof.style === "under_existing"

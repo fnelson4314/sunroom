@@ -13,7 +13,11 @@ const APP_ROOT = new URL("../", import.meta.url);
 
 const source = readFileSync(new URL("./services/api.ts", APP_ROOT), "utf8");
 const prefix = source.match(/const STORED_PHOTO_PREFIX = [^;]+;/)[0];
-const fn = source.match(/export const uploadHousePhoto = async \([\s\S]*?\n\};/)[0];
+const fn = [
+  source.match(/const photoUploads = [^;]+;/)[0],
+  source.match(/export const uploadHousePhoto = async \([\s\S]*?\n\};/)[0],
+  source.match(/const putHousePhoto = async \([\s\S]*?\n\};/)[0],
+].join("\n");
 // Lifted, not mirrored — a hand copy of the sniff would keep passing after the
 // real one changed, which is the failure this repo has collected six times.
 const sniffSrc = source.match(/export function sniffImage[\s\S]*?\n\}/)[0];
@@ -68,8 +72,20 @@ assert.deepEqual(uploaded, []);
 
 // A freshly captured or re-plotted photo is local, so it still uploads.
 const fresh = await uploadHousePhoto("file:///tmp/house.jpg", "draft-abc");
-assert.equal(fresh, `${SUPABASE_URL}/storage/v1/object/public/renders/house-photos/draft-abc.jpg`);
+assert.match(fresh, /\/renders\/house-photos\/draft-abc-[a-z0-9]+\.jpg$/);
 assert.equal(uploaded.length, 1);
+
+// ── ONE UPLOAD PER PHOTO, A NEW OBJECT PER PHOTO (2026-10-28) ─────────────
+// The bucket has no UPDATE policy, so a second PUT to draft-<localId>.jpg
+// answered 400 every time (34 times on Kevin's 27b12e8c): a retake never
+// replaced the first photo, and every auto-save re-sent the whole photo.
+assert.equal(await uploadHousePhoto("file:///tmp/house.jpg", "draft-abc"), fresh,
+  "the same photo for the same design is uploaded once (live row + configurator)");
+assert.equal(uploaded.length, 1);
+const retake = await uploadHousePhoto("file:///tmp/retake.jpg", "draft-abc");
+assert.notEqual(retake, fresh, "a retaken photo gets its own object, never an overwrite");
+assert.equal(uploaded.length, 2);
+uploaded.length = 1;
 
 // A look-alike host is not our bucket and must not be trusted as one.
 await uploadHousePhoto("https://evil.example.com/storage/v1/object/public/renders/x.jpg", "draft-x");

@@ -94,7 +94,7 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       check("floor.tearout.screen", "  Screen"),
       check("floor.tearout.walls", "  Walls"),
       check("floor.tearout.other", "  Other"),
-      text("floor.tearout.othertext", "  Other — what"),
+      text("floor.tearout.othertext", "    Other — what"),
       yesno("floor.railing", "Railing"),
       text("floor.railing.linft", "  Approx lin ft"),
       text("floor.railing.material", "  Material"),
@@ -126,7 +126,7 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
       check("floor.capbottom.capyes", "  Yes"),
       check("floor.capbottom.capno", "  No"),
       check("floor.capbottom.other", "  Other"),
-      text("floor.capbottom.othertext", "  Other — what"),
+      text("floor.capbottom.othertext", "    Other — what"),
     ],
   },
   {
@@ -395,22 +395,25 @@ export const SECTIONS: { title: string; rows: Row[] }[] = [
 export const GATED_BY: Record<string, string> = (() => {
   const out: Record<string, string> = {};
   for (const s of SECTIONS) {
-    let gate: string | null = null;
+    // gates[d] = what a row indented one level deeper than depth d hangs off.
+    const gates: (string | null)[] = [];
     for (const r of s.rows) {
-      if (!r.label.startsWith("  ")) {
-        gate = r.kind === "yesno" ? r.row + ".yes" : r.kind === "check" ? r.id : null;
-        continue;
-      }
-      if (gate) out[r.kind === "yesno" ? r.row + ".yes" : r.id] = gate;
+      const d = (r.label.length - r.label.trimStart().length) >> 1;
+      const self = r.kind === "yesno" ? r.row + ".yes" : r.id;
+      const gate = d > 0 ? gates[d - 1] : null;
+      if (gate) out[self] = gate;
+      gates.length = d;
+      gates[d] = r.kind === "yesno" || r.kind === "check" ? self : null;
     }
   }
   return out;
 })();
 
 /** Is this control switched on, given what is currently crossed? */
-export const isVisible = (id: string, checked: (id: string) => boolean) => {
+export const isVisible = (id: string, checked: (id: string) => boolean): boolean => {
   const gate = GATED_BY[id];
-  return !gate || checked(gate);
+  // Transitive: "Other — what" needs Other crossed AND Tear out answered YES.
+  return !gate || (checked(gate) && isVisible(gate, checked));
 };
 
 /**

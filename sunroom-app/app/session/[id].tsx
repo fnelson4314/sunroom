@@ -9,7 +9,7 @@ import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { useDesignSession } from "@/contexts/DesignSession";
-import { FontSize, Numeric } from "@/constants/Typography";
+import { FontSize, Numeric, Overline } from "@/constants/Typography";
 import { DEAL_STATUSES } from "@/constants/Status";
 import { createCheckpoint, getSession, updateSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
@@ -20,6 +20,7 @@ import { isLiveNow } from "@/services/livePresence";
 import { notice } from "@/utils/confirm";
 import { openProposalWindow, setPendingPrint } from "@/utils/printWindow";
 import { useEffect, useRef, useState } from "react";
+import { actualSizeIn, sizeLabel } from "@/utils/designSize";
 import {
   ScrollView,
   StyleSheet,
@@ -36,7 +37,6 @@ export default function SessionDetailScreen() {
   const [photosOpen, setPhotosOpen] = useState(false);
 
   const [session, setSession] = useState<any>(null);
-  const [view, setView] = useState<"after" | "before">("after");
   const { width: screenW } = useWindowDimensions();
   const wide = screenW >= 980;
   // Two lg buttons share a phone's footer, ~170px each: the long labels cut off.
@@ -162,14 +162,13 @@ export default function SessionDetailScreen() {
   // 2026-10 redesign. The page was a stack of five white cards (photos, price,
   // deal, dimensions, notes) under the name, plus four full-width buttons in
   // the footer, two of which (Back, New design) the app bar already offers. It
-  // is now ONE picture, as large as the screen allows, with Before/After as a
-  // switch over it, and ONE panel of facts beside it on a tablet in landscape
+  // is now ONE visual (before and after side by side, as large as the screen
+  // allows), and ONE panel of facts beside it on a tablet in landscape
   // or under it on anything narrower. The order inside the panel is the order
   // a rep asks in: who, how much, did we win it, what was it.
 
   const hasPair = !!session.render_url && !!session.house_photo_url;
-  const shown =
-    hasPair && view === "before" ? session.house_photo_url : session.render_url || session.house_photo_url;
+  const shown = session.render_url || session.house_photo_url;
   const renderPending = session.status === "generating" || session.status === "queued";
 
   const openQuote = () => {
@@ -284,18 +283,20 @@ export default function SessionDetailScreen() {
 
   const visual = (
     <View style={styles.visual}>
+      {/* Before and after SIDE BY SIDE (user, 2026-10-22: back from the
+          2026-10 redesign's Before/After switch). */}
       {hasPair ? (
-        <Segmented
-          options={[
-            { key: "after", label: "With the sunroom" },
-            { key: "before", label: "Before" },
-          ]}
-          value={view}
-          onChange={setView}
-          accessibilityLabel="Show the design or the original photo"
-        />
-      ) : null}
-      {shown ? (
+        <View style={styles.photoRow}>
+          <View style={styles.photoCard}>
+            <Text style={styles.photoLabel}>Before</Text>
+            <RatioImage uri={session.house_photo_url!} style={styles.renderImage} />
+          </View>
+          <View style={styles.photoCard}>
+            <Text style={[styles.photoLabel, styles.photoLabelAfter]}>With the sunroom</Text>
+            <RatioImage uri={session.render_url!} style={styles.renderImage} />
+          </View>
+        </View>
+      ) : shown ? (
         <View style={styles.photoContainer}>
           <RatioImage uri={shown} style={styles.renderImage} />
           {!session.render_url ? (
@@ -316,10 +317,18 @@ export default function SessionDetailScreen() {
     </View>
   );
 
+  // The ACTUAL size off the design, not the ceiled feet pricing bills
+  // (user, 2026-10-20: an 8 ft 4 in room read "9 ft").
+  const exact = actualSizeIn(session.draft_state);
+  const widthLbl = sizeLabel(exact.width, session.width_ft);
+  const depthLbl = sizeLabel(exact.depth, session.depth_ft);
+  const heightLbl = sizeLabel(exact.height, session.height_ft);
   const area =
-    session.width_ft && session.depth_ft
-      ? (session.width_ft * session.depth_ft).toFixed(0)
-      : null;
+    exact.width && exact.depth
+      ? String(Math.round((exact.width * exact.depth) / 144))
+      : session.width_ft && session.depth_ft
+        ? (session.width_ft * session.depth_ft).toFixed(0)
+        : null;
 
   const panel = (
     <View style={[styles.panel, wide && styles.panelWide]}>
@@ -357,11 +366,11 @@ export default function SessionDetailScreen() {
       ) : null}
 
       {/* Specs */}
-      {(session.width_ft || session.depth_ft) && (
+      {(widthLbl || depthLbl) && (
         <View style={[styles.section, styles.sectionRule, styles.specRow]}>
-          {session.width_ft ? <Spec label="Width" value={`${session.width_ft} ft`} /> : null}
-          {session.depth_ft ? <Spec label="Depth" value={`${session.depth_ft} ft`} /> : null}
-          {session.height_ft ? <Spec label="Height" value={`${session.height_ft} ft`} /> : null}
+          {widthLbl ? <Spec label="Width" value={widthLbl} /> : null}
+          {depthLbl ? <Spec label="Depth" value={depthLbl} /> : null}
+          {heightLbl ? <Spec label="Height" value={heightLbl} /> : null}
           {area ? <Spec label="Area" value={`${area} sq ft`} /> : null}
         </View>
       )}
@@ -495,6 +504,10 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surfaceAlt,
   },
   photoContainer: { position: "relative" },
+  photoRow: { flexDirection: "row", gap: Space.md },
+  photoCard: { flex: 1, gap: Space.xs },
+  photoLabel: { ...Overline, color: Colors.text.tertiary },
+  photoLabelAfter: { color: Colors.accent },
   noRenderBanner: {
     position: "absolute",
     bottom: 0,

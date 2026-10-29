@@ -233,7 +233,7 @@ assert.ok(
   "render3D must build its scene with solveScene",
 );
 assert.ok(
-  /app\.post\("\/scene",[\s\S]{0,600}?await solveScene\(req\.body\)/.test(src),
+  /app\.post\("\/scene",[\s\S]{0,600}?await solveScene\(\s*req\.body,?\s*\)/.test(src),
   "/scene must build its scene with solveScene",
 );
 // The photo is the bulk of the payload and the viewer never draws it.

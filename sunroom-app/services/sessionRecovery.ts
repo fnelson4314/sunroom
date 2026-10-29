@@ -37,7 +37,26 @@ export type RecoverySnapshot = {
   liveAuto?: boolean;
 };
 
-const KEY = "sunroom.designInProgress.v1";
+// ONE COPY PER BROWSER TAB (user, 2026-10-20: two sessions open in two tabs,
+// a refresh in one restored the OTHER tab's design and its photo was saved
+// onto the wrong row). The tab's id lives in sessionStorage, which survives a
+// reload of that tab and nothing else. Native has one app, so one copy.
+const BASE = "sunroom.designInProgress.v1";
+const KEY = (() => {
+  try {
+    if (typeof sessionStorage === "undefined") return BASE;
+    let tab = sessionStorage.getItem("sunroom.tabId");
+    if (!tab) {
+      tab = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem("sunroom.tabId", tab);
+    }
+    return `${BASE}:${tab}`;
+  } catch {
+    return BASE;
+  }
+})();
+// ponytail: closed tabs leave their copy behind; pruned after a week on load.
+const STALE_MS = 7 * 24 * 3600 * 1000;
 const DB = "sunroom-recovery";
 const STORE = "kv";
 
@@ -89,10 +108,26 @@ export async function loadRecovery(): Promise<RecoverySnapshot | null> {
     const raw = hasIdb()
       ? await idb<RecoverySnapshot | undefined>("readonly", (st) => st.get(KEY))
       : JSON.parse((await AsyncStorage.getItem(KEY)) || "null");
+    if (hasIdb()) void prune();
     return raw && typeof raw === "object" && raw.localId ? (raw as RecoverySnapshot) : null;
   } catch (e) {
     console.warn("[recovery] could not read the design in progress:", e);
     return null;
+  }
+}
+
+/** Drop other tabs' copies a week old, and the old shared one. Never throws. */
+async function prune(): Promise<void> {
+  try {
+    const keys = await idb<IDBValidKey[]>("readonly", (st) => st.getAllKeys());
+    for (const k of keys) {
+      if (k === KEY || typeof k !== "string" || !k.startsWith(BASE)) continue;
+      const v = await idb<RecoverySnapshot | undefined>("readonly", (st) => st.get(k));
+      if (k === BASE || !v || Date.now() - (v.savedAt || 0) > STALE_MS)
+        await idb("readwrite", (st) => st.delete(k));
+    }
+  } catch {
+    // Tidying only.
   }
 }
 

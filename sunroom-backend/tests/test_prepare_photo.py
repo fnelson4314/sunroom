@@ -114,6 +114,10 @@ try:
     new_bytes = rs.prepare_photo(OK_URL + "house.jpg")
     gets_for_new = fake_http.gets
     uploads_for_new = len(fake_db.uploads)
+    # CACHED by URL: a second open of the same photo downloads nothing
+    # (2026-10-26, it was 1.2s of every 3D-viewer open).
+    assert rs.prepare_photo(OK_URL + "house.jpg") == new_bytes
+    assert fake_http.gets == gets_for_new, "the same photo was fetched twice"
 
     fake_http.gets = 0
     fake_db.uploads.clear()
@@ -226,6 +230,25 @@ assert "prepare_photo(" in TASKS, "nothing calls prepare_photo any more"
 assert not re.search(r"client\.get\(resized", TASKS), (
     "a caller is downloading the resized photo back from storage again"
 )
+
+# ── 3d. a sideways-stored phone photo comes out UPRIGHT (2026-10-28) ───────
+# An iPhone original stores landscape pixels plus EXIF Orientation 6. The
+# browser shows it upright and the rep plots on that; the server must too, or
+# the preview comes back rotated 90 degrees (Kevin's Surface).
+wide = Image.new("RGB", (80, 60), (200, 30, 30))
+wide.paste((30, 30, 200), (0, 0, 80, 10))  # a blue stripe along the stored TOP
+exif = Image.Exif()
+exif[0x0112] = 6
+buf = io.BytesIO()
+wide.save(buf, format="JPEG", quality=95, exif=exif.tobytes())
+rs.httpx = FakeHttpx(buf.getvalue())
+try:
+    up = Image.open(io.BytesIO(rs.prepare_photo(OK_URL + "rotated.jpg")))
+finally:
+    rs.httpx = real_http
+assert up.size == (60, 80), f"Orientation 6 must come out portrait, got {up.size}"
+r, g, b = up.getpixel((55, 40))  # the stored top edge is now on the RIGHT
+assert b > r, "rotated the wrong way: the stored top must end up on the right"
 
 print(
     f"prepare_photo: byte-identical to the old upload ({len(new_bytes)}b), "

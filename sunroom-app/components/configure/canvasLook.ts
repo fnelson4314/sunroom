@@ -73,6 +73,10 @@ export const solidEdge = { borderWidth: 1, borderColor: EDGE } as const;
 /** Insect screen: charcoal, outlined. NO weave pattern: a fine repeating
  *  line is exactly what renders unevenly at a fractional zoom (the siding
  *  seams' bug), so a 3px weave would shimmer on a 125% laptop. */
+/** mesh()'s border as it renders over the mesh, opaque: what a screen edge
+ *  looks like wherever it has to be drawn on something else. */
+export const MESH_EDGE = "#474a4d";
+
 export function mesh(base = "#62676b") {
   return {
     backgroundColor: base,

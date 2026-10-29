@@ -38,6 +38,8 @@ new Function("require", "module", "exports", code)((name) => {
   };
   if (name.includes("contexts/DesignSession")) return { useDesignSession: () => context };
   if (name.includes("services/api")) return {
+    // A design with no config in memory refetches its row (Examples filter).
+    getSession: async () => null,
     // Records which render the editor tells the server is the picked one.
     // `releaseSave` lets a write be held open, so the serialization can be
     // exercised: while one is in flight, later picks must collapse to the last.

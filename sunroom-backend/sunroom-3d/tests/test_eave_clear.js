@@ -97,7 +97,7 @@ const PHOTO_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ" +
   "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-const payload = (camera) => ({
+const payload = (camera, cDepthFt = DEPTH_FT) => ({
   photoDataUrl: PHOTO_URL,
   camera,
   // VIEWER mode is what exposes window.__scene. Every VIEWER branch in the
@@ -108,7 +108,7 @@ const payload = (camera) => ({
   walls: [
     glassWall("A", DEPTH_FT * 12, 2),
     glassWall("B", WIDTH_FT * 12, 4),
-    glassWall("C", DEPTH_FT * 12, 2),
+    glassWall("C", cDepthFt * 12, 2),
   ],
   roof: {
     style: "studio",
@@ -200,8 +200,12 @@ function measure() {
     ],
   });
   try {
+    // Equal sides, then a JOG: wall C 4ft shorter than A (user, 2026-10-20,
+    // "Hailey draft"). The short wing used to rise the full mount height over
+    // its own 8ft and stick out through a roof that falls over 12.
+    for (const cDepth of [DEPTH_FT, DEPTH_FT - 4]) {
     const cam = makeCapture(DEPTH_FT, WIDTH_FT, WALL_FT);
-    const b64 = Buffer.from(JSON.stringify(payload(cam))).toString("base64");
+    const b64 = Buffer.from(JSON.stringify(payload(cam, cDepth))).toString("base64");
     const url = `file://${path.resolve(__dirname, "..", "scene.html")}?config=${encodeURIComponent(b64)}`;
     const page = await browser.newPage();
     await page.setCacheEnabled(false);
@@ -247,17 +251,21 @@ function measure() {
     // face and its dark backing plate; both are built from the same shape.
     const wings = rows.filter((r) => r.kind === "ShapeGeometry");
     assert.ok(wings.length >= 2, `expected the studio wings, found ${wings.length}`);
-    const slit = Math.min(...wings.map((r) => -r.above));
+    // EVERY wing, not just the closest one: a jogged room's two wings are
+    // different shapes, and each has to meet the roof.
+    const slit = Math.max(...wings.map((r) => -r.above));
     assert.ok(
       slit < 1e-4,
-      `the wing tops stop ${(slit * 12).toFixed(2)}in under the roof — that gap is sky`,
+      `a wing top stops ${(slit * 12).toFixed(2)}in under the roof — that gap is sky`,
     );
 
     const highest = Math.max(...rows.map((r) => r.above));
     console.log(
-      `studio eave: nothing proud (highest point under the roof is ` +
+      `${cDepth === DEPTH_FT ? "equal sides" : "jogged side"}: nothing proud (highest point under the roof is ` +
         `${(highest * 12).toFixed(3)}in), wings still reaching it (${(slit * 12).toFixed(3)}in)`,
     );
+    await page.close();
+    }
   } finally {
     await browser.close();
   }

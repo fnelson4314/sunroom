@@ -1,3 +1,5 @@
+import { SIDING_MATCH } from "@/utils/sidingColor";
+import { SidingColor } from "@/components/configure/solids";
 import Money from "@/components/ui/Money";
 import RatioImage from "@/components/ui/RatioImage";
 import { escapeHtml } from "@/utils/escapeHtml";
@@ -25,11 +27,8 @@ import { useConfigureState, PANEL_TYPE_FEATURE_MAP } from "@/hooks/useConfigureS
 import { useAuth } from "@/contexts/Auth";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
-  createShareLink,
   getFullCatalog,
   getSession,
-  revokeShareLink,
-  shareUrlFor,
   updateSession,
 } from "@/services/api";
 import { Brand, IS_DEMO } from "@/constants/Brand";
@@ -66,17 +65,18 @@ import type {
   TextFieldId as ContractTextId,
 } from "@/services/contract/contractMap";
 import { savePdf } from "@/services/savePdf";
+import { buildThankYouPdf, emailThankYou, thankYouFilename } from "@/services/thankYou";
 import { reportError } from "@/services/observability";
 import { confirmLeave, notice } from "@/utils/confirm";
 import { localImageDataUri } from "@/services/localFiles";
 import * as Print from "expo-print";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import * as Sharing from "expo-sharing";
+import { actualSizeIn, sizeLabel } from "@/utils/designSize";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -153,7 +153,7 @@ export default function QuoteScreen() {
   // The contract's "Champion Rep" line names WHO DID THE SESSION, which is
   // not always who is looking at it (user, 2026-09-19). `userId` is here so
   // the screen can ask "is this mine"; `repNameFor` owns the rule.
-  const { displayName, userId } = useAuth();
+  const { displayName, userId, phone: authPhone, email: authEmail } = useAuth();
   const [allOptions, setAllOptions] = useState<Option[]>([]);
 
   useLayoutEffect(() => {
@@ -209,20 +209,14 @@ export default function QuoteScreen() {
   const [inputSaveStatus, setInputSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [inputSaveAttempt, setInputSaveAttempt] = useState(0);
 
-  // ─── Customer share link ──────────────────────────────────────────────────
-  // A read-only page the rep texts from the driveway. Held in state because it
-  // is created on demand: most quotes never get one.
-  const [shareToken, setShareToken] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(false);
-  const [revoking, setRevoking] = useState(false);
-  const shareBusyRef = useRef(false);
+  // ─── Thank-you letter (replaced the customer share link, 2026-10-22) ───
+  const [thanking, setThanking] = useState(false);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setLoadError(false);
     setSession(null);
-    setShareToken(null);
     setBeforeErr(false);
     setAfterErr(false);
     lastSavedInputs.current = null;
@@ -238,7 +232,6 @@ export default function QuoteScreen() {
           setFdPctStr(qi.fd_pct ?? "");
           setYesPctStr(qi.yes_pct ?? "");
           setDepositStr(qi.deposit ?? "");
-          setShareToken(data?.share_token ?? null);
           lastSavedInputs.current = JSON.stringify({
             fd_pct: qi.fd_pct ?? "",
             yes_pct: qi.yes_pct ?? "",
@@ -493,9 +486,18 @@ export default function QuoteScreen() {
   );
 
   const notes = session?.notes || "";
-  const widthFt = session?.width_ft;
-  const depthFt = session?.depth_ft;
-  const heightFt = session?.height_ft;
+  // The ACTUAL size, "8 ft 4 in", not the ceiled feet pricing bills (user,
+  // 2026-10-20). Falls back to the stored column when the design is missing.
+  const exact = actualSizeIn(session?.draft_state);
+  const widthFt = sizeLabel(exact.width, session?.width_ft);
+  const depthFt = sizeLabel(exact.depth, session?.depth_ft);
+  const heightFt = sizeLabel(exact.height, session?.height_ft);
+  const areaSqFt =
+    exact.width && exact.depth
+      ? Math.round((exact.width * exact.depth) / 144)
+      : session?.width_ft && session?.depth_ft
+        ? session.width_ft * session.depth_ft
+        : null;
 
   // The line items are normally handed over as a param by the screen that
   // priced them. Arriving from a SAVED session there is no param, which left
@@ -742,10 +744,10 @@ export default function QuoteScreen() {
       ? `<div class="col">
       <div class="label">Project Specifications</div>
       <div class="specs-grid">
-        ${widthFt ? `<div><div class="spec-label">Front Width</div><div class="spec-value">${escapeHtml(widthFt)} ft</div></div>` : ""}
-        ${depthFt ? `<div><div class="spec-label">Depth</div><div class="spec-value">${escapeHtml(depthFt)} ft</div></div>` : ""}
-        ${heightFt ? `<div><div class="spec-label">Wall Height</div><div class="spec-value">${escapeHtml(heightFt)} ft</div></div>` : ""}
-        ${widthFt && depthFt ? `<div><div class="spec-label">Floor Area</div><div class="spec-value">${(widthFt * depthFt).toFixed(0)} sq ft</div></div>` : ""}
+        ${widthFt ? `<div><div class="spec-label">Front Width</div><div class="spec-value">${escapeHtml(widthFt)}</div></div>` : ""}
+        ${depthFt ? `<div><div class="spec-label">Depth</div><div class="spec-value">${escapeHtml(depthFt)}</div></div>` : ""}
+        ${heightFt ? `<div><div class="spec-label">Wall Height</div><div class="spec-value">${escapeHtml(heightFt)}</div></div>` : ""}
+        ${areaSqFt ? `<div><div class="spec-label">Floor Area</div><div class="spec-value">${areaSqFt} sq ft</div></div>` : ""}
       </div>
     </div>`
       : ""
@@ -841,74 +843,51 @@ ${
 </html>`;
   };
 
-  const handleShare = async () => {
-    if (!sessionId || shareBusyRef.current) return;
-    shareBusyRef.current = true;
-    setSharing(true);
+  // Built first (images fetched and redrawn), then offered in a dialog whose
+  // button hands it to the mail app straight from that tap: Safari drops
+  // navigator.share once a click's activation has expired.
+  const handleThankYou = async () => {
+    if (thanking) return;
+    setThanking(true);
     try {
-      const url = shareToken
-        ? shareUrlFor(shareToken)
-        : await createShareLink(sessionId);
-      if (!shareToken) setShareToken(url.split("/share/")[1] ?? null);
-
-      // navigator.share needs a user gesture and only exists on some browsers;
-      // the clipboard is a fallback when allowed. On native the OS sheet
-      // is the whole point - it puts the link straight into a text message.
-      if (Platform.OS === "web") {
-        const nav: any = globalThis.navigator;
-        if (nav?.share) {
-          try {
-            await nav.share({ title: "Your sunroom design", url });
-            return;
-          } catch (e: any) {
-            if (e?.name === "AbortError") return;
+      const bytes = await buildThankYouPdf({
+        beforeUrl,
+        afterUrl,
+        name: displayName ?? "",
+        phone: authPhone ?? "",
+        email: authEmail ?? "",
+      });
+      const filename = thankYouFilename(session?.customer_name || "");
+      confirmLeave(
+        customerEmail
+          ? `Ready to email to ${customerEmail}. Their address is copied, so paste it into To.`
+          : "Ready. This design has no customer email, so type theirs into To.",
+        async () => {
+          const how = await emailThankYou(bytes, filename, customerEmail);
+          if (how === "downloaded") {
+            notice(
+              `The letter is in your Downloads as "${filename}". ` +
+                (customerEmail
+                  ? `Attach it to an email to ${customerEmail} (their address is copied).`
+                  : "Attach it to an email to the customer."),
+              "Thank-you letter",
+            );
           }
-        }
-        try {
-          if (!nav?.clipboard?.writeText) throw new Error("Clipboard unavailable");
-          await nav.clipboard.writeText(url);
-          notice(url, "Link copied");
-        } catch {
-          notice(`Your link is ready, but this browser could not copy it automatically:\n\n${url}`, "Share link ready");
-        }
-      } else {
-        await Share.share({ message: url });
-      }
-    } catch (e: any) {
-      if (e?.name === "AbortError") return;
-      console.warn("Share failed:", e);
-      notice(
-        "Could not create a share link. If this keeps happening the database " +
-          "may be missing the `share_token` column - see the migration in docs/TODO.md.",
-        "Share failed",
+        },
+        {
+          title: "Thank-you letter",
+          confirmText: "Email to customer",
+          cancelText: "Close",
+          destructive: false,
+          alt: { text: "Download", onPress: () => { savePdf(bytes, filename); } },
+        },
       );
+    } catch (e) {
+      reportError(e, "thankYou");
+      notice("The thank-you letter could not be made. Check your connection and try again.", "Thank-you letter");
     } finally {
-      shareBusyRef.current = false;
-      setSharing(false);
+      setThanking(false);
     }
-  };
-
-  const handleStopSharing = () => {
-    if (!sessionId || shareBusyRef.current) return;
-    confirmLeave(
-      "Stop sharing this design? The link you sent the customer will stop working.",
-      async () => {
-        if (shareBusyRef.current) return;
-        shareBusyRef.current = true;
-        setRevoking(true);
-        try {
-          await revokeShareLink(sessionId);
-          setShareToken(null);
-        } catch (e) {
-          console.warn("Could not revoke share link:", e);
-          notice("Could not stop sharing. The customer link may still be active. Check your connection and try Stop sharing again.", "Sharing could not be stopped");
-        } finally {
-          shareBusyRef.current = false;
-          setRevoking(false);
-        }
-      },
-      { title: "Stop sharing?", confirmText: "Stop sharing" },
-    );
   };
 
   /**
@@ -1073,6 +1052,7 @@ ${
             width={LAYOUT_BOX.w}
             renderWall={(i, maxWidth, maxHeight) =>
               isScreen ? (
+                <SidingColor.Provider value={SIDING_MATCH ? st.sidingMatch?.hex ?? null : null}>
                 <ScreenWallCanvas
                   wall={st.screenRoom.walls[i]}
                   screenRoom={st.screenRoom}
@@ -1087,8 +1067,10 @@ ${
                   maxHeight={maxHeight}
                   minWidth={40}
                 />
+                </SidingColor.Provider>
               ) : (
                 <WallCanvas
+                  sidingHex={SIDING_MATCH ? st.sidingMatch?.hex ?? null : null}
                   wall={st.walls[i]}
                   frameWidth={
                     DIVIDER_WIDTH[st.selectedProductLine?.wall_system ?? "4_inch"] ?? 7
@@ -1385,26 +1367,26 @@ ${
                 {widthFt ? (
                   <View style={styles.specItem}>
                     <Text style={styles.specLabel}>Front Width</Text>
-                    <Text style={styles.specValue}>{widthFt} ft</Text>
+                    <Text style={styles.specValue}>{widthFt}</Text>
                   </View>
                 ) : null}
                 {depthFt ? (
                   <View style={styles.specItem}>
                     <Text style={styles.specLabel}>Depth</Text>
-                    <Text style={styles.specValue}>{depthFt} ft</Text>
+                    <Text style={styles.specValue}>{depthFt}</Text>
                   </View>
                 ) : null}
                 {heightFt ? (
                   <View style={styles.specItem}>
                     <Text style={styles.specLabel}>Wall Height</Text>
-                    <Text style={styles.specValue}>{heightFt} ft</Text>
+                    <Text style={styles.specValue}>{heightFt}</Text>
                   </View>
                 ) : null}
-                {widthFt && depthFt ? (
+                {areaSqFt ? (
                   <View style={styles.specItem}>
                     <Text style={styles.specLabel}>Floor Area</Text>
                     <Text style={styles.specValue}>
-                      {(widthFt * depthFt).toFixed(0)} sq ft
+                      {areaSqFt} sq ft
                     </Text>
                   </View>
                 ) : null}
@@ -1664,25 +1646,6 @@ ${
         ) : null}
 
 
-        {/* Only once a link exists: a "stop sharing" for something never shared
-            is noise, and this is the one control that takes something back. */}
-        {shareToken ? (
-          <View style={styles.shareRow}>
-            <Icon name="link" size="xs" color={Colors.text.tertiary} />
-            <Text style={styles.shareText}>
-              A customer link is active for this design.
-            </Text>
-            <Button
-              label="Stop sharing"
-              variant="ghost"
-              size="sm"
-              onPress={handleStopSharing}
-              loading={revoking}
-              disabled={sharing}
-            />
-          </View>
-        ) : null}
-
         {/* Validity */}
         <View style={styles.validityBadge}>
           <Text style={styles.validityText}>Valid for 30 days from {today}</Text>
@@ -1728,17 +1691,14 @@ ${
             />
           </View>
           <View style={[styles.footerGroup, styles.footerGroupEnd, phone && styles.footerGroupPhone]}>
-            {/* A customer link needs a row on the server. Offline there isn't
-                one yet, and a button that silently does nothing is worse than an
-                absent one - the PDF is the offline way to leave something behind. */}
-            {sessionId ? (
+            {/* Needs the render, and it is web only (canvas + share sheet). */}
+            {Platform.OS === "web" && afterUrl && beforeUrl ? (
               <Button
-                label={shareToken ? "Send link" : "Share"}
-                icon="share-2"
+                label="Thank you"
+                icon="heart"
                 variant="secondary"
-                onPress={handleShare}
-                loading={sharing}
-                disabled={revoking}
+                onPress={handleThankYou}
+                loading={thanking}
               />
             ) : null}
             <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} />
@@ -2261,13 +2221,13 @@ const styles = StyleSheet.create({
 
   footerRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
+    flexWrap: "nowrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Space.sm,
   },
   footerGroup: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
   footerGroupEnd: { justifyContent: "flex-end", flexGrow: 1 },
-  footerRowPhone: { justifyContent: "center" },
+  footerRowPhone: { justifyContent: "center", flexWrap: "wrap" },
   footerGroupPhone: { display: "contents" } as any,
 });

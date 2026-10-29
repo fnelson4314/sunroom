@@ -36,7 +36,9 @@ export type Capture = {
   wallCount: 1 | 2 | 3;
   wallCombo: "AB" | "BC" | null;
   buildType: "new_roof" | "under_existing" | "roof_only";
-  existingRoof: "studio" | "gable";
+  /** Gone from the camera (2026-10-28: the walls step asks it as
+   *  underExistingShape). Optional so an older snapshot still types. */
+  existingRoof?: "studio" | "gable";
 };
 
 export type LastRender = {
@@ -190,6 +192,8 @@ export type SavedSessionRow = {
   checkpoints?: { id: string; render_key?: string }[] | null;
   active_checkpoint?: string | null;
   auto_created?: boolean | null;
+  // Absent on Home's list (it does not select it); present on a full row load.
+  draft_state?: Record<string, unknown> | null;
 };
 
 const DesignSessionContext = createContext<DesignSessionValue>({
@@ -261,7 +265,14 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     (async () => {
       try {
         const snap = await loadRecovery();
-        if (snap && !done) {
+        // A copy of ANOTHER design is not restored: the page's own draftId
+        // names the design it is on, and restoring a different one put that
+        // design's photo under this one (user, 2026-10-20).
+        const urlDraft =
+          typeof window !== "undefined" && window.location
+            ? new URLSearchParams(window.location.search).get("draftId")
+            : null;
+        if (snap && !done && !(urlDraft && snap.draftId && snap.draftId !== urlDraft)) {
           setDraftId(snap.draftId);
           setLocalId(snap.localId);
           setPhotoUri(snap.photoUri || "");
@@ -316,13 +327,20 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     // Already the active design — mid-flow (editor → quote) this fires with the
     // session we are ALREADY on, and re-seeding would replace a lastRender that
     // carries a real renderKey with one keyed "", losing Generate's reuse check.
-    if (row.id === draftId) return;
+    // The row's own config, so screens off the configurator (the Examples
+    // filter on the quote) see this design at once (user, 2026-10-25). Only a
+    // row-less design is hydrated from this copy, so it cannot override a load.
+    const rowState = row.draft_state ?? null;
+    if (row.id === draftId) {
+      if (rowState && !draftState) setDraftState(rowState);
+      return;
+    }
     setDraftId(row.id);
     setLiveAuto(!!row.auto_created);
     // A different design: its own queue identity, and none of the previous
     // one's config or price left behind to be quoted by mistake.
     setLocalId(newLocalId());
-    setDraftState(null);
+    setDraftState(rowState);
     setQuoteDraft(null);
     setBaseline(null);
     // Assigned, not merged: the persistent Supabase URL when the row has one,

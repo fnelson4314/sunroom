@@ -169,7 +169,7 @@ async function proposalPages(browser) {
   const tx = (code) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
   const src = readFileSync("app/quote.tsx", "utf8");
   const a = src.indexOf("  const financeCardsHTML = ");
-  const b = src.indexOf("  const handleShare = ");
+  const b = src.indexOf("  const handleThankYou = ");
   if (a < 0 || b < a) return ["could not find buildQuoteHTML in app/quote.tsx — update proposalPages()"];
   const tpl = tx(src.slice(a, b));
   const fit = tx(readFileSync("utils/proposalPages.ts", "utf8")).replace(/^export /gm, "");
@@ -179,8 +179,8 @@ async function proposalPages(browser) {
     Brand: { company: "BRAND", tagline: "t", promoName: "Promo", investName: "Invest", financeName: "Finance",
       primary: "#28579A", accent: "#B4562A", chrome: "#0B2142", factorLong: 0.011, factorShort: 0.02 },
     escapeHtml: esc, totalFormatted: "$77,705", quoteNumber: "Q-1", today: "October 11, 2026",
-    customerName: "Terry and Melissa Dixon", customerEmail: "", customerPhone: "", widthFt: 10, depthFt: 10,
-    heightFt: 7, notes: "", fdPct: 20, yesPct: 10, deposit: 0, money: (n) => `$${Math.round(n)}`, fdSavings: 1,
+    customerName: "Terry and Melissa Dixon", customerEmail: "", customerPhone: "", widthFt: "10 ft", depthFt: "10 ft",
+    heightFt: "7 ft", areaSqFt: 100, notes: "", fdPct: 20, yesPct: 10, deposit: 0, money: (n) => `$${Math.round(n)}`, fdSavings: 1,
     factoryDirectInvestment: 1, yesSavings: 1, totalInvestment: 1, amountFinanced: 1, fmtMoney: (n) => n.toFixed(2),
     OPT2_FACTOR: 0.02, OPT3_FACTOR: 0.011,
   };

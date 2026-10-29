@@ -76,9 +76,15 @@ const discarded = new Set<string>();
 export const markDiscarded = (id: string) => void discarded.add(id);
 export const isDiscarded = (id: string) => discarded.has(id);
 
-/** "Live" = a heartbeat inside the last 60s. */
-export function isLiveNow(live: { at?: string } | null | undefined, now = Date.now()): boolean {
-  if (!live?.at) return false;
+/** What the rep's device sends the moment it leaves the design (Home, or
+ *  any non-flow screen). Not live from that instant, rather than up to a
+ *  minute later when the heartbeat goes stale (user, 2026-10-20). */
+export const LEFT_SCREEN = "left";
+
+/** "Live" = a heartbeat inside the last 60s, and the rep has not LEFT. The
+ *  60s is only the fallback for a closed tab or lost signal. */
+export function isLiveNow(live: { at?: string; screen?: string } | null | undefined, now = Date.now()): boolean {
+  if (!live?.at || live.screen === LEFT_SCREEN) return false;
   const t = Date.parse(live.at);
   return Number.isFinite(t) && now - t < 60_000;
 }

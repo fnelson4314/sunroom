@@ -24,7 +24,7 @@ export type Tags = Record<string, string>;
 export type ExamplePhoto = { id: string; tags: Tags };
 
 /** One thing the rep can see and remove on the results screen. */
-export type Feature = { key: string; value: string; label: string; hard?: boolean };
+export type Feature = { key: string; value: string; label: string; hard?: boolean; important?: boolean };
 
 const ROOF_LABEL: Record<string, string> = {
   studio: "Studio",
@@ -207,13 +207,16 @@ export function defaultChoice(state: ConfigureState | null): Choice {
 
 export const isShown = (f: FilterDef, c: Choice) => !f.showIf || f.showIf(c);
 
-/** What actually filters: every SHOWN category not set to Any. */
-export function featuresFromChoice(c: Choice): Feature[] {
+/** What actually filters: every SHOWN category not set to Any. `important` is
+ *  the categories the rep starred (only a soft one can be: a hard one already
+ *  shows nothing else). */
+export function featuresFromChoice(c: Choice, important: Record<string, boolean> = {}): Feature[] {
   return FILTERS.filter((f) => isShown(f, c) && c[f.key] && c[f.key] !== ANY).map((f) => ({
     key: f.key,
     value: c[f.key],
     label: f.options.find((o) => o.value === c[f.key])?.label ?? c[f.key],
     hard: f.hard,
+    important: !f.hard && !!important[f.key],
   }));
 }
 
@@ -227,6 +230,12 @@ export type Ranked = { photos: ExamplePhoto[]; exactCount: number; total: number
  * Ties go to the better photo (quality), then to id so the order is stable --
  * which is also what makes "Show more" safe: page 2 continues page 1, it never
  * reshuffles it.
+ *
+ * An IMPORTANT feature (user, 2026-10-28: mark tan as important and see tan
+ * jobs first, "but tan ones that are close") weighs more than every ordinary
+ * feature put together. So every tan photo comes before every non-tan one,
+ * and WITHIN the tan ones the order is still the ordinary similarity. Same
+ * +1 / 0 / -1 shape, so a photo whose colour is unknown sits between.
  */
 export function rankExamples(
   photos: ExamplePhoto[],
@@ -238,12 +247,17 @@ export function rankExamples(
   const pool = photos.filter(
     (p) => p.tags.usable === "yes" && hard.every((f) => p.tags[f.key] === f.value),
   );
+  // The ordinary features together swing from +n to -n, so one important step
+  // (match -> unknown -> mismatch) has to be worth more than 2n.
+  const big = 2 * soft.filter((f) => !f.important).length + 1;
+  const weight = (f: Feature) => (f.important ? big : 1);
+  const best = soft.reduce((s, f) => s + weight(f), 0);
   const score = (p: ExamplePhoto) =>
     soft.reduce((s, f) => {
       const v = p.tags[f.key];
-      if (v === f.value) return s + 1;
+      if (v === f.value) return s + weight(f);
       if (v === undefined || v === "unknown") return s;
-      return s - 1;
+      return s - weight(f);
     }, 0);
   const scored = pool
     .map((p) => ({ p, s: score(p), q: Number(p.tags.quality) || 0 }))
@@ -251,7 +265,7 @@ export function rankExamples(
   const top = scored.slice(0, limit);
   return {
     photos: top.map((x) => x.p),
-    exactCount: scored.filter((x) => x.s === soft.length).length,
+    exactCount: scored.filter((x) => x.s === best).length,
     total: pool.length,
   };
 }

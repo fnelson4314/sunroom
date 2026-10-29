@@ -1,3 +1,4 @@
+import { selectAll } from "@/utils/selectAll";
 import Icon from "@/components/ui/Icon";
 import Money, { PRICE_MASK, useHidePrices } from "@/components/ui/Money";
 import { comparisonPrice, savedPrice, designHighlights } from "@/utils/designComparison";
@@ -280,7 +281,7 @@ export default function CheckpointStrip({
                     onBlur={() => commitRename(cp)}
                     onSubmitEditing={() => commitRename(cp)}
                     autoFocus
-                    selectTextOnFocus
+                    {...selectAll}
                     maxLength={60}
                     returnKeyType="done"
                   />

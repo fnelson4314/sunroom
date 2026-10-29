@@ -330,13 +330,16 @@ assert.ok(
 );
 
 // preview.tsx: on the 3D route the composite must be SKIPPED, not merely
-// hidden. The screen returns before previewComposite is ever called.
+// hidden. The screen returns before compositeFor is ever called. Since
+// 2026-10-26 the cached and fresh paths are ONE call (services/previewWarm),
+// so there is one way in and one early return in front of it.
 const previewSrc = readFileSync("app/preview.tsx", "utf8");
-const [beforeComposite, ...rest] = previewSrc.split("await previewComposite(");
+const [beforeComposite, ...rest] = previewSrc.split("await compositeFor(");
 assert.ok(rest.length === 1, "preview.tsx must still render exactly one composite");
+assert.ok(!previewSrc.includes("previewComposite("), "preview.tsx asks the renderer only through compositeFor");
 assert.strictEqual(
-  (beforeComposite.match(/if \(only3d\)/g) || []).length, 2,
-  "BOTH ways into the composite (cached and fresh) must return early on the 3D route",
+  (beforeComposite.match(/if \(only3d\)/g) || []).length, 1,
+  "the way into the composite must return early on the 3D route",
 );
 
 console.log("destinations: three buttons, one screen for the two free ones, no composite in 3D");
@@ -511,3 +514,19 @@ const blair = {
 }
 
 console.log("session revisit: a browser refresh on configure re-seeds the flow");
+
+// Opening a saved design seeds its CONFIG too, so the Examples filter is right
+// on whatever screen the rep lands on first (user, 2026-10-25: from session ->
+// View quote it opened unfiltered until a trip through the configurator).
+{
+  const ds = readFileSync("contexts/DesignSession.tsx", "utf8");
+  const fn = ds.slice(ds.indexOf("const enterSavedSession"), ds.indexOf("const enterSavedSession") + 1500);
+  assert.match(fn, /const rowState = row\.draft_state \?\? null;/, "reads the row's config");
+  assert.match(fn, /if \(row\.id === draftId\) \{\s*if \(rowState && !draftState\) setDraftState\(rowState\);\s*return;/,
+    "the same design still gains its config when it arrived from Home's list without one");
+  assert.match(fn, /setLocalId\(newLocalId\(\)\);\s*setDraftState\(rowState\);/, "a new design takes its own config, never null");
+  assert.match(readFileSync("app/quote.tsx", "utf8"), /enterSavedSession\(data\)/, "the quote seeds from its row");
+  assert.match(readFileSync("app/editor.tsx", "utf8"), /if \(!draftState\) enterSavedSession\(s\)/, "the editor seeds from its row");
+  assert.match(readFileSync("components/ExamplesSheet.tsx", "utf8"), /draftState as unknown as ConfigureState/, "Examples reads that copy");
+}
+console.log("session revisit: a saved design's config reaches the Examples filter on every screen");

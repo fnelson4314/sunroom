@@ -27,8 +27,9 @@ const lift = (name) => {
 const SIDE_FW = +src.match(/const SIDE_FW = ([\d.]+);/)[1];
 const { sideFw, unitLayoutFt } = new Function(
   "SIDE_FW",
+  "POST_MULT",
   `${lift("sideFw")}\n${lift("frameGapsFt")}\n${lift("unitLayoutFt")}\nreturn { sideFw, unitLayoutFt };`,
-)(SIDE_FW);
+)(SIDE_FW, 1); // screen-room scale; 4in/6in are wider on purpose
 
 const fw = 2 / 12; // thinFw on a 4in system
 const structFw = 4 / 12;

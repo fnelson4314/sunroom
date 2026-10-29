@@ -53,7 +53,9 @@ def main(only=""):
     if out.returncode != 0:
         print(out.stderr[-4000:])
         return 1
-    facts = json.loads(out.stdout)
+    # server.js logs "[render] ..." to stdout when it is required; skip it.
+    facts = json.loads("\n".join(
+        l for l in out.stdout.splitlines() if not l.startswith("[render]")))
 
     shown = 0
     for f in facts:

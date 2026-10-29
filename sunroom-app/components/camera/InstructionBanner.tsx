@@ -59,7 +59,6 @@ type Props = {
   // complete / getInstruction(...) — unchanged logic, just handed down).
   mainLine: string;
   inTracePhase: boolean;
-  existingRoof: "studio" | "gable";
   /** Under-existing AND a capture whose top points sit on the roof edge (not
    *  the 3-wall square, whose top points are on the house wall). */
   needsRoofTrace: boolean;
@@ -83,7 +82,6 @@ type Props = {
 export default function InstructionBanner({
   mainLine,
   inTracePhase,
-  existingRoof,
   needsRoofTrace,
   underExisting,
   allPlaced,
@@ -105,10 +103,9 @@ export default function InstructionBanner({
   if (inTracePhase) {
     // Points 1 and 2 are POSITIONAL (far-left top, far-right top), so these name
     // them by the corner they sit on, the same names as their point labels.
-    subLine =
-      existingRoof === "gable"
-        ? `Top ${ends.left} → up to the PEAK → Top ${ends.right}, then Done Tracing.`
-        : `Top ${ends.left} → along the eave → Top ${ends.right}, then Done Tracing.`;
+    // The existing roof's SHAPE is asked on the walls step now (user,
+    // 2026-10-28), so the camera does not know it: one line covers both.
+    subLine = `Top ${ends.left} → along the roofline (over the peak on a gable) → Top ${ends.right}, then Done Tracing.`;
   } else if (wallCount === 3 && pointsPlaced === 0) {
     subLine =
       "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +

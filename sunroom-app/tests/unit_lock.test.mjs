@@ -199,7 +199,7 @@ const locks = () => wall().unitLocked.map(Boolean);
     // `call` into one is the backslash-eating trap CLAUDE.md records, and
     // "how far apart are these two strings" is all this is asking.
     const typed = s.indexOf(call.replace("null", "v"));
-    const selects = s.indexOf("selectTextOnFocus", typed);
+    const selects = s.indexOf("{...selectAll}", typed); // utils/selectAll: selects on a click, keeps a drag
     assert.ok(
       typed >= 0 && selects > typed && selects - typed < 800,
       `${file}: the width box must select its number on focus`,

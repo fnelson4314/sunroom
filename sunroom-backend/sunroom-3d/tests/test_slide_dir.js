@@ -119,6 +119,21 @@ const MEASURE = `(cam) => {
     sash: mid(u.moving).project(c).x,
     unit: mid(u.panel).project(c).x,
     travel: u.travel,
+    // The pull's x extent inside the stile's, in the PANEL's own frame, so no
+    // wall transform or camera comes into it. null = no stile/pull (a window).
+    pullInStile: u.stile && u.pull ? (() => {
+      const ext = (o) => {
+        const b = new THREE.Box3().setFromObject(o);
+        let lo = Infinity, hi = -Infinity;
+        for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+          const v = u.panel.worldToLocal(new THREE.Vector3(x, y, z));
+          lo = Math.min(lo, v.x); hi = Math.max(hi, v.x);
+        }
+        return [lo, hi];
+      };
+      const [s0, s1] = ext(u.stile), [p0, p1] = ext(u.pull);
+      return p0 > s0 && p1 < s1;
+    })() : null,
   }));
 }`;
 
@@ -220,6 +235,15 @@ const TAP = `(cam) => {
               Math.abs(L.unit - L.sash) * 0.35,
             `${panelType} wall ${wallId} unit ${i}: the two directions must mirror each other`,
           );
+          // THE PULL IS ON THE FRAME, NOT THE GLASS (user, 2026-10-28). A
+          // sliding door draws its moving leaf's outer stile and centres the
+          // pull on it; before, the composite had no stile there at all.
+          if (panelType === "door") {
+            assert.ok(
+              L.pullInStile === true && R.pullInStile === true,
+              `door wall ${wallId} unit ${i}: the pull must sit inside its stile (${L.pullInStile}/${R.pullInStile})`,
+            );
+          }
           // The sash travels TOWARD the fixed half, so its travel always points
           // back across the unit centre. Opposite signs, every time.
           assert.ok(

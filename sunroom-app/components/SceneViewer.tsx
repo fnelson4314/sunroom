@@ -2,7 +2,8 @@ import Button from "@/components/ui/Button";
 import { Colors } from "@/constants/Colors";
 import { FontSize } from "@/constants/Typography";
 import { Space } from "@/constants/Theme";
-import { sceneForViewer, sceneViewerHtml, type SceneConfig } from "@/services/api";
+import { type SceneConfig } from "@/services/api";
+import { sceneFor, viewerPage, viewerThree } from "@/services/previewWarm";
 import { reportError } from "@/services/observability";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -64,13 +65,17 @@ export default function SceneViewer({
       try {
         // Both at once: they are independent, and the page is the slower of
         // the two on a cold relay.
-        const [page, payload] = await Promise.all([
-          sceneViewerHtml(),
-          sceneForViewer(config),
+        // All three come out of the warm caches the configurator fills while
+        // the rep works (services/previewWarm), so a design that sat still
+        // for a moment opens with nothing left to fetch.
+        const [page, payload, three] = await Promise.all([
+          viewerPage(),
+          sceneFor(config),
+          viewerThree(),
         ]);
         if (cancelled) return;
         scene.current = payload;
-        setHtml(page);
+        setHtml(withViewerThree(page, three));
       } catch (e: any) {
         if (cancelled) return;
         reportError(e, "SceneViewer");
@@ -171,6 +176,50 @@ export default function SceneViewer({
   );
 }
 
+// THE VIEWER RUNS three.js r186, THE COMPOSITE r128 (2026-10-20). scene.html
+// loads r128 from cdnjs, and the AI pipeline is tuned on exactly that. For the
+// viewer only, the tag is swapped for public/viewer/three-viewer.js (r186 +
+// postprocessing + N8AO ambient occlusion, built by
+// scripts/build-viewer-three.mjs), inlined because the frame is a null-origin
+// srcDoc. A failed fetch keeps r128: the same viewer, without the AO.
+const R128_TAG =
+  '<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>';
+// Can this device run the r186 viewer? It needs WebGL2, and its AO pipeline
+// renders into HALF-FLOAT targets, which need EXT_color_buffer_(half_)float.
+// Without them nothing errors: the framebuffer is just incomplete, the canvas
+// stays transparent and the rep sees only the CSS sky (a Surface, user
+// 2026-10-21; reproduced by hiding those extensions). Such a device keeps r128.
+let fxOk: boolean | null = null;
+export function canRunViewerFx(): boolean {
+  if (fxOk !== null) return fxOk;
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    fxOk =
+      !!gl &&
+      !!(
+        gl.getExtension("EXT_color_buffer_float") ||
+        gl.getExtension("EXT_color_buffer_half_float")
+      );
+    (gl?.getExtension("WEBGL_lose_context") as any)?.loseContext();
+  } catch {
+    fxOk = false;
+  }
+  return fxOk;
+}
+export function withViewerThree(
+  page: string,
+  three: string | null,
+  fx = canRunViewerFx(),
+): string {
+  // Only a scene.html that knows about the bundle (it reads VIEWER_FX) may get
+  // it: an older renderer would run r186 without its compatibility code.
+  if (!fx || !three || !page.includes(R128_TAG) || !page.includes("VIEWER_FX"))
+    return page;
+  // A literal "</script" inside the bundle would end the tag early.
+  const body = three.replace(/<\/script/gi, "<\\/script");
+  return page.replace(R128_TAG, () => `<script>${body}</script>`);
+}
+
 // btoa chokes on anything outside latin-1, and wall names and notes are free
 // text. Encode to UTF-8 bytes first, exactly as the renderer's own atob side
 // expects.
@@ -188,7 +237,12 @@ const styles = StyleSheet.create({
   // A raw <iframe> is not a react-native View, so its style is plain CSS and
   // StyleSheet.create would reject `border`. Kept as an object for that reason.
 
-  centre: { flex: 1, alignItems: "center", justifyContent: "center", gap: Space.sm },
+  centre: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Space.sm,
+  },
   loading: { fontSize: FontSize.body, color: Colors.text.secondary },
   error: {
     fontSize: FontSize.body,

@@ -133,7 +133,7 @@ console.log("3-wall: no combo — labels name the walls and never vary by viewpo
   // "Trace the roof underside:" lead-in (user, 2026-10-08).
   const banner = readFileSync(new URL("./components/camera/InstructionBanner.tsx", APP_ROOT), "utf8");
   assert.ok(!/Trace the roof underside/.test(banner), "the trace line drops its lead-in");
-  assert.ok(/`Top \$\{ends\.left\} → along the eave → Top \$\{ends\.right\}/.test(banner), "the trace line names corners");
+  assert.ok(/`Top \$\{ends\.left\} → along the roofline[^`]*→ Top \$\{ends\.right\}/.test(banner), "the trace line names corners");
   console.log("1/2-wall: outer points named by their corner (AB, BC), the trace line too");
 }
 

@@ -10,29 +10,13 @@ import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, LineHeight, leading } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { isNetworkError } from "@/services/offlineQueue";
-import {
-  previewComposite,
-  photoUploadName,
-  uploadHousePhoto,
-  type PreviewFit,
-  type SceneConfig,
-} from "@/services/api";
+import { type PreviewFit, type SceneConfig } from "@/services/api";
+import { compositeFor, durablePhoto, lookConfig } from "@/services/previewWarm";
 import { confirmLeave } from "@/utils/confirm";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Image, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
-// Module scope so they survive this screen unmounting: Preview → Back to the
-// configurator → Preview again with nothing composite-affecting changed reuses
-// the render instead of hitting the 3D renderer (and re-uploading) again. The
-// key is the exact payload, so ANY change that would alter the composite misses.
-let compositeCache: {
-  key: string;
-  url: string;
-  photoUrl: string;
-  fit: PreviewFit | null;
-} | null = null;
-let photoCache: { uri: string; url: string } | null = null;
 
 /**
  * Pre-generation check: renders the 3D composite ONLY (no AI, no credits) so the
@@ -83,54 +67,13 @@ export default function PreviewScreen() {
       setError(null);
       setCompositeUrl(null);
 
-      // Everything the composite depends on except the uploaded photo URL
-      // (derived from photoUri, which is keyed in below).
-      const config = {
-        box_x1: parseFloat(params.box_x1),
-        box_y1: parseFloat(params.box_y1),
-        box_x2: parseFloat(params.box_x2),
-        box_y2: parseFloat(params.box_y2),
-        wall_data: params.wallData || "",
-        wall_system: params.wallSystem || "",
-        roof_style: params.roofStyle || "",
-        wall_color: params.wallColor || "white",
-        mount_height: params.mountHeight || "",
-        projection_distance: params.projectionDistance || "",
-        include_gable_wings: params.includeGableWings !== "false",
-        wall_combo: params.wallCombo || null,
-        // Roof-only carries its footprint here, not in wall_data (it has none).
-        roof_only_sub_style: params.roofOnlySubStyle || null,
-        roof_only_width_in: params.roofOnlyWidthIn || "",
-        roof_only_depth_in: params.roofOnlyDepthIn || "",
-        roof_only_wall_height_in: params.roofOnlyWallHeightIn || "",
-        roof_only_opts: (params.roofOnlyOpts as string) || "",
-        wall_corners: params.wall_corners || "",
-        screen_options: params.screenOptions || "",
-      };
-      const key = JSON.stringify({ photoUri, ...config });
-
-      // Nothing that affects the composite changed → show the one we already
-      // rendered. "Try again" (attempt > 0) always re-renders.
-      if (attempt === 0 && compositeCache?.key === key) {
-        setPhotoUrl(compositeCache.photoUrl);
-        // The cached branch skips the request, so the viewer's config has to
-        // be seeded here too — otherwise coming BACK to a cached preview shows
-        // the composite with a Rotate button that opens nothing.
-        setViewerConfig({ house_photo_url: compositeCache.photoUrl, ...config });
-        if (only3d) {
-          setViewer(true);
-          return;
-        }
-        setFit(compositeCache.fit);
-        setCompositeUrl(compositeCache.url);
-        return;
-      }
+      // The SAME mapping and the SAME caches the configurator warms while the
+      // rep works (services/previewWarm), so a design that sat still for a
+      // moment arrives here already uploaded, solved and rendered.
+      const config = lookConfig(params);
 
       try {
-        const url =
-          (photoCache?.uri === photoUri ? photoCache.url : "") ||
-          (await uploadHousePhoto(photoUri, photoUploadName("preview")));
-        photoCache = { uri: photoUri, url };
+        const url = await durablePhoto(photoUri);
         if (!cancelled) setPhotoUrl(url);
 
         const sent = { house_photo_url: url, ...config };
@@ -144,14 +87,9 @@ export default function PreviewScreen() {
           }
           return;
         }
-        const composite = await previewComposite(sent);
+        // "Try again" (attempt > 0) always re-renders.
+        const composite = await compositeFor(photoUri, config, attempt > 0);
         if (!cancelled) setViewerConfig(sent);
-        compositeCache = {
-          key,
-          url: composite.url,
-          photoUrl: url,
-          fit: composite.fit,
-        };
         if (!cancelled) {
           setFit(composite.fit);
           setCompositeUrl(composite.url);

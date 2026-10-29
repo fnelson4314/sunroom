@@ -21,6 +21,9 @@ import { CoverPostPlan } from "@/components/ui/Pictogram";
 import Stepper from "@/components/ui/Stepper";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SolidStylePicker } from "../solids";
+import SidingMatch from "../SidingMatch";
+import { useDesignSession } from "@/contexts/DesignSession";
+import { SIDING_MATCH } from "@/utils/sidingColor";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
 
@@ -129,6 +132,7 @@ export default function Step6Roof({ configure, allOptions }: Props) {
 }
 
 function RoofOnlyDetails({ configure, allOptions }: Props) {
+  const { photoUri } = useDesignSession();
   // The billed roof, from the ONE definition the quote and the PDF also use,
   // shown where the dimensions are entered: a rep who has to explain "22 x 13"
   // over a cover the customer measured at 20 x 12 should not be doing the
@@ -396,6 +400,17 @@ function RoofOnlyDetails({ configure, allOptions }: Props) {
                 value={configure.state.roofOnlySolidStyle}
                 onChange={configure.setRoofOnlySolidStyle}
               />
+              {SIDING_MATCH &&
+                (configure.state.roofOnlySolidStyle === "vinyl" ||
+                  configure.state.roofOnlySolidStyle === "hardieboard") && (
+                  <View style={{ marginTop: 10 }}>
+                    <SidingMatch
+                      photoUri={photoUri}
+                      value={configure.state.sidingMatch}
+                      onChange={configure.setSidingMatch}
+                    />
+                  </View>
+                )}
             </View>
           )}
     </View>

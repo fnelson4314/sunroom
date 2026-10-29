@@ -24,7 +24,6 @@ import {
   NativeSyntheticEvent,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -58,7 +57,7 @@ export default function EditorScreen() {
   }>();
 
   const navigation = useNavigation();
-  const { reachStep, setDraftId, setLastRender, lastRender, photoUri } =
+  const { reachStep, setDraftId, setLastRender, lastRender, photoUri, draftState, enterSavedSession } =
     useDesignSession();
   // Landscape iPad and up: the picture keeps the whole height and the actions
   // sit in a column beside it, instead of a panel eating the bottom half.
@@ -145,17 +144,21 @@ export default function EditorScreen() {
   // never did.
   const [rowPhoto, setRowPhoto] = useState("");
   useEffect(() => {
-    if (photoUri || !sessionId) return;
+    // Also when the design's config is missing (a refresh straight onto this
+    // screen), so the Examples filter knows the design (user, 2026-10-25).
+    if ((photoUri && draftState) || !sessionId) return;
     let cancelled = false;
     getSession(sessionId)
       .then((s) => {
-        if (!cancelled && s?.house_photo_url) setRowPhoto(s.house_photo_url);
+        if (cancelled || !s) return;
+        if (s.house_photo_url) setRowPhoto(s.house_photo_url);
+        if (!draftState) enterSavedSession(s);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [photoUri, sessionId]);
+  }, [photoUri, sessionId, !!draftState]);
   const beforeUri = photoUri || rowPhoto;
 
   // ─── Follow-up change request ─────────────────────────────────────────────
@@ -303,17 +306,6 @@ export default function EditorScreen() {
     if (idx !== selectedIndex) {
       setSelectedIndex(idx);
       pickRender(urls[idx] ?? null);
-    }
-  };
-
-  const handleShare = async () => {
-    try {
-      await Share.share({
-        message: `Check out this sunroom design! View it here: ${selectedUrl}`,
-        url: selectedUrl ?? undefined,
-      });
-    } catch (e) {
-      // Share sheet dismissed or failed — no alert needed
     }
   };
 
@@ -526,8 +518,8 @@ export default function EditorScreen() {
         </View>
         <Text style={styles.panelSubtitle}>
           {isGallery
-            ? "Swipe or tap a thumbnail to compare the AI variations. The one you're viewing is used for the quote and share."
-            : "Review the design above. You can tweak the configuration, generate a quote, or share with the customer."}
+            ? "Swipe or tap a thumbnail to compare the AI variations. The one you're viewing is used for the quote."
+            : "Review the design above. You can tweak the configuration, or generate a quote."}
         </Text>
 
         <Button
@@ -588,7 +580,6 @@ export default function EditorScreen() {
         </View>
 
         <View style={styles.secondaryActions}>
-          <Button label="Share" icon="share-2" variant="secondary" onPress={handleShare} fill />
           <Button label="Tweak" icon="sliders" variant="secondary" onPress={handleReconfigure} fill />
           <Button label="New" icon="plus" variant="ghost" onPress={handleNewDesign} fill />
         </View>
@@ -748,6 +739,9 @@ const styles = StyleSheet.create({
   changeRow: { flexDirection: "row", gap: Space.sm, alignItems: "flex-start" },
   changeInput: {
     flex: 1,
+    // A web text input will not shrink below its intrinsic width without
+    // this, so in the narrow sidebar it pushed Apply out of the box.
+    minWidth: 0,
     minHeight: 48,
     maxHeight: 96,
     paddingHorizontal: Space.md,
@@ -759,7 +753,7 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     fontSize: FontSize.callout,
   },
-  changeButton: { minWidth: 96 },
+  changeButton: { minWidth: 96, flexShrink: 0 },
   buttonDisabled: { opacity: 0.4 },
   changeError: {
     fontSize: FontSize.small,

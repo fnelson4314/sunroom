@@ -1,3 +1,4 @@
+import { selectAll } from "@/utils/selectAll";
 import Icon from "@/components/ui/Icon";
 import { limitField } from "@/components/ui/LimitNote";
 import { Colors } from "@/constants/Colors";
@@ -71,7 +72,7 @@ export default function FrameWidthBox({
           placeholderTextColor={Colors.text.secondary}
           onChangeText={onChange}
           keyboardType="decimal-pad"
-          selectTextOnFocus
+          {...selectAll}
           accessibilityLabel={`${name} ${keep ? "keep object" : ""} width in inches`}
         />
       </View>
@@ -97,7 +98,7 @@ export default function FrameWidthBox({
         placeholderTextColor={Colors.text.secondary}
         onChangeText={onChange}
         keyboardType="decimal-pad"
-        selectTextOnFocus
+        {...selectAll}
         accessibilityLabel={`${name} width in inches`}
       />
     </View>

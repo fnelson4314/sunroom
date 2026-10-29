@@ -317,6 +317,12 @@ def _parse_roof_only_opts(raw: str) -> dict:
         "gableSolid": bool(d.get("gableSolid")),
         "ceiling": "tan" if d.get("ceiling") == "tan" else "white",
         "gutter": bool(d.get("gutter")),
+        # The house's matched siding (being tested). A cover has no walls to
+        # carry it, so it rides here; anything not "#RRGGBB" is dropped.
+        **({"sidingHex": d["sidingHex"]} if isinstance(d.get("sidingHex"), str)
+           and len(d["sidingHex"]) == 7 and d["sidingHex"][0] == "#"
+           and all(c in "0123456789abcdefABCDEF" for c in d["sidingHex"][1:])
+           else {}),
     }
 
 

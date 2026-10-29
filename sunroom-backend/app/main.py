@@ -8,7 +8,7 @@ from app.observability import init_sentry
 import os
 
 from app.config import AUTH_ENABLED, CORS_ORIGINS, DEV_SALESPERSON_ID
-from app.routers import catalog, sessions, generate, share, gallery, feedback, messages
+from app.routers import catalog, sessions, generate, gallery, feedback, messages
 
 logger = logging.getLogger(__name__)
 
@@ -82,10 +82,6 @@ def _warm_signing_keys() -> None:
 app.include_router(catalog.router,  prefix="/catalog",  tags=["Catalog"])
 app.include_router(sessions.router, prefix="/sessions", tags=["Sessions"])
 app.include_router(generate.router, prefix="/generate", tags=["Generate"])
-# PUBLIC — the customer's read-only copy of one design, reached by an
-# unguessable token and nothing else. The only unauthenticated router; see
-# app/routers/share.py for the rules it keeps.
-app.include_router(share.router, prefix="/share", tags=["Share"])
 app.include_router(gallery.router, prefix="/gallery", tags=["Gallery"])
 app.include_router(feedback.router, prefix="/feedback", tags=["Feedback"])
 app.include_router(messages.router, prefix="/messages", tags=["Messages"])

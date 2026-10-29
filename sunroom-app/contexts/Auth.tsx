@@ -30,6 +30,8 @@ type AuthValue = {
   email: string | null;
   /** The rep's own name, for anything they put in front of a customer. */
   displayName: string | null;
+  /** The rep's phone, off user_metadata.phone (the thank-you letter). */
+  phone: string | null;
   /**
    * The signed-in account's id — the same value the backend stores as a
    * session's `salesperson_id`. Exposed so a screen can ask "is this MY
@@ -49,6 +51,7 @@ const AuthContext = createContext<AuthValue>({
   isAdmin: false,
   email: null,
   displayName: null,
+  phone: null,
   userId: null,
   signIn: async () => {},
   signOut: async () => {},
@@ -166,6 +169,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAdmin: !IS_DEMO && adminFromSession(session),
     email: session?.user?.email ?? null,
     displayName: nameFromSession(session),
+    phone: String(session?.user?.user_metadata?.phone ?? "").trim() || null,
     userId: session?.user?.id ?? null,
     signIn: async (email, password) => {
       setSession(await doSignIn(email, password));

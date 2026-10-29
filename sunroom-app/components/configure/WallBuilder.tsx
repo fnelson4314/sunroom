@@ -1,3 +1,5 @@
+import { selectAll } from "@/utils/selectAll";
+import Svg, { Circle, Ellipse } from "react-native-svg";
 import Money from "@/components/ui/Money";
 import ListGroup from "@/components/ui/ListGroup";
 import LineItemRow from "@/components/configure/LineItemRow";
@@ -24,6 +26,10 @@ import type {
 } from "@/hooks/useConfigureState";
 import {
   DEFAULT_SLIDE_DIR,
+  DEFAULT_HANDLE_SIDE,
+  hardwareColorFor,
+  unitHinged,
+  type HandleSide,
   flagFor,
   frameColorsFor,
   frameWidthsOf,
@@ -57,7 +63,7 @@ import {
 } from "react-native";
 import * as look from "./canvasLook";
 import { GableMullion, RakeFrame } from "./RakeFrame";
-import { SolidFill, SolidStylePicker } from "./solids";
+import { SidingColor, SolidFill, SolidStylePicker } from "./solids";
 
 export type PanelSection =
   | "glass"
@@ -155,8 +161,12 @@ const VISUALLY_HANDLED_KEYWORDS = [
   "Kneewall Glass",
   "Gable or Wing Glass",
   "Cambridge Door",
-  // Demo-catalog twins of "G1 Insulated" and "Cambridge Door" (demoName).
-  ...(IS_DEMO ? ["Insulated", "Premium Door"] : []),
+  // The FRENCH door's own line: picking a French door prices it
+  // (syncDoorStyleAddOns), so it is never a box the rep ticks (user,
+  // 2026-10-26). "Cambridge Door" above does not match "Cambridge Double Door".
+  "Cambridge Double Door",
+  // Demo-catalog twins of "G1 Insulated" and the two Cambridge doors (demoName).
+  ...(IS_DEMO ? ["Insulated", "Premium Door", "Premium Double Door"] : []),
   "Storm Door",
   // Auto-calculated for under-existing rooms from the wall dimensions
   // (getUnderbuildCharge in useConfigureState) — never hand-entered.
@@ -164,7 +174,38 @@ const VISUALLY_HANDLED_KEYWORDS = [
   // Auto-calculated from the vinyl/hardieboard solid sections (sidingSqFt) —
   // never hand-entered, or it double-charges what the config already implies.
   "Bead Board",
+  // Screen-room only, and a screen room derives both from its own settings
+  // (handrail selection, door count). Never a box on a glass wall (user,
+  // 2026-10-26).
+  "Screen Room Aluminum Handrails",
+  "Additional Screen Door",
 ];
+
+/** A wall add-on the rep ticks under "additional options" (not one the app
+ *  adds itself). The SAME test picks that list and the Manually added pills,
+ *  so a ticked option can never be shown as auto-added (user, 2026-10-26). */
+export function isManualWallAddOn(o: { category: string; name: string }): boolean {
+  if (o.category !== "wall_type") return false;
+  return !VISUALLY_HANDLED_KEYWORDS.some((kw) => o.name.toLowerCase().includes(kw.toLowerCase()));
+}
+
+/**
+ * An entry door's deadbolt over its oval knob, as ONE vector drawing (user,
+ * 2026-10-26). As two separately rounded boxes, the browser snapped each box's
+ * edges to device pixels on its own: at a zoomed-out drawing (~0.67) the same
+ * 9px knob came out 6px on one French leaf and 7px on the other, and drifted
+ * off the deadbolt's centre. Inside one SVG nothing is snapped, so every copy
+ * is the same shape and the two share an exact centre line.
+ */
+const KNOB_W = 11; // the hardware column's width (hwW)
+function DoorKnobSet({ color }: { color: string }) {
+  return (
+    <Svg width={KNOB_W} height={23} viewBox="0 0 11 23">
+      <Circle cx={5.5} cy={3.5} r={3.5} fill={color} />
+      <Ellipse cx={5.5} cy={17} rx={4.5} ry={6} fill={color} />
+    </Svg>
+  );
+}
 
 const FRAME_COLOR = "#2a2a2a";
 const DOOR_HEIGHT_FT = 7;
@@ -319,6 +360,7 @@ function GableGlassShape({
   canvasInnerHeight,
   dividerXPositions,
   dividerExtraPx = [],
+  endExtraPx = [0, 0],
   kingDivIdx = -1,
   glassTotalPx,
 }: {
@@ -337,6 +379,8 @@ function GableGlassShape({
   /** A TYPED frame's extra width at each divider, so the mullion above a
    *  widened post is widened with it. Only when the panes sit on the units. */
   dividerExtraPx?: number[];
+  /** The typed END frames, left and right: the gable's sides widen with them. */
+  endExtraPx?: [number, number];
   kingDivIdx?: number;
   /** Peak to floor: the span of the wall's one glass gradient. */
   glassTotalPx?: number;
@@ -366,13 +410,21 @@ function GableGlassShape({
     color: frameColor,
     edge: look.EDGE,
     overhang: 0,
+    ends: endExtraPx,
   };
   rake.overhang = look.eaveOverhang(pxPerFt, rake.member);
   // Room above for the roof member, which sits ON the slope (RakeFrame).
   const eaveTop = look.eaveBands(px, rake.width, rake.height, rake.member, rake.overhang).top;
 
   return (
+      // A FRESH LAYER WHENEVER ANYTHING IN THE GABLE CHANGES (user,
+      // 2026-10-20, twice: a thin light vertical line in a pane that came and
+      // went on its own). Chrome can leave a stale strip of a clip-path'd
+      // drawing on screen at a fractional zoom after its content moves; a
+      // remount repaints all of it. Keyed on everything that draws, not just
+      // the pane positions (the first fix), so no change can slip past it.
     <View
+      key={JSON.stringify([dividerXPositions, dividerExtraPx, endExtraPx, kingDivIdx, config, innerWidth, shapeHeight, frameColor])}
       style={{
         width: innerWidth,
         height: shapeHeight,
@@ -424,11 +476,10 @@ function GableGlassShape({
             buildGable in scene.html — keep the two in sync. */}
         {/* The rake's edge line goes UNDER the mullions (see RakeFrame). */}
         <RakeFrame {...rake} layer="edge" />
-        {/* A SOLID GABLE is one sheet with no frames on it, as scene.html's
-            buildGable draws it (mullions are glass only there). A solid WING
-            keeps its panes: buildWing draws them whatever the material, and
-            the rep's pane count has to show (user, 2026-10-19). */}
-        {(!isSolid || wallId !== "B") && (() => {
+        {/* Solid or glass, gable or wing, the panes SHOW (user, 2026-10-19
+            for wings, 2026-10-20 for gables: the pane count did nothing on a
+            solid gable). scene.html's buildGable and buildWing match. */}
+        {(() => {
           // The SAME visible width as the divider under it: a wall divider
           // shows its own width plus each unit's 3px border on either side
           // (UNIT_BORDER), and the mullion carries the glass's 1px edge
@@ -480,6 +531,8 @@ function PanelUnit({
   onPress,
   slideDir,
   onToggleSlide,
+  handleSide,
+  onToggleHandle,
   glassSpan,
   onLongPress,
   extraStyle,
@@ -503,6 +556,9 @@ function PanelUnit({
   /** Set only on a unit that actually slides; absent hides the control. */
   slideDir?: SlideDir;
   onToggleSlide?: () => void;
+  /** Set only on a hinged door (unitHinged): which side its hardware is on. */
+  handleSide?: HandleSide;
+  onToggleHandle?: () => void;
   /** Where this unit sits in the wall's one glass gradient: px of gable above
    *  it, and the peak-to-floor total. */
   glassSpan?: { offset: number; total: number };
@@ -554,8 +610,10 @@ function PanelUnit({
     canvasInnerHeight -
     (unitHasTransom ? transomPx + DIVIDER_H : 0) -
     (unitHasKneewall ? kneewallPx + DIVIDER_H : 0);
+  // A French door's middle is its two leaves' own stiles, drawn below, so it
+  // takes no glass divider of its own.
   const showGlassDivider =
-    isOperational || (isDoor && DOOR_STYLES_WITH_SPLIT.includes(doorStyle));
+    isOperational || (isDoor && doorStyle === "sliding");
   // Which half is the moving one. The pane that does NOT move is dimmed, so
   // the wall reads at a glance as a row of arrows over the panes that travel --
   // the arrow says the direction, the dimming says which pane it applies to.
@@ -576,8 +634,17 @@ function PanelUnit({
   // window's meeting stile above it.
   const innerW = (unitWidthPx ?? 80) - 2 * UNIT_BORDER;
   const halfInnerW = (innerW - frameWidth) / 2;
-  // The screen builder's proportion, so the two doors look related.
-  const handleH = Math.max(6, Math.round(glassPx * 0.14));
+  // A hinged door's frame round its glass, AT SCALE (user, 2026-10-20): 6in
+  // on an entry door, 4in on a storm door, top, bottom and sides. The canvas
+  // is a scale drawing, so px per inch is its height over the wall's.
+  const pxPerIn = wallH > 0 ? canvasInnerHeight / (wallH * 12) : 0.75;
+  // A French door is two ENTRY doors (user, 2026-10-26): same 6in frame.
+  const entryLike = doorStyle === "entry" || doorStyle === "french";
+  const leafBorder = Math.max(2, Math.round((entryLike ? 6 : 4) * pxPerIn));
+  const hwColor = hardwareColorFor(frameColor);
+  const hwSide: HandleSide = handleSide ?? DEFAULT_HANDLE_SIDE;
+  // The hardware's width: the knob, or a lever as wide as the stile it sits on.
+  const hwW = entryLike ? KNOB_W : Math.max(5, leafBorder - 2);
 
   return (
     <TouchableOpacity
@@ -670,7 +737,36 @@ function PanelUnit({
           style={{ height: glassPx, flexShrink: 0, ...paneGlass }}
         />
       )}
-      {isDoor && doorStyle !== "sliding" && (
+      {isDoor && doorStyle === "french" && (
+        // TWO entry doors meeting in the middle (user, 2026-10-26): each leaf
+        // has the entry door's 6in frame, and its knob and deadbolt sit on the
+        // stile where the two meet. Hinges at the jambs, so there is no side to
+        // pick. scene.html builds the same two leaves.
+        <View
+          pointerEvents="none"
+          style={[styles.doorLeafPair, { top: glassTop, height: Math.max(0, glassPx) }]}
+        >
+          {(["left", "right"] as const).map((leafSide) => (
+            <View
+              key={leafSide}
+              style={[styles.doorLeafHalf, { borderColor: frameColor, borderWidth: leafBorder }]}
+            >
+              <View
+                style={[
+                  styles.hingedHardware,
+                  {
+                    width: hwW,
+                    [leafSide === "left" ? "right" : "left"]: -(leafBorder + hwW) / 2,
+                  },
+                ]}
+              >
+                <DoorKnobSet color={hwColor} />
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+      {isDoor && doorStyle !== "sliding" && doorStyle !== "french" && (
         // Over the glass band, never in the flow: the band's height is
         // already solved against the transom and the wall height, and a
         // child in the column would take some of it.
@@ -685,35 +781,52 @@ function PanelUnit({
               height: Math.max(0, glassPx),
               borderColor: frameColor,
             },
-            // An entry door is a heavier leaf than a storm door's.
-            doorStyle === "entry" && { borderWidth: 6 },
+            { borderWidth: leafBorder },
           ]}
         >
-          {doorStyle === "french" ? (
-            // Two leaves meeting in the middle, so the handles flank the
-            // divider the split has already drawn.
-            <View style={styles.doorHandlePair}>
-              <View style={[styles.doorHandle, { height: handleH }]} />
-              <View style={[styles.doorHandle, { height: handleH }]} />
-            </View>
-          ) : doorStyle === "entry" ? (
-            // A round knob with a smaller deadbolt above it: a vertical pull
-            // is what a sliding door wears (user, 2026-10-20).
-            <View style={[styles.doorHandleEdge, styles.entryHardware]}>
-              <View style={[styles.doorKnob, styles.deadbolt]} />
-              <View style={styles.doorKnob} />
-            </View>
-          ) : (
-            // Storm door: a short sideways lever, half the old pull's length.
+          {
+            // ON THE FRAME, centred in the latch-side stile (user,
+            // 2026-10-20), in the colour that reads on this frame. Entry: a
+            // round knob with a smaller deadbolt above it. Storm: a short
+            // sideways lever. A vertical pull is what a sliding door wears.
             <View
               style={[
-                styles.doorHandle,
-                styles.doorHandleEdge,
-                { height: 4, width: Math.max(5, Math.round(handleH / 2)) },
+                styles.hingedHardware,
+                {
+                  width: hwW,
+                  [hwSide === "left" ? "left" : "right"]: -(leafBorder + hwW) / 2,
+                },
               ]}
-            />
-          )}
+            >
+              {doorStyle === "entry" ? (
+                <DoorKnobSet color={hwColor} />
+              ) : (
+                <View style={[styles.doorHandle, { height: 4, width: hwW, backgroundColor: hwColor }]} />
+              )}
+            </View>
+          }
         </View>
+      )}
+      {handleSide && onToggleHandle && (
+        // Which side the hardware is on. The arrow points AT the handle; the
+        // hinges are the other side (user, 2026-10-20).
+        <TouchableOpacity
+          style={[
+            styles.slidePill,
+            { top: Math.max(2, glassTop + glassPx * 0.25 - SLIDE_PILL_H / 2) },
+          ]}
+          onPress={onToggleHandle}
+          hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          activeOpacity={0.6}
+          accessibilityRole="button"
+          accessibilityLabel={`Handle on the ${handleSide}. Tap to flip.`}
+        >
+          <Icon
+            name={handleSide === "left" ? "arrow-left" : "arrow-right"}
+            size={13}
+            color={Colors.white}
+          />
+        </TouchableOpacity>
       )}
       {slideDir && onToggleSlide && (
         // Its own touch target on top of the unit's. Tapping the unit opens the
@@ -1235,12 +1348,7 @@ function WallAddOnsSection({
   onDimsChange: (id: string, dims: string[], qty: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const addOnOptions = allOptions.filter((o) => {
-    if (o.category !== "wall_type") return false;
-    return !VISUALLY_HANDLED_KEYWORDS.some((kw) =>
-      o.name.toLowerCase().includes(kw.toLowerCase()),
-    );
-  });
+  const addOnOptions = allOptions.filter(isManualWallAddOn);
   if (addOnOptions.length === 0) return null;
   const activeCount = addOnOptions.filter(
     (o) => wallAddOns[o.id] !== undefined,
@@ -1323,7 +1431,20 @@ export function canvasRoofStyle(
  * PURELY PRESENTATIONAL. Selection and the two tap callbacks are optional, so
  * the contract renders the identical picture with nothing to press.
  */
+/** One wall, drawn to scale. `sidingHex` (the matched house siding, being
+ *  tested) colours its vinyl/hardieboard sections. */
 export function WallCanvas({
+  sidingHex = null,
+  ...props
+}: React.ComponentProps<typeof WallCanvasBody> & { sidingHex?: string | null }) {
+  return (
+    <SidingColor.Provider value={sidingHex}>
+      <WallCanvasBody {...props} />
+    </SidingColor.Provider>
+  );
+}
+
+function WallCanvasBody({
   wall: wallIn,
   frameWidth,
   frameColor,
@@ -1340,6 +1461,7 @@ export function WallCanvas({
   selectedUnit = null,
   onUnitPress,
   onToggleSlide,
+  onToggleHandle,
   onSwapUnits,
 }: {
   wall: WallSelection;
@@ -1359,6 +1481,8 @@ export function WallCanvas({
   selectedUnit?: number | null;
   onUnitPress?: (i: number) => void;
   onToggleSlide?: (i: number) => void;
+  /** Flip a hinged door's hardware side. */
+  onToggleHandle?: (i: number) => void;
   /** Turns on hold-and-drag to swap two units. Web only; absent = no drag
    *  (the contract's worksheet draws this canvas too). */
   onSwapUnits?: (a: number, b: number) => void;
@@ -1595,6 +1719,7 @@ export function WallCanvas({
       transomSolidStyle,
       kneewallSolidStyle,
       slideDir: unitSlides(ptId, doorStyle) ? (w.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR) : undefined,
+      handleSide: unitHinged(ptId, doorStyle) ? (w.unitHandleSides?.[i] ?? DEFAULT_HANDLE_SIDE) : undefined,
     };
   };
   const swapping = !!drag && drag.over !== null;
@@ -1627,6 +1752,7 @@ export function WallCanvas({
               ? framePx.slice(1, wall.units)
               : []
           }
+          endExtraPx={[framePx[0], framePx[wall.units]]}
           kingDivIdx={gableKingIdx}
           glassTotalPx={glassSpan.total}
         />
@@ -1704,6 +1830,7 @@ export function WallCanvas({
                     onPress={() => onUnitPress?.(i)}
                     onLongPress={canDrag ? (e) => startDrag(i, e) : undefined}
                     onToggleSlide={() => onToggleSlide?.(i)}
+                    onToggleHandle={onToggleHandle ? () => onToggleHandle(i) : undefined}
                     extraStyle={previewed ? styles.dragPreview : undefined}
                   />
                 )}
@@ -1756,6 +1883,13 @@ interface WallBuilderProps {
   allOptions: Option[];
   selectedWallType: Option | null;
   wallAddOns: Record<string, Record<string, string>>;
+  /** The automatic charges each wall carries (siding, underbuild), by option
+   * name. Priced elsewhere; drawn as Auto-added pills beside the wall add-ons. */
+  autoChargesByWall?: Record<string, string[]>;
+  /** "Match house siding?" (being tested), its own section under the wall drawing. */
+  sidingSlot?: React.ReactNode;
+  /** The matched siding colour, drawn on the wall's vinyl/hardieboard sections. */
+  sidingHex?: string | null;
   getLineItemDims: (key: string) => string[];
   onDimsOnlyChange: (key: string, dims: string[]) => void;
   defaultTransomHeightIn: string;
@@ -1843,13 +1977,16 @@ interface WallBuilderProps {
   ) => void;
   /** Flip a gap between a frame and a KEEP object. */
   onToggleFrameKeep?: (wallId: "A" | "B" | "C", gapIndex: number) => void;
+  /** Flip a hinged door's hardware side. */
+  onToggleHandleSide?: (wallId: "A" | "B" | "C", unitIndex: number) => void;
 }
 
 const FRAME_COLORS = {
   white: { frame: "#d0d0d0", swatch: "#e8e8e8", label: "White" },
-  // A true light tan — neutral/warm, not the yellow-cream used before (user
-  // 2026-08-08). Blue channel raised to pull the yellow out; slightly lighter.
-  tan: { frame: "#e0d8c8", swatch: "#ece6da", label: "Tan" },
+  // The 3D viewer's own rendered tan (measured 228,224,211), a titch lighter
+  // (user, 2026-10-28: the old tan was "way too tannish and cartoony").
+  // ScreenRoomBuilder uses the same pair; scene.html's FRAME_TAN is its twin.
+  tan: { frame: "#e8e4d8", swatch: "#f1eee6", label: "Tan" },
   bronze: { frame: "#3e2810", swatch: "#6b4228", label: "Bronze" },
 } as const;
 
@@ -1868,6 +2005,9 @@ export default function WallBuilder({
   allOptions,
   selectedWallType,
   wallAddOns,
+  autoChargesByWall = {},
+  sidingSlot,
+  sidingHex = null,
   getLineItemDims,
   onDimsOnlyChange,
   defaultTransomHeightIn,
@@ -1880,6 +2020,7 @@ export default function WallBuilder({
   onWallUnitWidthChange,
   onWallFrameWidthChange,
   onToggleFrameKeep,
+  onToggleHandleSide,
   onWallTypeSelect,
   onDimensionChange,
   onDefaultTransomHeightChange,
@@ -2053,7 +2194,13 @@ export default function WallBuilder({
       : "per unit";
 
   // Proportional unit pixel widths — mirrors ScreenRoomBuilder logic exactly
-  const autoAddedKeys = Object.keys(wallAddOns[activeWall?.id ?? ""] ?? {});
+  const wallAddOnOpts = Object.keys(wallAddOns[activeWall?.id ?? ""] ?? {})
+    .map((id) => allOptions.find((o) => o.id === id))
+    .filter((o): o is NonNullable<typeof o> => !!o);
+  const autoAddedOpts = wallAddOnOpts.filter((o) => !isManualWallAddOn(o));
+  const manualOpts = wallAddOnOpts.filter(isManualWallAddOn);
+  // Charges priced room-wide (siding, underbuild) that this wall contributes to.
+  const autoCharges = autoChargesByWall[activeWall?.id ?? ""] ?? [];
 
   if (!activeWall) return null;
 
@@ -2547,6 +2694,7 @@ export default function WallBuilder({
         <View style={styles.canvasBlock}>
           <View style={{ alignItems: "center" }}>
             <WallCanvas
+              sidingHex={sidingHex}
               wall={activeWall}
               {...phoneCanvas}
               frameWidth={frameWidth}
@@ -2562,6 +2710,7 @@ export default function WallBuilder({
               onUnitPress={(i) => setModalUnitIndex(i)}
               onSwapUnits={(a, b) => onSwapUnits?.(activeWall.id, a, b)}
               onToggleSlide={(i) => onToggleSlideDir(activeWall.id, i)}
+              onToggleHandle={(i) => onToggleHandleSide?.(activeWall.id, i)}
             />
             <View style={styles.canvasFooter} />
             <Text style={styles.unitWidthLbl}>{unitWidthLabel}</Text>
@@ -2685,7 +2834,7 @@ export default function WallBuilder({
                             // key (user, 2026-09-21). These are two or three
                             // digits in a 52px box: placing a caret inside
                             // one is a worse aim than the box itself.
-                            selectTextOnFocus
+                            {...selectAll}
                           />
                         </View>
                         </React.Fragment>
@@ -2712,17 +2861,46 @@ export default function WallBuilder({
         </View>
         )}
 
-        {hasDims && autoAddedKeys.length > 0 && (
+        {hasDims && sidingSlot && (
+          <View style={styles.autoChipsBlock}>
+            <Text style={styles.autoChipsLabel}>Siding colour</Text>
+            {sidingSlot}
+          </View>
+        )}
+
+        {hasDims && (autoAddedOpts.length > 0 || autoCharges.length > 0) && (
           <View style={styles.autoChipsBlock}>
             <Text style={styles.autoChipsLabel}>Auto-added</Text>
             <View style={styles.autoChipsRow}>
-              {autoAddedKeys.map((optId) => {
-                const opt = allOptions.find((o) => o.id === optId);
-                if (!opt) return null;
+              {autoAddedOpts.map((opt) => (
+                <View key={opt.id} style={styles.autoChip}>
+                  <Icon name="check" size="xs" color={Colors.primary} />
+                  <Text style={styles.autoChipText}>{opt.name}</Text>
+                </View>
+              ))}
+              {autoCharges.map((name) => (
+                <View key={name} style={styles.autoChip}>
+                  <Icon name="check" size="xs" color={Colors.primary} />
+                  <Text style={styles.autoChipText}>{name}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {hasDims && manualOpts.length > 0 && (
+          <View style={styles.autoChipsBlock}>
+            <Text style={styles.manualChipsLabel}>Manually added</Text>
+            <View style={styles.autoChipsRow}>
+              {manualOpts.map((opt) => {
+                const qty = wallAddOns[activeWall.id]?.[opt.id];
                 return (
-                  <View key={optId} style={styles.autoChip}>
-                    <Icon name="check" size="xs" color={Colors.primary} />
-                    <Text style={styles.autoChipText}>{opt.name}</Text>
+                  <View key={opt.id} style={styles.manualChip}>
+                    <Icon name="edit-3" size="xs" color={Colors.text.secondary} />
+                    <Text style={styles.manualChipText}>
+                      {opt.name}
+                      {qty ? ` · ${qty}` : ""}
+                    </Text>
                   </View>
                 );
               })}
@@ -3102,7 +3280,8 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     justifyContent: "center",
   },
-  doorHandlePair: { flexDirection: "row", justifyContent: "center", gap: 9 },
+  doorLeafPair: { position: "absolute", left: 0, right: 0, flexDirection: "row" },
+  doorLeafHalf: { flex: 1, justifyContent: "center" },
   doorHandle: {
     width: 4,
     borderRadius: 2,
@@ -3116,13 +3295,12 @@ const styles = StyleSheet.create({
   doorHandleEdge: { alignSelf: "flex-end", marginRight: 5 },
   // Big enough to read as hardware, not two dots (user, 2026-10-20).
   entryHardware: { alignItems: "center", gap: 4 },
-  doorKnob: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
-    backgroundColor: DOOR_HANDLE_COLOR,
+  hingedHardware: {
+    position: "absolute",
+    top: "48%",
+    alignItems: "center",
+    gap: 4,
   },
-  deadbolt: { width: 7, height: 7, borderRadius: 3.5 },
   // The pane that does NOT move. A wash rather than a different colour, so it
   // works over glass, a tint or a solid without a second palette.
   fixedPaneDim: {
@@ -3198,6 +3376,21 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
   },
   autoChipText: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.primary },
+  // What the rep ticked under Additional options: neutral and outlined, so it
+  // never reads as something the app added (and not the accent, which is red).
+  manualChipsLabel: { fontSize: FontSize.small, fontWeight: "700", color: Colors.text.secondary },
+  manualChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: Colors.surface,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: Colors.borderStrong,
+  },
+  manualChipText: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.primary },
   splitRow: { flexDirection: "row", gap: 8 },
   splitToggle: {
     flex: 1,

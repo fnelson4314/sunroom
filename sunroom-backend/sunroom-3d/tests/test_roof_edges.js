@@ -64,7 +64,7 @@ assert.ok(
 const roof = src.slice(src.indexOf("function buildRoof("));
 const body = roof.slice(0, roof.indexOf("// ── Patio cover:"));
 assert.ok(body.length > 1000, "could not isolate buildRoof");
-const bars = body.match(/edgeBar\(/g) || [];
+const bars = body.match(/(edgeBar|ridgeCap)\(/g) || [];
 assert.ok(
   bars.length >= 10,
   `expected edges on all three branches, found ${bars.length} edgeBar calls`,
@@ -73,7 +73,9 @@ assert.ok(
 // The gable branches both get a RIDGE. Without it the two slopes meet at a
 // mathematical line and the apex reads as a crease rather than a cap.
 const gableOnFront = body.slice(0, body.indexOf("} else if (roofStyle === \"gable\")"));
-assert.ok(/ridge cap/i.test(gableOnFront), "the front-facing gable needs a ridge");
+assert.ok(/ridgeCap\(/.test(gableOnFront), "the front-facing gable needs a ridge");
+const sideGable = body.slice(body.indexOf("} else if (roofStyle === \"gable\")"), body.indexOf("// Studio shed roof:"));
+assert.ok(/ridgeCap\(/.test(sideGable), "the side gable needs a ridge");
 
 // The studio must NOT get a bar along its house-side high edge. The roof dies
 // INTO the house there; the old rear tuck was removed for projecting over the
@@ -112,20 +114,14 @@ console.log("roof edges: unlit and dark, tagged as edges, on all three branches"
     !/const topY = slopeY\(m\.x\);/.test(gableBody),
     "topping a mullion at slopeY(centre) puts its downhill corner through the roof",
   );
-  // The peak cap is the widest thing on the apex, so it pokes the furthest.
-  assert.ok(
-    /capTop = slopeY\(peakX \+ capW \/ 2\)/.test(gableBody),
-    "the peak cap must be topped at its outer edge",
-  );
-  assert.ok(
-    !/peakX,\s*peakY - fw \* 0\.2,/.test(gableBody),
-    "a peak cap topped at peakY stands above both slopes",
-  );
+  // The peak cap is GONE (2026-10-20): the rakes meet the king post flush
+  // under the roof, and a cap there hung as a dark block at the apex.
+  assert.ok(!/capW/.test(gableBody), "no peak cap on the gable apex");
 
   const wing = src.slice(src.indexOf("function buildWing("));
   const wingBody = wing.slice(0, wing.indexOf("\n      //"));
   assert.ok(
-    /Math\.min\(slopeY\(mx - fw \* 1\.5\), slopeY\(mx \+ fw \* 1\.5\)\)/.test(wingBody),
+    /Math\.min\(slopeY\(mx - mw \/ 2\), slopeY\(mx \+ mw \/ 2\)\)/.test(wingBody),
     "wing verticals must be topped at their lower edge too",
   );
   assert.ok(
@@ -134,3 +130,16 @@ console.log("roof edges: unlit and dark, tagged as edges, on all three branches"
   );
 }
 console.log("roof: no member stands proud of the slope it meets");
+
+// ── Posts by wall system (user, 2026-10-21) ────────────────────────────────
+// 3-season the old band, all-season 1.25x and deeper, screen unchanged; every post the
+// same width as the king; a post under a gable/wing mullion runs THROUGH the
+// top rail so the king reads as one member from kneewall to peak.
+{
+  assert.ok(/POST_MULT = sysFwIn >= 6 \? 1\.25 : 1;/.test(src), "post scale per wall system");
+  assert.ok(/const king = !GLASS_SYS && dx0 === kingDx;/.test(src), "4in/6in king is an ordinary post");
+  // `|| openTop`: a screen room with the gable/wing rail removed runs EVERY post up.
+  assert.ok(/aboveMx\.includes\(dx0\)( \|\| openTop)? \? unitH : unitH - fw/.test(src), "king post runs through the top rail");
+  assert.ok(/const gKingW = GLASS_SYS \? unitPostW\(fw\)/.test(src), "gable king matches the wall post");
+  console.log("posts: scaled per system, king continuous");
+}

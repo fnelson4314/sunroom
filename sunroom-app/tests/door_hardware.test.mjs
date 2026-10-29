@@ -45,6 +45,7 @@ const load = (p, deps) => {
           {},
           { get: () => () => React.createElement("Stub") },
         );
+      if (name.endsWith("utils/selectAll")) return { selectAll: {}, selectAllOnFocus: () => {} };
       throw new Error("unstubbed import: " + name);
     },
     mod,
@@ -75,6 +76,8 @@ const wb = load("./components/configure/WallBuilder.tsx", {
   react: { ...React, default: React },
   "react/jsx-runtime": await import("react/jsx-runtime"),
   "react-native": RN,
+  // The knob set is one SVG; its shapes render as named nodes with props.
+  "react-native-svg": { default: "Svg", Circle: "Circle", Ellipse: "Ellipse" },
   "hooks/useConfigureState": hook,
   "hooks/useIsPhone": { usePhoneCanvasBox: () => ({}) },
   "configure/wallCanvasMath": math,
@@ -95,7 +98,7 @@ const wb = load("./components/configure/WallBuilder.tsx", {
   "ui/OptionChip": { default: () => null },
   // The real look, so the leaf/handle assertions run with it applied.
   "./canvasLook": load("./components/configure/canvasLook.ts", {}),
-  "./solids": stub(["SolidFill", "SolidStylePicker"]),
+  "./solids": { ...stub(["SolidFill", "SolidStylePicker"]), SidingColor: React.createContext(null) },
   "configure/WallTabs": { default: () => null },
 });
 
@@ -121,7 +124,7 @@ const { WallCanvas, getFrameColor, DIVIDER_WIDTH } = wb;
 assert.ok(WallCanvas, "WallCanvas must be exported");
 
 /** The wall the rep sees: three units, one of which is the door under test. */
-const wallWith = (panelType, doorStyle) => ({
+const wallWith = (panelType, doorStyle, handleSide) => ({
   id: "B",
   widthIn: "240",
   heightIn: "96",
@@ -132,6 +135,7 @@ const wallWith = (panelType, doorStyle) => ({
   unitKneewallHeights: ["", "", ""],
   unitDoorStyles: ["sliding", doorStyle, "sliding"],
   unitSlideDirs: ["left", "left", "left"],
+  ...(handleSide ? { unitHandleSides: ["right", handleSide, "right"] } : {}),
   splitTransom: false,
   splitKneewall: false,
   solidPanelMaterial: "panel",
@@ -140,12 +144,12 @@ const wallWith = (panelType, doorStyle) => ({
   gableGlass: null,
 });
 
-const draw = (panelType, doorStyle, frameColor = getFrameColor("white")) => {
+const draw = (panelType, doorStyle, frameColor = getFrameColor("white"), handleSide) => {
   let tree;
   act(() => {
     tree = create(
       React.createElement(WallCanvas, {
-        wall: wallWith(panelType, doorStyle),
+        wall: wallWith(panelType, doorStyle, handleSide),
         frameWidth: DIVIDER_WIDTH["4_inch"],
         frameColor,
         roofStyle: "studio",
@@ -175,13 +179,31 @@ const styles = (root) =>
     return Object.assign({}, ...parts);
   });
 
-const HANDLE = "#46505c";
-const handles = (root) =>
-  styles(root).filter((s) => s && s.backgroundColor === HANDLE).length;
-const hardware = (root) => styles(root).filter((s) => s && s.backgroundColor === HANDLE);
-const leaves = (root, frameColor, bw = 3) =>
-  styles(root).filter((s) => s && s.borderWidth === bw && s.borderColor === frameColor)
-    .length;
+// Hardware wears the colour that reads on the frame (hardwareColorFor):
+// matte black on white/tan, satin nickel on bronze.
+const HANDLE = hook.hardwareColorFor(getFrameColor("white"));
+assert.strictEqual(HANDLE, "#26292d", "dark hardware on a white frame");
+assert.strictEqual(hook.hardwareColorFor(getFrameColor("tan")), "#26292d", "dark hardware on a tan frame");
+assert.strictEqual(hook.hardwareColorFor(getFrameColor("bronze")), "#c9cdd2", "light hardware on a bronze frame");
+// Hardware is a styled box (the storm lever) or an SVG shape (the entry
+// knob set), read back as {width, height, svg}.
+const hardware = (root) => [
+  ...styles(root).filter((s) => s && s.backgroundColor === HANDLE),
+  ...root
+    .findAll((n) => (n.type === "Circle" || n.type === "Ellipse") && n.props.fill === HANDLE)
+    .map((n) => ({
+      svg: n.type,
+      cy: n.props.cy,
+      cx: n.props.cx,
+      width: 2 * (n.props.r ?? n.props.rx),
+      height: 2 * (n.props.r ?? n.props.ry),
+    })),
+];
+const handles = (root) => hardware(root).length;
+// The leaf: the one node bordered in the wall's frame colour.
+const leafOf = (root, frameColor) =>
+  styles(root).filter((s) => s && s.borderWidth > 0 && s.borderColor === frameColor && s.position === "absolute");
+const leaves = (root, frameColor) => leafOf(root, frameColor).length;
 
 // ── The report: a hinged door is not a pane ──────────────────────────────
 // And not a slider either (user, 2026-10-20): a vertical pull is what a
@@ -198,14 +220,57 @@ const leaves = (root, frameColor, bw = 3) =>
   const root = draw("door", "entry");
   const h = hardware(root);
   assert.strictEqual(h.length, 2, "an entry door has a knob and a deadbolt");
-  for (const k of h) assert.strictEqual(k.borderRadius * 2, k.width, "round, not a bar");
-  assert.ok(h[0].width < h[1].width, "the deadbolt (above) is the smaller circle");
-  assert.strictEqual(leaves(root, getFrameColor("white"), 6), 1, "entry leaf is double weight");
+  // Deadbolt above, a circle; the knob below it an OVAL, taller than wide
+  // (user, 2026-10-26). ONE SVG, so the browser cannot snap the two apart:
+  // as separate boxes they came out different sizes on a zoomed-out drawing
+  // and drifted off a shared centre. Same cx = one centre line, exactly.
+  const bolt = h.find((k) => k.svg === "Circle"), knob = h.find((k) => k.svg === "Ellipse");
+  assert.ok(bolt && knob, "the deadbolt and knob are SVG shapes, not boxes");
+  assert.strictEqual(bolt.cx, knob.cx, "the knob is centred exactly under the deadbolt");
+  assert.ok(bolt.cy < knob.cy, "the deadbolt is above");
+  assert.ok(knob.height > knob.width, "the knob is an oval, taller than wide");
+  assert.ok(bolt.width < knob.width, "the deadbolt is the smaller piece");
+  assert.strictEqual(leaves(root, getFrameColor("white")), 1, "entry leaf outline");
+}
+// The frame round the glass is AT SCALE (user, 2026-10-20): 6in entry, 4in
+// storm. The fixture's wall is 96in tall, so px/in is canvas height / 96.
+{
+  const fc = getFrameColor("white");
+  const e = leafOf(draw("door", "entry"), fc)[0].borderWidth;
+  const s = leafOf(draw("door", "storm"), fc)[0].borderWidth;
+  assert.ok(e > s, `entry (${e}px) must be heavier than storm (${s}px)`);
+  assert.ok(Math.abs(e / s - 1.5) < 0.3, `6in : 4in, got ${e}:${s}`);
 }
 
-// ── A FRENCH door is two leaves, so it takes two handles ─────────────────
-// It splits already, but a split alone is what an OPERABLE looks like.
-assert.strictEqual(handles(draw("door", "french")), 2, "a french door has two handles");
+// ── ON THE FRAME, on the side the rep picked (user, 2026-10-20) ──────────
+// The hardware box sits centred in the latch-side stile: offset OUTSIDE the
+// leaf's inner edge by half (border + its own width), on that side only.
+for (const style of ["entry", "storm"])
+  for (const side of ["left", "right"]) {
+    const s = styles(draw("door", style, getFrameColor("white"), side));
+    const box = s.find((x) => x.position === "absolute" && x.top === "48%");
+    assert.ok(box, `${style}: hardware box drawn`);
+    const other = side === "left" ? "right" : "left";
+    assert.ok(box[side] < 0 && box[other] === undefined, `${style} hardware on the ${side} stile`);
+  }
+
+// ── A FRENCH door is TWO ENTRY DOORS (user, 2026-10-26) ──────────────────
+// Two leaves in the entry door's 6in frame, each with a knob and deadbolt on
+// the stile where they meet (no side to pick: hinges are at the jambs).
+{
+  const fc = getFrameColor("white");
+  const root = draw("door", "french");
+  const h = hardware(root);
+  assert.strictEqual(h.length, 4, "a knob and a deadbolt on each leaf");
+  assert.ok(h.every((k) => k.svg), "drawn as SVG, so both leaves match exactly");
+  assert.strictEqual(h.filter((k) => k.height > k.width).length, 2, "an oval knob on each leaf");
+  const halves = styles(root).filter((x) => x && x.borderWidth > 0 && x.borderColor === fc && x.flex === 1);
+  assert.strictEqual(halves.length, 2, "two leaves");
+  const entryBorder = leafOf(draw("door", "entry"), fc)[0].borderWidth;
+  for (const l of halves) assert.strictEqual(l.borderWidth, entryBorder, "each leaf framed like an entry door");
+  const boxes = styles(root).filter((x) => x.position === "absolute" && x.top === "48%");
+  assert.ok(boxes.some((x) => x.right < 0) && boxes.some((x) => x.left < 0), "hardware on the two meeting stiles");
+}
 
 // ── SLIDING IS DELIBERATELY LEFT ALONE ───────────────────────────────────
 // It splits AND carries the slide arrow, so it never read as a pane -- and a

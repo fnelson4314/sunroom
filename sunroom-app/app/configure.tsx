@@ -1,4 +1,5 @@
 import { onLivePing, pingLive } from "@/services/livePing";
+import { lookConfig, warmLooks } from "@/services/previewWarm";
 import {
   getWatch,
   markOverrideChange,
@@ -45,6 +46,7 @@ import {
 import {
   getFullCatalog,
   getOverrideMark,
+  isRowGone,
   loadDraft,
   saveDraft,
   updateDraft,
@@ -89,7 +91,6 @@ export default function ConfigureScreen() {
     preset_wall_count?: string;
     preset_wall_combo?: string;
     preset_roof_style?: string;
-    preset_existing_roof?: string;
   }>();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -122,6 +123,7 @@ export default function ConfigureScreen() {
     rememberBaseline,
     setCapture: setSessionCapture,
     capture: sessionCapture,
+    enterSavedSession,
   } = useDesignSession();
   const captureRef = useRef(sessionCapture);
   captureRef.current = sessionCapture;
@@ -237,6 +239,19 @@ export default function ConfigureScreen() {
     if (!draftId && sessionDraftId) setDraftId(sessionDraftId);
   }, [sessionDraftId]);
 
+  // THE ROW IS GONE (2026-10-28, Kevin's Surface, 27b12e8c). The Home
+  // dialog's Discard deleted the live row, the rep came back to the design
+  // (browser back carries ?draftId=), and every save after that 404'd:
+  // auto-saves parked a dead id, Generate died at "Saving the design", and
+  // Save draft queued it and sent him Home with the design missing. A 404
+  // is final, so drop the id: the work stays on screen and in the session,
+  // and the next Save or Generate makes a new row (create, as for a new one).
+  const forgetDeadRow = () => {
+    setDraftId(null);
+    setSessionDraftId(null);
+    setLiveAuto(false);
+  };
+
   // Where the rep is, for a watching manager (services/livePresence).
   useEffect(() => {
     publishLive({ step: currentStep, wall: activeWallId });
@@ -291,14 +306,11 @@ export default function ConfigureScreen() {
       configure.setRoofStyle("roof_only");
     }
     // Pre-select the roof style from the camera build-type (under-existing).
+    // The existing roof's SHAPE is not a camera preset any more: the walls
+    // step asks it (user, 2026-10-28). Reading the param here would put a
+    // re-plot's stale value back over the rep's Step 5 answer.
     if (params.preset_roof_style === "under_existing") {
       configure.setRoofStyle("under_existing");
-      if (
-        params.preset_existing_roof === "gable" ||
-        params.preset_existing_roof === "studio"
-      ) {
-        configure.setUnderExistingShape(params.preset_existing_roof);
-      }
     }
   };
 
@@ -376,6 +388,14 @@ export default function ConfigureScreen() {
         loadedRowRef.current = draft;
         seenOverrideRef.current =
           ((draft.draft_state?._meta as Record<string, string> | undefined)?.overrideAt) ?? null;
+        // THE SESSION HOLDS ANOTHER DESIGN (user, 2026-10-20: a session kept
+        // its points and showed another session's house). A refresh restored
+        // a different design's copy, and this screen kept that design's photo
+        // because it only fills the photo in when there is none -- then the
+        // auto-save wrote it onto THIS row. A context naming a different row
+        // is a design switch: re-seed it from the row, photo and all.
+        const otherDesign = !!sessionDraftId && sessionDraftId !== draft.id;
+        if (otherDesign) enterSavedSession(draft);
         if (draft.draft_state) {
           const meta = draft.draft_state._meta as
             | Record<string, string>
@@ -383,7 +403,8 @@ export default function ConfigureScreen() {
           // Prefer a photo already set on the session (the persistent Supabase
           // house_photo_url when reopening a completed session) over the draft's
           // stored _meta.photoUri, which is a local file URI that may be stale.
-          if (meta?.photoUri && !photoUri) setPhotoUri(meta.photoUri);
+          if (meta?.photoUri && (otherDesign ? !draft.house_photo_url : !photoUri))
+            setPhotoUri(meta.photoUri);
           if (meta?.box_x1)
             setBoxCoords({
               box_x1: meta.box_x1,
@@ -470,6 +491,9 @@ export default function ConfigureScreen() {
         }
       } catch (e) {
         console.warn("Could not load draft:", e);
+        // The gate stays shut, as for any failed load; Save and Generate
+        // still work and make a new row.
+        if (isRowGone(e)) forgetDeadRow();
       }
     };
     fetchDraft();
@@ -605,11 +629,24 @@ export default function ConfigureScreen() {
 
       const house_photo_url = await photoUrlForSave();
       if (activeDraftId) {
-        await updateDraft(activeDraftId, {
-          session_name: name,
-          draft_state: draftState,
-          ...(house_photo_url ? { house_photo_url } : {}),
-        });
+        try {
+          await updateDraft(activeDraftId, {
+            session_name: name,
+            draft_state: draftState,
+            ...(house_photo_url ? { house_photo_url } : {}),
+          });
+        } catch (e) {
+          if (!isRowGone(e)) throw e;
+          forgetDeadRow();
+          if (!create) return null;
+          const result = await saveDraft({
+            session_name: name,
+            draft_state: draftState,
+            ...(house_photo_url ? { house_photo_url } : {}),
+          });
+          setDraftId(result.id);
+          return result.id;
+        }
         // A manager's override tells the rep's screen to reload it.
         if (watchOverriding(activeDraftId)) {
           pingLive(activeDraftId, "override");
@@ -750,6 +787,12 @@ export default function ConfigureScreen() {
           stateJson: JSON.stringify(state),
           corners: meta.wall_corners ?? "",
         });
+        // The other screens compare against DesignSession.draftState, which
+        // until now held the RAW row (enterSavedSession). Hydrating adds
+        // default keys to 54 of 60 real drafts, so quote -> Edit -> back ->
+        // Home said "Save your changes?" with nothing touched (user,
+        // 2026-10-28). Publish the hydrated copy, the same form as the baseline.
+        setDraftState({ ...state, _meta: buildMeta() });
       }
       return;
     }
@@ -846,15 +889,20 @@ export default function ConfigureScreen() {
       };
       const house_photo_url = await photoUrlForSave();
 
-      if (draftId) {
-        await updateDraft(draftId, {
-          session_name: name,
-          draft_state: draftState,
-          ...(house_photo_url ? { house_photo_url } : {}),
-          // The rep pressed Save: a live auto row becomes a real session.
-          confirm: true,
-        });
-      } else {
+      // A row deleted under the rep (forgetDeadRow) is saved as a new one.
+      const saved = draftId
+        ? await updateDraft(draftId, {
+            session_name: name,
+            draft_state: draftState,
+            ...(house_photo_url ? { house_photo_url } : {}),
+            // The rep pressed Save: a live auto row becomes a real session.
+            confirm: true,
+          }).catch((e) => {
+            if (isRowGone(e)) return null;
+            throw e;
+          })
+        : null;
+      if (!saved) {
         const result = await saveDraft({
           session_name: name,
           draft_state: draftState,
@@ -1011,6 +1059,31 @@ export default function ConfigureScreen() {
       setIsGenerating(false);
     }
   };
+
+  // WARM BOTH FREE LOOKS WHILE THE REP WORKS (user, 2026-10-26). 1.5s after
+  // the design stops changing, and only once it could be previewed, upload the
+  // photo, solve the 3D scene, render the composite and fetch the viewer's
+  // assets, so "See in 3D" / "See it on the photo" find them done. The SAME
+  // params the buttons send (buildGenerateParams + the capture), read through
+  // the same caches by preview.tsx and SceneViewer. Web only, focused only:
+  // this screen stays mounted under the editor and the quote.
+  useEffect(() => {
+    if (Platform.OS !== "web" || !startReady || !photoUri || !allOptions.length) return;
+    if (!navigation.isFocused() || !configure.canPreview(wallCorners)) return;
+    const t = setTimeout(() => {
+      if (!navigation.isFocused()) return;
+      const p = configure.buildGenerateParams(
+        photoUri,
+        boxCoords.box_x1,
+        boxCoords.box_y1,
+        boxCoords.box_x2,
+        boxCoords.box_y2,
+        allOptions,
+      );
+      warmLooks(photoUri, lookConfig({ ...p, wall_corners: wallCorners }));
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [configure.state, wallCorners, photoUri, boxCoords, allOptions, startReady]);
 
   const runGenerate = async (dest: "preview" | "scene" | "generate") => {
     if (!(dest === "generate" ? configure.canGenerate : configure.canPreview)(wallCorners)) return;
@@ -1212,14 +1285,8 @@ export default function ConfigureScreen() {
   };
   const lineStep = (step: number) => {
     const opts = allOptions.filter((o) => categoryFor[step].includes(o.category));
-    let count = 0;
-    let amount = 0;
-    for (const o of opts) {
-      if (!configure.isLineItemChecked(o.id)) continue;
-      count++;
-      amount += o.unit_price * (parseFloat(configure.getLineItemQuantity(o.id)) || 0);
-    }
-    return { summary: count ? `${count} item${count === 1 ? "" : "s"}` : "None", amount };
+    const count = opts.filter((o) => configure.isLineItemChecked(o.id)).length;
+    return { summary: count ? `${count} item${count === 1 ? "" : "s"}` : "None" };
   };
   const feet = (inches: string) => {
     const n = parseFloat(inches);
@@ -1235,6 +1302,9 @@ export default function ConfigureScreen() {
     roof_only: "Patio cover",
   };
   const st = configure.state;
+  // Every step's figure comes from the quote's own lines, so they add up to
+  // the total (user, 2026-10-26: walls showed nothing and the steps did not sum).
+  const byStep = configure.stepTotals(allOptions);
   const summaryFor = (step: number): { summary?: string | null; amount?: number } => {
     switch (step) {
       case 1:
@@ -1255,17 +1325,20 @@ export default function ConfigureScreen() {
         const sized = walls
           .map((w) => (feet(w.widthIn) ? `${w.id} ${feet(w.widthIn)}` : null))
           .filter(Boolean);
-        return { summary: sized.length ? sized.join(", ") : "No sizes yet" };
+        return {
+          summary: sized.length ? sized.join(", ") : "No sizes yet",
+          amount: byStep[5],
+        };
       }
       case 6:
         return {
           summary: st.roofType?.name ?? "No roof chosen",
-          amount: configure.getRoofCost(),
+          amount: byStep[6],
         };
       case 9:
         return { summary: "Review and price", amount: total };
       default:
-        return categoryFor[step] ? lineStep(step) : {};
+        return categoryFor[step] ? { ...lineStep(step), amount: byStep[step] } : {};
     }
   };
   // A step only shows "needs info" once the rep has moved PAST it: on a fresh
@@ -1427,6 +1500,16 @@ export default function ConfigureScreen() {
               variant="ghost"
               size="sm"
               onPress={() => handleGenerate("preview")}
+              disabled={isGenerating}
+            />
+          )}
+          {configure.canPreview(wallCorners) && !isLastStep && Platform.OS === "web" && (
+            <Button
+              label="See in 3D"
+              icon="box"
+              variant="ghost"
+              size="sm"
+              onPress={() => handleGenerate("scene")}
               disabled={isGenerating}
             />
           )}

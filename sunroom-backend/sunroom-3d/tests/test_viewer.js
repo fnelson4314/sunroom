@@ -102,14 +102,21 @@ const open = async (browser, payload) => {
   return page;
 };
 
-// How much of the frame is NOT the flat sky. The viewer paints a plain sky
-// colour and a ground plane; structure is everything else.
+// How much of the frame the ROOM covers. The sky is the canvas's CSS
+// background (the canvas clears transparent) and the lawn is tagged isGround,
+// so hide the lawn and count what is left. Colour-matching the backdrop broke
+// the day it stopped being flat (2026-10-21).
 // Goes through window.__snap: the viewer does not preserve its drawing buffer,
 // so reading the canvas at any other moment returns a cleared one — which looks
 // exactly like a viewer that drew nothing.
 const structureFraction = (page) =>
   page.evaluate(async () => {
+    const hidden = [];
+    window.__scene.traverse((o) => {
+      if (o.userData.isGround && o.visible) { o.visible = false; hidden.push(o); }
+    });
     const url = window.__snap();
+    for (const o of hidden) o.visible = true;
     const img = new Image();
     await new Promise((r) => {
       img.onload = r;
@@ -121,14 +128,8 @@ const structureFraction = (page) =>
     const x = g.getContext("2d");
     x.drawImage(img, 0, 0);
     const d = x.getImageData(0, 0, g.width, g.height).data;
-    // The sky is 0xbdd7ee and the ground 0x8faa72, both flat and unlit.
     let other = 0;
-    for (let i = 0; i < d.length; i += 4) {
-      const [r, gr, b] = [d[i], d[i + 1], d[i + 2]];
-      const sky = Math.abs(r - 0xbd) < 14 && Math.abs(gr - 0xd7) < 14 && Math.abs(b - 0xee) < 14;
-      const grd = Math.abs(r - 0x8f) < 30 && Math.abs(gr - 0xaa) < 30 && Math.abs(b - 0x72) < 30;
-      if (!sky && !grd) other++;
-    }
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 8) other++;
     return other / (d.length / 4);
   });
 
@@ -434,11 +435,28 @@ const structureFraction = (page) =>
     const ok =
       /const VIEWER = payload\.viewer === true;/.test(g) ||
       /VIEWER \? /.test(g) || // a size or pixel ratio, not geometry
+      // The canvas alpha mode for the AO chain; false (the old premultiplied
+      // canvas) whenever VIEWER is false, so the composite is unchanged.
+      /const fxCanRun = VIEWER$/.test(g.trim()) ||
       /if \(!VIEWER\)/.test(g) ||
       /&& !VIEWER\)/.test(g);
     assert(ok, `VIEWER branch changes what is built rather than skipping work:\n  ${g.trim()}`);
   }
   console.log("viewer: every VIEWER branch skips work rather than changing the structure");
+
+  // The transparent ground must draw BEFORE the glass (2026-10-26). Sorted by
+  // centre distance with the panes, it lost to the far wall from the house
+  // side and that wall's panes went solid blue. renderOrder outranks distance.
+  {
+    const vs = src.slice(src.indexOf("function startViewer("));
+    const ground = vs.match(/ground\.renderOrder = (-?\d+);/);
+    const puddle = vs.match(/if \(o\.userData\.isShadow\) o\.renderOrder = (-?\d+);/);
+    assert(ground && +ground[1] < 0, "the viewer's ground must render before the glass (negative renderOrder)");
+    assert(puddle && +puddle[1] < 0, "the viewer's shadow puddle must render before the glass");
+    assert(vs.indexOf("o.renderOrder = ") < vs.indexOf("o.parent.add(o.clone())"),
+      "the puddle's order is set before the AO path clones it");
+    console.log("viewer: ground and shadow draw before the glass, so no pane goes solid");
+  }
 })().catch((e) => {
   console.error(e);
   process.exit(1);

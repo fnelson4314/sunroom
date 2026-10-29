@@ -158,6 +158,11 @@ export const onResponseError = async (error: any) => {
 
 api.interceptors.response.use((r) => r, onResponseError);
 
+/** The row this request named no longer exists (deleted, e.g. a discarded
+ *  live row). Not a network error: retrying or parking it can never land,
+ *  so the caller has to drop the id (see configure's forgetDeadRow). */
+export const isRowGone = (e: any): boolean => e?.response?.status === 404;
+
 // ─── Catalog ─────────────────────────────────────────────
 
 let catalogCache: any = null;
@@ -305,12 +310,6 @@ export const getGalleryUrls = async (
     }
   }
   return out;
-};
-
-/** Admin only: pull a photo from every rep's results. */
-export const hideGalleryPhoto = async (id: string): Promise<void> => {
-  await api.patch(`/gallery/${id}`, { hidden: true });
-  galleryIndex = null; // the next open re-reads the list without it
 };
 
 // ─── Rep feedback ─────────────────────────────────────────────────────────────
@@ -782,22 +781,6 @@ export const renameCheckpoint = async (
   return response.data;
 };
 
-/**
- * The customer-facing link for a session. Idempotent server-side, so tapping
- * Share twice cannot invalidate a link the customer already has open.
- */
-export const createShareLink = async (sessionId: string): Promise<string> => {
-  const response = await api.post(`/sessions/${sessionId}/share`);
-  return `${BASE_URL}/share/${response.data.share_token}`;
-};
-
-/** Kill the link. A share you cannot take back is a publication. */
-export const revokeShareLink = async (sessionId: string): Promise<void> => {
-  await api.delete(`/sessions/${sessionId}/share`);
-};
-
-export const shareUrlFor = (token: string) => `${BASE_URL}/share/${token}`;
-
 export const getGenerationStatus = async (sessionId: string) => {
   const response = await api.get(`/generate/status/${sessionId}`);
   return response.data;
@@ -885,15 +868,39 @@ const PHOTO_PROBLEM: Record<string, string> = {
   unknown: "the file does not look like an image",
 };
 
+// ONE UPLOAD PER PHOTO, AND EVERY UPLOAD A NEW OBJECT (2026-10-28, Kevin's
+// Surface). Callers pass a stable name (`draft-<localId>`), and the bucket
+// has NO UPDATE policy, so the second PUT to that name always answered 400:
+// a retaken photo never replaced the first one (the row kept it), and the
+// configurator, which only remembers a SUCCESSFUL upload, re-sent the whole
+// photo (7.9MB from the Surface) before every auto-save, 34 times on one
+// design. Keyed by the caller's name AND the local photo, so the camera's
+// live row and the configurator share one upload and a retake gets its own.
+// A failure is not remembered, so the next save retries.
+const photoUploads = new Map<string, Promise<string>>();
+
 export const uploadHousePhoto = async (
   localUri: string,
   sessionId: string,
 ): Promise<string> => {
   if (localUri.startsWith(STORED_PHOTO_PREFIX)) return localUri;
+  const key = `${sessionId}|${localUri}`;
+  const known = photoUploads.get(key);
+  if (known) return known;
+  const p = putHousePhoto(
+    localUri,
+    `${sessionId}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+  );
+  photoUploads.set(key, p);
+  p.catch(() => photoUploads.delete(key));
+  return p;
+};
+
+const putHousePhoto = async (localUri: string, name: string): Promise<string> => {
   const response = await fetch(localUri);
   const blob = await response.blob();
 
-  const filename = `house-photos/${sessionId}.jpg`;
+  const filename = `house-photos/${name}.jpg`;
 
   // UPLOAD AS THE REP, NOT AS THE ANON KEY (2026-09-21).
   //

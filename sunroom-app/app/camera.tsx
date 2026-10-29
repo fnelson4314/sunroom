@@ -666,12 +666,6 @@ export default function CameraScreen() {
     roofline: number[][];
     keep: number[][][];
   } | null>(null);
-  // Under-existing only: the shape of the EXISTING roof we're building beneath.
-  // Drives the trace guidance (gable = trace up to a peak; studio = one slope)
-  // and flows to the configurator/prompt.
-  const [existingRoof, setExistingRoof] = useState<"studio" | "gable">(
-    "studio",
-  );
 
   const params = useLocalSearchParams<{ draftId?: string }>();
   const {
@@ -770,7 +764,6 @@ export default function CameraScreen() {
       setWallCount(sessionCapture.wallCount);
       setWallCombo(sessionCapture.wallCombo);
       setBuildType(sessionCapture.buildType);
-      setExistingRoof(sessionCapture.existingRoof);
       try {
         const wc = JSON.parse(sessionCapture.wallCorners) as Record<
           string,
@@ -832,11 +825,6 @@ export default function CameraScreen() {
           setWallCombo(meta.preset_wall_combo);
         if (meta.preset_roof_style === "under_existing")
           setBuildType("under_existing");
-        if (
-          meta.preset_existing_roof === "gable" ||
-          meta.preset_existing_roof === "studio"
-        )
-          setExistingRoof(meta.preset_existing_roof);
       } catch (e) {
         console.warn("Could not load design for re-plot:", e);
         // reportError had no call sites at all, so a failure here was invisible
@@ -945,7 +933,7 @@ export default function CameraScreen() {
         const pts = pointsFromWallCorners(wc);
         if (pts.length) setSavedCapture({ pts, roofline: rooflineForTrace(wc), keep: keepFromWallCorners(wc) });
         if (meta.wall_corners)
-          setSessionCapture({ wallCorners: meta.wall_corners, wallCount, wallCombo, buildType, existingRoof });
+          setSessionCapture({ wallCorners: meta.wall_corners, wallCount, wallCombo, buildType });
       } catch {
         // The next tick tries again.
       } finally {
@@ -1261,7 +1249,6 @@ export default function CameraScreen() {
       wallCount,
       wallCombo,
       buildType,
-      existingRoof,
     });
 
     const configureParams = {
@@ -1283,7 +1270,6 @@ export default function CameraScreen() {
         : isRoofOnly
           ? "roof_only"
           : "",
-      preset_existing_roof: isUnderExisting ? existingRoof : "",
       // Carry the design's row forward so configure hydrates the EXISTING wall
       // config (which must NOT reset just because points changed) and merges the
       // new points into it.
@@ -1416,35 +1402,6 @@ export default function CameraScreen() {
               </TouchableOpacity>
             ))}
           </View>
-          {isUnderExisting && (
-            <View style={styles.existingRoofRow}>
-              <Text style={styles.existingRoofLabel}>Existing roof</Text>
-              {(
-                [
-                  ["studio", "Studio"],
-                  ["gable", "Gable"],
-                ] as const
-              ).map(([rt, label]) => (
-                <TouchableOpacity
-                  key={rt}
-                  style={[
-                    styles.subTypeBtn,
-                    existingRoof === rt && styles.buildTypeBtnActive,
-                  ]}
-                  onPress={() => setExistingRoof(rt)}
-                >
-                  <Text
-                    style={[
-                      styles.subTypeBtnText,
-                      existingRoof === rt && styles.buildTypeBtnTextActive,
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          )}
           <Text style={styles.hint}>
             {needsRoofTrace
               ? "Under-Existing: capture the patio, then trace the existing roof edge"
@@ -1705,7 +1662,6 @@ export default function CameraScreen() {
       <InstructionBanner
         mainLine={instructionMainLine}
         inTracePhase={inTracePhase}
-        existingRoof={existingRoof}
         needsRoofTrace={needsRoofTrace}
         underExisting={isUnderExisting}
         allPlaced={allPlaced}
@@ -2032,34 +1988,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   buildTypeBtnTextActive: { color: Colors.chrome },
-  existingRoofRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: "rgba(6,16,34,0.72)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-  },
-  existingRoofLabel: {
-    color: "rgba(255,255,255,0.72)",
-    fontSize: FontSize.small,
-    fontWeight: "600",
-    paddingHorizontal: 10,
-  },
-  subTypeBtn: {
-    minHeight: 42,
-    paddingHorizontal: 18,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  subTypeBtnText: {
-    color: "#fff",
-    fontSize: FontSize.callout,
-    fontWeight: "600",
-  },
   cameraFooter: {
     position: "absolute",
     bottom: 0,

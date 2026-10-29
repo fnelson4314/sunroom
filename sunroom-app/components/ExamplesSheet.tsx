@@ -15,16 +15,13 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Shadow, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
-import { useAuth } from "@/contexts/Auth";
 import { useDesignSession } from "@/contexts/DesignSession";
 import type { ConfigureState } from "@/hooks/useConfigureState";
 import {
   GalleryEntry,
   getGalleryIndex,
   getGalleryUrls,
-  hideGalleryPhoto,
 } from "@/services/api";
-import { confirmLeave, notice } from "@/utils/confirm";
 import {
   ANY,
   Choice,
@@ -36,7 +33,7 @@ import {
   isShown,
   rankExamples,
 } from "@/utils/exampleMatch";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -84,8 +81,7 @@ function useGalleryIndex() {
       .catch(() => live && setFailed(true));
     return () => { live = false; };
   }, [nonce]);
-  return { rows, failed, retry: () => setNonce((n) => n + 1), drop: (id: string) =>
-    setRows((r) => r?.filter((x) => x.id !== id) ?? r) };
+  return { rows, failed, retry: () => setNonce((n) => n + 1) };
 }
 
 // ── Header button ──────────────────────────────────────────────────────────
@@ -133,15 +129,17 @@ export function ExamplesButton() {
 // ── Results ────────────────────────────────────────────────────────────────
 export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose: () => void }) {
   const { width } = useWindowDimensions();
-  const { isAdmin } = useAuth();
-  const { rows, failed, retry, drop } = useGalleryIndex();
+  const { rows, failed, retry } = useGalleryIndex();
 
   // Every category opens on the design's own answer; the rep can pick any
   // other value in it, or Any.
   const [choice, setChoice] = useState<Choice>(defaults);
   const [menu, setMenu] = useState<FilterDef | null>(null);
-  const active = useMemo(() => featuresFromChoice(choice), [choice]);
-  const changed = FILTERS.some((f) => choice[f.key] !== defaults[f.key]);
+  // Starred categories rank first (rankExamples). None until the rep marks one.
+  const [important, setImportant] = useState<Record<string, boolean>>({});
+  const active = useMemo(() => featuresFromChoice(choice, important), [choice, important]);
+  const changed =
+    FILTERS.some((f) => choice[f.key] !== defaults[f.key]) || Object.values(important).some(Boolean);
   // "Show more" adds a page at a time. A filter change starts over at one
   // page: the old count belongs to a different list.
   const [limit, setLimit] = useState(MAX_RESULTS);
@@ -188,11 +186,20 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
         <ScrollView contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: Space.xxl }}>
           <View style={styles.chips}>
             {FILTERS.filter((f) => isShown(f, choice)).map((f) => (
-              <FilterPill key={f.key} def={f} value={choice[f.key]} onPress={() => setMenu(f)} />
+              <FilterPill
+                key={f.key}
+                def={f}
+                value={choice[f.key]}
+                important={!!important[f.key]}
+                onPress={() => setMenu(f)}
+              />
             ))}
             {changed && (
               <Pressable
-                onPress={() => setChoice(defaults)}
+                onPress={() => {
+                  setChoice(defaults);
+                  setImportant({});
+                }}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.reset, pressed && { opacity: 0.6 }]}
               >
@@ -256,6 +263,8 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
             def={menu}
             value={choice[menu.key]}
             designValue={defaults[menu.key]}
+            important={!!important[menu.key]}
+            onImportant={(on) => setImportant((m) => ({ ...m, [menu.key]: on }))}
             onPick={(v) => { setChoice((c) => ({ ...c, [menu.key]: v })); setMenu(null); }}
             onClose={() => setMenu(null)}
           />
@@ -267,8 +276,7 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
             index={viewing}
             onIndex={setViewing}
             onClose={() => setViewing(null)}
-            isAdmin={isAdmin}
-            onHidden={(id) => { drop(id); setViewing(null); }}
+            thumbs={thumbs}
           />
         )}
       </View>
@@ -278,16 +286,20 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
 
 /** One category: its name, the value it is set to, and a caret. Filled when it
  * is filtering, plain when it is Any. */
-function FilterPill({ def, value, onPress }: { def: FilterDef; value: string; onPress: () => void }) {
+function FilterPill({ def, value, important, onPress }: {
+  def: FilterDef; value: string; important: boolean; onPress: () => void;
+}) {
   const on = value !== ANY;
   const shown = on ? def.options.find((o) => o.value === value)?.label ?? value : "Any";
+  const star = on && important;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${def.label}: ${shown}. Change`}
+      accessibilityLabel={`${def.label}: ${shown}${star ? ", important" : ""}. Change`}
       style={({ pressed }) => [styles.chip, on ? styles.chipOn : styles.chipOff, pressed && { opacity: 0.75 }]}
     >
+      {star && <Icon name="star" size="md" color={Colors.text.onPrimary} />}
       <Text style={[styles.chipKey, on && styles.chipKeyOn]}>{def.label}</Text>
       <Text style={[styles.chipText, on && styles.chipTextOn]}>{shown}</Text>
       <Icon name="chevron-down" size="md" color={on ? Colors.text.onPrimary : Colors.text.primary} />
@@ -298,9 +310,9 @@ function FilterPill({ def, value, onPress }: { def: FilterDef; value: string; on
 /** Every value in one category, with the design's own marked. A list in a
  * Modal rather than an OS picker: it shows the whole category at once, which is
  * what the rep asked to see, and it is styled like the rest of the app. */
-function OptionMenu({ def, value, designValue, onPick, onClose }: {
-  def: FilterDef; value: string; designValue: string;
-  onPick: (v: string) => void; onClose: () => void;
+function OptionMenu({ def, value, designValue, important, onImportant, onPick, onClose }: {
+  def: FilterDef; value: string; designValue: string; important: boolean;
+  onImportant: (on: boolean) => void; onPick: (v: string) => void; onClose: () => void;
 }) {
   const rows = [{ value: ANY, label: "Any" }, ...def.options];
   return (
@@ -309,6 +321,23 @@ function OptionMenu({ def, value, designValue, onPick, onClose }: {
         {/* An inner Pressable so a tap on the card does not close it. */}
         <Pressable style={styles.menu} onPress={() => {}}>
           <Text style={styles.menuTitle}>{def.label}</Text>
+          {/* A hard category (roof style, room type) already shows nothing
+              else, so "first" means nothing there. */}
+          {!def.hard && (
+            <Pressable
+              onPress={() => onImportant(!important)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: important }}
+              style={({ pressed }) => [styles.importantRow, important && styles.menuRowOn, pressed && { opacity: 0.7 }]}
+            >
+              <Icon name="star" size="md" color={important ? Colors.primary : Colors.text.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.menuText, important && styles.menuTextOn]}>Important</Text>
+                <Text style={styles.importantHint}>Show these photos first, closest designs first</Text>
+              </View>
+              {important && <Icon name="check" size="sm" color={Colors.primary} />}
+            </Pressable>
+          )}
           {rows.map((o) => {
             const sel = o.value === value;
             return (
@@ -334,38 +363,45 @@ function OptionMenu({ def, value, designValue, onPick, onClose }: {
   );
 }
 
-function Viewer({ ids, index, onIndex, onClose, isAdmin, onHidden }: {
+// No Hide button here (user, 2026-10-25): reps must not be able to pull a
+// photo for everyone. An admin hides one through PATCH /gallery/{id}.
+function Viewer({ ids, index, onIndex, onClose, thumbs }: {
   ids: string[]; index: number; onIndex: (i: number) => void; onClose: () => void;
-  isAdmin: boolean; onHidden: (id: string) => void;
+  thumbs: Record<string, string>;
 }) {
   const id = ids[index];
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const asked = useRef(new Set<string>());
   useEffect(() => {
-    // This photo and its neighbours, so stepping through does not wait.
-    const near = [ids[index - 1], id, ids[index + 1]].filter(Boolean) as string[];
-    let live = true;
-    getGalleryUrls(near, "full").then((u) => live && setUrls((x) => ({ ...x, ...u }))).catch(() => {});
-    return () => { live = false; };
+    // Sign and DOWNLOAD the next few each way, so stepping through shows a
+    // photo already in the browser's cache instead of a black wait (user,
+    // 2026-10-25). Each id is asked for once.
+    const near = ids.slice(Math.max(0, index - 2), index + 4).filter((x) => !asked.current.has(x));
+    if (!near.length) return;
+    near.forEach((x) => asked.current.add(x));
+    getGalleryUrls(near, "full")
+      .then((u) => {
+        Object.values(u).forEach((url) => Image.prefetch(url).catch(() => {}));
+        setUrls((x) => ({ ...x, ...u }));
+      })
+      .catch(() => near.forEach((x) => asked.current.delete(x)));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const hide = () =>
-    confirmLeave(
-      "This photo will stop appearing in example results for every rep.",
-      () => hideGalleryPhoto(id).then(() => onHidden(id)).catch(() => notice("Could not hide the photo. Try again.")),
-      { title: "Hide this photo?", confirmText: "Hide", cancelText: "Keep" },
-    );
 
   return (
     <View style={styles.viewer}>
+      {/* The grid's thumbnail is already loaded: it shows at once, and the
+          full photo lands over it. Keyed so a new photo never shows the last. */}
+      {thumbs[id] && (
+        <Image key={`t${id}`} source={{ uri: thumbs[id] }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+      )}
       {urls[id] ? (
-        <Image source={{ uri: urls[id] }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+        <Image key={`f${id}`} source={{ uri: urls[id] }} style={StyleSheet.absoluteFill} resizeMode="contain" />
       ) : (
-        <ActivityIndicator color={Colors.white} />
+        !thumbs[id] && <ActivityIndicator color={Colors.white} />
       )}
       <View style={styles.viewerTop}>
         <Text style={styles.viewerCount}>{index + 1} / {ids.length}</Text>
         <View style={{ flexDirection: "row", gap: Space.sm }}>
-          {isAdmin && <Button label="Hide" variant="secondary" size="sm" onDark onPress={hide} />}
           <IconButton name="x" tone="onImage" accessibilityLabel="Close photo" onPress={onClose} />
         </View>
       </View>
@@ -496,6 +532,19 @@ const styles = StyleSheet.create({
     minHeight: 56,
   },
   menuRowOn: { backgroundColor: Colors.primaryTint },
+  importantRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Space.md,
+    minHeight: 56,
+    paddingHorizontal: Space.md,
+    paddingVertical: Space.sm,
+    borderWidth: 1,
+    borderColor: Colors.text.tertiary,
+    borderRadius: 10,
+    marginBottom: Space.sm,
+  },
+  importantHint: { fontSize: FontSize.small, color: Colors.text.primary },
   menuText: { fontSize: FontSize.label, fontWeight: "500", color: Colors.text.primary },
   menuTextOn: { color: Colors.primary, fontWeight: "700" },
   menuTag: {

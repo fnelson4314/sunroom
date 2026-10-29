@@ -1,4 +1,8 @@
 import ScreenRoomBuilder from "@/components/configure/ScreenRoomBuilder";
+import SidingMatch from "@/components/configure/SidingMatch";
+import { SidingColor } from "@/components/configure/solids";
+import { useDesignSession } from "@/contexts/DesignSession";
+import { SIDING_MATCH } from "@/utils/sidingColor";
 import WallBuilder, {
   canvasRoofStyle,
   FEATURE_OPTION_KEYWORDS,
@@ -7,8 +11,20 @@ import WallBuilder, {
 import FieldLabel from "@/components/ui/FieldLabel";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
-import { engineeringFlags, type Option } from "@/hooks/useConfigureState";
-import { Text, View } from "react-native";
+import Segmented from "@/components/ui/Segmented";
+import { useIsPhone } from "@/hooks/useIsPhone";
+import {
+  engineeringFlags,
+  gableLineFor,
+  sidingSqFt,
+  underbuildApplies,
+  underbuildSqFt,
+  type Option,
+} from "@/hooks/useConfigureState";
+import { Colors } from "@/constants/Colors";
+import { Space } from "@/constants/Theme";
+import { FontSize } from "@/constants/Typography";
+import { StyleSheet, Text, View } from "react-native";
 import { stepStyles } from "./stepStyles";
 import type { ConfigureApi } from "./types";
 
@@ -30,13 +46,42 @@ export default function Step5Walls({
   onActiveWallChange,
   hasKeep = false,
 }: Props) {
-  const isScreenRoom = configure.state.selectedProductLine?.wall_system === "2_inch";
+  const isPhone = useIsPhone();
+  const isScreenRoom =
+    configure.state.selectedProductLine?.wall_system === "2_inch";
+  const { photoUri } = useDesignSession();
+  // Siding colour match (being tested, behind EXPO_PUBLIC_SIDING_MATCH),
+  // only once some section is clad: panel is the system's own white aluminium
+  // and has nothing to match. A screen room's clad sections are its kneewall
+  // skirt and any solid wing, which keep their style on their own fields.
+  const ss = configure.state.solidStyles;
+  const sr = configure.state.screenRoom;
+  const clad = (m?: string) => m === "vinyl" || m === "hardieboard";
+  const showSidingMatch =
+    SIDING_MATCH &&
+    (isScreenRoom
+      ? (sr.kneewall.enabled && clad(sr.kneewall.solidStyle)) ||
+        sr.walls.some(
+          (w) => w.gableGlass?.glassType === "solid" && clad(w.gableGlass.solidStyle),
+        )
+      : [ss.kneewall, ss.transom, ss.wing].some(clad));
+  const sidingHex = showSidingMatch ? configure.state.sidingMatch?.hex ?? null : null;
+  const sidingSlot = showSidingMatch ? (
+    <SidingMatch
+      photoUri={photoUri}
+      value={configure.state.sidingMatch}
+      onChange={configure.setSidingMatch}
+    />
+  ) : null;
 
   const handrailOption =
-    allOptions.find((o) => o.name.toLowerCase().includes("screen room aluminum handrails")) ??
-    null;
+    allOptions.find((o) =>
+      o.name.toLowerCase().includes("screen room aluminum handrails"),
+    ) ?? null;
   const extraDoorOption =
-    allOptions.find((o) => o.name.toLowerCase().includes("additional screen door")) ?? null;
+    allOptions.find((o) =>
+      o.name.toLowerCase().includes("additional screen door"),
+    ) ?? null;
 
   // Under-existing reuses the gable/wing config of the existing roof's shape
   // (gable → wall B gable area; studio → A/C wing area), so the user can pick
@@ -50,6 +95,29 @@ export default function Step5Walls({
   // one -- and that distinction is exactly what decides the wall-height
   // limits. The rule reads the real state; the builder just paints.
   const limitFlags = engineeringFlags(configure.state);
+
+  // The automatic charges priced room-wide (getSidingCharge,
+  // getUnderbuildCharge), split per wall for the Auto-added pills. The SAME
+  // rules the price uses, run on one wall at a time.
+  const st = configure.state;
+  const sidingName = allOptions.find((o) => o.name.includes("Bead Board"))?.name;
+  const underbuildName = underbuildApplies(st)
+    ? allOptions.find((o) => o.name.includes("Underbuild Wall Up Charge"))?.name
+    : undefined;
+  const autoChargesByWall = Object.fromEntries(
+    st.walls.map((w) => {
+      // The solid wing/gable panel, as the price bills it (a gable is x2).
+      const solid = gableLineFor(w.id, w.gableGlass, allOptions, false);
+      return [
+        w.id,
+        [
+          solid ? solid.option.name + (solid.qty > 1 ? ` x${solid.qty}` : "") : null,
+          sidingName && sidingSqFt({ ...st, walls: [w] }) > 0 ? sidingName : null,
+          underbuildName && underbuildSqFt([w]) > 0 ? underbuildName : null,
+        ].filter((n): n is string => !!n),
+      ];
+    }),
+  );
 
   const builderRoofStyle = canvasRoofStyle(
     configure.state.roofStyle,
@@ -78,14 +146,14 @@ export default function Step5Walls({
             {(
               [
                 {
-                  value: true,
-                  label: "Add Gable / Wings",
-                  desc: "New glass or solid infill up to the roof",
+                  value: false,
+                  label: "Walls only",
+                  desc: "Keep the existing roof above the walls",
                 },
                 {
-                  value: false,
-                  label: "Walls Only",
-                  desc: "Keep the existing gable above the walls",
+                  value: true,
+                  label: "Add gable or wing",
+                  desc: "New glass or solid infill up to the roof",
                 },
               ] as const
             ).map((opt) => (
@@ -94,14 +162,40 @@ export default function Step5Walls({
                 label={opt.label}
                 description={opt.desc}
                 selected={configure.state.includeGableWings === opt.value}
-                onPress={() => configure.setIncludeGableWings(opt.value, allOptions)}
+                onPress={() =>
+                  configure.setIncludeGableWings(opt.value, allOptions)
+                }
               />
             ))}
           </OptionGrid>
+          {/* The existing roof's SHAPE decides where the infill goes: wings on
+              A and C under a studio roof, a gable over B under a gable roof.
+              Asked here, not on the camera (user, 2026-10-28): it only matters
+              once the rep adds one. */}
+          {configure.state.includeGableWings && (
+            // A SETTING OF "Add gable or wing", not two more equal tiles
+            // (user, 2026-10-28: four identical bubbles read as one choice of
+            // four). Indented under it, with its own label and a switch.
+            // Under the "Add" tile: the right half on a wide screen, and
+            // straight below it where the tiles stack on a phone.
+            <View style={[sub.panel, !isPhone && sub.underRight]}>
+              <Text style={sub.label}>Existing roof shape</Text>
+              <Segmented
+                accessibilityLabel="Existing roof shape"
+                options={[
+                  { key: "studio", label: "Studio: wings on A and C" },
+                  { key: "gable", label: "Gable: gable over B" },
+                ]}
+                value={configure.state.underExistingShape ?? "studio"}
+                onChange={(k) => configure.setUnderExistingShape(k)}
+              />
+            </View>
+          )}
         </View>
       )}
 
       {isScreenRoom ? (
+        <SidingColor.Provider value={sidingHex}>
         <ScreenRoomBuilder
           screenRoom={configure.state.screenRoom}
           roofStyle={builderRoofStyle}
@@ -124,6 +218,7 @@ export default function Step5Walls({
           onRailWallChange={configure.setScreenRailWall}
           onTransomChange={configure.setScreenTransom}
           onTransomHeightChange={configure.setScreenTransomHeight}
+          onGableRailChange={configure.setScreenGableRail}
           onGableGlassChange={(wallId, config) =>
             configure.setScreenGableGlass(wallId, config, allOptions)
           }
@@ -131,7 +226,9 @@ export default function Step5Walls({
           onWallColorChange={configure.setWallColor}
           handrailOption={handrailOption}
           extraDoorOption={extraDoorOption}
+          sidingSlot={sidingSlot}
         />
+        </SidingColor.Provider>
       ) : (
         <WallBuilder
           limitFlags={limitFlags}
@@ -143,6 +240,7 @@ export default function Step5Walls({
           allOptions={allOptions}
           selectedWallType={configure.state.wallType}
           wallAddOns={configure.state.wallAddOns}
+          autoChargesByWall={autoChargesByWall}
           getLineItemDims={configure.getLineItemDims}
           onDimsOnlyChange={configure.setDimsOnly}
           defaultTransomHeightIn={configure.state.defaultTransomHeightIn}
@@ -167,7 +265,13 @@ export default function Step5Walls({
             )
           }
           onUnitMaterialChange={(wallId, unitIndex, feature, material) =>
-            configure.setUnitMaterial(wallId, unitIndex, feature, material, allOptions)
+            configure.setUnitMaterial(
+              wallId,
+              unitIndex,
+              feature,
+              material,
+              allOptions,
+            )
           }
           onUnitDoorStyleChange={(wallId, unitIndex, style) =>
             configure.setUnitDoorStyle(wallId, unitIndex, style, allOptions)
@@ -191,8 +295,27 @@ export default function Step5Walls({
           onWallUnitWidthChange={configure.setWallUnitWidth}
           onWallFrameWidthChange={configure.setWallFrameWidth}
           onToggleFrameKeep={configure.toggleWallFrameKeep}
+          onToggleHandleSide={configure.toggleUnitHandleSide}
+          sidingHex={sidingHex}
+          sidingSlot={sidingSlot}
         />
       )}
     </View>
   );
 }
+
+const sub = StyleSheet.create({
+  panel: {
+    gap: Space.sm,
+    marginLeft: Space.md,
+    paddingLeft: Space.md,
+    borderLeftWidth: 2,
+    borderLeftColor: Colors.borderStrong,
+  },
+  underRight: { marginLeft: "50%" },
+  label: {
+    fontSize: FontSize.small,
+    fontWeight: "600",
+    color: Colors.text.primary,
+  },
+});

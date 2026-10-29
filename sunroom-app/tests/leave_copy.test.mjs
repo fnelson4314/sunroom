@@ -191,6 +191,17 @@ for (const s of SCREENS)
   assert.ok(new RegExp(`headerRight: flowTools\\("${s}"\\)`).test(layout), `${s} names itself to the Home button`);
 assert.ok(/<ExitToHome screen=\{screen\} \/>/.test(layout), "flowTools hands the name on");
 
+// NOTHING CHANGED MUST READ AS NOTHING CHANGED (user, 2026-10-28: quote ->
+// Edit configuration -> back -> Home offered "Save your changes?" on every
+// saved design). Two causes, both measured in a browser on real drafts:
+// the configurator's snapshot carried the row's _meta (hydrate spreads it into
+// state) while the other screens' copy has it stripped, and the other screens
+// compared the RAW row against the HYDRATED baseline (54 of 60 drafts differ).
+assert.ok(/const \{ _meta, \.\.\.rest \} = JSON\.parse\(JSON\.stringify\(state\)\);\s*return rest;/
+  .test(read("./hooks/useConfigureState.ts")), "serializeForDraft leaves _meta out");
+assert.ok(/corners: meta\.wall_corners \?\? "",\s*\}\);[\s\S]{0,500}?setDraftState\(\{ \.\.\.state, _meta: buildMeta\(\) \}\);/.test(cfg),
+  "the baseline's hydrated copy is published, so other screens compare like with like");
+
 console.log(
   "leave copy: unsaved warns, saved never claims a loss, a changed saved design offers " +
     "save / discard / stay, and discard writes the opened design back in order",

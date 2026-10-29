@@ -28,9 +28,7 @@
           const params = new URLSearchParams(location.search);
           const raw = params.get("config") || window.__sceneConfig;
           if (!raw) throw new Error("no scene config");
-          const payload = JSON.parse(
-            decodeURIComponent(escape(atob(raw))),
-          );
+          const payload = JSON.parse(decodeURIComponent(escape(atob(raw))));
           // Yield ONCE before building anything. This IIFE is called during
           // script evaluation, so everything renderScene does before its first
           // await runs while the module-level consts BELOW it (SIDE_FW,
@@ -77,10 +75,23 @@
         // To retune: pick the RENDERED colour you want, then read the albedo off
         // the curve above; do not eyeball the hex. Verify with
         // `python _comp_only.py <session_id> out.jpg` — free, no AI credits.
+        //
+        // SUPERSEDED 2026-10-28 (user: that tan was "way too tannish and
+        // cartoony ... this would never be on a house"). Real tan frames are a
+        // pale almond, a touch off white. The tone-match pins the composite's
+        // LIGHTNESS to the photo's whites, so only the warmth is ours: white
+        // renders R-B +10 here, the old tan +36, FRAME_TAN +18 (and +31 vs +17
+        // on a warm-white photo, where the tone-match warms everything). The
+        // user asked for it lighter than the viewer's +17 gap, twice: 0xd8c49c
+        // (+23) was the first step. The viewer keeps VIEWER_TAN (the user
+        // likes it there), mapped in viewerFinish and the head bars.
         return (
-          { white: 0xe2e2e2, tan: 0xd4b270, bronze: 0x3e2810 }[name] ?? 0xe2e2e2
+          { white: 0xe2e2e2, tan: FRAME_TAN, bronze: 0x3e2810 }[name] ?? 0xe2e2e2
         );
       }
+      const FRAME_TAN = 0xdccfb0;
+      const VIEWER_TAN = 0xd4b270;
+      const viewerFrameHex = (hex) => (hex === FRAME_TAN ? VIEWER_TAN : hex);
       function rgbHex(r, g, b) {
         return (r << 16) | (g << 8) | b;
       }
@@ -110,6 +121,26 @@
       // canny glass (low reflection so white frames keep edge contrast).
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var GLASS_STYLE;
+      var SIDING_HEX = null; // payload.sidingHex as a number; see kneewallHex
+      // WALL SYSTEM -> how heavy the posts between units read (user,
+      // 2026-10-21, from photos of real Champion rooms). 3-season (4in): every
+      // post, the king included, the old band width, about flush with the
+      // glass. All-season (6in): 1.25x and DEEPER, standing proud of the glass.
+      // 2x / 2.5x was tried first and read far too heavy against the photos.
+      // Screen rooms (2in) keep the old look and the narrower king. Set once from the payload
+      // before any geometry; read by sideFw, unitPostW and postDZ.
+      var POST_MULT = 1,
+        POST_DEEP = false,
+        GLASS_SYS = false;
+      // [depth, z] of a between-unit post or the gable mullion above it.
+      function postDZ(out) {
+        // The screen post's small offset goes to the OUTSIDE face. It was a
+        // fixed +0.03, which is outside on some slots and inside on others, so
+        // the post stood proud of the kneewall skirt on one wall and was buried
+        // in it on the next (user, 2026-10-28, a screen room in the 3D preview).
+        if (!GLASS_SYS) return [0.16, out * 0.03];
+        return POST_DEEP ? [0.28, out * 0.07] : [0.12, 0];
+      }
       // Does the repaint model READ THE COMPOSITE'S PIXELS, or only an edge map?
       //
       // kontext, photoreal and gpt all reproduce what is drawn, so every realism
@@ -141,6 +172,9 @@
       // ~1:12 shed pitch and could not match a real roof at any depth.
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var ROOF_RISE;
+      // How deep the studio roof's slope runs: the room's DEEPER side. A shorter
+      // side wall (a jog) sits under only part of it (buildWing).
+      var ROOF_DEPTH;
 
       // Roof only: every post buildCover drew, and whether it is the centre post
       // under a gable's peak. Read after the scene is built to count the posts
@@ -204,6 +238,9 @@
       //
       // ↓↓ CHANGE THIS to make the frames between units thinner/thicker ↓↓
       const SIDE_FW = 2;
+      // A sliding door's MOVING leaf stile, beside the jamb, in fw. The pull is
+      // centred on it, so it must stay wider than the pull (~0.85 fw).
+      const SLIDE_STILE = 2;
       // Sliding-door threshold height, in multiples of the thin frame width fw
       // (~2in), so ~2in tall. TASTE KNOB — read it here, never from a doc, and
       // calibrate against a real composite (tools/comp_only.py). It has to
@@ -240,7 +277,7 @@
       // boundary shows post + leaf stile together. That stacking is real — a
       // slider jamb beside a fixed panel genuinely is two members.
       function unitPostW(fw) {
-        return fw * SIDE_FW * 2;
+        return fw * SIDE_FW * 2 * POST_MULT;
       }
 
       // A unit's own side frame, in feet: SIDE_FW's width, but never more than
@@ -249,7 +286,12 @@
       // composite and gone from the render (session 1118cc83, user
       // 2026-10-08). Every unit 20in or wider is unchanged.
       function sideFw(fw, unitW) {
-        return Math.min(fw * SIDE_FW, unitW * 0.2);
+        // 0.3 once posts are scaled up: at 0.2 a 36in unit capped the 3-season
+        // and the all-season band at the same 7.2in a side.
+        return Math.min(
+          fw * SIDE_FW * POST_MULT,
+          unitW * (POST_MULT > 1 ? 0.3 : 0.2),
+        );
       }
 
       // WHERE EACH UNIT SITS along its wall, in feet of local x: [{x0, x1}].
@@ -268,7 +310,9 @@
         const n = (wall.units || []).length;
         const f = wall.frame_widths_in;
         return Array.from({ length: n + 1 }, (_, i) =>
-          Array.isArray(f) && f.length === n + 1 ? Math.max(0, +f[i] || 0) / 12 : 0,
+          Array.isArray(f) && f.length === n + 1
+            ? Math.max(0, +f[i] || 0) / 12
+            : 0,
         );
       }
       function unitLayoutFt(wall) {
@@ -294,6 +338,26 @@
       // which is why only glass rooms showed it).
       function thinFw(structFwFt) {
         return Math.min(structFwFt, 2 / 12);
+      }
+
+      // A texture that holds COLOUR (not data). r128 calls that .encoding;
+      // the 3D viewer runs r186 (see three-viewer.js), which calls it
+      // .colorSpace. On r128 the second line does nothing, so the composite
+      // is unchanged.
+      function srgbTex(t) {
+        t.encoding = THREE.sRGBEncoding;
+        if ("colorSpace" in t) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      }
+
+      // The dark door threshold bar. Tagged so the 3D VIEWER can drop it
+      // (user, 2026-10-20: "get rid of the dark blocks at the bottom of the
+      // doors"). The COMPOSITE keeps it: it is the floor cue that lets the AI
+      // tell a door from a window, see "PLACING THE DOOR" in CLAUDE.md.
+      function thresholdMat() {
+        const m = new THREE.MeshBasicMaterial({ color: 0x23272c });
+        m.userData.isThreshold = true;
+        return m;
       }
 
       function glassMat(hex, opacity = 0.8) {
@@ -413,22 +477,28 @@
         // rendered == tone-mapped material, so this is a direct lever — 0x0f0f0f
         // lands on (62, 64, 64). Keep it NEUTRAL; warmth here becomes chocolate
         // in the render.
+        let m;
         if (hex === 0x3e2810) {
-          return new THREE.MeshBasicMaterial({
+          m = new THREE.MeshBasicMaterial({
             color: 0x0f0f0f,
             side: THREE.DoubleSide,
           });
+        } else {
+          m = new THREE.MeshStandardMaterial({
+            color: hex,
+            roughness: 0.25,
+            metalness: 0.35,
+            // Phase 0 (2026-08-15): metalness 0.35 + scene.environment (the BLUE sky
+            // PMREM) made white frames actively mirror the sky — the dominant term of
+            // the measured blue cast (B-R +4.05 on bright structure). Nearly kill the
+            // env reflection; the warm lights carry the shading.
+            envMapIntensity: 0.05,
+          });
         }
-        return new THREE.MeshStandardMaterial({
-          color: hex,
-          roughness: 0.25,
-          metalness: 0.35,
-          // Phase 0 (2026-08-15): metalness 0.35 + scene.environment (the BLUE sky
-          // PMREM) made white frames actively mirror the sky — the dominant term of
-          // the measured blue cast (B-R +4.05 on bright structure). Nearly kill the
-          // env reflection; the warm lights carry the shading.
-          envMapIntensity: 0.05,
-        });
+        // Inert tag, like isGlass: the 3D viewer re-finishes frames as painted
+        // aluminium (see viewerLook). Nothing in the composite path reads it.
+        m.userData.isFrame = true;
+        return m;
       }
       // Insect screen (2_inch screen rooms). Deliberately NOT glassMat: real screen
       // mesh is matte and reads as a flat dark plane — no sky sheen, no clearcoat,
@@ -454,10 +524,13 @@
       // DoubleSide because the front wall is mirrored (negative determinant flips
       // winding), same reason shingleMat needs it.
       function screenMat() {
-        return new THREE.MeshBasicMaterial({
+        const m = new THREE.MeshBasicMaterial({
           color: 0x171b21,
           side: THREE.DoubleSide,
         });
+        // Inert here; the 3D viewer turns it into see-through mesh (viewerFinish).
+        m.userData.isScreen = true;
+        return m;
       }
       // Solid-siding palette (panel/vinyl/hardieboard), keyed by solidStyle. Named
       // for the screen-room kneewall it started on; now the shared solid color for
@@ -472,6 +545,10 @@
         // but it renders LIGHTER on a panel than on a frame (solidMat is metalness
         // .05, frameMat .35, which eats ~35% of the diffuse). That gap is wanted:
         // a flat sunlit panel really does read brighter than the frames around it.
+        // A siding colour read off the house photo replaces both siding
+        // defaults; "panel" stays white whatever the house is.
+        if (SIDING_HEX != null && (solidStyle === "vinyl" || solidStyle === "hardieboard"))
+          return SIDING_HEX;
         const hex =
           solidStyle === "vinyl"
             ? 0xe8e4dc
@@ -567,10 +644,17 @@
         t.wrapS = t.wrapT = THREE.RepeatWrapping;
         return t;
       }
+      // A material drawn in the house's matched siding colour. The siding
+      // mask pass keys off it (see correctSiding).
+      function tagSiding(m, style) {
+        if (SIDING_HEX != null && (style === "vinyl" || style === "hardieboard"))
+          m.userData.isSiding = true;
+        return m;
+      }
       function kneewallMat(solidStyle, ao = false, sideAo = true) {
         const m = solidMat(kneewallHex(solidStyle));
         m.map = grainTex(solidStyle, ao, sideAo);
-        return m;
+        return tagSiding(m, solidStyle);
       }
       // Photoreal lap siding for kontext/photoreal solid skirts (Phase "finish
       // this up", 2026-08-15): ONE repeating course tile — board face with a
@@ -647,7 +731,147 @@
           map: t,
           side: THREE.DoubleSide,
         });
-        return m;
+        return tagSiding(m, style);
+      }
+      // REAL LAP SIDING (user, 2026-10-20: "hardie board and vinyl is usually
+      // overlapped at the bottom of each one and stack on top of each other").
+      // One board per course over `poly` (local [x,y] outline, convex), each
+      // tilted so its BUTT (bottom edge) stands LAP_STEP proud of the board
+      // below, the way a real course laps over the one beneath it. The light
+      // then does the work: the face catches it, the butt underside does not,
+      // and in the viewer each butt casts a real shadow line. The boards sit
+      // on the plane z=z0 and stand out toward `out` (+1/-1, the wall's
+      // outwardZ), so a mirrored slot gets them on its outside face.
+      // Equal boards, the nearest whole number, like the 2D canvas.
+      const LAP_STEP = 0.03; // ft the butt stands proud (+ board thickness)
+      const LAP_THICK = 0.012;
+      function lapBoardH(style) {
+        return style === "vinyl"
+          ? 4 / 12
+          : style === "hardieboard"
+            ? 8 / 12
+            : 0;
+      }
+      function lapFaceMat(style, h) {
+        const base = kneewallHex(style);
+        const css = (v) => "#" + v.toString(16).padStart(6, "0");
+        const c = document.createElement("canvas");
+        c.width = 64;
+        c.height = 64;
+        const x = c.getContext("2d");
+        // Canvas row 0 = the TOP of the board, which sits under the butt of
+        // the board above: a soft shadow there, then the face, then a lit lip
+        // where the board rounds over at its own butt.
+        const g = x.createLinearGradient(0, 0, 0, 64);
+        g.addColorStop(0, css(darken(base, 170)));
+        g.addColorStop(0.1, css(darken(base, 120)));
+        g.addColorStop(0.24, css(darken(base, 50)));
+        g.addColorStop(0.45, css(darken(base, 12)));
+        g.addColorStop(0.85, css(base));
+        g.addColorStop(0.95, css(lighten(base, 12)));
+        g.addColorStop(1, css(darken(base, 20)));
+        x.fillStyle = g;
+        x.fillRect(0, 0, 64, 64);
+        if (style === "hardieboard") {
+          // Fibre-cement is embossed with a cedar grain: faint horizontal streaks.
+          for (let i = 0; i < 40; i++) {
+            const sh = Math.random() < 0.5 ? 0 : 255;
+            x.fillStyle = `rgba(${sh},${sh},${sh},${0.03 + Math.random() * 0.04})`;
+            x.fillRect(
+              Math.random() * 64,
+              10 + Math.random() * 50,
+              8 + Math.random() * 40,
+              1,
+            );
+          }
+        }
+        const t = new THREE.CanvasTexture(c); // linear, like lapSkirtMat's
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        // ExtrudeGeometry's cap UVs are the shape's own x,y; each board's
+        // shape runs y -h..0, so 1/h puts exactly one tile on one board.
+        t.repeat.set(1 / 2, 1 / h);
+        t.anisotropy = 8;
+        return tagSiding(
+          new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: t,
+            roughness: style === "vinyl" ? 0.5 : 0.8,
+            metalness: 0,
+            side: THREE.DoubleSide,
+          }),
+          style,
+        );
+      }
+      function clipSlab(poly, lo, hi, ax = 1) {
+        const o = 1 - ax;
+        const cut = (pts, keep, at) => {
+          const out = [];
+          for (let i = 0; i < pts.length; i++) {
+            const a = pts[i],
+              b = pts[(i + 1) % pts.length];
+            const ka = keep(a),
+              kb = keep(b);
+            if (ka) out.push(a);
+            if (ka !== kb) {
+              const t = (at - a[ax]) / (b[ax] - a[ax]);
+              const q = [];
+              q[ax] = at;
+              q[o] = a[o] + (b[o] - a[o]) * t;
+              out.push(q);
+            }
+          }
+          return out;
+        };
+        return cut(
+          cut(poly, (p) => p[ax] >= lo, lo),
+          (p) => p[ax] <= hi,
+          hi,
+        );
+      }
+      function lapBoards(style, poly, z0, out = 1) {
+        const g = new THREE.Group();
+        const H = lapBoardH(style);
+        if (!H || poly.length < 3) return g;
+        const ys = poly.map((p) => p[1]);
+        const y0 = Math.min(...ys),
+          y1 = Math.max(...ys);
+        const n = Math.max(1, Math.round((y1 - y0) / H));
+        const h = (y1 - y0) / n;
+        const face = lapFaceMat(style, h);
+        const edge = tagSiding(
+          new THREE.MeshStandardMaterial({
+            color: darken(kneewallHex(style), 70),
+            roughness: 0.8,
+            metalness: 0,
+            side: THREE.DoubleSide,
+          }),
+          style,
+        );
+        const tilt = Math.atan2(LAP_STEP, h);
+        for (let i = 0; i < n; i++) {
+          const lo = y0 + i * h,
+            hi = lo + h;
+          const pts = clipSlab(poly, lo - 1e-6, hi + 1e-6);
+          if (pts.length < 3) continue;
+          const xs = pts.map((p) => p[0]);
+          if (Math.max(...xs) - Math.min(...xs) < 0.05) continue;
+          const shape = new THREE.Shape(
+            pts.map((p) => new THREE.Vector2(p[0], p[1] - hi)),
+          );
+          const geo = new THREE.ExtrudeGeometry(shape, {
+            depth: LAP_THICK,
+            bevelEnabled: false,
+          });
+          const m = new THREE.Mesh(geo, [face, edge]);
+          m.position.y = hi;
+          m.rotation.x = -tilt; // butt (local y=-h) swings out to +z
+          m.castShadow = m.receiveShadow = true;
+          m.userData.isLap = true;
+          g.add(m);
+        }
+        g.position.z = z0 * out; // a group's own scale does not flip its position
+        g.scale.z = out;
+        return g;
       }
       // Horizontal lap-siding course lines for a solid region (the dark shadow
       // under each board), so vinyl reads as tight 4in courses and hardieboard as
@@ -805,22 +1029,30 @@
         while (root.parent) root = root.parent;
         root.updateMatrixWorld(true);
         cam.updateMatrixWorld(true);
-        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
-        let inView = 0, centreInView = false;
+        const right = new THREE.Vector3().setFromMatrixColumn(
+          cam.matrixWorld,
+          0,
+        );
+        let inView = 0,
+          centreInView = false;
         for (const p of COVER_POSTS) {
           const { width: w, height: h } = p.mesh.geometry.parameters;
-          const seen = [0.25, 0.5, 0.75].filter((f) => {
-            const mid = new THREE.Vector3(0, (f - 0.5) * h, 0).applyMatrix4(p.mesh.matrixWorld);
-            const hits = [-0.4, -0.2, 0, 0.2, 0.4].filter((k) => {
-              const pt = mid.clone().addScaledVector(right, k * w);
-              const ndc = pt.clone().project(cam);
-              if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || ndc.z > 1) return false;
-              ray.set(cam.position, pt.clone().sub(cam.position).normalize());
-              const hit = ray.intersectObjects(meshes, false)[0];
-              return !!hit && hit.object === p.mesh;
-            }).length;
-            return hits >= 4;
-          }).length >= 2;
+          const seen =
+            [0.25, 0.5, 0.75].filter((f) => {
+              const mid = new THREE.Vector3(0, (f - 0.5) * h, 0).applyMatrix4(
+                p.mesh.matrixWorld,
+              );
+              const hits = [-0.4, -0.2, 0, 0.2, 0.4].filter((k) => {
+                const pt = mid.clone().addScaledVector(right, k * w);
+                const ndc = pt.clone().project(cam);
+                if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1 || ndc.z > 1)
+                  return false;
+                ray.set(cam.position, pt.clone().sub(cam.position).normalize());
+                const hit = ray.intersectObjects(meshes, false)[0];
+                return !!hit && hit.object === p.mesh;
+              }).length;
+              return hits >= 4;
+            }).length >= 2;
           if (seen) {
             inView++;
             if (p.centre) centreInView = true;
@@ -829,6 +1061,29 @@
         return { inView, total: COVER_POSTS.length, centreInView };
       }
 
+      // A vertical member from y0 up to a SLOPED top, topAt(x), cut along the
+      // roof instead of flat at its low corner. A 4in/6in mullion is wide
+      // enough that a flat top left a visible notch of glass under the slope.
+      // `breaks` = x where the slope changes (the gable peak).
+      function slopedPost(x0, x1, y0, topAt, d, mat, z, breaks = []) {
+        const sh = new THREE.Shape();
+        sh.moveTo(x0, y0);
+        sh.lineTo(x1, y0);
+        sh.lineTo(x1, topAt(x1));
+        for (const bx of breaks
+          .filter((b) => b > x0 && b < x1)
+          .sort((a, b) => b - a))
+          sh.lineTo(bx, topAt(bx));
+        sh.lineTo(x0, topAt(x0));
+        const geo = new THREE.ExtrudeGeometry(sh, {
+          depth: d,
+          bevelEnabled: false,
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.position.z = z - d / 2;
+        m.castShadow = m.receiveShadow = true;
+        return m;
+      }
       function box(w, h, d, mat, x, y, z) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
         m.position.set(x, y, z);
@@ -886,6 +1141,29 @@
        *          of revealing glass that never moved (user, 2026-09-19).
        */
       const SLIDE_UNITS = [];
+      /** A HINGED door: the viewer turns `pivot` to `angle` (radians) on a
+       *  tap. Same list, same tap and toggle as a slider; nothing is built. */
+      function markSwing(panel, pivot, angle) {
+        SLIDE_UNITS.push({
+          panel,
+          moving: pivot,
+          travel: 0,
+          swing: angle,
+          leaf: null,
+          pane: null,
+          pull: null,
+        });
+      }
+      /** Door hardware colour for a frame colour: matte black on a light
+       *  frame, satin nickel on a dark one. Mirrors the app's
+       *  hardwareColorFor so the 2D and the 3D agree. */
+      function hardwareHexFor(hex) {
+        const luma =
+          0.299 * ((hex >> 16) & 255) +
+          0.587 * ((hex >> 8) & 255) +
+          0.114 * (hex & 255);
+        return luma > 128 ? 0x26292d : 0xc9cdd2;
+      }
       function markSlider(panel, moving, travel, leaf = null, pane = null) {
         // Returns the entry so a caller can hang `pull` on it once the handle
         // exists -- the C-pull is built ~100 lines further down, inside the
@@ -985,8 +1263,7 @@
         // side wall, where local +x runs leftward. The default ("left", xRight
         // +1) reproduces the geometry every render before 2026-09-19 drew, so
         // an untouched design and every older draft are unchanged.
-        const slideLocalLeft =
-          (unit.slide_side === "right") !== (xRight === 1);
+        const slideLocalLeft = (unit.slide_side === "right") !== (xRight === 1);
         // Screen-room panel types (2_inch). The kneewall/chairrail/handrail are
         // structure-wide, not per unit, so they're drawn by buildWall — a screen
         // unit is just mesh, optionally with a transom above, optionally a door.
@@ -1031,10 +1308,41 @@
               : texturedLapT
                 ? lapSkirtMat(unit.transom_solid_style, tH)
                 : kneewallMat(unit.transom_solid_style, true); // ao: box UVs 0..1
-          g.add(box(w - sfw * 2, tH, D, tmat, w / 2, h - tH / 2, 0));
+          // Solid vinyl/hardieboard transom: real boards (lapBoards) on a thin
+          // core, inside the frame's depth (D * 1.4).
+          const lapT =
+            !isScreen &&
+            unit.transom_mat === "solid" &&
+            lapBoardH(unit.transom_solid_style) > 0;
+          if (lapT) {
+            g.add(
+              box(
+                w - sfw * 2,
+                tH,
+                0.01,
+                kneewallMat(unit.transom_solid_style, true),
+                w / 2,
+                h - tH / 2,
+                0,
+              ),
+            );
+            g.add(
+              lapBoards(
+                unit.transom_solid_style,
+                [
+                  [sfw, h - tH],
+                  [w - sfw, h - tH],
+                  [w - sfw, h],
+                  [sfw, h],
+                ],
+                0.005,
+                outwardZ,
+              ),
+            );
+          } else g.add(box(w - sfw * 2, tH, D, tmat, w / 2, h - tH / 2, 0));
           // Lap-siding courses on a solid transom (vinyl/hardieboard). Canny only
           // — kontext/photoreal courses live in the lapSkirtMat texture.
-          if (unit.transom_mat === "solid" && !texturedLapT)
+          if (unit.transom_mat === "solid" && !texturedLapT && !lapT)
             for (const y of lapCourseYs(unit.transom_solid_style, h - tH, h))
               g.add(
                 box(
@@ -1130,14 +1438,28 @@
             topLeaf = botY + glH,
             sw = fw * 1.1, // stile / rail width
             midY = botY + glH * 0.5; // mid rail across the middle of the leaf
-          g.add(box(sw, glH, 0.16, fmat, x0 + sw / 2, glCY, 0)); // hinge stile
-          g.add(box(sw, glH, 0.16, fmat, x1 - sw / 2, glCY, 0)); // latch stile
-          g.add(box(dw, sw, 0.16, fmat, w / 2, topLeaf - sw / 2, 0)); // top rail
-          g.add(box(dw, sw, 0.16, fmat, w / 2, botY + sw / 2, 0)); // bottom rail
-          g.add(box(dw, sw * 1.15, 0.16, fmat, w / 2, midY, 0)); // mid rail
+          // The leaf hangs on a pivot at the hinge stile, like the glass
+          // hinged doors (markSwing): identity transforms, so the composite is
+          // the same pixels, and a tap in the viewer swings it IN (user,
+          // 2026-10-28: screen doors had no animation). The screen moves with it.
+          const pivot = new THREE.Group();
+          pivot.position.set(x0, 0, 0);
+          const leaf = new THREE.Group();
+          leaf.position.set(-x0, 0, 0);
+          pivot.add(leaf);
+          g.add(pivot);
+          g.remove(mainGlass);
+          leaf.add(mainGlass);
+          leaf.add(box(sw, glH, 0.16, fmat, x0 + sw / 2, glCY, 0)); // hinge stile
+          leaf.add(box(sw, glH, 0.16, fmat, x1 - sw / 2, glCY, 0)); // latch stile
+          leaf.add(box(dw, sw, 0.16, fmat, w / 2, topLeaf - sw / 2, 0)); // top rail
+          leaf.add(box(dw, sw, 0.16, fmat, w / 2, botY + sw / 2, 0)); // bottom rail
+          leaf.add(box(dw, sw * 1.15, 0.16, fmat, w / 2, midY, 0)); // mid rail
           // Lever handle on the latch stile, just above the mid rail (~grip height).
           // White in kontext mode (real product); grey for canny edge contrast.
-          g.add(
+          // On the OUTSIDE face (outwardZ): a fixed +z put it inside the room
+          // on every mirrored wall (user, 2026-10-28).
+          leaf.add(
             box(
               fw * 1.8,
               fw * 0.5,
@@ -1145,15 +1467,14 @@
               solidMat(GLASS_STYLE === "kontext" ? 0xdadada : 0x888888),
               x1 - fw * 2.0,
               midY + glH * 0.06,
-              0.09,
+              outwardZ * 0.09,
             ),
           );
+          // Swings IN: the free (latch) edge, +x of the hinge, goes to
+          // z = -sin(angle) * d, and in is -outwardZ. Same rule as an entry door.
+          markSwing(g, pivot, outwardZ * 1.45);
         }
-        if (
-          !isScreen &&
-          isDoor &&
-          ["sliding", "french"].includes(unit.door_style)
-        ) {
+        if (!isScreen && isDoor && unit.door_style === "sliding") {
           // Center meeting stile, mode-split: canny needed a BOLD 1.7× stile so
           // the edge map read a sliding door instead of two narrow fixed panels;
           // kontext copies the composite pixels literally, so the stile must be
@@ -1191,8 +1512,34 @@
             // proud here (that is the kontext door), and changing that geometry
             // is not worth the risk on the one element this pipeline has had
             // the most trouble getting the model to draw at all.
-            const handleX = slideLocalLeft ? fw * 2.2 : w - fw * 2.2;
+            // ON THE MOVING LEAF'S OWN STILE, clear of the jamb (user,
+            // 2026-10-20: pulls "go into other frames"). It was centred 2.2 fw
+            // from the wall edge, and the jamb's side frame runs to sfw (~2 fw),
+            // so the 1.4 fw-wide C sank into the jamb. The leaf the viewer
+            // builds has a 0.9 fw stile at x0; the pull now hangs just inside
+            // it, half on the stile, half over the glass, wherever it slides.
+            // AND THAT STILE WAS NEVER IN THE COMPOSITE (user, 2026-10-28,
+            // screenshot): only the viewer builds the leaf, so the composite
+            // showed a black pull floating on bare glass, which no real door
+            // has. The moving leaf's outer stile is drawn here now, SLIDE_STILE
+            // wide, and the pull is centred on it. The viewer takes this stile
+            // into its leaf (e.stile) instead of drawing a second one.
+            const leafStile = fw * SLIDE_STILE;
+            const handleX = slideLocalLeft
+              ? sfw + leafStile / 2
+              : w - sfw - leafStile / 2;
             const camZ = outwardZ;
+            const stileMesh = box(
+              leafStile,
+              glH,
+              D * 1.6,
+              fmat,
+              handleX,
+              glCY,
+              0.012,
+            );
+            g.add(stileMesh);
+            slide.stile = stileMesh;
             // The handle is the ONLY strong "this is a door" cue an all-glass
             // sliding door has: geometrically it is two panes and a mullion, i.e.
             // identical to two fixed windows. A flush FINGER-GRIP was tried here
@@ -1251,7 +1598,7 @@
                   // ~180 against a cream rail at ~195 and carried no contrast
                   // at all. Measured with a magenta probe: proud like this it
                   // renders at full strength, so the hex is what you see.
-                  new THREE.MeshBasicMaterial({ color: 0x23272c }),
+                  thresholdMat(),
                   w / 2,
                   botY + (fw * DOOR_THRESHOLD_H) / 2,
                   // Well proud. At fw*0.3 the bar sat inside the bottom rail and
@@ -1275,12 +1622,38 @@
                 new THREE.TorusGeometry(R, tube, 8, 28, Math.PI * 1.3),
                 chMat,
               );
-              cMesh.rotation.z = -0.6 * Math.PI; // opening faces left ("Ɔ")
+              // Opens toward the jamb on either side: mirrored for a pull on
+              // the right, so the two directions are each other's reflection.
+              cMesh.rotation.z = slideLocalLeft
+                ? -0.6 * Math.PI
+                : 0.3 * Math.PI;
               cMesh.castShadow = true;
+              // CENTRE THE DRAWN ARC on handleX, not the torus centre: a C's
+              // stroke sits to one side of its centre, which put it on the
+              // stile's inner edge, over the glass.
+              let aMin = Infinity,
+                aMax = -Infinity;
+              for (let k = 0; k <= 26; k++) {
+                const x = R * Math.cos(cMesh.rotation.z + (Math.PI * 1.3 * k) / 26);
+                aMin = Math.min(aMin, x);
+                aMax = Math.max(aMax, x);
+              }
+              cMesh.position.x = -(aMin + aMax) / 2;
               const cGroup = new THREE.Group();
               cGroup.add(cMesh);
-              cGroup.scale.set(1, 1.8, 1); // stretch into a tall C pull
-              cGroup.position.set(handleX, glCY, camZ * (tube + 0.03));
+              // Tall, and narrowed so the C sits INSIDE the stile with frame
+              // showing either side of it.
+              cGroup.scale.set(0.6, 1.8, 1);
+              // JUST PROUD OF THE STILE here. Standing further out, a wall seen
+              // at an angle slid it sideways off the stile in the picture. The
+              // viewer's leaf face is further out (D/2 + 0.11), so it moves the
+              // pull to slide.pullZ when it builds the leaf.
+              cGroup.position.set(
+                handleX,
+                glCY,
+                camZ * (0.012 + D * 0.8 + tube + 0.005),
+              );
+              slide.pullZ = camZ * (D / 2 + 0.11 + tube + 0.005);
               g.add(cGroup);
               // THE PULL RIDES THE LEAF (user, 2026-09-19: "the door handle
               // stays attached to the frame, not the one sliding"). It sits on
@@ -1297,27 +1670,6 @@
               // nothing about what is drawn.
               slide.pull = cGroup;
             }
-          } else {
-            // french: simple pull near the centre where the two leaves meet.
-            // Same mode split as the sliding pull: dark unlit for canny edges,
-            // white lit (real product) for kontext.
-            g.add(
-              box(
-                fw * 0.35,
-                glH * 0.32,
-                fw * 0.5,
-                GLASS_STYLE === "kontext"
-                  ? new THREE.MeshStandardMaterial({
-                      color: 0xdadada,
-                      roughness: 0.35,
-                      metalness: 0.2,
-                    })
-                  : new THREE.MeshBasicMaterial({ color: 0x101316 }),
-                w / 2 + fw * 0.9,
-                glCY,
-                D * 0.95,
-              ),
-            );
           }
         }
         // ── Hinged entry / storm door: a LEVER and a THRESHOLD ──────────────
@@ -1330,7 +1682,7 @@
         // so a door the composite does not draw is one the words cannot rescue.
         //
         // NOT a hand-listed style check. This is everything that is a door, is
-        // not a screen door, and is not sliding/french — so a style added later
+        // not a screen door, and is not sliding (french is two of these leaves) — so a style added later
         // gets hardware instead of silently getting none, which is the mode-gate
         // mistake readsPixels() exists to prevent (and which cost the sliding
         // door its threshold for a whole architecture).
@@ -1350,41 +1702,116 @@
         // Unlit near-black for the documented reason: the composite's tone pass
         // lifts the whole structure, so a mid grey came back at luma ~180
         // against a ~195 rail and carried no contrast at all.
-        if (
-          !isScreen &&
-          isDoor &&
-          !["sliding", "french"].includes(unit.door_style)
-        ) {
-          const hw = new THREE.MeshBasicMaterial({ color: 0x23272c });
-          // Latch side: the same local offset the sliding pull uses, so every
-          // door on a wall carries its hardware on the same side.
-          const leverX = fw * 2.2;
-          // ~36in up an 80in door.
-          const leverY = botY + glH * 0.45;
-          const leverL = fw * 2.6,
-            leverT = fw * 0.45;
-          // Rose first, then the lever reaching IN towards the middle of the
-          // door — which is the way a real one points, and it keeps the bar off
-          // the jamb where the frame would swallow it.
-          g.add(box(fw * 0.9, fw * 0.9, fw * 0.4, hw, leverX, leverY, outwardZ * (fw * 0.5)));
-          g.add(
-            box(
-              leverL,
-              leverT,
-              fw * 0.55,
-              hw,
-              leverX + leverL / 2,
-              leverY,
-              outwardZ * (fw * 0.8),
-            ),
-          );
+        if (!isScreen && isDoor && unit.door_style !== "sliding") {
+          // MATCHES THE 2D DRAWING (user, 2026-10-20). The leaf's frame round
+          // the glass is AT SCALE, 6in on an entry door and 4in on a storm,
+          // flush with the opening on all four sides; the hardware sits ON
+          // that frame, centred in the latch-side stile, in the colour that
+          // reads on this frame (hardwareHexFor = the app's hardwareColorFor):
+          // entry a round knob under a smaller deadbolt, storm a short
+          // sideways lever. Outside face only (below).
+          // A FRENCH door is TWO entry doors (user, 2026-10-26): hinged at the
+          // jambs, meeting in the middle, each with the entry door's 6in frame
+          // and its knob and deadbolt on the stile where the two meet. Both
+          // swing IN, and one tap opens both (playSlider).
+          const isFrench = unit.door_style === "french";
+          const isEntry = unit.door_style === "entry" || isFrench;
+          const dx0 = sfw,
+            dx1 = w - sfw;
+          const hw = new THREE.MeshBasicMaterial({ color: hardwareHexFor(fc) });
+          // `handle_side` is the side AS THE CUSTOMER SEES IT from outside;
+          // xRight turns it into local x (same as slide_side above).
+          const handleLocalLeft =
+            (unit.handle_side === "left") === (xRight === 1);
+          // [x0, x1, hinge at x0]. One leaf is the old entry/storm door exactly.
+          const leaves = isFrench
+            ? [
+                [dx0, w / 2, true],
+                [w / 2, dx1, false],
+              ]
+            : [[dx0, dx1, !handleLocalLeft]];
+          if (isFrench) g.remove(mainGlass);
+          const hwY = botY + glH * 0.48;
+          for (const [lx0, lx1, hingeAtX0] of leaves) {
+          const dw = lx1 - lx0;
+          const lcx = (lx0 + lx1) / 2;
+          const lb = Math.min((isEntry ? 6 : 4) / 12, dw * 0.3, glH * 0.3);
+          const hingeX = hingeAtX0 ? lx0 : lx1;
+          const latchX = hingeAtX0 ? lx1 - lb / 2 : lx0 + lb / 2;
+          // The LEAF hangs on a pivot at the hinge edge. Identity transforms,
+          // so the composite draws exactly the same pixels; the viewer swings
+          // the pivot (markSwing). The glass moves into the leaf with it.
+          const pivot = new THREE.Group();
+          pivot.position.set(hingeX, 0, 0);
+          const leaf = new THREE.Group();
+          leaf.position.set(-hingeX, 0, 0);
+          pivot.add(leaf);
+          g.add(pivot);
+          if (isFrench) {
+            leaf.add(box(dw, glH, D, mainMat, lcx, glCY, 0));
+          } else {
+            g.remove(mainGlass);
+            leaf.add(mainGlass);
+          }
+          // The SAME depth as the frame round it (frameBorder, D * 1.4), so the
+          // leaf's face is flush with the jamb. At D * 1.6 it stood a hair proud
+          // and the step drew a seam down the latch side and across the head
+          // (user, 2026-10-20: "gaps in between the frame and the door").
+          const LD = D * 1.4;
+          leaf.add(box(dw, lb, LD, fmat, lcx, botY + glH - lb / 2, 0)); // top rail
+          leaf.add(box(dw, lb, LD, fmat, lcx, botY + lb / 2, 0)); // bottom rail
+          leaf.add(box(lb, glH, LD, fmat, lx0 + lb / 2, glCY, 0)); // left stile
+          leaf.add(box(lb, glH, LD, fmat, lx1 - lb / 2, glCY, 0)); // right stile
+          // OUTSIDE face only: an inside knob shows through the glass from
+          // outside as a ghost dot (seen on 5d4f7c79's composite).
+          for (const side of [outwardZ]) {
+            const z = side * (LD / 2);
+            if (isEntry) {
+              // Knob ~2.5in, deadbolt ~1.5in about 5in above it.
+              // `tall` stretches the face vertically: the knob is an OVAL,
+              // 12 x 9 like the 2D drawing (user, 2026-10-26); the deadbolt
+              // stays round. After the X turn, local z is world vertical.
+              const knob = (r, y, depth, tall = 1) => {
+                const m = new THREE.Mesh(
+                  new THREE.CylinderGeometry(r, r, depth, 20),
+                  hw,
+                );
+                m.rotation.x = Math.PI / 2;
+                m.scale.z = tall;
+                m.position.set(latchX, y, z + side * (depth / 2));
+                return m;
+              };
+              leaf.add(knob(1.1 / 12, hwY, 0.16, 12 / 9));
+              leaf.add(knob(0.75 / 12, hwY + 5 / 12, 0.06));
+            } else {
+              // Storm: rose + a lever about as wide as the stile, sideways.
+              leaf.add(box(0.12, 0.12, 0.04, hw, latchX, hwY, z + side * 0.02));
+              leaf.add(
+                box(
+                  Math.max(0.2, lb * 0.95),
+                  0.06,
+                  0.06,
+                  hw,
+                  latchX,
+                  hwY,
+                  z + side * 0.07,
+                ),
+              );
+            }
+          }
+          // ENTRY SWINGS IN, STORM SWINGS OUT, on the hinge side. In local
+          // coords a Y rotation moves the free edge (d = latch - hinge along
+          // x) to z = -d * sin(angle), and outward is outwardZ.
+          const s = isEntry ? -outwardZ : outwardZ;
+          markSwing(g, pivot, -s * Math.sign(latchX - hingeX) * 1.45);
+          }
           if (readsPixels() && hasNonDoor) {
             g.add(
               box(
                 w - sfw * 2,
                 fw * DOOR_THRESHOLD_H,
                 fw * 0.9,
-                hw,
+                thresholdMat(),
                 w / 2,
                 botY + (fw * DOOR_THRESHOLD_H) / 2,
                 outwardZ * (fw * 0.8),
@@ -1493,7 +1920,17 @@
           // (user 2026-08-24, "random vertical splits"; probe: colouring the
           // stiles magenta turned the streak pink). One box, no seam, no bleed.
           if (!isSolidKnee)
-            g.add(box(w - sfw * 2, kH, D, glassMat(0x2b4754, 0.8), w / 2, kH / 2, 0));
+            g.add(
+              box(
+                w - sfw * 2,
+                kH,
+                D,
+                glassMat(0x2b4754, 0.8),
+                w / 2,
+                kH / 2,
+                0,
+              ),
+            );
           // Split kneewall: a center mullion divides the band into two panes
           // (per-wall toggle, matches the 2D configurator). Drawn proud so it reads
           // over the solid kneewall skirt and on the mirrored front wall.
@@ -1553,6 +1990,18 @@
       // line and its inner face the same distance short of it — which is what
       // cornerGrow is measured in.
       const CORNER_D = 0.2;
+      // A GABLE ROOF SITS ON ITS WALLS, IT DOES NOT CUT THROUGH THEM. Both
+      // gable branches pass the roof plane through the wall's top line, so the
+      // top rail and the corner posts (proud of that line by CORNER_HALF)
+      // touched the shingle plane along every eave and showed through it as a
+      // white strip (user, 2026-10-20). Lifting the whole gable roof by the
+      // posts' depth times the pitch puts that crossing outside the post's
+      // outer face: the studio branch's rule, applied to gables. buildGable's
+      // frame follows by the same amount, so the gable still meets the roof.
+      // `run` is half the gable wall (ridge to eave), the same for both.
+      function gableLift(gH, run) {
+        return run > 0 ? (CORNER_D * gH) / run + 0.02 : 0;
+      }
       const CORNER_HALF = CORNER_D / 2;
 
       // EXISTING bays on a wall as [x0, x1] in feet along its OWN local x --
@@ -1565,7 +2014,10 @@
         const out = [];
         (wall.units || []).forEach((u, i) => {
           if (u.panel_type === "existing")
-            out.push([Math.max(0, layout[i].x0), Math.min(wallW, layout[i].x1)]);
+            out.push([
+              Math.max(0, layout[i].x0),
+              Math.min(wallW, layout[i].x1),
+            ]);
         });
         // A bay that is the last (or first) unit runs to the wall's end, so a
         // pillar at the corner leaves no stub of rail beside it.
@@ -1573,7 +2025,8 @@
         if (out.length && last && last.panel_type === "existing")
           out[out.length - 1][1] = wallW;
         const first = (wall.units || [])[0];
-        if (out.length && first && first.panel_type === "existing") out[0][0] = 0;
+        if (out.length && first && first.panel_type === "existing")
+          out[0][0] = 0;
         return out;
       }
       // Is the unit at this end of the wall (0 = local x 0, 1 = the far end) an
@@ -1709,12 +2162,23 @@
         // at unitH while the fill above them kept going, so the corner had glass
         // with no post behind it (the two fills' inset edges met as a dark seam)
         // and every frame read as sagging below its own glass (user, 2026-09-02).
-        const ueFillH =
-          roofStyle === "under_existing" && UE_FILL ? wallH : 0;
+        const ueFillH = roofStyle === "under_existing" && UE_FILL ? wallH : 0;
         const fmat = frameMat(fc);
         const isScreenWall = (wall.units || []).some((u) =>
           (u.panel_type || "").startsWith("screen"),
         );
+        // OPEN TO THE GABLE/WING (screen rooms, user 2026-10-28): the rep can
+        // take away the rail between the units and the screen gable or wing
+        // above them, so each bay's screen runs straight up into it as one
+        // opening. Room-wide flag in screenOptions; absent = the rail, as before.
+        // Never under a SOLID gable/wing: there is nothing to run into.
+        const openTop =
+          isScreenWall &&
+          !!screenOpts &&
+          screenOpts.gableRail === false &&
+          (hasWing || (isGable && roofStyle === "gable")) &&
+          !!wall.gable_glass &&
+          wall.gable_glass.glassType !== "solid";
         // See unitLayoutFt: units start at the wall's own x = 0 and any frame
         // the rep typed sits in the gaps.
         const layout = unitLayoutFt(wall);
@@ -1750,7 +2214,12 @@
           // picture. Counted as a span so the kneewall run, the screen
           // horizontals and the perimeter rails all break across it.
           if (unit.panel_type === "existing") {
-            unitSpans.push({ x0: curX, x1: curX + uw, isDoor: true, existing: true });
+            unitSpans.push({
+              x0: curX,
+              x1: curX + uw,
+              isDoor: true,
+              existing: true,
+            });
             kneeInfo.push({ solid: false, top: fw, kH: 0, style: null });
             dividers.push(divX);
             continue;
@@ -1822,14 +2291,25 @@
               Math.abs(b - wallW / 2) < Math.abs(a - wallW / 2) ? b : a,
             )
           : null;
+        // Dividers with a gable or wing mullion standing on them.
+        const aboveMx = kingChosen.length
+          ? kingChosen
+          : hasWing && wall.gable_glass
+            ? gablePaneDividers(dividers, wallW, wall.gable_glass)
+            : [];
         dividers.forEach((dx0, i) => {
           // The post fills exactly the band between the two units' glass:
           // each one's own side frame (sideFw, thinner on a narrow unit) plus
           // any frame the rep typed in the gap. With no typed frame and two
           // ordinary units this is postW centred on the divider, as before.
-          const lo = layout[i].x1 - sideFw(fw, (wall.units[i].width_in || 0) / 12);
-          const hi = layout[i + 1].x0 + sideFw(fw, (wall.units[i + 1].width_in || 0) / 12);
-          const king = dx0 === kingDx;
+          const lo =
+            layout[i].x1 - sideFw(fw, (wall.units[i].width_in || 0) / 12);
+          const hi =
+            layout[i + 1].x0 +
+            sideFw(fw, (wall.units[i + 1].width_in || 0) / 12);
+          // On a 4in/6in system the king is the SAME width as every other
+          // post (user, 2026-10-21); only screen rooms keep a beefier king.
+          const king = !GLASS_SYS && dx0 === kingDx;
           const pw = king ? kingW + gapsFt[i + 1] : hi - lo;
           const dx = king ? dx0 : (lo + hi) / 2;
           // A solid kneewall stays one continuous piece across units, so the
@@ -1840,10 +2320,15 @@
             b = kneeInfo[i + 1];
           const bottom =
             a && b && a.solid && b.solid ? Math.max(a.top, b.top) : fw;
-          const top = unitH - fw;
+          // A post with a gable mullion above it runs THROUGH the top rail to
+          // meet it, so the two read as one member from kneewall to peak. It
+          // used to stop under the rail, and the rail crossed the king post
+          // where it met the gable (user, 2026-10-21).
+          const top = aboveMx.includes(dx0) || openTop ? unitH : unitH - fw;
           const ph = top - bottom;
+          const [pd, pz] = postDZ(outwardZ);
           if (ph > 0.05)
-            g.add(box(pw, ph, 0.16, fmat, dx, (bottom + top) / 2, 0.03));
+            g.add(box(pw, ph, pd, fmat, dx, (bottom + top) / 2, pz));
         });
         // ── SOLID KNEEWALL: one box per continuous RUN ────────────────────
         // The band is ONE piece across every adjacent unit that has a solid
@@ -1905,14 +2390,44 @@
             const atWallStart = i === 0;
             const atWallEnd = j === kneeInfo.length - 1;
             const x0 = atWallStart ? endFw[0] : unitSpans[i].x0 + sfwOf(i);
-            const x1 = atWallEnd ? wallW - endFw[1] : unitSpans[j].x1 - sfwOf(j);
+            const x1 = atWallEnd
+              ? wallW - endFw[1]
+              : unitSpans[j].x1 - sfwOf(j);
             const bw = Math.max(0.01, x1 - x0);
             const cx = x0 + bw / 2;
             const kH = k.kH;
-            const kmat = texturedLap
-              ? lapSkirtMat(k.style, kH, false)
-              : kneewallMat(k.style, true, false);
-            const band = box(bw, kH, 0.16, kmat, cx, fw + kH / 2, 0);
+            // Lap siding is REAL BOARDS now (lapBoards): the band behind
+            // them is a thin core, so the boards' outer edge lands where the
+            // band's face was (0.08) and the posts still stand proud of it.
+            const lapped = lapBoardH(k.style) > 0;
+            const kmat = lapped
+              ? kneewallMat(k.style, true, false)
+              : texturedLap
+                ? lapSkirtMat(k.style, kH, false)
+                : kneewallMat(k.style, true, false);
+            const band = box(
+              bw,
+              kH,
+              lapped ? 0.08 : 0.16,
+              kmat,
+              cx,
+              fw + kH / 2,
+              0,
+            );
+            if (lapped)
+              g.add(
+                lapBoards(
+                  k.style,
+                  [
+                    [x0, fw],
+                    [x1, fw],
+                    [x1, fw + kH],
+                    [x0, fw + kH],
+                  ],
+                  0.04,
+                  outwardZ,
+                ),
+              );
             // The band deliberately BURIES the per-unit side stiles at z ±0.049
             // — that is how a run reads as one piece. Buried geometry inside a
             // LIT box is shadow-map acne: the stile casts onto the band's own
@@ -1940,7 +2455,7 @@
             );
             // Lap courses (vinyl/hardieboard). kontext/photoreal carry them in
             // the lapSkirtMat texture, so drawn boxes there would double them.
-            if (!texturedLap)
+            if (!texturedLap && !lapped)
               for (const y of lapCourseYs(k.style, 0, kH))
                 g.add(box(bw, 0.08, 0.18, seamMat(k.style), cx, fw + y, 0));
             i = j;
@@ -1971,8 +2486,18 @@
         const railSegs = runsOutside(wallW, existingSpansFt(wall));
         for (const [a, b] of railSegs) {
           g.add(box(b - a, fw, 0.12, fmat, (a + b) / 2, fw / 2, 0)); // bottom perimeter — thin
+          // Open: the strip the rail covered is screen, so the units' mesh
+          // (which stops one frame under unitH) meets the gable/wing mesh.
           g.add(
-            box(b - a, topRailW, 0.12, fmat, (a + b) / 2, unitH - topRailW / 2, 0),
+            box(
+              b - a,
+              topRailW,
+              openTop ? 0.07 : 0.12,
+              openTop ? screenMat() : fmat,
+              (a + b) / 2,
+              unitH - topRailW / 2,
+              0,
+            ),
           ); // top rail
         }
         // Corner mullions are drawn PROUD of the solid kneewall band (0.20 vs the
@@ -1993,29 +2518,29 @@
         const cg1 = Math.max(-endFw[1] + 0.02, cornerGrow[1] || 0);
         // No post where the corner IS an existing pillar -- see pillarEnds.
         if (!pillarEnds[0])
-        g.add(
-          box(
-            endFw[0] + cg0,
-            cornerH,
-            CORNER_D,
-            fmat,
-            (endFw[0] - cg0) / 2,
-            cornerH / 2,
-            0,
-          ),
-        ); // left corner mullion
+          g.add(
+            box(
+              endFw[0] + cg0,
+              cornerH,
+              CORNER_D,
+              fmat,
+              (endFw[0] - cg0) / 2,
+              cornerH / 2,
+              0,
+            ),
+          ); // left corner mullion
         if (!pillarEnds[1])
-        g.add(
-          box(
-            endFw[1] + cg1,
-            cornerH,
-            CORNER_D,
-            fmat,
-            wallW + (cg1 - endFw[1]) / 2,
-            cornerH / 2,
-            0,
-          ),
-        ); // right corner mullion
+          g.add(
+            box(
+              endFw[1] + cg1,
+              cornerH,
+              CORNER_D,
+              fmat,
+              wallW + (cg1 - endFw[1]) / 2,
+              cornerH / 2,
+              0,
+            ),
+          ); // right corner mullion
 
         // Kneewall band END CAPS (glass walls). Adjacent solid kneewalls abut into
         // ONE continuous band by design (see buildPanel), so where that band STOPS
@@ -2075,29 +2600,29 @@
           // posts, continued up the flat base, so two walls meeting at a corner
           // would cross here exactly as they did there.
           if (!pillarEnds[0])
-          g.add(
-            box(
-              endFw[0] + cg0,
-              flatH,
-              0.16,
-              fmat,
-              (endFw[0] - cg0) / 2,
-              cy,
-              0.03,
-            ),
-          ); // corner post — structural
+            g.add(
+              box(
+                endFw[0] + cg0,
+                flatH,
+                0.16,
+                fmat,
+                (endFw[0] - cg0) / 2,
+                cy,
+                0.03,
+              ),
+            ); // corner post — structural
           if (!pillarEnds[1])
-          g.add(
-            box(
-              endFw[1] + cg1,
-              flatH,
-              0.16,
-              fmat,
-              wallW + (cg1 - endFw[1]) / 2,
-              cy,
-              0.03,
-            ),
-          );
+            g.add(
+              box(
+                endFw[1] + cg1,
+                flatH,
+                0.16,
+                fmat,
+                wallW + (cg1 - endFw[1]) / 2,
+                cy,
+                0.03,
+              ),
+            );
         }
 
         // ── Screen-room horizontals ────────────────────────────────────────────
@@ -2156,32 +2681,34 @@
             const kH = knIn > 0 ? (knIn / 12) * hs : wallH * 0.22;
             const style = kn.solidStyle || "panel";
             // kontext/photoreal: photoreal course texture; canny: flat + seam boxes.
-            const texturedLapK =
-              readsPixels();
+            const texturedLapK = readsPixels();
             const kmat = texturedLapK
               ? lapSkirtMat(style, kH)
               : kneewallMat(style, true); // ao: box UVs 0..1
-            // Lap/board reveal: vinyl 4in, hardieboard 8in, panel = smooth (none).
-            // A darker seam line at each reveal so Canny reads the siding courses —
-            // 4in gives twice as many lines as 8in, the visible vinyl↔hardie tell.
-            const boardFt =
-              style === "vinyl" ? 4 / 12 : style === "hardieboard" ? 8 / 12 : 0;
-            // Bold, dark seam lines — the shadow under each lap board — so Canny
-            // has a hard edge to trace and FLUX paints the courses. VINYL needs
-            // MORE contrast than hardieboard, not the same: its base is near-white,
-            // so equal darkening left lighter lines on a white skirt that FLUX
-            // flattened to smooth. Darken vinyl harder than hardie.
-            const seamDark = style === "vinyl" ? 155 : 120;
-            const seamMat = solidMat(darken(kneewallHex(style), seamDark));
+            const boardFt = lapBoardH(style);
             for (const s of segList) {
-              g.add(box(s.w, kH, 0.11, kmat, s.cx, kH / 2, 0)); // skirt
-              if (boardFt > 0 && !texturedLapK) {
-                // Seam lines centred on the plane, deeper than the skirt, so they
-                // read on both faces (the mirrored front wall flips local +z).
-                for (let y = boardFt; y < kH - 1e-3; y += boardFt) {
-                  g.add(box(s.w, 0.08, 0.15, seamMat, s.cx, y, 0));
-                }
-              }
+              if (boardFt > 0) {
+                // Real boards (lapBoards) over a thin core, inside the skirt's
+                // old depth (0.11).
+                g.add(
+                  box(s.w, kH, 0.02, kneewallMat(style, true), s.cx, kH / 2, 0),
+                );
+                const xa = s.cx - s.w / 2,
+                  xb = s.cx + s.w / 2;
+                g.add(
+                  lapBoards(
+                    style,
+                    [
+                      [xa, 0],
+                      [xb, 0],
+                      [xb, kH],
+                      [xa, kH],
+                    ],
+                    0.01,
+                    outwardZ,
+                  ),
+                );
+              } else g.add(box(s.w, kH, 0.11, kmat, s.cx, kH / 2, 0)); // skirt
               g.add(box(s.w, fw * 1.3, 0.17, fmat, s.cx, kH + fw * 0.65, 0)); // cap rail
             }
           }
@@ -2260,6 +2787,14 @@
               mirrored,
               houseAtLocalZero,
               outwardZ,
+              pillarEnds[houseAtLocalZero ? 0 : 1]
+                ? null
+                : {
+                    w: endFw[houseAtLocalZero ? 0 : 1],
+                    // Where the post below stops: the pentagon post above
+                    // runs it to wallH when there is a flat base.
+                    y0: flatH > 0 ? wallH : cornerH,
+                  },
             ),
           );
 
@@ -2299,11 +2834,35 @@
               : contMat;
             for (const [a, b] of fillSegs)
               g.add(
-                box(b - a, fillH, Df, fillMat, (a + b) / 2, wallH + fillH / 2, 0),
+                box(
+                  b - a,
+                  fillH,
+                  Df,
+                  fillMat,
+                  (a + b) / 2,
+                  wallH + fillH / 2,
+                  0,
+                ),
               );
+            const fillLap = isSolid && lapBoardH(gg.solidStyle) > 0;
+            if (fillLap)
+              for (const [a, b] of fillSegs)
+                g.add(
+                  lapBoards(
+                    gg.solidStyle,
+                    [
+                      [a, wallH],
+                      [b, wallH],
+                      [b, wallH + fillH],
+                      [a, wallH + fillH],
+                    ],
+                    Df / 2,
+                    outwardZ,
+                  ),
+                );
             // Lap-siding courses on a solid under-existing infill (clipped to the
             // roofline in post like the fill itself).
-            if (isSolid) {
+            if (isSolid && !fillLap) {
               const style = gg.solidStyle || "panel";
               const sm = seamMat(style);
               for (const y of lapCourseYs(style, wallH, wallH + fillH))
@@ -2314,7 +2873,15 @@
             // Walls-only: seamless continuation, no accent above the header.
             for (const [a, b] of fillSegs)
               g.add(
-                box(b - a, fillH, Df, contMat, (a + b) / 2, wallH + fillH / 2, 0),
+                box(
+                  b - a,
+                  fillH,
+                  Df,
+                  contMat,
+                  (a + b) / 2,
+                  wallH + fillH / 2,
+                  0,
+                ),
               );
           }
           // Single SLIM header beam at the eave, both flavours (replaces the
@@ -2388,6 +2955,11 @@
           : gableGlass && glassType === "solid"
             ? kneewallMat(gableGlass.solidStyle || "panel")
             : shingleMat(shHex);
+        // Gable/wing glass looks at the ceiling and the sky, not into the room
+        // the way wall glass does, so at the wall panes' opacity it read paler
+        // and more see-through than the walls below it (user, 2026-10-20).
+        // The viewer gives it its own opacity (viewerFinish).
+        if (isGlass && !isScreen) faceMat.userData.isGableGlass = true;
         const face = new THREE.Mesh(new THREE.ShapeGeometry(shape), faceMat);
         face.position.z = 0.05;
         face.castShadow = true;
@@ -2400,7 +2972,25 @@
         // panel (kneewallMat), not screen mesh, so the courses draw even in a screen
         // room — the old `!isScreen` guard wrongly left screen solid gables flat
         // (vinyl/hardieboard indistinguishable from panel — user report).
-        if (glassType === "solid") {
+        if (glassType === "solid" && lapBoardH(gableGlass.solidStyle) > 0) {
+          // Real boards on the outside face (lapBoards), inside the frame.
+          const out = mirrored ? -1 : 1;
+          const pts = [
+            [0, baseY],
+            [wallW, baseY],
+          ];
+          if (flatH > 0) pts.push([wallW, wallH]);
+          pts.push([peakX, peakY]);
+          if (flatH > 0) pts.push([0, wallH]);
+          g.add(
+            lapBoards(
+              gableGlass.solidStyle,
+              clipSlab(pts, fw, wallW - fw, 0),
+              0.05 * out,
+              out,
+            ),
+          );
+        } else if (glassType === "solid") {
           const style = gableGlass.solidStyle || "panel";
           const sm = seamMat(style);
           for (const y of lapCourseYs(style, baseY, peakY)) {
@@ -2455,19 +3045,34 @@
 
         const fmat = frameMat(fc);
 
+        // Every gable member stops JUST under the roof, not on it. On the line
+        // their tops were coplanar with the shingles and showed through them
+        // as white streaks along both rakes and dots along the ridge (user,
+        // 2026-10-20). They then stopped a whole ROOF_T (0.16ft, 2in) under
+        // it, and the roof is a zero-thickness plane there, so from below the
+        // eave you saw gable glass through a 2in strip between the rake board
+        // and the roof: the roof looked like it was floating (user,
+        // 2026-10-22). 0.03ft (3/8in) clears the plane and reads as attached;
+        // the viewer also pulls the roof forward on depth ties (viewerLook).
+        // Measured from the roof AFTER buildRoof's gableLift raised it.
+        const UNDER = 0.03 - gableLift(gH, peakX);
         const slopeY = (x) =>
-          x <= peakX
+          (x <= peakX
             ? wallH + (gH / peakX) * x
-            : wallH + (gH / peakX) * (wallW - x);
+            : wallH + (gH / peakX) * (wallW - x)) - UNDER;
         // Gable pane dividers sit DIRECTLY ABOVE the wall's unit dividers, so every
         // gable mullion lines up with the frame/post beneath it (user request — the
         // even-by-count spacing drifted off the units). One mullion per wall
         // divider; the one nearest the peak centre is the beefy king, the rest are
         // decorative pane dividers. MUST mirror the 2D GableGlassShape (WallBuilder).
-        const gKingW = kingPostW(fw); // one knob — see kingPostW at top of script
-        const gDecorW = fw * 1.4; // decorative pane divider — a bit wider (user req)
+        // 4in/6in: every mullion is the wall's own post width (see POST_MULT).
+        const gKingW = GLASS_SYS ? unitPostW(fw) : kingPostW(fw);
+        const gDecorW = GLASS_SYS ? unitPostW(fw) : fw * 1.4;
+        const [gpd, gpz] = postDZ(mirrored ? -1 : 1);
         let mullions = []; // { x, w }
-        if (isGlass) {
+        // A SOLID gable shows its panes too (user, 2026-10-20: the pane count
+        // has to show whatever the material), like buildWing and the 2D.
+        if (gableGlass) {
           // Panes == units → every unit divider (1:1 aligned); otherwise → even
           // symmetric spacing. See gablePaneDividers.
           const chosen = gablePaneDividers(dividers, wallW, gableGlass);
@@ -2499,7 +3104,22 @@
           // Depth CENTRED on the gable face plane (z=0.05) and thicker than it, so
           // the mullion stands proud on both faces — the front wall is mirrored, so
           // a shallow +z offset would sink these behind the tinted glass.
-          g.add(box(m.w, h, 0.16, fmat, m.x, baseY + h / 2, 0.05));
+          // The wall's posts are 0.16 deep centred on z 0.03 (buildWall); at
+          // 0.05 the king post stood 0.02 proud of the post it continues.
+          if (GLASS_SYS)
+            g.add(
+              slopedPost(
+                m.x - m.w / 2,
+                m.x + m.w / 2,
+                baseY,
+                slopeY,
+                gpd,
+                fmat,
+                gpz,
+                [peakX],
+              ),
+            );
+          else g.add(box(m.w, h, gpd, fmat, m.x, baseY + h / 2, gpz));
         }
         // (No separate gable sill — the wall's own top frame rail already sits
         // here. A second bar stacked on it made a double-thick band; one rail
@@ -2527,48 +3147,35 @@
         const rakeH = fw * 1.1;
         const rakeNX = (rakeH / 2) * Math.sin(lAng);
         const rakeNY = (rakeH / 2) * Math.cos(lAng);
+        // Rake boards in the posts' plane and depth too, so the king post
+        // meets them flush instead of standing proud of them.
         const lEdge = box(
           lLen,
           rakeH,
-          D,
+          0.16,
           eMat,
           peakX / 2 + rakeNX,
-          wallH + gH / 2 - rakeNY,
-          0.06,
+          wallH + gH / 2 - rakeNY - UNDER,
+          0.03,
         );
         lEdge.rotation.z = lAng;
         g.add(lEdge);
         const rEdge = box(
           lLen,
           rakeH,
-          D,
+          0.16,
           eMat,
           peakX + peakX / 2 - rakeNX,
-          wallH + gH / 2 - rakeNY,
-          0.06,
+          wallH + gH / 2 - rakeNY - UNDER,
+          0.03,
         );
         rEdge.rotation.z = -lAng;
         g.add(rEdge);
 
-        // Peak cap. Same rule as the mullions: it is fw*3 wide and centred on
-        // the apex, so topping it at peakY put its two outer corners above a
-        // roof that has already fallen away by then.
-        {
-          const capW = fw * 3,
-            capH = fw * 0.4,
-            capTop = slopeY(peakX + capW / 2);
-          g.add(
-            box(
-              capW,
-              capH,
-              0.08,
-              solidMat(darken(shHex, 15)),
-              peakX,
-              capTop - capH / 2,
-              0.07,
-            ),
-          );
-        }
+        // NO peak cap (removed 2026-10-20). It covered the joint where thin
+        // rake boards met; they are now the posts' own depth and meet the king
+        // post flush under the roof, and the cap was left hanging as a dark
+        // block at the apex.
         return g;
       }
 
@@ -2587,6 +3194,9 @@
         // Which local z-face is outward — see buildWall. The backing plate below
         // has to sit BEHIND the wing, and on wall C `mirrored` put it in front.
         outwardZ = mirrored ? -1 : 1,
+        // The wall's own HOUSE-END post ({w, y0}: its width, and where it
+        // stops), continued up to the roof. null draws none.
+        endPost = null,
       ) {
         // Studio shed-roof WING: right-triangle fill between the SIDE wall's top
         // and the sloping roof — rise = wallW*0.08 (matching buildRoof's slope,
@@ -2603,18 +3213,30 @@
         // wing tall at the outside and low at the house, mirroring wall A instead
         // of matching it (user report on a real 3-wall composite).
         const g = new THREE.Group();
-        const houseHigh = houseAtLocalZero === undefined ? !mirrored : houseAtLocalZero;
+        const houseHigh =
+          houseAtLocalZero === undefined ? !mirrored : houseAtLocalZero;
         const hiX = houseHigh ? 0 : wallW;
         // Must match buildRoof's studio slope exactly, or the wing and the roof
         // it fills under disagree.
-        const rise = ROOF_RISE > 0 ? ROOF_RISE : wallW * 0.08;
+        //
+        // ON A JOGGED SIDE WALL THE WING IS PART OF THE FULL ONE (user,
+        // 2026-10-20, session "Hailey draft": the shorter wall C's wing rose
+        // to the full mount height over 8 ft and stuck out through a roof
+        // that falls over 12). The roof falls over ROOF_DEPTH, and this wall
+        // starts `depth - wallW` forward of the house, so its high end is
+        // the roof's height THERE: the same slope as the long side's wing,
+        // cut off where this wall ends. Equal sides: depth == wallW, so
+        // nothing changes.
+        const depth = ROOF_DEPTH > wallW ? ROOF_DEPTH : wallW;
+        const fullRise = ROOF_RISE > 0 ? ROOF_RISE : depth * 0.08;
+        const rise = (fullRise * wallW) / depth;
         // ...including the lift that clears the roof off the wall's outer face.
         // The wing fills up to the roof's UNDERSIDE, so a wing that does not
         // follow leaves a slit of sky along its whole top edge — the same
         // amount, and the same eave, as the white line the lift removes.
         // tan(pAng) is rise/depth and a side wall's own width IS that depth,
         // which is the equality this function already relies on above.
-        const lift = wallW > 0 ? (CORNER_D * rise) / wallW : 0;
+        const lift = depth > 0 ? (CORNER_D * fullRise) / depth : 0;
         // Same deal as buildGable: flatH drops the base below the eave (that
         // height came off the wall's units), so the right triangle becomes a
         // right trapezoid instead of growing the structure taller.
@@ -2642,6 +3264,11 @@
           : gableGlass && glassType === "solid"
             ? kneewallMat(gableGlass.solidStyle || "panel")
             : shingleMat(shHex);
+        // Gable/wing glass looks at the ceiling and the sky, not into the room
+        // the way wall glass does, so at the wall panes' opacity it read paler
+        // and more see-through than the walls below it (user, 2026-10-20).
+        // The viewer gives it its own opacity (viewerFinish).
+        if (isGlass && !isScreen) faceMat.userData.isGableGlass = true;
         const face = new THREE.Mesh(new THREE.ShapeGeometry(shape), faceMat);
         face.position.z = 0.05;
         face.castShadow = true;
@@ -2653,7 +3280,29 @@
         // Solid wing = real siding panel (not screen mesh), so courses draw even in
         // a screen room (dropped the old `!isScreen` guard — user report: screen
         // solid wings rendered flat, vinyl/hardieboard indistinguishable).
-        if (glassType === "solid") {
+        if (glassType === "solid" && lapBoardH(gableGlass.solidStyle) > 0) {
+          const pts = houseHigh
+            ? [
+                [0, baseY],
+                [wallW, baseY],
+                [wallW, wallH + lift],
+                [0, wallH + rise + lift],
+              ]
+            : [
+                [0, baseY],
+                [wallW, baseY],
+                [wallW, wallH + rise + lift],
+                [0, wallH + lift],
+              ];
+          g.add(
+            lapBoards(
+              gableGlass.solidStyle,
+              clipSlab(pts, fw, wallW - fw, 0),
+              0.05 * outwardZ,
+              outwardZ,
+            ),
+          );
+        } else if (glassType === "solid") {
           const style = gableGlass.solidStyle || "panel";
           const sm = seamMat(style);
           console.log(
@@ -2706,9 +3355,44 @@
         for (const mx of wingMx) {
           // Lower edge again: these are fw*3 wide on a sloping top, so a
           // centreline height leaves the downhill corner proud of the roof.
-          const h = Math.min(slopeY(mx - fw * 1.5), slopeY(mx + fw * 1.5)) - baseY;
+          // 4in/6in: the wall post's own width and depth (see POST_MULT).
+          const mw = GLASS_SYS ? unitPostW(fw) : fw * 3.0;
+          const [md, mz] = GLASS_SYS ? postDZ(outwardZ) : [0.16, outwardZ * 0.05];
+          const h = Math.min(slopeY(mx - mw / 2), slopeY(mx + mw / 2)) - baseY;
           if (h < 0.18) continue;
-          g.add(box(fw * 3.0, h, 0.16, fmat, mx, baseY + h / 2, 0.05));
+          if (GLASS_SYS)
+            // Just UNDER the roof: on the plane exactly, the top z-fought through it.
+            g.add(
+              slopedPost(
+                mx - mw / 2,
+                mx + mw / 2,
+                baseY,
+                (x) => slopeY(x) - 0.06,
+                md,
+                fmat,
+                mz,
+              ),
+            );
+          else g.add(box(mw, h, md, fmat, mx, baseY + h / 2, mz));
+        }
+        // THE HOUSE-END POST RUNS UP TO THE ROOF (user, 2026-10-28: on a screen
+        // room the wall's end post stopped at the wall top and the wing above
+        // it had no edge, plain in the 3D viewer). Same width and depth as that
+        // post, starting where it stops, so the two read as one member and
+        // share no volume. Just under the roof, like the mullions.
+        if (endPost && endPost.w > 0) {
+          const ex0 = hiX === 0 ? 0 : wallW - endPost.w;
+          g.add(
+            slopedPost(
+              ex0,
+              ex0 + endPost.w,
+              endPost.y0,
+              (x) => slopeY(x) - 0.06,
+              CORNER_D,
+              fmat,
+              0,
+            ),
+          );
         }
         // NO rake trim along the sloped top edge. A bar there closes the wing
         // triangle into a bounded outline, which (1) the AI repaint reads as a
@@ -2786,20 +3470,91 @@
        * gable's eaves TAPER (full overhang at the front, flush at the house),
        * and a rake runs diagonally in two axes at once.
        */
-      function edgeBar(a, b, mat, t = ROOF_T) {
+      //
+      // `c` is any other point on the SLOPE this edge belongs to. With it the
+      // bar HANGS UNDER the roof surface, its top face in the slope's plane,
+      // so the shingles run out to the very edge and the bar is the roof's
+      // thickness below them (user, 2026-10-20: the slope "doesn't come down
+      // and connect with the overhangs ... there's a gap"). Centred on the
+      // edge, half of each bar stood ABOVE the shingles as a curb, the
+      // shingles read as sunk in a tray, and two bars met at a corner in an
+      // X. It also runs t/2 past each end so two bars in one plane meet in a
+      // filled corner. Without `c` (the ridge) it stays centred: a ridge cap
+      // does sit on top.
+      function edgeBar(a, b, mat, t = ROOF_T, c = null) {
         const va = new THREE.Vector3(a[0], a[1], a[2]);
         const vb = new THREE.Vector3(b[0], b[1], b[2]);
         const dir = new THREE.Vector3().subVectors(vb, va);
         const len = dir.length();
         if (!(len > 1e-6)) return null;
-        const m = new THREE.Mesh(new THREE.BoxGeometry(len, t, t), mat);
-        m.position.copy(va).add(vb).multiplyScalar(0.5);
-        m.quaternion.setFromUnitVectors(
-          new THREE.Vector3(1, 0, 0),
-          dir.normalize(),
+        dir.normalize();
+        const mid = va.clone().add(vb).multiplyScalar(0.5);
+        if (!c) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(len, t, t), mat);
+          m.position.copy(mid);
+          m.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+          m.castShadow = m.receiveShadow = true;
+          return m;
+        }
+        const n = new THREE.Vector3()
+          .subVectors(new THREE.Vector3(c[0], c[1], c[2]), va)
+          .cross(dir)
+          .normalize();
+        if (n.y < 0) n.negate();
+        const side = new THREE.Vector3().crossVectors(dir, n);
+        const m = new THREE.Mesh(new THREE.BoxGeometry(len + t, t, t), mat);
+        m.quaternion.setFromRotationMatrix(
+          new THREE.Matrix4().makeBasis(dir, n, side),
         );
+        m.position.copy(mid).addScaledVector(n, -t / 2);
         m.castShadow = m.receiveShadow = true;
         return m;
+      }
+
+      // A RIDGE CAP: a strip lying ON each slope, folded over the ridge, the
+      // way cap shingles are. The old ridge was a square bar centred on the
+      // peak, which stood up as a lump and met the rakes in a stepped notch
+      // (user, 2026-10-20). `c1`/`c2` are points on the two slopes. Same
+      // length and end overhang as the rake bars it meets.
+      function ridgeCap(a, b, c1, c2, mat, w = 0.42, th = 0.05) {
+        const g = new THREE.Group();
+        const va = new THREE.Vector3(a[0], a[1], a[2]);
+        const vb = new THREE.Vector3(b[0], b[1], b[2]);
+        const dir = new THREE.Vector3().subVectors(vb, va);
+        const len = dir.length();
+        if (!(len > 1e-6)) return g;
+        dir.normalize();
+        const mid = va.clone().add(vb).multiplyScalar(0.5);
+        for (const c of [c1, c2]) {
+          const vc = new THREE.Vector3(c[0], c[1], c[2]);
+          const n = new THREE.Vector3()
+            .subVectors(vc, va)
+            .cross(dir)
+            .normalize();
+          if (n.y < 0) n.negate();
+          // In-plane, perpendicular to the ridge, pointing down this slope.
+          const down = new THREE.Vector3().crossVectors(n, dir).normalize();
+          if (down.dot(new THREE.Vector3().subVectors(vc, va)) < 0)
+            down.negate();
+          const m = new THREE.Mesh(
+            new THREE.BoxGeometry(len + ROOF_T, th, w),
+            mat,
+          );
+          m.quaternion.setFromRotationMatrix(
+            new THREE.Matrix4().makeBasis(
+              dir,
+              n,
+              new THREE.Vector3().crossVectors(dir, n),
+            ),
+          );
+          m.position
+            .copy(mid)
+            .addScaledVector(down, w / 2 - 0.02)
+            .addScaledVector(n, th / 2);
+          m.castShadow = m.receiveShadow = true;
+          g.add(m);
+        }
+        return g;
       }
 
       function buildRoof(
@@ -2887,35 +3642,36 @@
             quad(rA, rB, [-OH, wallH, z1], [xL0, wallH, z0], darken(shHex, 25)),
           );
           g.add(
-            quad(
-              rA,
-              rB,
-              [wallW_C + OH, wallH, z1],
-              [xR0, wallH, z0],
-              shHex,
-            ),
+            quad(rA, rB, [wallW_C + OH, wallH, z1], [xR0, wallH, z0], shHex),
           );
           // White fascia boards under the eaves, SLANTED to follow the tapered
           // eave edge (front overhang → flush at the house, z 0..z1).
-          const fascia = (xNear, xFar) => {
+          // The board sits UNDER the roof with its outer face on the roof's
+          // edge line, so the edge bar overhangs it like a drip edge. It was
+          // 0.4 thick and centred on that line, so half of it stuck out past
+          // the roof and its top showed as a white ledge beside the shingles
+          // (user, 2026-10-20: the roof "doesn't connect with the overhangs").
+          const fascia = (xNear, xFar, inward) => {
             const dx = xFar - xNear,
               len = Math.sqrt(dx * dx + z1 * z1),
+              th = Math.atan2(dx, z1),
+              T = 0.12,
               bar = box(
-                0.4,
+                T,
                 0.4,
                 len,
                 fmat,
-                (xNear + xFar) / 2,
-                wallH - 0.2,
-                z1 / 2,
+                (xNear + xFar) / 2 + inward * (T / 2) * Math.cos(th),
+                wallH - 0.26, // top inside the edge bar, not level with its top
+                z1 / 2 - inward * (T / 2) * Math.sin(th),
               );
-            bar.rotation.y = Math.atan2(dx, z1);
+            bar.rotation.y = th;
             return bar;
           };
           // A cover's eave boards are buildCover's, hung from the real roof edge.
           if (!roofOnly) {
-            g.add(fascia(0, -OH));
-            g.add(fascia(wallW_C, wallW_C + OH));
+            g.add(fascia(0, -OH, 1));
+            g.add(fascia(wallW_C, wallW_C + OH, -1));
           }
 
           // Thickness. The ridge runs along Z; the eaves taper from full
@@ -2925,12 +3681,19 @@
           // The house-side triangle gets none — it dies into the wall.
           {
             const em = roofEdgeMat();
-            const eaveL = [[xL0, wallH, z0], [-OH, wallH, z1]];
-            const eaveR = [[xR0, wallH, z0], [wallW_C + OH, wallH, z1]];
-            for (const [a, b] of [eaveL, eaveR]) g.add(edgeBar(a, b, em));
-            g.add(edgeBar(rA, rB, em)); // ridge cap
-            g.add(edgeBar(rB, eaveL[1], em)); // front rake, left
-            g.add(edgeBar(rB, eaveR[1], em)); // front rake, right
+            const eaveL = [
+              [xL0, wallH, z0],
+              [-OH, wallH, z1],
+            ];
+            const eaveR = [
+              [xR0, wallH, z0],
+              [wallW_C + OH, wallH, z1],
+            ];
+            for (const [a, b] of [eaveL, eaveR])
+              g.add(edgeBar(a, b, em, ROOF_T, rB));
+            g.add(ridgeCap(rA, rB, eaveL[0], eaveR[0], em));
+            g.add(edgeBar(rB, eaveL[1], em, ROOF_T, eaveL[0])); // front rake, left
+            g.add(edgeBar(rB, eaveR[1], em, ROOF_T, eaveR[0])); // front rake, right
           }
         } else if (roofStyle === "gable") {
           const gH = ROOF_RISE > 0 ? ROOF_RISE : wallH * 0.42,
@@ -2968,6 +3731,14 @@
           );
           rm.castShadow = rm.receiveShadow = true;
           g.add(rm);
+          // WHERE THE SHINGLES ACTUALLY END. Each slope runs OH further ALONG
+          // ITS OWN PITCH, so the eave tip is OH*cos out and OH*sin BELOW
+          // wallH. The edge bars and fascia sat at (OH out, wallH): on the
+          // slope at the ridge and further off it all the way down, so the
+          // shingles looked sunk below the rake trim, worst at the eaves
+          // (user, 2026-10-20, circled).
+          const eZ = OH * Math.cos(pAng),
+            eY = wallH - OH * Math.sin(pAng);
           // No white ridge bar on top — real shingles have none, and it made the
           // AI paint a white stripe across the roof. Instead, white FASCIA boards
           // hang just BELOW the brown roof eaves (front + house side), giving the
@@ -2979,8 +3750,8 @@
               0.12,
               fmat,
               wallW_C / 2,
-              wallH - 0.2,
-              -OH,
+              eY - 0.26, // top inside the edge bar, not level with its top
+              -eZ + 0.06, // outer face ON the roof edge, under the edge bar
             ),
           );
           g.add(
@@ -2990,8 +3761,8 @@
               0.12,
               fmat,
               wallW_C / 2,
-              wallH - 0.2,
-              wallW_B + OH,
+              eY - 0.26,
+              wallW_B + eZ - 0.06,
             ),
           );
 
@@ -3002,15 +3773,37 @@
             const em = roofEdgeMat();
             const xL = -OH,
               xR = wallW_C + OH,
-              zH = -OH, // house-side eave
-              zF = wallW_B + OH, // front eave
+              zH = -eZ, // house-side eave
+              zF = wallW_B + eZ, // front eave
               peak = wallH + gH;
-            g.add(edgeBar([xL, peak, ridgeZ], [xR, peak, ridgeZ], em)); // ridge
-            g.add(edgeBar([xL, wallH, zH], [xR, wallH, zH], em)); // house eave
-            g.add(edgeBar([xL, wallH, zF], [xR, wallH, zF], em)); // front eave
+            g.add(
+              ridgeCap(
+                [xL, peak, ridgeZ],
+                [xR, peak, ridgeZ],
+                [xL, eY, zH],
+                [xL, eY, zF],
+                em,
+              ),
+            );
+            const top = [xL, peak, ridgeZ];
+            g.add(edgeBar([xL, eY, zH], [xR, eY, zH], em, ROOF_T, top)); // house eave
+            g.add(edgeBar([xL, eY, zF], [xR, eY, zF], em, ROOF_T, top)); // front eave
             for (const x of [xL, xR]) {
-              g.add(edgeBar([x, wallH, zH], [x, peak, ridgeZ], em)); // rake up
-              g.add(edgeBar([x, peak, ridgeZ], [x, wallH, zF], em)); // rake down
+              const o = x === xL ? xR : xL;
+              g.add(
+                edgeBar([x, eY, zH], [x, peak, ridgeZ], em, ROOF_T, [
+                  o,
+                  eY,
+                  zH,
+                ]),
+              ); // rake up
+              g.add(
+                edgeBar([x, peak, ridgeZ], [x, eY, zF], em, ROOF_T, [
+                  o,
+                  eY,
+                  zF,
+                ]),
+              ); // rake down
             }
           }
         } else {
@@ -3091,13 +3884,25 @@
             const eY = wallH - OH * Math.sin(pAng);
             const xL = -OH,
               xR = width + OH;
-            sg.add(edgeBar([xL, eY, eZ], [xR, eY, eZ], em)); // front eave
+            sg.add(
+              edgeBar([xL, eY, eZ], [xR, eY, eZ], em, ROOF_T, [
+                xL,
+                wallH + slope,
+                0,
+              ]),
+            ); // front eave
             // Rakes. Centred ON the plane's edge, so they hang only ROOF_T/2
             // (~1in) below it — buildCover's rake boards sit 0.45ft proud and
             // slice a solid wing from an oblique angle (2026-09-06); an inch
             // cannot.
             for (const x of [xL, xR])
-              sg.add(edgeBar([x, wallH + slope, 0], [x, eY, eZ], em));
+              sg.add(
+                edgeBar([x, wallH + slope, 0], [x, eY, eZ], em, ROOF_T, [
+                  x === xL ? xR : xL,
+                  eY,
+                  eZ,
+                ]),
+              );
           }
 
           if (alongX) {
@@ -3181,6 +3986,13 @@
             );
           }
         }
+        if (roofStyle === "gable" && !roofOnly) {
+          const gHr = ROOF_RISE > 0 ? ROOF_RISE : wallH * 0.42;
+          g.position.y = gableLift(
+            gHr,
+            gableOnFront ? wallW_C / 2 : wallW_B / 2,
+          );
+        }
         return g;
       }
 
@@ -3200,11 +4012,20 @@
       //   gable   ridge along Z at x = wallW_C/2, peak wallH + rise, both slopes
       //           falling to wallH at x=0 and x=wallW_C.
       // Get either backwards and the ceiling floats through the roof.
-      function buildCover(wallW_B, wallW_C, wallH, isGable, fc, frameWFt, opts) {
+      function buildCover(
+        wallW_B,
+        wallW_C,
+        wallH,
+        isGable,
+        fc,
+        frameWFt,
+        opts,
+      ) {
         const g = new THREE.Group();
         g.userData.isCover = true; // viewerLook: this cover has its own ceiling
         const fmat = frameMat(fc);
-        const rise = ROOF_RISE > 0 ? ROOF_RISE : wallH * (isGable ? 0.42 : 0.08);
+        const rise =
+          ROOF_RISE > 0 ? ROOF_RISE : wallH * (isGable ? 0.42 : 0.08);
         // A post has to read as a post rather than a wire at 25ft.
         const postW = Math.max(frameWFt || 0, 0.42);
         // The beam the posts carry, and what the eave lands on. Deeper than the
@@ -3347,7 +4168,8 @@
           let f = Math.max(3, opts.frontPosts | 0);
           if (f % 2 === 0) f += 1;
           for (let i = 1; i < f - 1; i++)
-            if (2 * i !== f - 1) postSpots.push([(wallW_C * i) / (f - 1), wallW_B]);
+            if (2 * i !== f - 1)
+              postSpots.push([(wallW_C * i) / (f - 1), wallW_B]);
           // The CENTRE post at the gable end, under the peak. Pushed LAST:
           // COVER_POSTS reads it from there.
           postSpots.push([ridgeX, wallW_B]);
@@ -3359,7 +4181,10 @@
         COVER_POSTS = [];
         postSpots.forEach(([x, z], i) => {
           const m = box(postW, postH, postW, fmat, x, postH / 2, z);
-          COVER_POSTS.push({ mesh: m, centre: isGable && i === postSpots.length - 1 });
+          COVER_POSTS.push({
+            mesh: m,
+            centre: isGable && i === postSpots.length - 1,
+          });
           g.add(m);
         });
 
@@ -3413,7 +4238,15 @@
             [wallW_C + OH, -1],
           ])
             g.add(
-              box(T, FASCIA_H, zEnd, fmat, xOut + sgn * (T / 2), wallH - FASCIA_H / 2, zEnd / 2),
+              box(
+                T,
+                FASCIA_H,
+                zEnd,
+                fmat,
+                xOut + sgn * (T / 2),
+                wallH - FASCIA_H / 2,
+                zEnd / 2,
+              ),
             );
           // Front rakes: eave tip to the peak, at the ROOF's pitch, hung below
           // the slope line along its normal (top edge ON the line).
@@ -3428,7 +4261,11 @@
           ]) {
             const mx = (x0 + ridgeX) / 2,
               my = (wallH + peakY) / 2;
-            const bar = box(len, FASCIA_H, T, fmat,
+            const bar = box(
+              len,
+              FASCIA_H,
+              T,
+              fmat,
               mx + sgn * (FASCIA_H / 2) * Math.sin(a),
               my - (FASCIA_H / 2) * Math.cos(a),
               zR,
@@ -3439,7 +4276,15 @@
         } else {
           // Front fascia: outer face at the roof's front tip, top on the tip.
           g.add(
-            box(wallW_C + OH * 2, FASCIA_H, T, fmat, ridgeX, tipY - FASCIA_H / 2, tipZ - T / 2),
+            box(
+              wallW_C + OH * 2,
+              FASCIA_H,
+              T,
+              fmat,
+              ridgeX,
+              tipY - FASCIA_H / 2,
+              tipZ - T / 2,
+            ),
           );
           // Side rakes: at the ROOF's pitch, house to the front tip, top edge
           // on the slope line. Not where a wing already closes that side --
@@ -3450,7 +4295,11 @@
             [wallW_C + OH, -1, opts.wingRight],
           ]) {
             if (hasWing) continue;
-            const bar = box(T, FASCIA_H, len, fmat,
+            const bar = box(
+              T,
+              FASCIA_H,
+              len,
+              fmat,
               xOut + sgn * (T / 2),
               (roofY(0) + tipY) / 2 - (FASCIA_H / 2) * Math.cos(studioPitch),
               tipZ / 2 - (FASCIA_H / 2) * Math.sin(studioPitch),
@@ -3460,8 +4309,23 @@
           }
         }
 
-        const solidM =
-          opts.solidStyle === "panel"
+        // Vinyl/hardieboard panels carry REAL boards (lapBoards) over a plain
+        // backing; the backing is what the room's inside sees.
+        const coverLap = lapBoardH(opts.solidStyle) > 0;
+        const coverBoards = (poly, at) => {
+          const b = lapBoards(opts.solidStyle, poly, 0, 1);
+          const holder = new THREE.Group();
+          holder.add(b);
+          at(holder);
+          g.add(holder);
+        };
+        const solidM = coverLap
+          ? (() => {
+              const m = kneewallMat(opts.solidStyle, false, false);
+              m.side = THREE.DoubleSide;
+              return m;
+            })()
+          : opts.solidStyle === "panel"
             ? new THREE.MeshStandardMaterial({
                 color: kneewallHex("panel"),
                 roughness: 0.8,
@@ -3508,6 +4372,17 @@
               (p) => [p[0] / wallW_C, (p[1] - wallH) / rise],
             ),
           );
+          if (coverLap)
+            coverBoards(
+              [
+                [0, wallH],
+                [wallW_C, wallH],
+                [ridgeX, peakY],
+              ],
+              (h) => {
+                h.position.z = zf;
+              },
+            );
         } else if (!isGable) {
           // Studio side triangle: high at the house, low at the front. x=0 is
           // the LEFT side seen from the yard.
@@ -3552,6 +4427,21 @@
                 (p) => [p[2] / wallW_B, (p[1] - yBot) / rise],
               ),
             );
+            // Local x runs along world z here (rotation.y = -PI/2 sends local
+            // +z to world -x), so the left wing faces out on local +z.
+            if (coverLap)
+              coverBoards(
+                [
+                  [zB, yBot],
+                  [wallW_B, wallH],
+                  [zB, wallH + rise],
+                ],
+                (h) => {
+                  h.rotation.y = -Math.PI / 2;
+                  h.position.x = xf;
+                  if (x !== 0) h.scale.z = -1;
+                },
+              );
           }
         }
 
@@ -3571,8 +4461,18 @@
             // down the post's outer face, ground to the elbow
             g.add(box(dsW, topY, dsW, fmat, x, topY / 2, z));
             // elbow from the post face out to the gutter's centre line
-            const ex = xOut - x, ez = zOut - z, el = Math.hypot(ex, ez);
-            const e = box(el + dsW, dsW, dsW, fmat, (x + xOut) / 2, topY, (z + zOut) / 2);
+            const ex = xOut - x,
+              ez = zOut - z,
+              el = Math.hypot(ex, ez);
+            const e = box(
+              el + dsW,
+              dsW,
+              dsW,
+              fmat,
+              (x + xOut) / 2,
+              topY,
+              (z + zOut) / 2,
+            );
             e.rotation.y = -Math.atan2(ez, ex);
             g.add(e);
           };
@@ -3584,13 +4484,25 @@
               [wallW_C + OH, 1, wallW_C],
             ]) {
               const gx = xOut + sgn * (GW / 2);
-              g.add(box(GW, GUT, zLen, fmat, gx, wallH - 0.05 - GUT / 2, zLen / 2));
+              g.add(
+                box(GW, GUT, zLen, fmat, gx, wallH - 0.05 - GUT / 2, zLen / 2),
+              );
               const px = xPost + sgn * (postW / 2 + dsW / 2);
               spout(px, wallW_B, gx, wallW_B, wallH - 0.05 - GUT);
             }
           } else {
             const gz = tipZ + GW / 2;
-            g.add(box(wallW_C + OH * 2, GUT, GW, fmat, ridgeX, tipY - 0.05 - GUT / 2, gz));
+            g.add(
+              box(
+                wallW_C + OH * 2,
+                GUT,
+                GW,
+                fmat,
+                ridgeX,
+                tipY - 0.05 - GUT / 2,
+                gz,
+              ),
+            );
             for (const x of [0, wallW_C]) {
               const pz = wallW_B + postW / 2 + dsW / 2;
               spout(x, pz, x, gz, tipY - 0.05 - GUT);
@@ -3738,7 +4650,7 @@
         ctx.fillRect(0, 0, 64, 512);
         const tex = new THREE.CanvasTexture(c);
         tex.mapping = THREE.EquirectangularReflectionMapping;
-        tex.encoding = THREE.sRGBEncoding;
+        srgbTex(tex);
         return tex;
       }
 
@@ -3864,6 +4776,89 @@
         return { composite, mask };
       }
 
+      // ── Siding colour correction (being tested, 2026-10-27) ────────────────
+      // The rep tapped the house's siding, and the light rig lifts and warms a
+      // mid colour on the way to the picture (measured dE 12-19 on 4 of 10
+      // jobs). So measure what the siding LANDED as and scale it, in linear
+      // light, onto what was tapped. Multiplicative, so the courses' shading
+      // and the sun/shade split between walls survive. Same as the one
+      // correction pass in tools/siding_sample.py that got 9 of 10 within dE 6.
+      async function correctSiding(compositeURL, sidingMaskURL, hex, W, H) {
+        const load = (src) =>
+          new Promise((res, rej) => {
+            const im = new Image();
+            im.onload = () => res(im);
+            im.onerror = rej;
+            im.src = src;
+          });
+        const [comp, mask] = await Promise.all([
+          load(compositeURL),
+          load(sidingMaskURL),
+        ]);
+        const cnv = (img) => {
+          const c = document.createElement("canvas");
+          c.width = W;
+          c.height = H;
+          const x = c.getContext("2d");
+          x.drawImage(img, 0, 0, W, H);
+          return [c, x];
+        };
+        const [cc, cx] = cnv(comp);
+        const [, mx] = cnv(mask);
+        const cd = cx.getImageData(0, 0, W, H);
+        const md = mx.getImageData(0, 0, W, H).data;
+        // What it landed as: the median of the siding pixels after dropping
+        // the darkest and brightest fifth (course shadows, lit lips), the same
+        // rule the tap itself uses (utils/sidingColor.ts patchColor).
+        const px = [];
+        for (let i = 0; i < md.length; i += 4) if (md[i] > 250) px.push(i);
+        if (px.length < 200) return compositeURL;
+        const luma = (i) =>
+          cd.data[i] * 0.299 + cd.data[i + 1] * 0.587 + cd.data[i + 2] * 0.114;
+        px.sort((a, b) => luma(a) - luma(b));
+        const mid = px.slice(
+          Math.floor(px.length * 0.2),
+          Math.ceil(px.length * 0.8),
+        );
+        const lin = (c) => {
+          const v = c / 255;
+          return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92;
+        };
+        const srgb = (l) => {
+          const v = Math.min(1, Math.max(0, l));
+          return 255 * (v > 0.0031308 ? 1.055 * v ** (1 / 2.4) - 0.055 : 12.92 * v);
+        };
+        const landed = [0, 1, 2].map((ch) => {
+          const v = mid.map((i) => cd.data[i + ch]).sort((a, b) => a - b);
+          return v[v.length >> 1];
+        });
+        const target = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+        // Clamped: past this the measurement is wrong (a sliver of siding,
+        // mostly shadow); a sunlit cover wing needs 0.22 on a dark slate.
+        const gain = [0, 1, 2].map((ch) =>
+          Math.min(
+            5,
+            Math.max(0.15, lin(target[ch]) / Math.max(lin(landed[ch]), 1e-4)),
+          ),
+        );
+        console.log(
+          `[scene] siding: landed rgb(${landed.join(",")}) target rgb(${target.join(",")}) gains ${gain.map((g) => g.toFixed(3)).join("/")}`,
+        );
+        const LUT = [0, 1, 2].map((ch) =>
+          Array.from({ length: 256 }, (_, v) => srgb(lin(v) * gain[ch])),
+        );
+        for (let i = 0; i < md.length; i += 4) {
+          const w = md[i] / 255;
+          if (w <= 0) continue;
+          for (let ch = 0; ch < 3; ch++) {
+            const v = cd.data[i + ch];
+            cd.data[i + ch] = v + (LUT[ch][v] - v) * w;
+          }
+        }
+        cx.putImageData(cd, 0, 0);
+        return cc.toDataURL("image/jpeg", 0.95);
+      }
+
       // ── Photo tone-match (Phase 1, 2026-08-15) ─────────────────────────────
       // The structure is lit by a FIXED light rig; the photo was lit by the real
       // sun — the mismatch is a big part of the "pasted CGI" read. Measure the
@@ -3878,6 +4873,7 @@
         photoDataUrl,
         W,
         H,
+        sidingMaskURL = null,
       ) {
         const load = (src) =>
           new Promise((res, rej) => {
@@ -3886,10 +4882,11 @@
             im.onerror = rej;
             im.src = src;
           });
-        const [comp, mask, photo] = await Promise.all([
+        const [comp, mask, photo, sMask] = await Promise.all([
           load(compositeURL),
           load(maskURL),
           load(photoDataUrl),
+          sidingMaskURL ? load(sidingMaskURL) : null,
         ]);
         const cnv = (img) => {
           const c = document.createElement("canvas");
@@ -3905,6 +4902,10 @@
         const cd = cx.getImageData(0, 0, W, H);
         const md = mx.getImageData(0, 0, W, H);
         const pd = px.getImageData(0, 0, W, H);
+        // A matched siding colour can be dark, and its brightest decile would
+        // drag the structure's "white" down with it (seen as the glass tone
+        // moving). The siding is corrected on its own afterwards.
+        const sd = sMask ? cnv(sMask)[1].getImageData(0, 0, W, H).data : null;
 
         // Compare WHITES to WHITES: the photo's brightest decile (its white/light
         // surfaces, which carry the scene's illuminant color and level) vs the
@@ -3954,7 +4955,10 @@
           pd.data,
           (i) => ((i / 4 / W) | 0) >= skyRows,
         );
-        const sStats = brightStats(cd.data, (i) => md.data[i] > 128);
+        const sStats = brightStats(
+          cd.data,
+          (i) => md.data[i] > 128 && !(sd && sd[i] > 128),
+        );
         if (!pStats || !sStats) return compositeURL;
         const K = 0.5; // half-strength correction
         // NOTE: a white-point bias used to sit here, to stop this pass dragging a
@@ -4024,7 +5028,7 @@
         return c.toDataURL("image/png");
       }
 
-/**
+      /**
        * VIEWER LOOK — lighting and materials, viewer only.
        *
        * The composite's rig and materials are tuned to be LEGIBLE TO AN IMAGE
@@ -4045,6 +5049,198 @@
        * scene.background is left alone. That is the studio-render arrangement:
        * neutral ground, rich light.
        */
+      // The viewer's finish for one object: glass, frames, roof and the rest.
+      // A function so the door leaves startViewer builds later get it too; they
+      // were plain composite glass, an opaque teal sheet among clear panes.
+      let VIEWER_ENV = null;
+      function viewerFinish(o) {
+        const env = VIEWER_ENV;
+        const mats = o.material
+          ? Array.isArray(o.material)
+            ? o.material
+            : [o.material]
+          : [];
+        for (const m of mats) {
+          m.side = THREE.DoubleSide;
+          if (m.userData && m.userData.isGlass) {
+            // The composite puts a solid dark box behind the glass so the
+            // house cannot bleed through. The viewer skips that box (looking
+            // IN is the point), so glass here shows whatever is actually
+            // behind it — and at 0.72 over a pale floor and sky, that came
+            // out near-white and read as frosted acrylic. Thinner and cooler
+            // lets the floor, the ceiling and the far wall show through,
+            // which is what makes it read as a room rather than a panel.
+            // DO NOT touch the colour. The panes are built at 0x2b4754 — a
+            // dark teal, which is what real tinted sunroom glass is, and what
+            // makes it sit clearly below the white frames. Overriding it with
+            // a "nicer" pale blue took the glass from ~120 luma to ~175 and
+            // turned every pane into a frosted sheet; three rounds of tuning
+            // exposure and opacity after that were only compensating for it.
+            // Measured, not guessed: see the sweep note in CLAUDE.md.
+            //
+            // What DOES help is the specular — a sharp highlight from the
+            // sun disc in the viewer environment, which the composite's
+            // gradient sky cannot produce at any intensity.
+            // FRESNEL GLASS (2026-10-20). Real glass is see-through looking
+            // straight at it and a mirror at a glancing angle. One fixed
+            // opacity can only be one of those, so it read as a pale sheet
+            // you could not see into. Opacity is now the HEAD-ON value and
+            // the shader raises it towards 1 as the view grazes the pane
+            // (glassFresnel). The tint colour is untouched, per the rule
+            // above.
+            m.opacity = m.userData.isGableGlass ? 0.74 : 0.5;
+            glassFresnel(m);
+            // LOW roughness, LOW intensity. The two do different jobs and
+            // only one of them is wanted: roughness decides how SHARP the
+            // reflection is, intensity how MUCH of it there is. A tight
+            // highlight off the sun disc is what says "glass"; turning the
+            // whole environment up just washes the pane pale, which is the
+            // same failure CLAUDE.md records from the Canny era ("a strong
+            // sky reflection washes the glass light") and which three rounds
+            // of tuning here reproduced from scratch.
+            m.roughness = 0.06;
+            m.metalness = 0;
+            if ("clearcoat" in m) {
+              m.clearcoat = 0.4;
+              m.clearcoatRoughness = 0.06;
+            }
+            if ("reflectivity" in m) m.reflectivity = 0.35;
+            m.envMap = env;
+            // Raised from 0.18 with the Fresnel alpha: the physical BRDF
+            // already keeps head-on reflection small, so this mostly lands
+            // at grazing angles, where the pane is now opaque enough to
+            // show it.
+            m.envMapIntensity = 0.95;
+            o.castShadow = false;
+            o.receiveShadow = true;
+          } else if (m.userData.isScreen) {
+            // INSECT SCREEN IS SEE-THROUGH (user, 2026-10-28: the viewer's
+            // screens were "black slates" and every wall read flat). The
+            // composite's mesh is unlit and opaque on purpose (it has to read
+            // as a wall to the model); here it is lit, so walls at different
+            // angles to the sun differ, and translucent, so the frames and the
+            // far walls show through it. Fresnel like the glass: real mesh
+            // closes up to near-solid at a glancing angle.
+            const lit = new THREE.MeshStandardMaterial({
+              color: 0x0b0c0e,
+              roughness: 0.85,
+              metalness: 0,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+              side: THREE.DoubleSide,
+            });
+            lit.userData.isScreen = true;
+            glassFresnel(lit, 1); // mesh has a body colour; keep its shading
+            o.material = lit;
+            o.castShadow = false;
+            o.receiveShadow = true;
+            continue;
+          } else if (m.userData.isFrame) {
+            // PAINTED ALUMINIUM, not chrome and not paper. The composite's
+            // frame is metalness 0.35 with the env killed, which leaves the
+            // lights as the only shading, and every face of a mullion came
+            // out the same white. A dielectric finish lit by the sky
+            // environment gives the top, the face and the return three
+            // different values, which is what makes an extrusion read as one.
+            const bronze = m.isMeshBasicMaterial;
+            const lit = new THREE.MeshStandardMaterial({
+              // Bronze is UNLIT in the composite (a lit dark metal tone-mapped
+              // to gold there). Here it is a lit dark bronze.
+              // r128 reads hex as LINEAR and the sun lifts it a lot: aim for
+              // the measured real bronze (62,63,62). 0x2a2420 came out greige.
+              color: bronze ? 0x0d0b09 : viewerFrameHex(m.color.getHex()),
+              // Bronze gets its shape from REFLECTION, not from shading: a
+              // dark surface in shadow and in sun differ by a few values, so
+              // at roughness 0.45 every face came out the same near-black
+              // (user, 2026-10-20). Glossier, with the sky in it, the top of a
+              // rail, its face and its return separate.
+              roughness: bronze ? 0.3 : 0.38,
+              metalness: 0,
+              side: THREE.DoubleSide,
+            });
+            lit.userData.isFrame = true;
+            lit.envMap = env;
+            lit.envMapIntensity = bronze ? 1.1 : 0.6;
+            o.material = lit;
+            continue;
+          } else if (
+            (m.userData.isRoof || m.userData.isRoofEdge) &&
+            m.isMeshBasicMaterial
+          ) {
+            // The roof is UNLIT in the composite, and deliberately so: the
+            // warm rig washed real asphalt out to a light tan, and from a low
+            // angle the eave became a bright tan line that read as trim
+            // (2026-07-21, proven with a magenta probe). MeshBasic renders the
+            // map at its own value and is immune to that.
+            //
+            // It is also why the roof reads as a flat painted sheet — an
+            // unlit surface has no shading at all, so a hip, a slope and a
+            // ridge all return one colour. The viewer has its own rig and no
+            // tone-match to protect, so here it can be LIT: same map, same
+            // dark base, but now it takes the sun and the two slopes of a
+            // gable separate. The composite keeps the basic material.
+            const shingles = viewerShingles(m.map);
+            const lit = new THREE.MeshStandardMaterial({
+              map: shingles ? shingles.map : null,
+              // The bump is the tab edges and the granules catching the sun,
+              // which is most of what separates asphalt from grey paint.
+              bumpMap: shingles ? shingles.bump : null,
+              bumpScale: 0.035,
+              color: shingles ? 0xc4c0b8 : 0x2e2a25,
+              roughness: 0.95,
+              metalness: 0,
+              side: THREE.DoubleSide,
+            });
+            // Carry the tag across so the ceiling clone still finds the
+            // PLANES — and only the planes. An edge bar cloned as a ceiling
+            // would hang a stray white stick in mid-air.
+            lit.userData.isRoof = !!m.userData.isRoof;
+            lit.userData.isRoofEdge = !!m.userData.isRoofEdge;
+            lit.envMap = env;
+            lit.envMapIntensity = 0.25;
+            // THE ROOF WINS A DEPTH TIE. A studio wing's top edge lies IN the
+            // roof plane by design (test_eave_clear: a wing that stops short
+            // is a slit of sky), and on a real GPU's depth buffer that edge
+            // z-fought up through the shingles as a dashed white line along
+            // both sides (user, 2026-10-22). Pulling the roof a few depth
+            // units forward settles every such tie in the roof's favour
+            // without moving any geometry. Viewer only; the composite keeps
+            // its exact planes.
+            if (lit.userData.isRoof) {
+              lit.polygonOffset = true;
+              lit.polygonOffsetFactor = -1;
+              lit.polygonOffsetUnits = -4;
+            }
+            o.material = lit;
+            o.castShadow = true;
+            continue;
+          } else if (m.isMeshStandardMaterial) {
+            // Frames, solids, roof. envMapIntensity was 0.05 — effectively
+            // unlit by the surroundings, which is why every white surface
+            // returns one value and reads as paper. Coated aluminium is
+            // slightly glossy and picks up the sky along its edges.
+            m.envMap = env;
+            m.envMapIntensity = 0.55;
+            if (m.roughness !== undefined)
+              m.roughness = Math.min(m.roughness, 0.55);
+          }
+          m.needsUpdate = true;
+        }
+        // Every member casts and receives, so a mullion shadows the glass and
+        // kneewall beside it and the roof shadows the wall tops. The composite
+        // only ever cast from a few large surfaces; at one fixed angle the
+        // rest did not show. Glass receives but does not cast (set above):
+        // a pane casting a full shadow is what makes a room look boarded up.
+        if (!o.isMesh) return;
+        const m = Array.isArray(o.material) ? o.material[0] : o.material;
+        // Not glass, and not the unlit or see-through extras (the contact
+        // shadow puddle, screen mesh): on those a shadow map only adds
+        // acne, which showed as a moire square on the ground.
+        if (!m || !m.isMeshStandardMaterial || m.transparent) return;
+        o.castShadow = o.receiveShadow = true;
+      }
+
       function viewerLook(renderer, scene, sunroom, dims) {
         // ── Environment (lit by, not seen) ──────────────────────────────────
         // A real sun DISC is the point. The composite's env is a vertical
@@ -4070,14 +5266,35 @@
         // extrusion returns ONE value across every face, which is the flat
         // look this pass exists to remove. The frames need to stay off the
         // shoulder so the three faces of a mullion read as three tones.
-        const key = new THREE.DirectionalLight(0xfff6e8, 1.5);
-        key.position.set(-22, 30, 26);
+        // r155+ dropped the legacy PI scaling of light intensity, so the same
+        // numbers are a third as bright there. Every value below was tuned on
+        // r128; LS keeps them meaning the same thing on the r186 viewer.
+        const LS = +THREE.REVISION >= 155 ? Math.PI : 1;
+        const key = new THREE.DirectionalLight(0xfff6e8, 1.7 * LS);
+        // Aimed at the ROOM and its shadow box fitted to it. It was a fixed
+        // 80 ft square at the origin, so a 20 ft room got a quarter of the
+        // 2048 map and every mullion shadow came out as a soft smear. Same sun
+        // direction as before, so the highlight in the env still agrees.
+        const centre = new THREE.Vector3(dims.wallW_C / 2, 0, dims.wallW_B / 2);
+        // The sun favours the FRONT wall and rakes the left side wall
+        // (user, 2026-10-20: "there's no depth ... everything just looks like
+        // a very bright white"). At (-22, 30, 26) the side wall and the front
+        // wall took the sun at nearly the same angle, so the two walls the
+        // viewer opens on came out the same white and the room read flat.
+        // Now the front is lit square-on, wall A at a glancing angle and wall C
+        // in shade: three values on three walls.
+        const sunDir = new THREE.Vector3(-12, 30, 34).normalize();
+        key.position.copy(centre).addScaledVector(sunDir, 60);
+        key.target.position.copy(centre);
+        scene.add(key.target);
+        const reach =
+          Math.hypot(dims.wallW_C, dims.wallW_B) / 2 + (dims.wallH || 8) + 4;
         key.castShadow = true;
         key.shadow.mapSize.set(2048, 2048);
         key.shadow.camera.near = 1;
-        key.shadow.camera.far = 140;
-        key.shadow.camera.left = key.shadow.camera.bottom = -40;
-        key.shadow.camera.right = key.shadow.camera.top = 40;
+        key.shadow.camera.far = 120;
+        key.shadow.camera.left = key.shadow.camera.bottom = -reach;
+        key.shadow.camera.right = key.shadow.camera.top = reach;
         // Acne on near-parallel surfaces (the roof deck) against peter-panning
         // at the wall/ground contact. Normal bias handles the first without
         // floating the second.
@@ -4092,8 +5309,12 @@
         // light alone they render BLACK rather than shaded. The composite's
         // flood was hiding that, which is why removing it turned the eave
         // overhang from tan to a black wedge.
-        scene.add(new THREE.HemisphereLight(0xdfeaf5, 0xb9b5ad, 0.55));
-        scene.add(new THREE.AmbientLight(0xfff6ec, 0.22));
+        // Lowered 2026-10-20 (0.55 / 0.22) once frames and glass started
+        // taking real light from the environment: with both fills that high
+        // the wall in shade came out as white as the wall in sun, which is the
+        // single flattest thing about the old view.
+        scene.add(new THREE.HemisphereLight(0xdfeaf5, 0xb9b5ad, 0.3 * LS));
+        scene.add(new THREE.AmbientLight(0xfff6ec, 0.08 * LS));
 
         // ── Materials ───────────────────────────────────────────────────────
         // Glass first. glassMat already HAS the realistic tuning — the
@@ -4102,94 +5323,8 @@
         // GLASS_STYLE (which also decides door hardware and the threshold, i.e.
         // GEOMETRY), the parameters are applied here to the built materials, so
         // the drawn structure stays identical to the render's.
-        sunroom.traverse((o) => {
-          const mats = o.material
-            ? Array.isArray(o.material)
-              ? o.material
-              : [o.material]
-            : [];
-          for (const m of mats) {
-            m.side = THREE.DoubleSide;
-            if (m.userData && m.userData.isGlass) {
-              // The composite puts a solid dark box behind the glass so the
-              // house cannot bleed through. The viewer skips that box (looking
-              // IN is the point), so glass here shows whatever is actually
-              // behind it — and at 0.72 over a pale floor and sky, that came
-              // out near-white and read as frosted acrylic. Thinner and cooler
-              // lets the floor, the ceiling and the far wall show through,
-              // which is what makes it read as a room rather than a panel.
-              // DO NOT touch the colour. The panes are built at 0x2b4754 — a
-              // dark teal, which is what real tinted sunroom glass is, and what
-              // makes it sit clearly below the white frames. Overriding it with
-              // a "nicer" pale blue took the glass from ~120 luma to ~175 and
-              // turned every pane into a frosted sheet; three rounds of tuning
-              // exposure and opacity after that were only compensating for it.
-              // Measured, not guessed: see the sweep note in CLAUDE.md.
-              //
-              // What DOES help is the specular — a sharp highlight from the
-              // sun disc in the viewer environment, which the composite's
-              // gradient sky cannot produce at any intensity.
-              m.opacity = 0.84;
-              // LOW roughness, LOW intensity. The two do different jobs and
-              // only one of them is wanted: roughness decides how SHARP the
-              // reflection is, intensity how MUCH of it there is. A tight
-              // highlight off the sun disc is what says "glass"; turning the
-              // whole environment up just washes the pane pale, which is the
-              // same failure CLAUDE.md records from the Canny era ("a strong
-              // sky reflection washes the glass light") and which three rounds
-              // of tuning here reproduced from scratch.
-              m.roughness = 0.06;
-              m.metalness = 0;
-              if ("clearcoat" in m) {
-                m.clearcoat = 0.4;
-                m.clearcoatRoughness = 0.06;
-              }
-              if ("reflectivity" in m) m.reflectivity = 0.35;
-              m.envMap = env;
-              m.envMapIntensity = 0.18;
-            } else if ((m.userData.isRoof || m.userData.isRoofEdge) && m.isMeshBasicMaterial) {
-              // The roof is UNLIT in the composite, and deliberately so: the
-              // warm rig washed real asphalt out to a light tan, and from a low
-              // angle the eave became a bright tan line that read as trim
-              // (2026-07-21, proven with a magenta probe). MeshBasic renders the
-              // map at its own value and is immune to that.
-              //
-              // It is also why the roof reads as a flat painted sheet — an
-              // unlit surface has no shading at all, so a hip, a slope and a
-              // ridge all return one colour. The viewer has its own rig and no
-              // tone-match to protect, so here it can be LIT: same map, same
-              // dark base, but now it takes the sun and the two slopes of a
-              // gable separate. The composite keeps the basic material.
-              const lit = new THREE.MeshStandardMaterial({
-                map: m.map || null,
-                color: m.map ? 0xb4b0a8 : 0x2e2a25,
-                roughness: 0.95,
-                metalness: 0,
-                side: THREE.DoubleSide,
-              });
-              // Carry the tag across so the ceiling clone still finds the
-              // PLANES — and only the planes. An edge bar cloned as a ceiling
-              // would hang a stray white stick in mid-air.
-              lit.userData.isRoof = !!m.userData.isRoof;
-              lit.userData.isRoofEdge = !!m.userData.isRoofEdge;
-              lit.envMap = env;
-              lit.envMapIntensity = 0.25;
-              o.material = lit;
-              o.castShadow = true;
-              continue;
-            } else if (m.isMeshStandardMaterial) {
-              // Frames, solids, roof. envMapIntensity was 0.05 — effectively
-              // unlit by the surroundings, which is why every white surface
-              // returns one value and reads as paper. Coated aluminium is
-              // slightly glossy and picks up the sky along its edges.
-              m.envMap = env;
-              m.envMapIntensity = 0.55;
-              if (m.roughness !== undefined)
-                m.roughness = Math.min(m.roughness, 0.55);
-            }
-            m.needsUpdate = true;
-          }
-        });
+        VIEWER_ENV = env;
+        sunroom.traverse(viewerFinish);
 
         // ── Interior ────────────────────────────────────────────────────────
         // The composite is only ever seen from outside, so the room has no
@@ -4212,6 +5347,13 @@
         const occluders = [];
         sunroom.traverse((o) => {
           if (o.userData && o.userData.isOccluder) occluders.push(o);
+          // The door threshold too: an AI cue, not part of the product.
+          else if (
+            o.material &&
+            o.material.userData &&
+            o.material.userData.isThreshold
+          )
+            occluders.push(o);
         });
         for (const o of occluders) o.parent.remove(o);
 
@@ -4220,7 +5362,9 @@
         // A clone 0.08ft under the roof would sit 0.03ft from it, and two
         // surfaces that close z-fight into blotches across the whole underside.
         let hasCover = false;
-        sunroom.traverse((o) => { if (o.userData.isCover) hasCover = true; });
+        sunroom.traverse((o) => {
+          if (o.userData.isCover) hasCover = true;
+        });
         sunroom.traverse((o) => {
           const m = o.material;
           if (hasCover) return;
@@ -4248,7 +5392,9 @@
           ceilings.push({ parent: o.parent, mesh: ceil });
         });
         for (const c of ceilings) c.parent.add(c.mesh);
-        console.log(`[viewer] ceiling panels cloned from the roof: ${ceilings.length}`);
+        console.log(
+          `[viewer] ceiling panels cloned from the roof: ${ceilings.length}`,
+        );
 
         // A floor, inside the footprint only. The ground plane outside is the
         // same flat tone everywhere, so through the glass there was nothing to
@@ -4273,8 +5419,19 @@
         // in its way, so without this the ceiling and the inward faces are lit
         // by the environment alone and come out muddy. Weak and high: it is
         // standing in for light coming off a floor, not a lamp in the room.
-        const bounce = new THREE.PointLight(0xfff4e6, 0.35, 0, 2);
-        bounce.position.set(dims.wallW_C / 2, dims.wallH * 0.62, dims.wallW_B / 2);
+        // Decay 0 on r186 = no falloff, which is what r128 gave a point light
+        // with distance 0 whatever its decay.
+        const bounce = new THREE.PointLight(
+          0xfff4e6,
+          0.35 * LS,
+          0,
+          LS === 1 ? 2 : 0,
+        );
+        bounce.position.set(
+          dims.wallW_C / 2,
+          dims.wallH * 0.62,
+          dims.wallW_B / 2,
+        );
         scene.add(bounce);
 
         // ── Exposure ────────────────────────────────────────────────────────
@@ -4315,8 +5472,10 @@
         // specular highlight on the glass and the cast shadow come from the
         // same place — a highlight on the wrong side reads as wrong even when
         // nobody can say why.
-        const sx = W * 0.72,
-          sy = H * 0.2;
+        // Moved with the key light's sunDir (-12, 30, 34): azimuth -0.058 of
+        // the width, elevation 8 deg lower.
+        const sx = W * 0.662,
+          sy = H * 0.245;
         const halo = x.createRadialGradient(sx, sy, 0, sx, sy, H * 0.42);
         halo.addColorStop(0, "rgba(255,250,235,0.95)");
         halo.addColorStop(0.12, "rgba(255,248,230,0.35)");
@@ -4332,29 +5491,221 @@
 
         const tex = new THREE.CanvasTexture(c);
         tex.mapping = THREE.EquirectangularReflectionMapping;
-        tex.encoding = THREE.sRGBEncoding;
+        srgbTex(tex);
         return tex;
       }
 
-/**
+      /**
+       * Raise a transparent pane's alpha towards 1 as the view grazes it
+       * (Schlick's Fresnel term), so glass is see-through head-on and a mirror
+       * edge-on. Viewer only: the composite never calls it.
+       */
+      function glassFresnel(m, diffuse = 0.4) {
+        m.onBeforeCompile = (sh) => {
+          // r154 renamed output_fragment to opaque_fragment; the viewer runs
+          // r186 and the tests still run r128, so hook whichever is there.
+          const hook = sh.fragmentShader.includes("#include <opaque_fragment>")
+            ? "#include <opaque_fragment>"
+            : "#include <output_fragment>";
+          sh.fragmentShader = sh.fragmentShader.replace(
+            hook,
+            `float glassFres = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 4.0);
+            diffuseColor.a = mix(diffuseColor.a, 1.0, glassFres * 0.85);
+            // Glass has almost no body colour of its own; lit as a diffuse
+            // surface the teal tint washed every pane pale. Keep the
+            // reflections, quiet the diffuse.
+            outgoingLight = reflectedLight.directSpecular + reflectedLight.indirectSpecular
+              + (reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) * ${diffuse.toFixed(2)};
+            ${hook}`,
+          );
+        };
+        m.needsUpdate = true;
+      }
+
+      /**
+       * The viewer's roof surface: dimensional asphalt shingles with ragged
+       * tab widths, per-tab tone, granule speckle and a cast shadow under each
+       * course, plus a matching bump map. The composite keeps its own plain
+       * course-line texture (tab joints there made the AI paint "crimpled"
+       * shingles); nothing here reaches it.
+       *
+       * Same tile as SHINGLE_TEX — SHINGLE_ROWS courses — so the source map's
+       * repeat carries over and the course spacing stays true to scale.
+       */
+      let VIEWER_SHINGLE_IMG = null;
+      function viewerShingles(src) {
+        if (!src) return null;
+        if (!VIEWER_SHINGLE_IMG) {
+          const S = 512,
+            rh = S / SHINGLE_ROWS;
+          const mk = () => {
+            const c = document.createElement("canvas");
+            c.width = c.height = S;
+            return [c, c.getContext("2d")];
+          };
+          const [cc, cx] = mk(); // colour
+          const [bc, bx] = mk(); // bump (white = raised)
+          cx.fillStyle = "#38332d";
+          cx.fillRect(0, 0, S, S);
+          bx.fillStyle = "#808080";
+          bx.fillRect(0, 0, S, S);
+          // Seeded, so every roof in a session (and every reopen) looks alike.
+          let seed = 7;
+          const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+          for (let r = 0; r < SHINGLE_ROWS; r++) {
+            const y0 = r * rh;
+            let x = rnd() * S;
+            const end = x + S;
+            while (x < end) {
+              const w = 40 + rnd() * 110;
+              const tone = 44 + Math.round((rnd() - 0.5) * 22);
+              const warm = Math.round(rnd() * 5);
+              for (const dx of [0, -S]) {
+                cx.fillStyle = `rgb(${tone + warm},${tone + Math.round(warm * 0.6)},${tone - 4})`;
+                cx.fillRect(x + dx + 1, y0, w - 2, rh);
+                bx.fillStyle = `rgb(${150 + Math.round(rnd() * 30)},150,150)`;
+                bx.fillRect(x + dx + 1, y0, w - 2, rh);
+              }
+              x += w;
+            }
+            // Shadow cast by the course above onto this one, and the raised
+            // butt edge of this course.
+            const sh = cx.createLinearGradient(0, y0, 0, y0 + rh * 0.28);
+            sh.addColorStop(0, "rgba(0,0,0,0.55)");
+            sh.addColorStop(1, "rgba(0,0,0,0)");
+            cx.fillStyle = sh;
+            cx.fillRect(0, y0, S, rh * 0.28);
+            bx.fillStyle = "#303030";
+            bx.fillRect(0, y0, S, 3);
+            bx.fillStyle = "#e0e0e0";
+            bx.fillRect(0, y0 + rh - 4, S, 4);
+          }
+          // Granules: the fine sparkle that makes asphalt read as asphalt.
+          for (let i = 0; i < 26000; i++) {
+            const gx = rnd() * S,
+              gy = rnd() * S,
+              v = rnd() < 0.5 ? 0 : 255;
+            cx.fillStyle = `rgba(${v},${v},${v},${0.05 + rnd() * 0.08})`;
+            cx.fillRect(gx, gy, 1.2, 1.2);
+            bx.fillStyle = `rgba(${v},${v},${v},0.25)`;
+            bx.fillRect(gx, gy, 1, 1);
+          }
+          VIEWER_SHINGLE_IMG = { colour: cc, bump: bc };
+        }
+        const tex = (canvas) => {
+          const t = new THREE.CanvasTexture(canvas);
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.copy(src.repeat);
+          t.offset.copy(src.offset);
+          t.anisotropy = 8;
+          return t;
+        };
+        return {
+          map: tex(VIEWER_SHINGLE_IMG.colour),
+          bump: tex(VIEWER_SHINGLE_IMG.bump),
+        };
+      }
+
+      /**
        * Live, orbitable view of the structure that was just built.
        *
        * Everything here is additive and viewer-only. It runs after the scene
        * graph is complete and before any export pass, so it can never alter a
        * composite: renderScene returns straight after calling it.
        */
-      function startViewer(renderer, scene, sunroom, solvedCam, clipPlane, dims) {
-        // A plain sky and a ground plane stand in for the photo. Without a
-        // ground the structure floats in a void and you cannot tell which way
-        // is up while dragging.
-        scene.background = new THREE.Color(0xbdd7ee);
+      function startViewer(
+        renderer,
+        scene,
+        sunroom,
+        solvedCam,
+        clipPlane,
+        dims,
+      ) {
+        // A studio backdrop stands in for the photo (user, 2026-10-21: the flat
+        // blue and the flat green plane read "completely basic"; no house, no
+        // scenery). The SKY is the canvas's CSS background, a soft gradient
+        // that is deeper overhead and hazes out low, so it is never tone
+        // mapped (the AO chain turned a WebGL sky lavender) and needs no
+        // horizon to line up with. The canvas clears TRANSPARENT on both paths.
+        scene.background = null;
+        renderer.setClearColor(0x000000, 0);
+        renderer.domElement.style.background =
+          "linear-gradient(to bottom, #7ea8d2 0%, #a6c5e3 34%, #c9dbe8 56%, #dfe6e2 74%, #e3e8de 100%)";
+        // The GROUND is a lawn under the room that fades out into that haze:
+        // a disc, opaque near the room and fading to nothing by ~8x its size, so
+        // there is no plane edge and no horizon line. Faint mottle only; it
+        // must not compete with the structure.
+        const span = Math.max(dims.wallW_B || 10, dims.wallW_C || 10);
+        const R = Math.max(120, span * 8);
+        const gc = document.createElement("canvas");
+        gc.width = gc.height = 1024;
+        const gx = gc.getContext("2d");
+        gx.fillStyle = "#97aa80";
+        gx.fillRect(0, 0, 1024, 1024);
+        // Soft patches (low frequency), then fine grain. Dots any bigger read
+        // as polka dots at viewing distance.
+        for (let i = 0; i < 260; i++) {
+          const x = Math.random() * 1024,
+            y = Math.random() * 1024,
+            r = 20 + Math.random() * 60,
+            l = Math.random() < 0.5 ? "90,110,60" : "200,205,170";
+          const pg = gx.createRadialGradient(x, y, 0, x, y, r);
+          pg.addColorStop(0, `rgba(${l},0.08)`);
+          pg.addColorStop(1, `rgba(${l},0)`);
+          gx.fillStyle = pg;
+          gx.fillRect(x - r, y - r, r * 2, r * 2);
+        }
+        for (let i = 0; i < 60000; i++) {
+          const l = Math.random() < 0.5 ? 0 : 255;
+          gx.fillStyle = `rgba(${l},${l},${l},${0.03 + Math.random() * 0.04})`;
+          gx.fillRect(Math.random() * 1024, Math.random() * 1024, 1, 1);
+        }
+        // Alpha: opaque around the room, then a long eased fade, so the far
+        // edge is never seen as an edge (a short fade read as a hilltop).
+        const fade = gx.createRadialGradient(
+          512,
+          512,
+          (512 * (span * 1.2)) / R,
+          512,
+          512,
+          512,
+        );
+        for (let k = 0; k <= 8; k++)
+          fade.addColorStop(
+            k / 8,
+            `rgba(0,0,0,${((1 - k / 8) ** 2).toFixed(3)})`,
+          );
+        gx.globalCompositeOperation = "destination-in";
+        gx.fillStyle = fade;
+        gx.fillRect(0, 0, 1024, 1024);
+        const gTex = srgbTex(new THREE.CanvasTexture(gc));
+        gTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
         const ground = new THREE.Mesh(
-          new THREE.PlaneGeometry(400, 400),
-          new THREE.MeshStandardMaterial({ color: 0x8faa72 }),
+          new THREE.PlaneGeometry(R * 2, R * 2),
+          new THREE.MeshStandardMaterial({
+            map: gTex,
+            transparent: true,
+            roughness: 1,
+          }),
         );
         ground.rotation.x = -Math.PI / 2;
         ground.position.set(dims.wallW_C / 2, -0.02, dims.wallW_B / 2);
         ground.receiveShadow = true;
+        ground.userData.isGround = true; // the tests hide it to measure the room
+        // THE GROUND DRAWS BEFORE ANY GLASS (user, 2026-10-26: panes "go fully
+        // solid blue" at some angles, worst from the back). The lawn is
+        // transparent (its fade), so three sorts it among the panes by object
+        // CENTRE distance. From the house side the room's centre is nearer the
+        // camera than the far wall, the pane drew first and wrote depth, the
+        // lawn behind it failed the depth test, and the pane showed its tint
+        // over an empty canvas. The order flipped in one frame as the camera
+        // crossed that distance, which is the snap. renderOrder sorts first.
+        // The contact-shadow puddle is ground too: in the composite it draws
+        // last (renderOrder 1), which here hid it behind every pane.
+        ground.renderOrder = -2;
+        scene.traverse((o) => {
+          if (o.userData.isShadow) o.renderOrder = -1;
+        });
         scene.add(ground);
 
         // Lighting and materials. Everything above this line is geometry the
@@ -4408,7 +5759,7 @@
               eps = 0.01,
               W = dims.wallW_C,
               B = dims.wallW_B;
-            const mat = frameMat(dims.frameHex);
+            const mat = frameMat(viewerFrameHex(dims.frameHex));
             const put = (geo, x, y, z, rotX) => {
               const b = new THREE.Mesh(geo, mat);
               b.position.set(x, y, z);
@@ -4524,13 +5875,26 @@
             cx = (x0 + x1) / 2,
             cy = (y0 + y1) / 2;
           grp.add(
-            box(lw - sw * 2, lh - sw * 2, 0.02, glassMat(0x2f4f5e, 0.85), cx, cy, z),
+            box(
+              lw - sw * 2,
+              lh - sw * 2,
+              0.02,
+              glassMat(0x2f4f5e, 0.85),
+              cx,
+              cy,
+              z,
+            ),
           );
           grp.add(box(lw, sw, 0.1, lmat, cx, y1 - sw / 2, z));
           grp.add(box(lw, sw, 0.1, lmat, cx, y0 + sw / 2, z));
-          grp.add(box(sw, lh, 0.1, lmat, x0 + sw / 2, cy, z));
-          grp.add(box(sw, lh, 0.1, lmat, x1 - sw / 2, cy, z));
+          // The OUTER stile (at the jamb, x0 for a left-sitting leaf) is the
+          // composite's own e.stile, moved into the leaf below; draw only the
+          // inner one here, or the pull would sit on a stile left behind.
+          const outerAtX0 = e.stile && e.stile.position.x < cx;
+          if (!e.stile || !outerAtX0) grp.add(box(sw, lh, 0.1, lmat, x0 + sw / 2, cy, z));
+          if (!e.stile || outerAtX0) grp.add(box(sw, lh, 0.1, lmat, x1 - sw / 2, cy, z));
           e.panel.add(grp);
+          grp.traverse(viewerFinish);
           // The pull moves WITH the leaf. Reparenting is exact here rather
           // than approximately right: both were children of e.panel and grp
           // sits at the origin with no rotation or scale, so the handle's
@@ -4538,7 +5902,17 @@
           // does not shift by a thousandth. Building a second handle on the
           // leaf and hiding the first would double the geometry the composite
           // is tuned around for no gain.
-          if (e.pull) grp.add(e.pull);
+          if (e.pull) {
+            if (e.pullZ != null) e.pull.position.z = e.pullZ; // proud of the leaf
+            grp.add(e.pull);
+          }
+          // Same move for the composite's leaf stile, brought forward to the
+          // leaf's face so the leaf reads as one frame (the pull stays proud).
+          if (e.stile) {
+            e.stile.position.z = z;
+            e.stile.scale.z = 0.1 / e.stile.geometry.parameters.depth;
+            grp.add(e.stile);
+          }
           e.moving = grp;
         }
 
@@ -4564,13 +5938,19 @@
             const e = running[i];
             const u = Math.min(1, (now - e.t0) / SLIDE_MS);
             const f = e.from + (e.to - e.from) * ease(u);
-            if (e.moving) e.moving.position.x = e.travel * f;
+            if (e.moving) {
+              if (e.swing != null) e.moving.rotation.y = e.swing * f;
+              else e.moving.position.x = e.travel * f;
+            }
             if (u >= 1) {
               // Land EXACTLY on the end state. A few thousandths short is
               // invisible but it is also not shut, and the next tap reads its
               // start position from here.
               e.f = e.to;
-              if (e.moving) e.moving.position.x = e.travel * e.to;
+              if (e.moving) {
+                if (e.swing != null) e.moving.rotation.y = e.swing * e.to;
+                else e.moving.position.x = e.travel * e.to;
+              }
               e.t0 = null;
               running.splice(i, 1);
             }
@@ -4608,10 +5988,20 @@
           // re-triggering makes the panel jump, which reads as a glitch at the
           // exact moment the customer is watching it.
           if (!e || e.t0) return;
-          e.from = e.f || 0;
-          e.to = e.from ? 0 : 1;
-          e.t0 = performance.now();
-          running.push(e);
+          // A French door is two swing entries on ONE panel; they open and
+          // shut together. A slider or a single door has one entry per panel.
+          const set = SLIDE_UNITS.filter(
+            (u) => u === e || (u.panel === e.panel && u.swing != null && e.swing != null),
+          );
+          const now = performance.now();
+          const to = (e.f || 0) ? 0 : 1;
+          for (const u of set) {
+            if (u.t0) continue;
+            u.from = u.f || 0;
+            u.to = to;
+            u.t0 = now;
+            running.push(u);
+          }
         }
         window.__slideUnits = SLIDE_UNITS;
         // How many slides are STILL ANIMATING. `running` is spliced the
@@ -4733,14 +6123,146 @@
           const w = window.innerWidth,
             h = window.innerHeight;
           renderer.setSize(w, h);
+          if (composer) composer.setSize(w, h);
           cam.aspect = w / h;
           cam.updateProjectionMatrix();
         });
 
+        // AMBIENT OCCLUSION (2026-10-20). The soft darkening where a mullion
+        // meets the glass, a post meets the kneewall and the roof meets the
+        // wall. Without it every joint is a clean CG edge, the biggest tell
+        // left after the realism pass. Only when SceneViewer has swapped in
+        // three-viewer.js (r186 + postprocessing + N8AO). On r128 (the tests,
+        // a failed bundle fetch) VIEWER_FX is absent and this is the plain
+        // render it always was.
+        let composer = null;
+        const FX = window.VIEWER_FX;
+        // The chain renders into HALF-FLOAT targets. A GPU that cannot (a
+        // Surface, user 2026-10-21) gives an incomplete framebuffer, no error,
+        // and a transparent canvas: only the CSS sky shows. Skip it there.
+        const glx = renderer.getContext();
+        const floatOk = !!(
+          glx.getExtension("EXT_color_buffer_float") ||
+          glx.getExtension("EXT_color_buffer_half_float")
+        );
+        let skyBg = null;
+        if (FX && floatOk) {
+          try {
+            const w = window.innerWidth,
+              h = window.innerHeight;
+            composer = new FX.EffectComposer(renderer, {
+              frameBufferType: THREE.HalfFloatType,
+            });
+            composer.addPass(new FX.RenderPass(scene, cam));
+            const ao = new FX.N8AOPostPass(scene, cam, w, h);
+            // World units are FEET. A foot reaches into a joint without
+            // greying whole panes; intensity 2.5 is N8AO's soft end.
+            ao.configuration.aoRadius = 1.0;
+            ao.configuration.distanceFalloff = 1.0;
+            ao.configuration.intensity = 2.5;
+            // Half resolution: an iPad pays for this every frame of a drag.
+            ao.configuration.halfRes = true;
+            ao.setQualityMode("Medium");
+            composer.addPass(ao);
+            window.__viewerAO = ao; // read by the tests
+            // AO needs a post AA pass (hardware MSAA does not reach it), and
+            // tone mapping moves here: a render target skips the renderer's.
+            composer.addPass(
+              new FX.EffectPass(
+                cam,
+                new FX.SMAAEffect({ preset: FX.SMAAPreset.HIGH }),
+                new FX.ToneMappingEffect({
+                  mode: FX.ToneMappingMode.ACES_FILMIC,
+                }),
+              ),
+            );
+            composer.setSize(w, h);
+            // The SKY stays out of the tone mapper. A colour background is a
+            // plain clear on the normal path, never tone mapped; through this
+            // chain ACES turned the same blue a flat lavender grey. So clear
+            // to transparent and let the canvas's own CSS background be the
+            // sky: the exact colour it always was.
+            if (scene.background && scene.background.isColor) {
+              skyBg = scene.background;
+              renderer.domElement.style.background =
+                "#" + scene.background.getHexString();
+              scene.background = null;
+              renderer.setClearColor(0x000000, 0);
+            }
+            // The contact shadow is a 50% black overlay. Here it blends in
+            // LINEAR light before tone mapping, where halving a bright ground
+            // barely shows (measured 229 -> 216, against 229 -> 169 on the
+            // normal path). A second copy takes it to ~75%, about the same
+            // darkening as before.
+            const puddles = [];
+            scene.traverse((o) => {
+              if (o.userData.isShadow) puddles.push(o);
+            });
+            for (const o of puddles) o.parent.add(o.clone());
+          } catch (e) {
+            console.warn("[viewer] post-processing off:", e.message);
+            composer = null;
+          }
+        }
+        // One draw for the loop and the snapshot. A composer that throws is
+        // dropped for good and the plain render carries on.
+        // And whatever else fails silently: on the FIRST frame, read a grid of
+        // pixels back. A working view always has ground or room in it, so all
+        // transparent means the chain drew nothing; drop it for good.
+        let probed = false;
+        const dropComposer = () => {
+          composer = null;
+          if (skyBg) {
+            scene.background = skyBg;
+            renderer.setClearColor(skyBg, 1);
+          }
+        };
+        const draw = () => {
+          if (composer) {
+            try {
+              composer.render();
+              if (!probed) {
+                probed = true;
+                const px = new Uint8Array(4);
+                let seen = false;
+                for (let i = 1; i < 6 && !seen; i++)
+                  for (let j = 1; j < 6 && !seen; j++) {
+                    glx.readPixels(
+                      Math.floor((glx.drawingBufferWidth * i) / 6),
+                      Math.floor((glx.drawingBufferHeight * j) / 6),
+                      1,
+                      1,
+                      glx.RGBA,
+                      glx.UNSIGNED_BYTE,
+                      px,
+                    );
+                    seen = px[3] > 0;
+                  }
+                if (!seen) {
+                  console.warn(
+                    "[viewer] post-processing drew nothing, plain render",
+                  );
+                  dropComposer();
+                  renderer.render(scene, cam);
+                }
+              }
+              return;
+            } catch (e) {
+              console.warn(
+                "[viewer] post-processing failed, plain render:",
+                e.message,
+              );
+              dropComposer();
+            }
+          }
+          renderer.render(scene, cam);
+        };
+        window.__viewerFx = () => !!composer;
+
         let raf = null;
         const loop = () => {
           tickSliders(performance.now());
-          renderer.render(scene, cam);
+          draw();
           raf = requestAnimationFrame(loop);
         };
         loop();
@@ -4752,13 +6274,14 @@
         // than "just call toDataURL": both the test and anything that wants to
         // put a rotated view in front of a customer need this exact pairing.
         window.__snap = () => {
-          renderer.render(scene, cam);
+          draw();
           return renderer.domElement.toDataURL("image/png");
         };
         // Tell the host it is up, so a blank canvas can be told from a slow one.
         // Viewer only, and only ever read: tests measure the scene that was
         // actually drawn instead of a hand copy of what it should have been.
         window.__scene = scene;
+        window.__viewerCam = cam;
         window.__viewerReady = true;
         try {
           parent.postMessage({ sunroom: "ready" }, "*");
@@ -4768,6 +6291,7 @@
 
       async function renderScene(payload) {
         COVER_POSTS = [];
+
         const {
           photoDataUrl,
           camera,
@@ -4792,18 +6316,43 @@
         canvas.width = VIEWER ? window.innerWidth : photoW;
         canvas.height = VIEWER ? window.innerHeight : photoH;
 
+        // The viewer's AO chain hands the canvas STRAIGHT alpha; a premultiplied
+        // canvas then ADDS faint pixels onto the CSS sky, and the lawn's fade
+        // came out as a white band (2026-10-21). Only where the chain can run
+        // (same half-float test as startViewer); the plain path is premultiplied.
+        const fxCanRun = VIEWER
+          ? !!window.VIEWER_FX &&
+            (() => {
+              try {
+                const t = document.createElement("canvas").getContext("webgl2");
+                return !!(
+                  t &&
+                  (t.getExtension("EXT_color_buffer_float") ||
+                    t.getExtension("EXT_color_buffer_half_float"))
+                );
+              } catch (e) {
+                return false;
+              }
+            })()
+          : false;
         const renderer = new THREE.WebGLRenderer({
           canvas,
           antialias: true,
           alpha: true,
+          premultipliedAlpha: !fxCanRun,
         });
         renderer.setSize(canvas.width, canvas.height);
         // The viewer is looked at by a person, not measured by a mask pass, so
         // it gets the device's real pixels. The composite stays pinned at 1 —
         // every measurement in CLAUDE.md is in photo pixels.
-        renderer.setPixelRatio(VIEWER ? Math.min(window.devicePixelRatio || 1, 2) : 1);
+        renderer.setPixelRatio(
+          VIEWER ? Math.min(window.devicePixelRatio || 1, 2) : 1,
+        );
         renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        // r186 (the viewer) removed PCFSoft and warns; its PCF is the soft
+        // one now. On r128 this is the same PCFSoft as always.
+        renderer.shadowMap.type =
+          +THREE.REVISION >= 180 ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
         renderer.outputEncoding = THREE.sRGBEncoding;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         // 1.05 → 1.12 (Phase 0): recover the brightness the removed blue env/fill
@@ -4818,6 +6367,16 @@
         // only if the software renderer supports it.
         SKY_ENV = makeSkyTexture();
         GLASS_STYLE = payload.repaintMode || null; // before geometry — glassMat reads it
+        // sidingHex is the colour as SEEN (sRGB, read off the photo). r128 here
+        // treats a material hex as LINEAR, which lifts a dark colour a lot
+        // (#3D4346 landed as #AFB1AC), so convert it once on the way in.
+        SIDING_HEX = payload.sidingHex
+          ? [1, 3, 5].reduce((acc, i) => {
+              const c = parseInt(payload.sidingHex.slice(i, i + 2), 16) / 255;
+              const l = c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92;
+              return acc * 256 + Math.round(l * 255);
+            }, 0)
+          : null;
         SHINGLE_TEX = makeShingleTexture(); // roof shingle courses for Canny
         try {
           const pmrem = new THREE.PMREMGenerator(renderer);
@@ -4835,32 +6394,32 @@
         // payload. Awaiting a TextureLoader on undefined never settles, so this
         // guard is what stops the viewer hanging on a blank page.
         if (!VIEWER)
-        await new Promise((res, rej) => {
-          new THREE.TextureLoader().load(
-            photoDataUrl,
-            (tex) => {
-              tex.encoding = THREE.sRGBEncoding;
-              scene.background = tex;
-              // HYBRID photoreal: reflect the REAL scene in the glass instead of
-              // the flat procedural sky, which just washed panes uniformly pale
-              // (render 1). A perspective photo isn't a 360 pano, so as an equirect
-              // env it's approximate — but it gives glass believable real-scene
-              // colours (house, sky, yard) to mirror, which reads far more like
-              // glass than a gradient. CLONE it (equirect mapping) so the flat
-              // background copy is untouched. Set before geometry so glassMat uses it.
-              if (GLASS_STYLE === "photoreal") {
-                const env = tex.clone();
-                env.mapping = THREE.EquirectangularReflectionMapping;
-                env.needsUpdate = true;
-                SKY_ENV = env;
-                scene.environment = env;
-              }
-              res();
-            },
-            undefined,
-            rej,
-          );
-        });
+          await new Promise((res, rej) => {
+            new THREE.TextureLoader().load(
+              photoDataUrl,
+              (tex) => {
+                srgbTex(tex);
+                scene.background = tex;
+                // HYBRID photoreal: reflect the REAL scene in the glass instead of
+                // the flat procedural sky, which just washed panes uniformly pale
+                // (render 1). A perspective photo isn't a 360 pano, so as an equirect
+                // env it's approximate — but it gives glass believable real-scene
+                // colours (house, sky, yard) to mirror, which reads far more like
+                // glass than a gradient. CLONE it (equirect mapping) so the flat
+                // background copy is untouched. Set before geometry so glassMat uses it.
+                if (GLASS_STYLE === "photoreal") {
+                  const env = tex.clone();
+                  env.mapping = THREE.EquirectangularReflectionMapping;
+                  env.needsUpdate = true;
+                  SKY_ENV = env;
+                  scene.environment = env;
+                }
+                res();
+              },
+              undefined,
+              rej,
+            );
+          });
 
         // Which walls are drawn. "AB" and "BC" are the 2-wall L captures - at any
         // angle you only see two, so the third of a 3-wall room used to be priced
@@ -4888,6 +6447,10 @@
         }
         const pick = (id, idx) =>
           walls.find((w) => w.wall_id === id) || walls[idx];
+        const sysFwIn = Math.max(0, ...walls.map((w) => w.frame_width_in || 0));
+        POST_MULT = sysFwIn >= 6 ? 1.25 : 1;
+        GLASS_SYS = sysFwIn >= 4;
+        POST_DEEP = sysFwIn >= 6;
         let bSpec, cSpec, dSpec; // dSpec = the far side wall, 3-wall captures only
         if (singleWall) {
           bSpec = pick("B", 0);
@@ -4916,8 +6479,13 @@
         // the difference (jogFt below). Elsewhere the side wall IS the depth.
         const wallW_B = singleWall
           ? 0.5
-          : Math.max((bSpec?.width_in || 216) / 12, dSpec ? (dSpec.width_in || 0) / 12 : 0);
-        const jogFt = (spec) => (spec ? Math.max(0, wallW_B - (spec.width_in || 0) / 12) : 0);
+          : Math.max(
+              (bSpec?.width_in || 216) / 12,
+              dSpec ? (dSpec.width_in || 0) / 12 : 0,
+            );
+        const jogFt = (spec) =>
+          spec ? Math.max(0, wallW_B - (spec.width_in || 0) / 12) : 0;
+        ROOF_DEPTH = singleWall ? 0 : wallW_B;
         const wallW_C = singleWall
           ? (bSpec?.width_in || 120) / 12
           : (cSpec?.width_in || 120) / 12;
@@ -4944,13 +6512,13 @@
         // two ReferenceErrors in one session (CLAUDE.md, 2026-09-01).
         const roofOnlyOpts = {
           postCount: 2,
-          solidStyle: 'panel',
+          solidStyle: "panel",
           wingLeft: false,
           wingRight: false,
           gableSolid: false,
-          ceiling: 'white',
+          ceiling: "white",
           gutter: false,
-          ...(payload.roofOnlyOpts && typeof payload.roofOnlyOpts === 'object'
+          ...(payload.roofOnlyOpts && typeof payload.roofOnlyOpts === "object"
             ? payload.roofOnlyOpts
             : null),
         };
@@ -5086,7 +6654,7 @@
         // above the opening — user report on a 1-wall under-existing screen room).
         const underExisting = roofStyle === "under_existing" && !singleWall;
         // Under-existing only: whether to add a NEW gable/wing accent above the
-        // header (true, default) or keep the EXISTING gable and just run the walls
+        // header (true, default) or keep the EXISTING roof and just run the walls
         // up to it ("walls only", false). No effect on other roof styles.
         const includeGableWings = payload.includeGableWings !== false;
         // Is the traced roofline actually a ROOF EDGE? On the 2-wall L its two
@@ -5107,7 +6675,9 @@
         // yields a 2-point silhouette (both house tops hidden behind the front
         // wall), so a length threshold would throw away a real roof edge.
         const threeWall = payload.threeWall === true || combo === "ABC";
-        const roofline = Array.isArray(payload.roofline) ? payload.roofline : [];
+        const roofline = Array.isArray(payload.roofline)
+          ? payload.roofline
+          : [];
         const clicked = camera.imagePts || [];
         const isHouseTop = ([x, y], i) =>
           clicked[i] &&
@@ -5316,7 +6886,16 @@
                 (u.panel_type || "").startsWith("screen"),
               );
             if (isScreenSpec(carrier) || isScreenSpec(straight)) {
-              const refT = wallTransomFt(straight);
+              // A screen DOOR's transom (screen_door_t) is only the leftover
+              // above the 7ft door, not the room transom, so it must not raise
+              // the wing/gable (user, 2026-10-28: an 8ft B wall with a door
+              // made a studio wing a trapezoid with the room transom off).
+              const refT = wallTransomFt({
+                ...straight,
+                units: (straight.units || []).filter(
+                  (u) => !(u.panel_type || "").startsWith("screen_door"),
+                ),
+              });
               flatFt = refT > 0 ? refT : 0;
               why =
                 refT > 0
@@ -5401,7 +6980,7 @@
               wallW_B,
               wallW_C,
               wallH,
-              roofStyle === 'gable',
+              roofStyle === "gable",
               fc,
               (bSpec?.frame_width_in || 0) / 12,
               roofOnlyOpts,
@@ -5413,9 +6992,15 @@
           // dSpec's front end (x1, it runs house -> front too) meets the front
           // wall's x1. Neither wall draws a corner post there.
           const pillarLeft =
-            !!bSpec && !!cSpec && endIsExisting(bSpec, 1) && endIsExisting(cSpec, 0);
+            !!bSpec &&
+            !!cSpec &&
+            endIsExisting(bSpec, 1) &&
+            endIsExisting(cSpec, 0);
           const pillarRight =
-            !!dSpec && !!cSpec && endIsExisting(dSpec, 1) && endIsExisting(cSpec, 1);
+            !!dSpec &&
+            !!cSpec &&
+            endIsExisting(dSpec, 1) &&
+            endIsExisting(cSpec, 1);
           if (bSpec) {
             // Side wall: plain rotation, local +z stays on the camera side.
             const wallB = buildWall(
@@ -5630,11 +7215,35 @@
             // stone column. Each wall's local x IS its world run coordinate
             // (bSpec/dSpec: z, cSpec and the single wall: x).
             heads: singleWall
-              ? [{ run: "x", at: 0, len: wallW_C, gaps: existingSpansFt(bSpec) }]
+              ? [
+                  {
+                    run: "x",
+                    at: 0,
+                    len: wallW_C,
+                    gaps: existingSpansFt(bSpec),
+                  },
+                ]
               : [
-                  bSpec && { run: "z", at: 0, from: jogFt(bSpec), len: wallW_B - jogFt(bSpec), gaps: existingSpansFt(bSpec) },
-                  cSpec && { run: "x", at: wallW_B, len: wallW_C, gaps: existingSpansFt(cSpec) },
-                  dSpec && { run: "z", at: wallW_C, from: jogFt(dSpec), len: wallW_B - jogFt(dSpec), gaps: existingSpansFt(dSpec) },
+                  bSpec && {
+                    run: "z",
+                    at: 0,
+                    from: jogFt(bSpec),
+                    len: wallW_B - jogFt(bSpec),
+                    gaps: existingSpansFt(bSpec),
+                  },
+                  cSpec && {
+                    run: "x",
+                    at: wallW_B,
+                    len: wallW_C,
+                    gaps: existingSpansFt(cSpec),
+                  },
+                  dSpec && {
+                    run: "z",
+                    at: wallW_C,
+                    from: jogFt(dSpec),
+                    len: wallW_B - jogFt(dSpec),
+                    gaps: existingSpansFt(dSpec),
+                  },
                 ].filter(Boolean),
           });
           return;
@@ -5803,6 +7412,36 @@
         const shadowMaskURL = canvas.toDataURL("image/png");
         shSwap.forEach(([o, m]) => (o.material = m));
         shHiddenL.forEach((o) => (o.visible = true));
+
+        // ── Pass 5: SIDING-only mask, only when the house's colour was matched ──
+        // Feeds correctSiding (below) and keeps the siding out of the
+        // tone-match's white point. Everything else is drawn BLACK, not hidden,
+        // so a wall in front of the siding still hides it.
+        let sidingMaskURL = null;
+        if (SIDING_HEX != null) {
+          const sdMat = [];
+          const sdHidden = [];
+          scene.background = new THREE.Color(0x000000);
+          sunroom.traverse((o) => {
+            if (!o.isMesh) return;
+            if (o.userData && o.userData.noMask) {
+              if (o.visible) {
+                o.visible = false;
+                sdHidden.push(o);
+              }
+              return;
+            }
+            sdMat.push([o, o.material]);
+            const ms = Array.isArray(o.material) ? o.material : [o.material];
+            o.material = ms.some((m) => m && m.userData && m.userData.isSiding)
+              ? gWhite
+              : gBlack;
+          });
+          renderer.render(scene, cam);
+          sidingMaskURL = canvas.toDataURL("image/png");
+          sdMat.forEach(([o, m]) => (o.material = m));
+          sdHidden.forEach((o) => (o.visible = true));
+        }
         scene.background = savedBg;
         renderer.toneMapping = savedTone;
 
@@ -5819,12 +7458,27 @@
               photoDataUrl,
               photoW,
               photoH,
+              sidingMaskURL,
             );
           } catch (e) {
             console.warn(
               "[scene] tone-match failed (composite unadjusted):",
               e.message,
             );
+          }
+        }
+        // AFTER the tone-match, so nothing moves the siding off its colour again.
+        if (sidingMaskURL) {
+          try {
+            compositeURL = await correctSiding(
+              compositeURL,
+              sidingMaskURL,
+              payload.sidingHex,
+              photoW,
+              photoH,
+            );
+          } catch (e) {
+            console.warn("[scene] siding correction failed:", e.message);
           }
         }
 

@@ -1,3 +1,4 @@
+import React from "react";
 import { View } from "react-native";
 import Svg, { G, Polygon, Polyline } from "react-native-svg";
 import { eaveBands, shade } from "./canvasLook";
@@ -32,6 +33,7 @@ export function RakeFrame({
   color,
   edge,
   overhang = 0,
+  ends = [0, 0],
 }: {
   layer?: "edge" | "frame";
   clipPath: string;
@@ -43,39 +45,93 @@ export function RakeFrame({
   edge: string;
   /** How far the roof member runs past the wall's low corner (eaveBands). */
   overhang?: number;
+  /** A TYPED end frame's extra width, left and right, so the gable's vertical
+   *  sides are as wide as the wall's end frames under them (user, 2026-10-20). */
+  ends?: [number, number];
 }) {
   if (!width || !height || px.length < 3) return null;
   // The VERTICAL edges only, inside the shape as before. The sloped edges are
   // the roof member, drawn outside the shape below (eaveBands). Each vertical
   // runs up past its top so the clip, not a butt cap, ends it under the slope.
+  //
+  // PLAIN BOXES, not SVG strokes (user, 2026-10-20: the gable's right side
+  // sat a pixel or two off the wall's). A stroke centred on the edge is
+  // anti-aliased at an in-between zoom (90%, 110%, 125%) while the wall's
+  // frame is a CSS box that snaps to device pixels, so the two landed on
+  // different pixels. A box built like the wall's frame snaps the same way:
+  // `member` wide, the frame colour, the dark outline on the OUTER side and
+  // the light edge line on the inner side, where the wall's glass edge is.
   const n = px.length;
-  const verticals: string[] = [];
+  const verticals: { x: number; y0: number; y1: number }[] = [];
   for (let i = 0; i < n; i++) {
     const a = px[i];
     const b = px[(i + 1) % n];
     if (a[0] !== b[0]) continue;
-    const yTop = Math.min(a[1], b[1]) - member * 4;
-    verticals.push(`${a[0]},${Math.max(a[1], b[1])} ${a[0]},${yTop}`);
+    verticals.push({ x: a[0], y0: Math.min(a[1], b[1]) - member * 4, y1: Math.max(a[1], b[1]) });
   }
-  const line = (stroke: string, w: number) =>
-    verticals.map((pts, i) => (
-      <Polyline key={i} points={pts} fill="none" stroke={stroke} strokeWidth={w} />
-    ));
+  const outlineC = shade(color, -0.32);
+  // The shape's clip, with its VERTICAL edges pushed 8px out. The clip is
+  // anti-aliased and the wall's frame under it is not, so wherever the
+  // drawing sat on a half pixel the clip shaved the side's 1px outline off
+  // (user, 2026-10-20: the dark line ran up the left side of the gable and
+  // stopped short on the right; measured 163 left, 192 right at 90% zoom).
+  // Only the slope trims the sides now; the box's own edge ends them.
+  // And its BOTTOM pushed 1px down, for the same reason: the shape usually
+  // ends on a half pixel inside the wall's top row, and there the panel's own
+  // bottom edge under the side bled through the clip's anti-aliasing as a
+  // grey line across the post (measured 208 -> 170 at 2x, 181 at 1x, screen
+  // wing, 2026-10-28). The `foot` below fills that 1px.
+  const sideClip = `polygon(${px
+    .map(([x, y]) => `${x <= 0 ? x - 8 : x >= width ? x + 8 : x}px ${y >= height ? y + 1 : y}px`)
+    .join(", ")})`;
   const sides = (
     <View
       pointerEvents="none"
-      style={[{ position: "absolute", left: 0, top: 0, width, height }, { clipPath } as any]}
+      style={[{ position: "absolute", left: 0, top: 0, width, height }, { clipPath: sideClip } as any]}
     >
-      <Svg width={width} height={height}>
-        {layer === "edge" ? (
-          line(edge, member * 2)
-        ) : (
-          <>
-            {line(color, Math.max(1, member * 2 - 2))}
-            {line(shade(color, -0.32), 2)}
-          </>
-        )}
-      </Svg>
+      {layer === "frame" &&
+        verticals.map((v, i) => {
+          const isLeft = v.x < width / 2;
+          const w = member + (isLeft ? ends[0] : ends[1]);
+          const side = isLeft ? { left: 0 } : { right: 0 };
+          return (
+            <React.Fragment key={i}>
+              {/* The foot: frame colour with only the outer outline, which is
+                  what the wall has there, from 1px above the shape's bottom
+                  to 1px below it. Drawn BEHIND the side so the two never share
+                  an anti-aliased row edge to edge (that left 191 at 1.25x). */}
+              {v.y1 >= height && (
+                <View
+                  style={{
+                    position: "absolute",
+                    top: height - 1,
+                    height: 2,
+                    width: w,
+                    ...side,
+                    backgroundColor: color,
+                    ...(isLeft
+                      ? { borderLeftWidth: 1, borderLeftColor: outlineC }
+                      : { borderRightWidth: 1, borderRightColor: outlineC }),
+                  }}
+                />
+              )}
+              <View
+                style={{
+                  position: "absolute",
+                  top: v.y0,
+                  height: v.y1 - v.y0,
+                  width: w,
+                  ...side,
+                  backgroundColor: color,
+                  borderLeftWidth: 1,
+                  borderRightWidth: 1,
+                  borderLeftColor: isLeft ? outlineC : edge,
+                  borderRightColor: isLeft ? edge : outlineC,
+                }}
+              />
+            </React.Fragment>
+          );
+        })}
     </View>
   );
   if (layer === "edge") return sides;
@@ -109,7 +165,7 @@ export function RakeFrame({
                   fill={color}
                 />
                 <Polyline
-                  points={[pt(a.x0, a.y0), ...top, pt(b.x1, b.y1)].join(" ")}
+                  points={[pt(a.x0 + 0.5, a.y0), pt(a.x0 + 0.5, a.y0 - a.d), ...top.slice(1, -1), pt(b.x1 - 0.5, b.y1 - b.d), pt(b.x1 - 0.5, b.y1)].join(" ")}
                   stroke={outline}
                   strokeWidth={1}
                   fill="none"
@@ -162,8 +218,16 @@ export function RakeFrame({
                   );
                 })}
                 {/* The outer edge, plus a plumb cut wherever an end is open. */}
+                {/* A plumb cut is drawn HALF A PIXEL INSIDE the band's end:
+                    a 1px stroke centred on the edge lands half outside it,
+                    faint, beside the side member's crisp CSS outline, so at
+                    a wing's house end the outline looked broken where the
+                    band crosses it (user, 2026-10-28). */}
                 {!joined && <Polyline
-                  points={[...(b.cut0 ? [p0] : []), q0, q1, ...(b.cut1 ? [p1] : [])].map(pt).join(" ")}
+                  points={[
+                    ...(b.cut0 ? [[p0[0] + 0.5, p0[1]], [q0[0] + 0.5, q0[1]]] : [q0]),
+                    ...(b.cut1 ? [[q1[0] - 0.5, q1[1]], [p1[0] - 0.5, p1[1]]] : [q1]),
+                  ].map(pt).join(" ")}
                   stroke={outline}
                   strokeWidth={1}
                   fill="none"
@@ -199,12 +263,17 @@ export function GableMullion({
   color: string;
   edge: string;
 }) {
-  const line = { position: "absolute" as const, top: 0, bottom: 0, width: 1, borderColor: edge };
+  // Each edge line is the border of a transparent box that ENDS at the
+  // strip, as the wall's own pane ends at its divider. A 1px box carrying a
+  // 1px border snapped half a device pixel off that at 1.25x: the mullion
+  // drew one device px narrower on its left than the post below it
+  // (measured on every screen gable and wing, 2026-10-28).
+  const line = { position: "absolute" as const, top: 0, bottom: 0, width: 4, borderColor: edge };
   return (
     <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left, width }}>
-      <View style={[line, { left: 0, borderRightWidth: 1 }]} />
+      <View style={[line, { left: -3, borderRightWidth: 1 }]} />
       <View style={{ position: "absolute", top: 0, bottom: 0, left: 1, right: 1, backgroundColor: color }} />
-      <View style={[line, { right: 0, borderLeftWidth: 1 }]} />
+      <View style={[line, { right: -3, borderLeftWidth: 1 }]} />
     </View>
   );
 }

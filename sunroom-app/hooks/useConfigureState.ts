@@ -1,4 +1,7 @@
 import { useState } from "react";
+// Type only: erased on compile, so the hook still imports nothing but react
+// at runtime (the lifted-rule tests depend on that).
+import type { SidingMatch } from "@/utils/sidingColor";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -67,6 +70,31 @@ export const DEFAULT_SLIDE_DIR: SlideDir = "right";
  */
 export const operableSideFor = (dir: SlideDir): "left" | "right" =>
   dir === "right" ? "left" : "right";
+
+/**
+ * HINGED doors (entry, storm) choose which side the HARDWARE is on, as the
+ * customer sees it from outside (user, 2026-10-20). The hinges are the other
+ * side; an entry door swings IN, a storm door OUT (scene.html). Absent = the
+ * right, which is where the 2D drawing always put it.
+ */
+export type HandleSide = "left" | "right";
+export const DEFAULT_HANDLE_SIDE: HandleSide = "right";
+export const unitHinged = (panelType: string, doorStyle: DoorStyle): boolean =>
+  (panelType === "door" || panelType === "door_t") &&
+  (doorStyle === "entry" || doorStyle === "storm");
+
+/**
+ * The colour door hardware wears on a given frame colour: matte black on a
+ * light frame (white, tan), satin nickel on a dark one (bronze), which is how
+ * doors are normally fitted and keeps it visible either way. The 2D drawing
+ * and scene.html both use this rule.
+ */
+export function hardwareColorFor(frameHex: string): string {
+  const h = frameHex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  const luma = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return luma > 128 ? "#26292d" : "#c9cdd2";
+}
 
 /** Only these units slide, so only these get the control. */
 export const unitSlides = (panelType: string, doorStyle: DoorStyle): boolean =>
@@ -258,7 +286,7 @@ function gableOptionIds(allOptions: Option[]): Set<string> {
  * glass - there is no catalog line for it, and charging the $2.5k glass option
  * would be flatly wrong. Solid wing panels are priced for both room types.
  */
-function gableLineFor(
+export function gableLineFor(
   wallId: string,
   config: GableGlassConfig | null,
   allOptions: Option[],
@@ -538,6 +566,21 @@ function legacyPostOverrides(saved: Record<string, unknown>): {
  *
  * Dimensions ceil to feet each, the way every other sq ft quantity here does.
  */
+/** The underbuild up-charge applies to an under-existing 4"/6" room (user,
+ * 2026-09-17: never a 2" screen room). One rule for the price and the pill. */
+export function underbuildApplies(state: ConfigureState): boolean {
+  const ws = state.selectedProductLine?.wall_system;
+  return state.roofStyle === "under_existing" && (ws === "4_inch" || ws === "6_inch");
+}
+
+/** Sq ft the underbuild up-charge bills for these walls. */
+export function underbuildSqFt(walls: (Parameters<typeof billedWallWidthIn>[0] & { heightIn: string })[]): number {
+  return walls.reduce(
+    (s, w) => s + inToCeilFt(billedWallWidthIn(w)) * inToCeilFt(w.heightIn),
+    0,
+  );
+}
+
 export function sidingSqFt(state: ConfigureState): number {
   const clad = (m?: SolidMaterial) => m === "vinyl" || m === "hardieboard";
   const area = (wIn: number, hIn: number) =>
@@ -773,6 +816,10 @@ export type ScreenRoomConfig = {
   // that height is eaten out of the TOP of the wall and becomes the flat base of
   // the gable/wing shape instead — see screenGableFlatIn.
   transom: { enabled: boolean; heightIn: string };
+  // The rail between the units and a SCREEN gable/wing above them, room-wide
+  // (user, 2026-10-28). false = no rail: each bay's screen runs straight up
+  // into the gable/wing as one opening. Absent (every older draft) = the rail.
+  gableRail?: boolean;
 };
 
 /**
@@ -814,6 +861,8 @@ export type WallSelection = {
   unitKneewallHeights: string[]; // per-unit override; "" = use global default
   unitDoorStyles: DoorStyle[]; // per-unit door style
   unitSlideDirs: SlideDir[]; // per-unit: which way an operable panel travels
+  /** Per-unit: which side a hinged door's hardware is on (unitHinged). */
+  unitHandleSides?: HandleSide[];
   splitTransom: boolean;
   splitKneewall: boolean;
   solidPanelMaterial: SolidMaterial;
@@ -917,6 +966,10 @@ export type ConfigureState = {
   // that feature — kneewall, transom, and wing are independent of each other
   // (e.g. vinyl kneewalls + hardieboard transoms). Mirrors screenRoom.kneewall.solidStyle.
   solidStyles: { transom: SolidMaterial; kneewall: SolidMaterial; wing: SolidMaterial };
+  // The house's siding colour from the rep's tap, or null (today's colours).
+  // BEING TESTED, NOT LIVE: only reaches the renderer when
+  // EXPO_PUBLIC_SIDING_MATCH=1. See utils/sidingColor.ts.
+  sidingMatch: SidingMatch | null;
   roofType: Option | null;
   roofColorNote: string;
   roofAddOns: Record<string, string>;
@@ -963,6 +1016,7 @@ export function swapWallUnits(w: WallSelection, a: number, b: number): WallSelec
     unitKneewallHeights: sw(w.unitKneewallHeights, () => ""),
     unitDoorStyles: sw<DoorStyle>(w.unitDoorStyles, () => "sliding"),
     unitSlideDirs: sw<SlideDir>(w.unitSlideDirs, () => DEFAULT_SLIDE_DIR),
+    unitHandleSides: sw<HandleSide>(w.unitHandleSides, () => DEFAULT_HANDLE_SIDE),
     // All-auto walls keep [] so nothing that read "no widths typed" changes.
     unitWidths: w.unitWidths.length ? sw(w.unitWidths, () => "") : w.unitWidths,
     unitLocked: w.unitLocked.length ? sw(w.unitLocked, () => false) : w.unitLocked,
@@ -1390,6 +1444,7 @@ const initialState: ConfigureState = {
   defaultTransomHeightIn: "",
   defaultKneewallHeightIn: "",
   solidStyles: { transom: "panel", kneewall: "panel", wing: "panel" },
+  sidingMatch: null,
   roofType: null,
   roofColorNote: "",
   roofAddOns: {},
@@ -1598,6 +1653,7 @@ export function keepGapsToUnits<
     unitMaterials: any[];
     unitDoorStyles: any[];
     unitSlideSides: any[];
+    unitHandleSides?: any[];
     unitWidths: string[];
     unitTransomHeights: string[];
     unitKneewallHeights: string[];
@@ -1605,7 +1661,7 @@ export function keepGapsToUnits<
   },
 >(p: P, keep: boolean[], frames: number[], built: number[]): P {
   if (!keep.some(Boolean)) return p;
-  const per = ["panelTypes", "unitMaterials", "unitDoorStyles", "unitSlideSides", "unitWidths", "unitTransomHeights", "unitKneewallHeights"] as const;
+  const per = ["panelTypes", "unitMaterials", "unitDoorStyles", "unitSlideSides", "unitHandleSides", "unitWidths", "unitTransomHeights", "unitKneewallHeights"] as const;
   const out: Record<string, any[]> = Object.fromEntries(per.map((k) => [k, []]));
   const outFrames: number[] = [];
   const push = (vals: Record<string, any>) => per.forEach((k) => out[k].push(vals[k]));
@@ -1617,6 +1673,7 @@ export function keepGapsToUnits<
         unitMaterials: { ...(p.unitMaterials[0] ?? {}), transom: "glass", kneewall: "glass" },
         unitDoorStyles: "sliding",
         unitSlideSides: "left",
+        unitHandleSides: "right",
         unitWidths: String(frames[g]),
         unitTransomHeights: p.unitTransomHeights[0] ?? "",
         unitKneewallHeights: p.unitKneewallHeights[0] ?? "",
@@ -1629,6 +1686,7 @@ export function keepGapsToUnits<
         unitMaterials: p.unitMaterials[g],
         unitDoorStyles: p.unitDoorStyles[g],
         unitSlideSides: p.unitSlideSides[g],
+        unitHandleSides: p.unitHandleSides?.[g] ?? "right",
         unitWidths: String(Math.round((built[g] ?? 0) * 10) / 10),
         unitTransomHeights: p.unitTransomHeights[g],
         unitKneewallHeights: p.unitKneewallHeights[g],
@@ -1798,6 +1856,10 @@ export function useConfigureState() {
         roofStyle: style,
         roofOnlySubStyle: null,
         walls: updatedWalls,
+        // Under an existing roof, WALLS ONLY is the default (user,
+        // 2026-10-28); the rep adds a gable or wing on the walls step.
+        // updatedWalls has already cleared every gable/wing pane for it.
+        ...(style === "under_existing" ? { includeGableWings: false } : {}),
       };
     });
   };
@@ -1805,8 +1867,26 @@ export function useConfigureState() {
   const setRoofOnlySubStyle = (sub: "gable" | "studio") =>
     setState((prev) => ({ ...prev, roofOnlySubStyle: sub }));
 
+  // Picked on the walls step now, so it can CHANGE after panes exist: a
+  // wing left on A/C under a gable shape is drawn nowhere and still billed
+  // (gableLineFor reads walls[].gableGlass). Clear what the new shape does
+  // not carry; the builders seed the walls it does.
   const setUnderExistingShape = (shape: "gable" | "studio") =>
-    setState((prev) => ({ ...prev, underExistingShape: shape }));
+    setState((prev) => {
+      if (prev.underExistingShape === shape) return prev;
+      const keep = (id: string) => (shape === "gable" ? id === "B" : id !== "B");
+      return {
+        ...prev,
+        underExistingShape: shape,
+        walls: prev.walls.map((w) => (keep(w.id) ? w : { ...w, gableGlass: null })),
+        screenRoom: {
+          ...prev.screenRoom,
+          walls: prev.screenRoom.walls.map((w) =>
+            keep(w.id) ? w : { ...w, gableGlass: null },
+          ),
+        },
+      };
+    });
 
   // Under-existing only: toggle whether a new gable/wing infill is added above the
   // header. Turning it OFF ("walls only") drops any gable/wing glass selection and
@@ -1817,7 +1897,14 @@ export function useConfigureState() {
   // own gableGlass field, so both must be cleared or the unused one goes stale.
   const setIncludeGableWings = (value: boolean, allOptions: Option[]) =>
     setState((prev) => {
-      if (value) return { ...prev, includeGableWings: true };
+      // Adding one needs a shape to draw; studio (wings) was the camera's
+      // old default, so a design that never answered gets the same.
+      if (value)
+        return {
+          ...prev,
+          includeGableWings: true,
+          underExistingShape: prev.underExistingShape ?? "studio",
+        };
 
       const gableOptIds = [
         allOptions.find((o) => o.name.includes("Gable or Wing Glass Uninsulated")),
@@ -2254,6 +2341,12 @@ export function useConfigureState() {
       },
     }));
 
+  const setScreenGableRail = (on: boolean) =>
+    setState((prev) => ({
+      ...prev,
+      screenRoom: { ...prev.screenRoom, gableRail: on },
+    }));
+
   const setScreenTransomHeight = (value: string) =>
     setState((prev) => ({
       ...prev,
@@ -2328,6 +2421,9 @@ export function useConfigureState() {
       ...prev,
       solidStyles: { ...prev.solidStyles, [feature]: style },
     }));
+
+  const setSidingMatch = (sidingMatch: SidingMatch | null) =>
+    setState((prev) => ({ ...prev, sidingMatch }));
 
   const setSolidPanelMaterial = (
     wallId: "A" | "B" | "C",
@@ -2516,6 +2612,21 @@ export function useConfigureState() {
    * catalog and changes no width, so unlike the door style it cannot restructure
    * the wall -- which is why it does not go near relayoutGlassWidths.
    */
+  /** Flip a hinged door's hardware side (and with it the hinge side). */
+  const toggleUnitHandleSide = (wallId: "A" | "B" | "C", unitIndex: number) =>
+    setState((prev) => ({
+      ...prev,
+      walls: prev.walls.map((w) => {
+        if (w.id !== wallId) return w;
+        const sides = Array.from(
+          { length: w.units },
+          (_, i) => w.unitHandleSides?.[i] ?? DEFAULT_HANDLE_SIDE,
+        );
+        sides[unitIndex] = sides[unitIndex] === "left" ? "right" : "left";
+        return { ...w, unitHandleSides: sides };
+      }),
+    }));
+
   const toggleUnitSlideDir = (wallId: "A" | "B" | "C", unitIndex: number) =>
     setState((prev) => ({
       ...prev,
@@ -2997,17 +3108,12 @@ export function useConfigureState() {
   const getUnderbuildCharge = (
     allOptions: Option[],
   ): { option: Option; qty: number; amount: number } | null => {
-    if (state.roofStyle !== "under_existing") return null;
-    const ws = state.selectedProductLine?.wall_system;
-    if (ws !== "4_inch" && ws !== "6_inch") return null;
+    if (!underbuildApplies(state)) return null;
     const option = allOptions.find((o) =>
       o.name.includes("Underbuild Wall Up Charge"),
     );
     if (!option) return null;
-    const qty = activeWalls().reduce(
-      (s, w) => s + inToCeilFt(billedWallWidthIn(w)) * inToCeilFt(w.heightIn),
-      0,
-    );
+    const qty = underbuildSqFt(activeWalls());
     if (qty <= 0) return null;
     return { option, qty, amount: option.unit_price * qty };
   };
@@ -3139,9 +3245,10 @@ export function useConfigureState() {
     return total;
   };
 
-  const buildPriceBreakdown = (
-    allOptions: Option[],
-  ): Array<{ name: string; amount: number; detail: string }> => {
+  // Every priced line WITH the step it was chosen on. buildPriceBreakdown
+  // sorts and strips it; stepTotals sums it, so the step rail's figures are
+  // the quote's own lines and always add up to the total.
+  const pricedLines = (allOptions: Option[]) => {
     // Every line carries the configurator STEP it was chosen on, and the list
     // is sorted by it on the way out (user, 2026-09-30): demo, concrete, deck,
     // walls, roof, electrical, misc -- the order the rep built it in, so the
@@ -3379,9 +3486,20 @@ export function useConfigureState() {
         detail: `${siding.qty} sq ft (vinyl/hardieboard solid sections, auto)`,
       });
 
-    return items
+    return items;
+  };
+
+  const buildPriceBreakdown = (
+    allOptions: Option[],
+  ): Array<{ name: string; amount: number; detail: string }> =>
+    pricedLines(allOptions)
       .sort((x, y) => x.step - y.step)
       .map(({ step: _step, ...line }) => line);
+
+  const stepTotals = (allOptions: Option[]): Record<number, number> => {
+    const out: Record<number, number> = {};
+    for (const l of pricedLines(allOptions)) out[l.step] = (out[l.step] ?? 0) + l.amount;
+    return out;
   };
 
   // ─── Validation ────────────────────────────────────────────────────────────
@@ -3635,7 +3753,15 @@ export function useConfigureState() {
     //     description ("10ft wide"); never used for geometry.
     // Also resolve per-unit heights with global defaults.
     // KEEP gaps leave as existing units (keepGapsToUnits).
+    // The siding colour rides on every wall, so it reaches the renderer, the
+    // prompt and the render key with no new field anywhere. Only with the
+    // flag on. Not keyed to the photo: the photo's string is a local image on
+    // capture and a bucket url after a reopen, and a retake is the same house.
+    const sm = state.sidingMatch;
+    const sidingHex =
+      process.env.EXPO_PUBLIC_SIDING_MATCH === "1" && sm ? sm.hex : null;
     const wallDataForBackend = state.walls.map((wall) => keepGapsToUnits({
+      ...(sidingHex ? { sidingHex } : {}),
       id: wall.id,
       widthIn: wall.widthIn,
       heightIn: wall.heightIn,
@@ -3657,6 +3783,10 @@ export function useConfigureState() {
       // it always drew.
       unitSlideSides: Array.from({ length: wall.units }, (_, i) =>
         operableSideFor(wall.unitSlideDirs?.[i] ?? DEFAULT_SLIDE_DIR),
+      ),
+      // Hinged doors: the HARDWARE side as the customer sees it from outside.
+      unitHandleSides: Array.from({ length: wall.units }, (_, i) =>
+        wall.unitHandleSides?.[i] ?? DEFAULT_HANDLE_SIDE,
       ),
       // Per-unit width overrides — absolute inches, normalized to sum to the exact
       // wall width so the renderer lays units out without a gap/overflow (mirrors
@@ -3751,6 +3881,7 @@ export function useConfigureState() {
 
       const kneewall = state.screenRoom.kneewall;
       return {
+        ...(sidingHex ? { sidingHex } : {}),
         id: wall.id,
         // Exact inches for geometry, ceiled feet for pricing/prompt — see the
         // note on wallDataForBackend above.
@@ -3823,6 +3954,9 @@ export function useConfigureState() {
       // is how the renderer treats a missing list.
       chairrail: state.screenRoom.chairrail,
       handrail: state.screenRoom.handrail,
+      // Only when OFF, so every design that never touched it keeps the same
+      // screenOptions string (and the same render key) as before.
+      ...(state.screenRoom.gableRail === false ? { gableRail: false } : {}),
     };
 
     // For roof_only, use the sub-style for LoRA selection
@@ -3881,6 +4015,8 @@ export function useConfigureState() {
             : { postCount: p.front };
         })(),
         solidStyle: state.roofOnlySolidStyle,
+        // A cover has no walls, so its matched siding rides here.
+        ...(sidingHex ? { sidingHex } : {}),
         wingLeft: state.roofOnlySubStyle === "studio" && state.roofOnlyWingLeft,
         wingRight:
           state.roofOnlySubStyle === "studio" && state.roofOnlyWingRight,
@@ -3933,7 +4069,12 @@ export function useConfigureState() {
   // ─── Draft support ─────────────────────────────────────────────────────────
 
   const serializeForDraft = (): Record<string, unknown> => {
-    return JSON.parse(JSON.stringify(state));
+    // hydrateFromDraft spreads the row's _meta into state. It is not the
+    // design (every save writes a fresh one), and carrying it made the Home
+    // dialog's "changed since opened" true on every saved design reached
+    // from another screen (user, 2026-10-28).
+    const { _meta, ...rest } = JSON.parse(JSON.stringify(state));
+    return rest;
   };
 
   const hydrateFromDraft = (
@@ -4004,6 +4145,7 @@ export function useConfigureState() {
     state,
     setProductLine,
     buildPriceBreakdown,
+    stepTotals,
     getRoofCost,
     setRoofStyle,
     setRoofOnlySubStyle,
@@ -4041,6 +4183,7 @@ export function useConfigureState() {
     setUnitMaterial,
     setUnitDoorStyle,
     toggleUnitSlideDir,
+    toggleUnitHandleSide,
     swapUnits,
     toggleWallAddOn,
     setWallAddOnQuantity,
@@ -4063,9 +4206,11 @@ export function useConfigureState() {
     setScreenRailWall,
     setScreenTransom,
     setScreenTransomHeight,
+    setScreenGableRail,
     setScreenGableGlass,
     setSolidPanelMaterial,
     setSolidStyle,
+    setSidingMatch,
     setScreenKneewallSolidStyle,
     calculateTotal,
     canGenerate,

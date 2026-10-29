@@ -296,9 +296,6 @@ export async function handle(req, res) {
       return send(res, 200, m === "POST" && !match[2]
         ? { id: `mock-${Date.now()}`, body: (await readBody(req)).body, created_at: new Date().toISOString() }
         : m === "POST" ? { ok: true } : []);
-    if ((match = p.match(/^\/sessions\/([^/]+)\/share$/))) {
-      return send(res, 200, { token: "demo-share-token" });
-    }
     if ((match = p.match(/^\/sessions\/([^/]+)$/))) {
       const s = sessions.get(match[1]);
       if (!s) return send(res, 404, { detail: "Not found" });

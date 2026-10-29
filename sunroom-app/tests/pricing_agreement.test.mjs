@@ -135,6 +135,13 @@ for (const state of cases) {
     `the Estimated Total must equal the lines printed above it (delta ${round(sum - total)})`);
   assert.ok(total >= 0, `negative total ${total}`);
   assert.ok(items.every((i) => i.amount >= 0), "a negative line item");
+  // The step rail's figures (user, 2026-10-26): they must add up to the total,
+  // and a priced wall must show under step 5, not nowhere.
+  const byStep = api.stepTotals(options);
+  assert.equal(round(Object.values(byStep).reduce((a, b) => a + b, 0)), round(total),
+    "the step rail's figures must add up to the total");
+  if (items.some((i) => /^Wall /.test(i.name)))
+    assert.ok(byStep[5] > 0, "walls are priced but step 5 shows nothing");
 }
 // ── PIER FOOTINGS (user, 2026-09-30) ─────────────────────────────────────
 // One Concrete Piers per post the cover STANDS on: a studio's count across the

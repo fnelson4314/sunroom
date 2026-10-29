@@ -85,4 +85,19 @@ assert.ok(/draftId \? 800 : 600/.test(eff), "debounced");
 assert.ok(/step: String\(currentStep\)/.test(cfg) && /if \(step >= 1\) setCurrentStep\(step\);/.test(cfg),
   "the step comes back too");
 
+
+// ANOTHER DESIGN'S COPY NEVER LANDS ON THIS ROW (user, 2026-10-20: a session
+// kept its points and showed another session's house photo). Three guards:
+// one copy per tab, a copy naming another draft is not restored, and the
+// configurator re-seeds a context that names a different row.
+{
+  const rec = read("./services/sessionRecovery.ts");
+  assert.ok(/sessionStorage\.getItem\("sunroom\.tabId"\)/.test(rec) && /`\$\{BASE\}:\$\{tab\}`/.test(rec), "one copy per browser tab");
+  const ds = read("./contexts/DesignSession.tsx");
+  assert.ok(/!\(urlDraft && snap\.draftId && snap\.draftId !== urlDraft\)/.test(ds), "a copy of another design is not restored");
+  const c = read("./app/configure.tsx");
+  assert.ok(/const otherDesign = !!sessionDraftId && sessionDraftId !== draft\.id;\s*if \(otherDesign\) enterSavedSession\(draft\);/.test(c),
+    "the configurator re-seeds a context holding another design before anything saves");
+}
+
 console.log("session recovery: round trip, never throws, restored before screens, saved as you go, thrown away on discard");
