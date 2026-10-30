@@ -778,6 +778,33 @@ export default function ConfigureScreen() {
       clearInterval(t);
     };
   }, [draftId, allOptions]);
+
+  // BACK ON THIS SCREEN, THE ROW MAY HAVE MOVED UNDER IT. This screen stays
+  // mounted under the editor and the quote, where the rep can restore a saved
+  // version. Coming back (the editor's Back arrow, browser back) left the OLD
+  // configuration on screen, and since auto-save sends only the keys that
+  // changed, the next edit made the row a mix of two versions (2026-10-29).
+  // So on focus, a row that differs from what this screen last saw is
+  // reloaded, exactly as an override is adopted.
+  useEffect(() => {
+    if (!draftId) return;
+    return navigation.addListener("focus", async () => {
+      const seen = rowSavedRef.current;
+      if (getWatch() || !seen || seen.id !== draftId) return;
+      try {
+        const draft = await loadDraft(draftId);
+        if (!draft.draft_state || sameJson(draft.draft_state, seen.state)) return;
+        rowSavedRef.current = { id: draftId, state: draft.draft_state };
+        adoptUntilRef.current = Date.now() + 500;
+        configure.hydrateFromDraft(draft.draft_state, allOptions);
+        setDraftState(draft.draft_state);
+        const corners = (draft.draft_state._meta as Record<string, string> | undefined)?.wall_corners;
+        if (corners) setWallCorners(corners);
+      } catch (e) {
+        console.warn("Could not check the design for changes:", e);
+      }
+    });
+  }, [navigation, draftId, allOptions]);
   // The row exactly as loadDraft returned it, for the Home button's Discard.
   const loadedRowRef = useRef<Awaited<ReturnType<typeof loadDraft>> | null>(null);
   useEffect(() => {
@@ -1666,7 +1693,20 @@ function changedKeys(
   next: Record<string, unknown>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(next))
-    if (JSON.stringify(next[k]) !== JSON.stringify(base[k])) out[k] = next[k];
+  for (const k of Object.keys(next)) if (!sameJson(next[k], base[k])) out[k] = next[k];
   return out;
+}
+
+/** Equal as JSON, IGNORING KEY ORDER. The row comes back from Postgres jsonb,
+ *  which re-orders object keys, so a plain JSON.stringify compare calls an
+ *  unchanged design changed. Undefined and a missing key are the same. */
+function sameJson(a: unknown, b: unknown): boolean {
+  return stableJson(a) === stableJson(b);
+}
+function stableJson(v: unknown): string {
+  return JSON.stringify(v === undefined ? null : v, (_k, x) =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(Object.keys(x).sort().filter((k) => x[k] !== undefined).map((k) => [k, x[k]]))
+      : x,
+  );
 }

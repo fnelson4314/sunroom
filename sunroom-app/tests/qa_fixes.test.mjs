@@ -36,8 +36,21 @@ assert.ok(/if \(now\.localId !== forDesign \|\| now\.draftId\) \{\s*void deleteS
 
 // 9: the last quote input is sent on leaving.
 const quote = read("./app/quote.tsx");
-assert.ok(/if \(!l \|\| l\.json === lastSavedInputs\.current\) return;[\s\S]{0,200}updateSession\(l\.sessionId, \{ quote_inputs: l\.payload \}\)/.test(quote),
+assert.ok(/lastSavedInputs\.current === null \|\| l\.json === lastSavedInputs\.current\) return;[\s\S]{0,200}updateSession\(l\.sessionId, \{ quote_inputs: l\.payload \}\)/.test(quote),
   "9: unmount sends the last quote inputs");
+
+// ...but never before the row's own values have loaded: leaving a slow-loading
+// quote wrote empty fields over the saved discounts (review of the fix).
+assert.ok(/if \(!l \|\| lastSavedInputs\.current === null \|\| l\.json === lastSavedInputs\.current\) return;/.test(quote),
+  "9: nothing is sent before the saved inputs loaded");
+
+// 14 (review): coming back to the configurator reloads a row that changed
+// under it (a version restored on the Design screen), or the next patch save
+// made the row a mix of two versions. Compared ignoring key order: jsonb
+// re-orders keys, so a plain stringify calls every row changed.
+assert.ok(/navigation\.addListener\("focus"[\s\S]{0,300}sameJson\(draft\.draft_state, seen\.state\)[\s\S]{0,200}configure\.hydrateFromDraft\(draft\.draft_state, allOptions\)/.test(cfg),
+  "14: refocus reloads a row that changed underneath");
+assert.ok(/if \(!sameJson\(next\[k\], base\[k\]\)\) out\[k\] = next\[k\];/.test(cfg), "14: changed keys ignore key order");
 
 // 10: Generate from the preview clears the live flag.
 assert.ok(/setLiveAuto\(false\);\s*if \(pushedRef\.current\) return;/.test(read("./app/preview.tsx")), "10: preview Generate commits the design");

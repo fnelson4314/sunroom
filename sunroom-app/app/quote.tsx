@@ -310,7 +310,9 @@ export default function QuoteScreen() {
   useEffect(
     () => () => {
       const l = latestInputsRef.current;
-      if (!l || l.json === lastSavedInputs.current) return;
+      // NOT before the row's own values have loaded (null): leaving early
+      // would write the empty fields over the saved discounts.
+      if (!l || lastSavedInputs.current === null || l.json === lastSavedInputs.current) return;
       void (inputSavePending.current ?? Promise.resolve())
         .then(() => updateSession(l.sessionId, { quote_inputs: l.payload }))
         .catch((e) => console.warn("Could not save quote inputs on leaving:", e));
