@@ -2089,6 +2089,12 @@ assert.strictEqual(roofThicknessOf("4 inch Studio"), "4in");
     /await nodeToPng\(layoutRef\.current, 3 \* layoutScale\)/.test(review),
     "Export must rasterize the node on screen, at the size it will print",
   );
+  // The node must be MOUNTED on every page: Export can be pressed from any
+  // of them, and an unmounted ref rasterizes to nothing (2026-10-29).
+  assert.ok(
+    !/page === LAYOUT_BOX\.page && layout/.test(review) && /\{layout \? \(/.test(review),
+    "the worksheet drawing must stay mounted off page 5, or exporting from another page drops it",
+  );
   // ...and the screen must ask the layout for that shrink rather than
   // measuring a mounted node: onLayout does not fire on a cold web load.
   assert.ok(

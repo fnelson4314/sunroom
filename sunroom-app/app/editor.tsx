@@ -14,6 +14,7 @@ import {
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { getRefineStatus, getSession, refineRender, updateSession } from "@/services/api";
+import { useWatch } from "@/services/watchMode";
 import { confirmLeave } from "@/utils/confirm";
 import { goHome } from "@/utils/goHome";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -57,7 +58,7 @@ export default function EditorScreen() {
   }>();
 
   const navigation = useNavigation();
-  const { reachStep, setDraftId, setLastRender, lastRender, photoUri, draftState, enterSavedSession } =
+  const { reachStep, setDraftId, setLastRender, lastRender, photoUri, draftState, enterSavedSession, setPhotoUri, setCapture } =
     useDesignSession();
   // Landscape iPad and up: the picture keeps the whole height and the actions
   // sit in a column beside it, instead of a panel eating the bottom half.
@@ -289,6 +290,59 @@ export default function EditorScreen() {
     void persistPick();
   };
 
+  // ─── A watching manager sees the rep's LATEST renders ─────────────────────
+  // This screen takes its renders from the link it was opened with, which on
+  // a manager's device is whatever the rep had when the watch began. The
+  // watch poll carries the live row, so follow it: a new generation or a
+  // touch-up by the rep shows here, not only on Home and the quote (user,
+  // 2026-10-29). Keyed on the row's render list, which also reloads the
+  // saved-versions strip below.
+  const watch = useWatch();
+  const watchRow = watch && watch.id === rowId ? watch.row : null;
+  const watchKey = watchRow
+    ? JSON.stringify([watchRow.render_urls ?? [], watchRow.render_url ?? ""])
+    : "";
+  useEffect(() => {
+    if (!watchRow) return;
+    const next = (watchRow.render_urls ?? []).filter(Boolean);
+    if (next.length === 0 && watchRow.render_url) next.push(watchRow.render_url);
+    if (next.length === 0) return;
+    const live = watchRow.render_url ?? "";
+    if (JSON.stringify(next) === JSON.stringify(urls) && urls[selectedIndex] === live) return;
+    const at = next.indexOf(live);
+    const idx = at >= 0 ? at : next.length - 1;
+    setUrls(next);
+    setSelectedIndex(idx);
+    // The rep's pick, already on the row: nothing to write back.
+    savedPickRef.current = next[idx] ?? null;
+    wantPickRef.current = savedPickRef.current;
+    setFailed({});
+    pendingScrollRef.current = idx;
+    if (sessionId) setLastRender({ key: "", sessionId, renderUrls: next });
+  }, [watchKey]);
+
+  // Opened without a render named (the flow menu's Design step): open on the
+  // one the ROW says is current. Index 0 is the oldest, and Generate quote
+  // from there carried it into the quote and proposal (QA 2026-10-29,
+  // finding 11).
+  useEffect(() => {
+    if (renderUrl || !sessionId) return;
+    let cancelled = false;
+    getSession(sessionId)
+      .then((s) => {
+        if (cancelled || !s?.render_url || wantPickRef.current) return;
+        const at = urls.indexOf(s.render_url);
+        if (at < 0) return;
+        setSelectedIndex(at);
+        savedPickRef.current = s.render_url;
+        pendingScrollRef.current = at;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const markFailed = (i: number) =>
     setFailed((prev) => (prev[i] ? prev : { ...prev, [i]: true }));
 
@@ -445,7 +499,15 @@ export default function EditorScreen() {
           designs to switch between. */}
       <CheckpointStrip
         sessionId={sessionId}
-        onActivated={(next, renderKey, activeUrl) => {
+        reloadKey={watchKey}
+        onActivated={(next, renderKey, activeUrl, photo) => {
+          // The restored version's own photo and points (QA 2026-10-29,
+          // finding 13): the session still held the newer ones, so Present's
+          // "before" and the camera showed the photo V2 was drawn on.
+          if (photo && photo !== photoUri) {
+            setPhotoUri(photo);
+            setCapture(null);
+          }
           setUrls(next);
           // Open on the render the restored version actually has live, not on
           // its first: the two differ as soon as that version carries a

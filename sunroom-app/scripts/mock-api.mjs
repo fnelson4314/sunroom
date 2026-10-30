@@ -267,9 +267,12 @@ export async function handle(req, res) {
       return send(res, 200, { id, draft_id: id });
     }
     if ((match = p.match(/^\/sessions\/draft\/save\/(.+)$/))) {
-      const body = await readBody(req);
+      const { draft_patch, ...body } = await readBody(req);
       const s = sessions.get(match[1]);
-      if (s) Object.assign(s, body);
+      if (!s) return send(res, 404, { detail: "Not found" });
+      Object.assign(s, body);
+      // Only the changed top-level keys, merged like the real API does.
+      if (draft_patch && !body.draft_state) s.draft_state = { ...(s.draft_state ?? {}), ...draft_patch };
       return send(res, 200, { id: match[1], draft_id: match[1] });
     }
     if ((match = p.match(/^\/sessions\/draft\/load\/(.+)$/))) {

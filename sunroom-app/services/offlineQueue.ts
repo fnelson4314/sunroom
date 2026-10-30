@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { persistPhoto } from "@/services/localFiles";
+import { currentUserId } from "@/services/auth";
 import {
   saveDraft,
   startGeneration,
@@ -61,6 +62,10 @@ type Base = {
   sessionName: string;
   draftState: Record<string, unknown>;
   queuedAt: number;
+  /** Who parked it. On a shared iPad the next rep to sign in must not replay
+   *  it as themselves (QA 2026-10-29, finding 5). Absent on entries parked
+   *  before this existed: those flush for whoever is signed in, as before. */
+  owner?: string | null;
 };
 
 export type QueuedDraft = Base & { kind?: "draft" };
@@ -168,6 +173,7 @@ export async function queueDraft(input: {
   const entry = {
     ...input,
     draftId: await knownServerId(input.localId, input.draftId),
+    owner: await currentUserId(),
   };
   const items = await storage.get();
   // A parked generation already carries this design's config AND its render
@@ -230,6 +236,7 @@ export async function queueGeneration(
   const entry = {
     ...input,
     draftId: await knownServerId(input.localId, input.draftId),
+    owner: await currentUserId(),
   };
   const items = await storage.get();
   const photoUri = await persistPhoto(entry.photoUri, entry.localId);
@@ -247,15 +254,20 @@ export async function flushQueue(): Promise<number> {
   flushing = true;
   try {
     let items = await storage.get();
-    while (items.length > 0) {
-      const entry = items[0];
+    // Only what the SIGNED-IN rep parked. Another rep's entries keep their
+    // place until that rep signs in on this device again.
+    const me = await currentUserId();
+    const mine = (e: QueueEntry) => e.owner === undefined || e.owner === me;
+    for (;;) {
+      const entry = items.find(mine);
+      if (!entry) break;
       try {
         if (isGeneration(entry)) {
           await replayGeneration(entry);
         } else {
           await replayDraft(entry);
         }
-        items = items.slice(1);
+        items = items.filter((i) => i !== entry);
         await storage.set(items);
       } catch (e: any) {
         // A 4xx is the server saying no, and retrying will not change its mind
@@ -268,7 +280,7 @@ export async function flushQueue(): Promise<number> {
         const retryable = [401, 403, 408, 429].includes(status);
         if (status && status >= 400 && status < 500 && !retryable) {
           console.warn("Dropping unsyncable entry:", status, entry.localId);
-          items = items.slice(1);
+          items = items.filter((i) => i !== entry);
           await storage.set(items);
           continue;
         }

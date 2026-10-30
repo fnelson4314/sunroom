@@ -468,7 +468,7 @@ console.log("siding: derived per unit + per wing from vinyl/hardieboard solids")
   const fn = src.slice(src.indexOf("export function sidingSqFt"));
   const body = fn.slice(0, fn.indexOf(String.fromCharCode(10) + "}"));
   assert.ok(
-    /wall_system === "2_inch"/.test(body),
+    /isScreenRoomLine\(state\)/.test(body),
     "sidingSqFt must still have a screen-room branch",
   );
   assert.ok(
@@ -485,7 +485,7 @@ console.log("siding: derived per unit + per wing from vinyl/hardieboard solids")
   // the screen UI never writes it. Reading the wrong one prices every screen
   // wing at zero and looks perfectly correct, because the glass loop overhead
   // really does read solidStyles.wing.
-  const screenBranch = body.slice(body.indexOf('wall_system === "2_inch"'));
+  const screenBranch = body.slice(body.indexOf('if (isScreenRoomLine(state))'));
   assert.ok(
     /clad\(g\.solidStyle\)/.test(screenBranch),
     "the screen wing's clad test must read gableGlass.solidStyle",

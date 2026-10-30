@@ -94,6 +94,29 @@ async def start_generation(
     # else's data and someone else's money.
     load_owned_session(body.session_id, me, "id")
 
+    # ONE RENDER AT A TIME PER DESIGN (QA 2026-10-29, finding 4). A start
+    # while the worker is still on this row used to queue a job whose claim
+    # then found "generating" and quietly exited, so the rep's new design was
+    # never drawn and the old render came back in its place. A claim older
+    # than 15 minutes is a worker that died mid-run: let the new one through.
+    try:
+        cur = load_owned_session(body.session_id, me, "status, generating_since")
+    except HTTPException:
+        raise
+    except Exception:
+        cur = {}  # column not migrated: the old behaviour
+    if cur.get("status") == "generating" and cur.get("generating_since"):
+        from datetime import datetime, timezone, timedelta
+        since = datetime.fromisoformat(str(cur["generating_since"]).replace("Z", "+00:00"))
+        if datetime.now(timezone.utc) - since < timedelta(minutes=15):
+            raise HTTPException(
+                status_code=409,
+                detail="This design's last render is still running. It will appear "
+                "in its saved versions in a couple of minutes; generate again after that.",
+            )
+        supabase.table("configurations").update({"status": "queued"})\
+            .eq("id", body.session_id).eq("status", "generating").execute()
+
     # A generate is the rep committing to the design: a row the camera made
     # automatically (auto_created) becomes a real session, which Home's
     # "Discard & leave" will no longer delete. Never fatal.

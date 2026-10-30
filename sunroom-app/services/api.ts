@@ -391,6 +391,8 @@ export const updateDraft = async (
   data: {
     session_name?: string;
     draft_state?: Record<string, unknown>;
+    // Only the top-level keys that changed, merged into the row's own copy.
+    draft_patch?: Record<string, unknown>;
     house_photo_url?: string;
     // An explicit Save: the row stops being a live auto-created one.
     confirm?: boolean;
@@ -425,6 +427,7 @@ export const loadDraft = async (
   // throw away. Absent from an older API, and then simply not restored.
   total_price?: number | null;
   auto_created?: boolean | null;
+  capture_image_url?: string | null;
 }> => {
   const response = await api.get(`/sessions/draft/load/${draftId}`);
   return response.data;
@@ -738,6 +741,8 @@ export const activateCheckpoint = async (
   render_urls: string[];
   total_price: number | null;
   checkpoints: Checkpoint[];
+  /** The photo the restored version was drawn on (absent from older APIs). */
+  house_photo_url?: string | null;
 }> => {
   const response = await api.post(
     `/sessions/${sessionId}/checkpoints/${checkpointId}/activate`,

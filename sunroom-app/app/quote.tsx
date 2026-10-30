@@ -23,7 +23,7 @@ import {
 } from "@/constants/Typography";
 import { useDesignSession } from "@/contexts/DesignSession";
 import type { Option } from "@/hooks/useConfigureState";
-import { useConfigureState, PANEL_TYPE_FEATURE_MAP } from "@/hooks/useConfigureState";
+import { useConfigureState, PANEL_TYPE_FEATURE_MAP, isScreenRoomLine } from "@/hooks/useConfigureState";
 import { useAuth } from "@/contexts/Auth";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
@@ -32,7 +32,7 @@ import {
   updateSession,
 } from "@/services/api";
 import { Brand, IS_DEMO } from "@/constants/Brand";
-import { getWatch } from "@/services/watchMode";
+import { getWatch, useWatch } from "@/services/watchMode";
 // STATIC imports, and that is the whole point. A dynamic import() makes Metro
 // split these into a lazy chunk — measured at 746KB — and there is NO service
 // worker on this deployment, so that chunk is a live network fetch at the
@@ -274,7 +274,9 @@ export default function QuoteScreen() {
     setInputSaveStatus("saving");
     const t = setTimeout(() => {
       // Finish any earlier write first, including when the user restores the
-      // original value while a different value is still being saved.
+      // original value while a different value is still being saved. A write
+      // superseded by a newer edit is skipped (`alive`); the one left when the
+      // screen closes is sent by the unmount effect below.
       const pending = (inputSavePending.current ?? Promise.resolve())
         .then(async () => {
           if (alive) await updateSession(sessionId, { quote_inputs: payload });
@@ -296,6 +298,25 @@ export default function QuoteScreen() {
     }, 800);
     return () => { alive = false; clearTimeout(t); };
   }, [sessionId, fdPctStr, yesPctStr, depositStr, inputSaveAttempt]);
+
+  // Leaving within the 0.8s debounce cleared the timer above and the last
+  // typed value was never sent (QA 2026-10-29, finding 9). Send it on the
+  // way out, after any write already in flight.
+  const latestInputsRef = useRef<{ sessionId: string; json: string; payload: Record<string, string> } | null>(null);
+  {
+    const payload = { fd_pct: fdPctStr, yes_pct: yesPctStr, deposit: depositStr };
+    latestInputsRef.current = sessionId ? { sessionId, json: JSON.stringify(payload), payload } : null;
+  }
+  useEffect(
+    () => () => {
+      const l = latestInputsRef.current;
+      if (!l || l.json === lastSavedInputs.current) return;
+      void (inputSavePending.current ?? Promise.resolve())
+        .then(() => updateSession(l.sessionId, { quote_inputs: l.payload }))
+        .catch((e) => console.warn("Could not save quote inputs on leaving:", e));
+    },
+    [],
+  );
 
   // Rebuild the pricing from the row's own draft_state when no priceBreakdown
   // param came with us. Costs one catalog fetch and only on the revisit path.
@@ -517,7 +538,11 @@ export default function QuoteScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [priceBreakdown, allOptions, configure.state]);
 
-  const afterUrl = renderUrl || session?.render_url || "";
+  // A watching manager follows the rep's row: the render the rep has picked
+  // now, not the one this screen was opened with (user, 2026-10-29).
+  const watch = useWatch();
+  const watchRender = watch && watch.id === sessionId ? watch.row?.render_url : null;
+  const afterUrl = watchRender || renderUrl || session?.render_url || "";
   // Fall back to the session's stored house photo when arriving from a saved
   // session (where the local photoUri param isn't present), so "before" loads.
   const beforeUrl = photoUri || session?.house_photo_url || "";
@@ -911,7 +936,7 @@ ${
       // option NAMES not ids, so contractFill stays pure and a catalog id
       // change cannot quietly alter what gets crossed on a contract.
       const st = configure.state;
-      const isScreen = st.selectedProductLine?.wall_system === "2_inch";
+      const isScreen = isScreenRoomLine(st);
       const optName = (id: string) =>
         allOptions.find((o) => o.id === id)?.name ?? "";
       const selectedOptionNames = [
@@ -993,7 +1018,9 @@ ${
       const filled = fillContract({
         wallSystem: st.selectedProductLine?.wall_system ?? null,
         roofStyle: st.roofStyle,
-        wallTypeName: st.wallType?.name ?? null,
+        // A cover has no walls: a wall type left from before Roof Only must
+        // not answer the glazing rows (QA 2026-10-29, finding 1).
+        wallTypeName: st.roofStyle === "roof_only" ? null : st.wallType?.name ?? null,
         wallColor: st.wallColor,
         roofOptionName: st.roofType?.name ?? null,
         selectedOptionNames,

@@ -206,14 +206,10 @@ export default function GenerateScreen() {
     return () => sub.remove();
   }, [handleCancel]);
 
-  // Cancel if component unmounts (covers web/iPad swipe back)
-  useEffect(() => {
-    return () => {
-      if (sessionId && status !== "complete" && status !== "failed") {
-        cancelGeneration(sessionId).catch(() => {});
-      }
-    };
-  }, []);
+  // NO cancel on unmount, on purpose. A cleanup used to sit here, but it read
+  // sessionId from the first render (still null) and so never fired; leaving
+  // this screen (Home, a swipe) lets the paid render finish into the design's
+  // saved versions, and Cancel is the explicit way to stop it.
 
   // ─── Cleanup polling on unmount ───────────────────────────
 
@@ -408,7 +404,9 @@ export default function GenerateScreen() {
         }
       }
       setStatus("failed");
-      setErrorMessage(e?.message || "Something went wrong");
+      // The server's own sentence when it has one (409: this design's last
+      // render is still running), not axios's "status code 409".
+      setErrorMessage(e?.response?.data?.detail || e?.message || "Something went wrong");
     }
   };
 
@@ -510,6 +508,9 @@ export default function GenerateScreen() {
             );
           } else if (waited >= QUEUE_GIVE_UP_MS) {
             clearInterval(pollRef.current!);
+            // Release the row: it would sit at "queued" with this run's price
+            // and sizes on it. Cancel puts them back (QA 2026-10-29).
+            cancelGeneration(id).catch(() => {});
             setStatus("failed");
             setErrorMessage(
               "The render server never picked up this job. Please try again.",

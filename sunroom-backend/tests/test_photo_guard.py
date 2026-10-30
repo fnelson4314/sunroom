@@ -69,7 +69,7 @@ class DB:
 def fresh():
     db = DB()
     sessions.supabase = db
-    sessions.load_owned_session = lambda sid, me: next(r for r in db.rows if r["id"] == sid)
+    sessions.load_owned_session = lambda sid, me, *_cols: next(r for r in db.rows if r["id"] == sid)
     return db
 
 

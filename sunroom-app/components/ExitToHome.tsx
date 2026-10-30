@@ -104,6 +104,9 @@ export async function discardToBaseline(b: Baseline, newRender: boolean): Promis
     ...(b.housePhotoUrl ? { house_photo_url: b.housePhotoUrl } : {}),
   });
   if (typeof b.totalPrice === "number") await updateSession(b.id, { total_price: b.totalPrice });
+  // "" when the design had none: Print all then draws the points itself.
+  if (b.captureImageUrl !== undefined)
+    await updateSession(b.id, { capture_image_url: b.captureImageUrl ?? "" });
 }
 
 /**

@@ -90,6 +90,10 @@ def make_entry(
         "render_url": urls[0] if urls else None,
         "total_price": row.get("total_price"),
         "render_key": render_key,
+        # The photo this version was drawn on. A retake changes the row's
+        # photo, and switching back without it paired V1's points and render
+        # with V2's photo (QA 2026-10-29, finding 13).
+        "house_photo_url": row.get("house_photo_url"),
     }
 
 
@@ -182,7 +186,7 @@ def activate_patch(entry: Dict[str, Any]) -> Dict[str, Any]:
     """
     urls = [u for u in (entry.get("render_urls") or []) if u]
     state = entry.get("draft_state") or {}
-    return {
+    patch = {
         "draft_state": state,
         "render_urls": urls,
         "render_url": chosen_render(entry),
@@ -191,6 +195,21 @@ def activate_patch(entry: Dict[str, Any]) -> Dict[str, Any]:
         # The size columns are live columns too — see dimensions_of().
         **dimensions_of(state),
     }
+    photo = photo_of(entry)
+    if photo:
+        patch["house_photo_url"] = photo
+    return patch
+
+
+def photo_of(entry: Dict[str, Any]) -> Optional[str]:
+    """The house photo a version was drawn on: stored on newer entries, else
+    the uploaded url its own config carries (`_meta.photoUri`). None when
+    neither is a stored url, and then the row's photo is left alone."""
+    url = entry.get("house_photo_url")
+    if not url:
+        meta = (entry.get("draft_state") or {}).get("_meta") or {}
+        url = meta.get("photoUri") if isinstance(meta, dict) else None
+    return url if isinstance(url, str) and url.startswith("http") else None
 
 
 def delete_patch(

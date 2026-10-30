@@ -66,7 +66,7 @@ def save(new):
             return Query(rows)
 
     sessions.supabase = DB()
-    sessions.load_owned_session = lambda sid, me: rows[0]
+    sessions.load_owned_session = lambda sid, me, *_cols: rows[0]
     sessions.update_draft(ID, sessions.UpdateDraftRequest(draft_state=new), me=None)
     return rows[0]["draft_state"]
 
@@ -88,3 +88,28 @@ assert save(state("", n=2, ids="AB"))["walls"][0]["widthIn"] == ""
 assert save(state("", roof="roof_only"))["walls"][0]["widthIn"] == ""
 
 print("wall guard: a save that blanks every wall keeps the row's walls; edits, count changes and covers go through")
+
+
+# ── draft_patch: only the keys that changed are merged (QA 2026-10-29) ─────
+# Two tabs, or a manager on Override, each sent a WHOLE draft_state, so the
+# second save rolled back a field only the first had changed.
+def save_patch(patch):
+    rows = [{"id": ID, "house_photo_url": None,
+             "draft_state": {**state("120"), "customerName": "A", "customerEmail": "old@x"}}]
+
+    class DB:
+        def table(self, _n):
+            return Query(rows)
+
+    sessions.supabase = DB()
+    sessions.load_owned_session = lambda sid, me, *_cols: rows[0]
+    sessions.update_draft(ID, sessions.UpdateDraftRequest(draft_patch=patch), me=None)
+    return rows[0]
+
+
+row = save_patch({"customerEmail": "new@x"})
+assert row["draft_state"]["customerName"] == "A", "a patch must not touch keys it does not carry"
+assert row["draft_state"]["customerEmail"] == "new@x"
+assert row["customer_email"] == "new@x" and row["customer_name"] == "A"
+assert row["draft_state"]["walls"][0]["widthIn"] == "120", "the walls stay as the row had them"
+print("draft_patch: merges only the changed keys into the row's own draft")

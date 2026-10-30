@@ -48,15 +48,18 @@ import {
 export default function CheckpointStrip({
   sessionId,
   onActivated,
+  reloadKey = "",
 }: {
   sessionId: string;
+  /** Reload the list when this changes (a watching manager: the rep made a new version). */
+  reloadKey?: string;
   // The activated checkpoint's render list, the fingerprint of the inputs that
   // produced it, and WHICH of those renders is now live on the row. The editor
   // needs all three: the gallery, Generate's "already rendered" test, and the
   // page to open on. A version can hold several renders (variations plus every
   // touch-up), so landing on the first one would show a different picture from
   // the home card and the customer's page.
-  onActivated: (urls: string[], renderKey: string, activeUrl: string | null) => void;
+  onActivated: (urls: string[], renderKey: string, activeUrl: string | null, photo?: string | null) => void;
 }) {
   const [items, setItems] = useState<Checkpoint[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -116,7 +119,7 @@ export default function CheckpointStrip({
     return () => {
       alive = false;
     };
-  }, [sessionId, loadAttempt]);
+  }, [sessionId, loadAttempt, reloadKey]);
 
   const switchTo = (cp: Checkpoint) => {
     if (cp.id === activeId || busyId) return;
@@ -130,7 +133,7 @@ export default function CheckpointStrip({
           if (Array.isArray(res.checkpoints) && res.checkpoints.length) {
             setItems(res.checkpoints);
           }
-          onActivated(res.render_urls ?? [], cp.render_key ?? "", res.render_url ?? null);
+          onActivated(res.render_urls ?? [], cp.render_key ?? "", res.render_url ?? null, res.house_photo_url);
         } catch (e: any) {
           console.warn("Could not switch checkpoint:", e);
           notice(

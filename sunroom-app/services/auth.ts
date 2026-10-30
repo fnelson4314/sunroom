@@ -35,6 +35,16 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
  * handing one back that the backend will reject. Never cache the result — that
  * is how a stale token outlives its refresh.
  */
+/** The signed-in user's id, or null (signed out, or auth off in development). */
+export async function currentUserId(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function accessToken(): Promise<string | null> {
   try {
     const { data } = await supabase.auth.getSession();

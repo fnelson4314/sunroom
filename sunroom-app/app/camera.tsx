@@ -13,7 +13,7 @@ import { publishLive, startLiveSession } from "@/services/livePresence";
 import { onLivePing } from "@/services/livePing";
 import { useWatch } from "@/services/watchMode";
 import { queueCaptureShot, shotOfCapture } from "@/utils/captureShot";
-import { getFullCatalog, getOverrideMark, getSession } from "@/services/api";
+import { deleteSession, getFullCatalog, getOverrideMark, getSession } from "@/services/api";
 import { reportError } from "@/services/observability";
 import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
@@ -688,12 +688,26 @@ export default function CameraScreen() {
   // has one keeps it. The configurator's auto-save keeps the row up to date
   // from there. No signal = no row, and the design carries on as before.
   const liveStarting = useRef(false);
+  // The session as it is NOW, for a row that lands seconds after it was
+  // asked for (a big photo on one bar).
+  const sessionNow = useRef({ localId, draftId: sessionDraftId });
+  sessionNow.current = { localId, draftId: sessionDraftId };
   const ensureLiveRow = (uri: string) => {
     if (draftId || liveStarting.current) return;
     liveStarting.current = true;
+    const forDesign = localId;
     void startLiveSession(uri, localId).then((id) => {
       liveStarting.current = false;
       if (!id) return;
+      // The rep discarded this design, or it got a row some other way
+      // (Save draft, Generate), before this one landed. Taking it anyway left
+      // an orphan "New design" row and put its id on whatever design was open
+      // by then (QA 2026-10-29, finding 7).
+      const now = sessionNow.current;
+      if (now.localId !== forDesign || now.draftId) {
+        void deleteSession(id).catch(() => {});
+        return;
+      }
       setSessionDraftId(id);
       setLiveAuto(true);
     });
@@ -1311,7 +1325,7 @@ export default function CameraScreen() {
           <View style={styles.angleGuide}>
             <View style={styles.angleGuideCorner} />
             <View
-              style={[styles.angleGuideCorner, { alignSelf: "flex-end" }]}
+              style={[styles.angleGuideCorner, styles.angleGuideCornerBR]}
             />
           </View>
         </CameraPane>
@@ -1914,6 +1928,14 @@ const styles = StyleSheet.create({
     borderTopWidth: 3,
     borderLeftWidth: 3,
     borderColor: "rgba(255,255,255,0.5)",
+  },
+  // The bottom-right bracket faces the other way, so the two close a frame.
+  angleGuideCornerBR: {
+    alignSelf: "flex-end",
+    borderTopWidth: 0,
+    borderLeftWidth: 0,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
   },
   wallCountBar: {
     position: "absolute",

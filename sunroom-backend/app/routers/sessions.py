@@ -120,6 +120,11 @@ class RenameCheckpointRequest(BaseModel):
 class UpdateDraftRequest(BaseModel):
     session_name: Optional[str] = None
     draft_state: Optional[Dict[str, Any]] = None
+    # Only the TOP-LEVEL KEYS that changed, merged into the row's own
+    # draft_state here. A whole draft_state from a second editor (another tab,
+    # a manager on Override) rolled back fields it never touched (QA
+    # 2026-10-29, finding 14). Ignored when draft_state is also sent.
+    draft_patch: Optional[Dict[str, Any]] = None
     # See SaveDraftRequest.
     house_photo_url: Optional[str] = None
     # The rep pressed Save: the row stops being a live auto-created one.
@@ -219,15 +224,21 @@ def update_draft(
     """Update an existing saved draft."""
     validate_uuid(session_id)
     try:
+        # Ownership FIRST: the guards below read the row, and a patch is merged
+        # into it.
+        owned = load_owned_session(session_id, me, "id, draft_state")
         updates: Dict[str, Any] = {}
         if body.session_name is not None:
             updates["session_name"] = body.session_name
-        if body.draft_state is not None:
-            _keep_own_meta_photo(session_id, body.draft_state)
-            _keep_dimensioned_walls(session_id, body.draft_state)
-            updates["draft_state"] = body.draft_state
-            updates["customer_name"] = body.draft_state.get("customerName")
-            updates["customer_email"] = body.draft_state.get("customerEmail")
+        state = body.draft_state
+        if state is None and body.draft_patch is not None:
+            state = {**(owned.get("draft_state") or {}), **body.draft_patch}
+        if state is not None:
+            _keep_own_meta_photo(session_id, state)
+            _keep_dimensioned_walls(session_id, state)
+            updates["draft_state"] = state
+            updates["customer_name"] = state.get("customerName")
+            updates["customer_email"] = state.get("customerEmail")
         # Truthy check, not `is not None`: an auto-save that could not upload
         # (no signal) must leave an existing photo alone rather than clear it.
         own = _keep_own_photo(session_id, body.house_photo_url)
@@ -243,7 +254,6 @@ def update_draft(
         # a completed session (Tweak → change → regenerate), same reason as
         # load_draft above. The old status="saved_draft" filter silently dropped
         # config edits made on an already-generated design.
-        load_owned_session(session_id, me)
         result = supabase.table("configurations")\
             .update(updates)\
             .eq("id", session_id)\
@@ -279,7 +289,7 @@ def load_draft(
             me,
             "id, session_name, draft_state, created_at, salesperson_id, "
             "render_url, render_urls, house_photo_url, active_checkpoint, "
-            "checkpoints, total_price, auto_created",
+            "checkpoints, total_price, auto_created, capture_image_url",
         )
         # total_price: the Home button's "Discard changes" writes the design back
         # the way it was opened, and the quote screen persists a recomputed
@@ -411,6 +421,7 @@ def activate_checkpoint(
             "render_urls": patch["render_urls"],
             "total_price": patch["total_price"],
             "checkpoints": entries,
+            "house_photo_url": patch.get("house_photo_url"),
         }
     except HTTPException:
         raise

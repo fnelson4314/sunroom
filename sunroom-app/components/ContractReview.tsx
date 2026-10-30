@@ -436,12 +436,18 @@ export default function ContractReview({
                   Rendered at the box's size in POINTS and scaled by the page
                   zoom, so what Export rasterizes is a fixed-size node and
                   how far the rep has zoomed cannot change the print. */}
-              {page === LAYOUT_BOX.page && layout ? (
+              {/* MOUNTED ON EVERY PAGE, off screen except page 5. Export
+                  rasterizes this node, and when it only existed on page 5
+                  the ref was null from any other page, so a contract
+                  exported from page 1 came out with the box blank (user,
+                  2026-10-29). */}
+              {layout ? (
                 <View
                   pointerEvents="none"
+                  aria-hidden={page !== LAYOUT_BOX.page}
                   style={{
                     position: "absolute",
-                    left: LAYOUT_BOX.x * s,
+                    left: page === LAYOUT_BOX.page ? LAYOUT_BOX.x * s : -100000,
                     top: (PAGE.h - LAYOUT_BOX.y - LAYOUT_BOX.h) * s,
                     width: LAYOUT_BOX.w * s,
                     height: LAYOUT_BOX.h * s,

@@ -11,6 +11,7 @@ import {
   loadRecovery,
   saveRecovery,
 } from "@/services/sessionRecovery";
+import { currentUserId } from "@/services/auth";
 
 // One active design, shared across every screen so navigating between them never
 // loses data. The DB draft row (draftId) is the persistent source of truth for
@@ -173,6 +174,10 @@ export type Baseline = {
   renders: string[];
   /** Undefined when the API does not return it; then it is not restored. */
   totalPrice?: number | null;
+  /** The camera screenshot Print all uses. Re-plotted points write a new one
+   *  at Confirm, so Discard has to put this back with the points (QA
+   *  2026-10-29, finding 12). Undefined = an API without it: left alone. */
+  captureImageUrl?: string | null;
   /** The configurator's own serialization right after hydrating, for the
    *  "anything changed?" comparison. Not the raw row: hydrating fills in
    *  defaults an older draft lacks, and those are not the rep's changes. */
@@ -264,7 +269,10 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     }, 1500);
     (async () => {
       try {
-        const snap = await loadRecovery();
+        const snap0 = await loadRecovery();
+        // Someone else's copy (see RecoverySnapshot.owner) is not restored.
+        const me = snap0 ? await currentUserId() : null;
+        const snap = snap0 && snap0.owner !== undefined && snap0.owner !== me ? null : snap0;
         // A copy of ANOTHER design is not restored: the page's own draftId
         // names the design it is on, and restoring a different one put that
         // design's photo under this one (user, 2026-10-20).
@@ -307,7 +315,8 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
     saveTimer.current = setTimeout(() => {
       if (!photoUri && !draftState && !draftId) void clearRecovery();
       else
-        void saveRecovery({
+        void currentUserId().then((owner) => saveRecovery({
+          owner,
           savedAt: Date.now(),
           draftId,
           localId,
@@ -319,7 +328,7 @@ export function DesignSessionProvider({ children }: { children: ReactNode }) {
           quoteDraft,
           baseline,
           liveAuto,
-        });
+        }));
     }, 500);
   }, [restored, draftId, localId, photoUri, capture, furthestStep, lastRender, draftState, quoteDraft, baseline, liveAuto]);
 

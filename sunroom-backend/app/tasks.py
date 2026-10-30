@@ -558,7 +558,13 @@ def render_scene_html() -> str:
         return resp.text
 
 
-def _append_checkpoint(session_id: str, render_urls: list, render_key: str = "") -> None:
+def _now_iso() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _append_checkpoint(session_id: str, render_urls: list, render_key: str = "",
+                       snapshot: dict = None) -> None:
     """Record a completed generation as a restore point on the session row.
 
     Deliberately a SEPARATE write from the one that lands the render, and
@@ -569,14 +575,19 @@ def _append_checkpoint(session_id: str, render_urls: list, render_key: str = "")
     ordering is the whole trick. `autoSaveDraft` fires on every flow-menu jump,
     so by the time the user presses Generate the row's draft_state is usually
     ALREADY the tweaked config — snapshotting then would file the new
-    configuration against the old render. At this point the row's draft_state is,
-    by construction, the config these renders were just made from.
+    configuration against the old render.
+
+    But the row can change DURING the run too, so the config, price and photo
+    come from `snapshot`, taken when the job claimed the row (QA 2026-10-29,
+    finding 4). Only the checkpoints list is read fresh.
     """
     try:
         rows = supabase.table("configurations")\
-            .select("draft_state, total_price, checkpoints")\
+            .select("draft_state, total_price, checkpoints, house_photo_url")\
             .eq("id", session_id).execute().data
         row = rows[0] if rows else {}
+        if snapshot:
+            row = {**row, **{k: snapshot.get(k) for k in ("draft_state", "total_price", "house_photo_url")}}
         existing = checkpoints.normalize(row.get("checkpoints"))
         entry = checkpoints.make_entry(
             row, existing, render_urls=render_urls, render_key=render_key or ""
@@ -822,20 +833,28 @@ def refine_render(
         logger.warning(f"[{session_id}] refine re-read failed, using the stale row: {reread_err}")
     latest = fresh.get("render_urls") or ([fresh["render_url"]] if fresh.get("render_url") else [])
     new_urls = [*(latest or urls), out_url]
+    # THE VERSION THIS EDIT WAS MADE FROM, not whichever is active now. A
+    # switch during the ~2 minute call put V2's edited picture on V1 as its
+    # live render (QA 2026-10-29, finding 15). Moved on: the edit is filed
+    # under its own version and the row's live columns are left alone.
+    started_on = row.get("active_checkpoint")
+    moved_on = bool(started_on) and started_on != fresh.get("active_checkpoint")
     try:
-        patch = {"render_urls": new_urls, "render_url": out_url}
+        patch = {} if moved_on else {"render_urls": new_urls, "render_url": out_url}
         try:
             cps = checkpoints.with_appended_render(
-                fresh.get("checkpoints"), fresh.get("active_checkpoint"), out_url
+                fresh.get("checkpoints"), started_on or fresh.get("active_checkpoint"), out_url
             )
             if cps:
                 patch["checkpoints"] = cps
         except Exception as cp_err:
             logger.warning(f"[{session_id}] refine checkpoint update skipped: {cp_err}")
-        supabase.table("configurations").update(patch)\
-            .eq("id", session_id).execute()
+        if patch:
+            supabase.table("configurations").update(patch)\
+                .eq("id", session_id).execute()
     except Exception:
-        supabase.table("configurations").update({"render_url": out_url})            .eq("id", session_id).execute()
+        if not moved_on:
+            supabase.table("configurations").update({"render_url": out_url})            .eq("id", session_id).execute()
     return {"render_url": out_url, "render_urls": new_urls}
 
 
@@ -905,13 +924,27 @@ def generate_sunroom(
         # and leaves without spending a credit. A Celery RETRY is exempt -- the
         # failure path has already set the row to "failed" by then.
         claim = supabase.table("configurations")\
-            .update({"status": "generating"})\
+            .update({"status": "generating", "generating_since": _now_iso()})\
             .eq("id", session_id)
         if self.request.retries == 0:
             claim = claim.eq("status", "queued")
         if not claim.execute().data:
             logger.info(f"[{session_id}] Already claimed by another copy of this job — exiting")
             return {"status": "duplicate"}
+
+        # THE DESIGN THIS RENDER IS MADE FROM, taken now. The checkpoint used to
+        # read draft_state at COMPLETION, two minutes later, so any edit made
+        # meanwhile (the rep reopening the design, a manager's Override, a
+        # version switch) was filed with this render and its price (QA
+        # 2026-10-29, finding 4).
+        try:
+            _snap = supabase.table("configurations")\
+                .select("draft_state, total_price, house_photo_url")\
+                .eq("id", session_id).execute().data
+            design_snapshot = _snap[0] if _snap else None
+        except Exception as snap_err:
+            logger.warning(f"[{session_id}] could not snapshot the design: {snap_err}")
+            design_snapshot = None
 
         # Screen rooms: structure-wide kneewall / chairrail / handrail. None for
         # every other product line, and both the prompt and the renderer treat
@@ -1614,7 +1647,7 @@ def generate_sunroom(
                 .eq("id", session_id)\
                 .execute()
 
-        _append_checkpoint(session_id, render_urls, render_key)
+        _append_checkpoint(session_id, render_urls, render_key, design_snapshot)
 
         logger.info(
             f"[{session_id}] Generation complete: {len(render_urls)}/{n} "

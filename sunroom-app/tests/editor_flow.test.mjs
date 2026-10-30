@@ -48,6 +48,7 @@ new Function("require", "module", "exports", code)((name) => {
       if (releaseSave) await new Promise((r) => { releaseSave = r; });
     },
   };
+  if (name.includes("services/watchMode")) return { useWatch: () => null };
   if (name.includes("utils/confirm") || name.includes("utils/goHome")) return {};
   if (name.includes("constants/")) return new Proxy({}, { get: () => tokens });
   if (name.includes("ui/Button")) return { default: "Button", IconButton: "IconButton" };

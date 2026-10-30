@@ -52,7 +52,7 @@ import {
   updateDraft,
   uploadHousePhoto,
 } from "@/services/api";
-import { queueDraft } from "@/services/offlineQueue";
+import { dropParkedDraft, queueDraft } from "@/services/offlineQueue";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -167,6 +167,12 @@ export default function ConfigureScreen() {
   // error. The effect fills it in after the first render, which is before any
   // navigation can fire.
   const autoSaveRef = useRef<() => Promise<string | null>>(async () => null);
+  // WHAT THE ROW HOLDS, as far as this screen knows: the draft it loaded or
+  // adopted, or the last one it wrote. An auto-save sends only the top-level
+  // keys that differ from it (draft_patch), so a second editor -- another tab,
+  // a manager on Override -- no longer rolls back a field it never touched
+  // (QA 2026-10-29, finding 14).
+  const rowSavedRef = useRef<{ id: string; state: Record<string, unknown> } | null>(null);
   // The Examples button in the header filters by THIS design as it is edited.
   // Published to a store rather than passed through FlowNav, which is the
   // header and would freeze the first render's state (see the note above).
@@ -388,6 +394,7 @@ export default function ConfigureScreen() {
         loadedRowRef.current = draft;
         seenOverrideRef.current =
           ((draft.draft_state?._meta as Record<string, string> | undefined)?.overrideAt) ?? null;
+        if (draft.draft_state) rowSavedRef.current = { id: draft.id, state: draft.draft_state };
         // THE SESSION HOLDS ANOTHER DESIGN (user, 2026-10-20: a session kept
         // its points and showed another session's house). A refresh restored
         // a different design's copy, and this screen kept that design's photo
@@ -630,11 +637,16 @@ export default function ConfigureScreen() {
       const house_photo_url = await photoUrlForSave();
       if (activeDraftId) {
         try {
+          const base = rowSavedRef.current?.id === activeDraftId ? rowSavedRef.current.state : null;
           await updateDraft(activeDraftId, {
             session_name: name,
-            draft_state: draftState,
+            ...(base ? { draft_patch: changedKeys(base, draftState) } : { draft_state: draftState }),
             ...(house_photo_url ? { house_photo_url } : {}),
           });
+          rowSavedRef.current = { id: activeDraftId, state: draftState };
+          // Anything parked for this design is OLDER than what just landed;
+          // replaying it later rolled the row back (QA 2026-10-29, finding 3).
+          void dropParkedDraft({ draftId: activeDraftId, localId });
         } catch (e) {
           if (!isRowGone(e)) throw e;
           forgetDeadRow();
@@ -645,6 +657,8 @@ export default function ConfigureScreen() {
             ...(house_photo_url ? { house_photo_url } : {}),
           });
           setDraftId(result.id);
+          rowSavedRef.current = { id: result.id, state: draftState };
+          void dropParkedDraft({ draftId: null, localId });
           return result.id;
         }
         // A manager's override tells the rep's screen to reload it.
@@ -660,6 +674,8 @@ export default function ConfigureScreen() {
         });
         activeDraftId = result.id;
         setDraftId(activeDraftId);
+        rowSavedRef.current = { id: result.id, state: draftState };
+        void dropParkedDraft({ draftId: null, localId });
       }
     } catch (e) {
       console.warn("Auto-save failed:", e);
@@ -714,8 +730,18 @@ export default function ConfigureScreen() {
       if (busy || getWatch()) return;
       busy = true;
       try {
+        // The rep's own edit still waiting on its debounce lands FIRST, or the
+        // hydrate below would silently replace it (QA 2026-10-29, finding 14).
+        const p = pendingSaveRef.current;
+        if (p) {
+          clearTimeout(p.t);
+          pendingSaveRef.current = null;
+          savedJsonRef.current = p.json;
+          await autoSaveRef.current();
+        }
         const draft = await loadDraft(draftId);
         if (!draft.draft_state) return;
+        rowSavedRef.current = { id: draftId, state: draft.draft_state };
         seenOverrideRef.current =
           ((draft.draft_state._meta as Record<string, string> | undefined)?.overrideAt) ?? seenOverrideRef.current;
         adoptUntilRef.current = Date.now() + 500;
@@ -784,6 +810,7 @@ export default function ConfigureScreen() {
             ...(lastRender?.renderUrls ?? []),
           ],
           totalPrice: row.total_price,
+          captureImageUrl: row.capture_image_url,
           stateJson: JSON.stringify(state),
           corners: meta.wall_corners ?? "",
         });
@@ -862,6 +889,7 @@ export default function ConfigureScreen() {
     adoptedRef.current = json;
     adoptUntilRef.current = Date.now() + 500;
     configure.hydrateFromDraft(ds, allOptions);
+    if (draftId) rowSavedRef.current = { id: draftId, state: ds };
     // Not under Override: then the points here may be ones the manager just
     // confirmed on the camera, newer than the row (they would save the old).
     const corners = (ds._meta as Record<string, string> | undefined)?.wall_corners;
@@ -1629,3 +1657,16 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 });
+
+/** The top-level keys of `next` whose value differs from `base`: what an
+ *  auto-save sends as draft_patch. Every key the configurator serializes is
+ *  always present, so a key is never removed by leaving it out. */
+function changedKeys(
+  base: Record<string, unknown>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(next))
+    if (JSON.stringify(next[k]) !== JSON.stringify(base[k])) out[k] = next[k];
+  return out;
+}

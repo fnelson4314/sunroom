@@ -11,6 +11,7 @@ import type { Session } from "@supabase/supabase-js";
 import { noteRep } from "@/services/observability";
 import { clearContractDrafts } from "@/services/contract/contractDraft";
 import { clearRecovery } from "@/services/sessionRecovery";
+import { stopWatch } from "@/services/watchMode";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /**
@@ -146,7 +147,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Keeps the gate honest for the whole app lifetime: a refresh failure or a
     // sign-out in another tab arrives here and drops us back to the login
     // screen, instead of leaving a signed-out app looking signed in.
+    let lastUser: string | null | undefined;
     const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+      // ANY end of a session, not only the button: an expired login used to
+      // skip this, so the next rep on a shared iPad got the last rep's design,
+      // contract drafts and watch mode back (QA 2026-10-29, finding 17).
+      const user = next?.user?.id ?? null;
+      if (lastUser && user !== lastUser) {
+        void clearContractDrafts();
+        void clearRecovery();
+        stopWatch();
+      }
+      lastUser = user;
       if (alive) setSession(next);
       // Tag reports with WHICH rep, so "everyone" and "one person's device" are
       // distinguishable. The id, never the email — that is enough to answer the

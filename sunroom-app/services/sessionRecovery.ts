@@ -35,6 +35,10 @@ export type RecoverySnapshot = {
   /** The row as it was when the rep opened it (DesignSession's Baseline). */
   baseline?: unknown;
   liveAuto?: boolean;
+  /** Whose design this is. A copy from another user is never restored: an
+   *  expired login skipped the sign-out cleanup, and the next rep on that
+   *  tab got the previous rep's customer back (QA 2026-10-29, finding 17). */
+  owner?: string | null;
 };
 
 // ONE COPY PER BROWSER TAB (user, 2026-10-20: two sessions open in two tabs,

@@ -80,7 +80,8 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         pathname: "/editor",
         params: {
           sessionId: lastRender!.sessionId,
-          renderUrl: lastRender!.renderUrls[0] ?? "",
+          // No renderUrl: index 0 is the OLDEST render, not the pick. The
+          // editor opens on the row's own render_url (QA 2026-10-29, finding 11).
           renderUrls: JSON.stringify(lastRender!.renderUrls),
           draftId: rowId,
         },
@@ -93,7 +94,9 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         params: lastRender
           ? {
               sessionId: lastRender.sessionId,
-              renderUrl: lastRender.renderUrls[0] ?? "",
+              // No renderUrl: lastRender does not know which render is picked,
+              // and its first one is the OLDEST. The quote shows the row's own
+              // render_url, which is the pick (user, 2026-10-29).
               draftId: rowId,
             }
           : {

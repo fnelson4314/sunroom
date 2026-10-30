@@ -34,8 +34,12 @@ reread = body.index('"render_urls, render_url, checkpoints, active_checkpoint"')
 assert reread < body.index("new_urls = ["), "the re-read must happen before the patch is built"
 assert reread > body.index("out_url = supabase.storage"), \
     "re-reading BEFORE the model call re-opens the whole window it exists to close"
-assert re.search(r"cps = checkpoints\.with_appended_render\(\s*\n\s*fresh\.get\(\"checkpoints\"\), fresh\.get\(\"active_checkpoint\"\)", body), \
-    "the checkpoint update must read from the re-read row too"
+# The LIST comes from the re-read; the TARGET is the version the edit started
+# on (QA 2026-10-29: a switch mid-call filed V2's edit under V1).
+assert re.search(r"cps = checkpoints\.with_appended_render\(\s*\n\s*fresh\.get\(\"checkpoints\"\), started_on or fresh\.get\(\"active_checkpoint\"\)", body), \
+    "the checkpoint update must read from the re-read row too, onto the version the edit started on"
+assert 'started_on = row.get("active_checkpoint")' in body, "the target is taken from the row read BEFORE the model call"
+assert "patch = {} if moved_on else" in body, "a version switched away from keeps its live columns"
 assert 'row.get("checkpoints")' not in body, "the stale row must not feed the checkpoint write"
 
 print("refine: source url is scoped to the session, and the append writes from a fresh read")

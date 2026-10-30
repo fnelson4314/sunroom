@@ -14,6 +14,7 @@ import {
   uploadHousePhoto,
 } from "@/services/api";
 import { notice } from "@/utils/confirm";
+import { watchReadOnly } from "@/services/watchMode";
 import { photosToFiles, pickPhotoWeb, saveFilesToDevice } from "@/utils/savePhotos";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState } from "react";
@@ -104,6 +105,13 @@ export default function PhotosSheet({
 
   const add = async () => {
     if (!sessionId) return;
+    // This sheet opens from the HEADER, outside the watch guard, so a manager
+    // watching read-only could add to the rep's photos (QA 2026-10-29,
+    // finding 6). Override is how a manager changes the design.
+    if (watchReadOnly(sessionId)) {
+      notice("You're watching. Press Override to add photos to this design.", "Read-only");
+      return;
+    }
     let uri: string | null = null;
     if (Platform.OS === "web") uri = await pickPhotoWeb();
     else {
@@ -116,7 +124,12 @@ export default function PhotosSheet({
     setPending((p) => [...p, uri!]);
     try {
       const url = await uploadHousePhoto(uri, photoUploadName(`extra-${sessionId}`));
-      const next = [...listRef.current, { url, at: new Date().toISOString() }];
+      // Appended to the row's list AS IT IS NOW, not the copy loaded when the
+      // sheet opened: someone else's photo added since would be dropped.
+      const current = await getSession(sessionId)
+        .then((s) => (s?.extra_photos ?? listRef.current) as ExtraPhoto[])
+        .catch(() => listRef.current);
+      const next = [...current, { url, at: new Date().toISOString() }];
       await updateSession(sessionId, { extra_photos: next });
       pingLive(sessionId, "photos");
       listRef.current = next;

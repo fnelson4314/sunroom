@@ -140,4 +140,18 @@ assert re.search(
     gen,
 ), '/generate/ must set "queued" only on a row that is not already generating'
 
+# ── and it REFUSES a second start while one is running (QA 2026-10-29) ─────
+# Queueing it anyway meant the claim above dropped it as a "duplicate" and the
+# rep's NEW design was never drawn. Refused while the claim is fresh; a claim
+# older than 15 minutes is a dead worker and is let through.
+start = gen.index("def start_generation")
+body = gen[start:gen.index("generate_sunroom.delay", start)]
+assert 'cur.get("status") == "generating"' in body and "status_code=409" in body, \
+    "/generate/ must refuse a start while this design's render is running"
+assert "timedelta(minutes=15)" in body, "a stale claim must not block the design for ever"
+tasks = (Path(__file__).resolve().parents[1] / "app" / "tasks.py").read_text(encoding="utf-8")
+assert '"generating_since": _now_iso()' in tasks, "the claim must stamp when it started"
+assert "_append_checkpoint(session_id, render_urls, render_key, design_snapshot)" in tasks, \
+    "the checkpoint must be filed with the design taken at the claim"
+
 print("job claim: a job sent twice runs once; a retry still runs; /generate/ never resets a running row")

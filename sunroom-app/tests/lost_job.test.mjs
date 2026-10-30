@@ -35,6 +35,7 @@ assert.match(
 );
 // ...and the give-up ends the poll and says why, rather than spinning forever.
 const giveUpBlock = src.slice(src.indexOf("waited >= QUEUE_GIVE_UP_MS"));
-assert.match(giveUpBlock.slice(0, 400), /clearInterval\(pollRef\.current!\);\s*setStatus\("failed"\);/);
+// The give-up releases the row (cancel rolls back the price), QA 2026-10-29.
+assert.match(giveUpBlock.slice(0, 600), /clearInterval\(pollRef\.current!\);[\s\S]{0,250}cancelGeneration\(id\)[\s\S]{0,80}setStatus\("failed"\);/);
 
 console.log("lost job: re-sent once after", resend / 1000, "s, given up after", giveUp / 1000, "s");

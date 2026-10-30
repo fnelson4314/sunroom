@@ -314,8 +314,18 @@ export function gableLineFor(
  * the two pricing functions that MUST agree with each other. One name instead,
  * so a third room type cannot be taught to half of them.
  */
+/** A typed quantity with any minus sign dropped: a desktop keyboard can type
+ *  "-10" into a decimal pad, and pricing reads it with parseFloat, so it
+ *  billed a NEGATIVE line (QA 2026-10-29, finding 8). */
+export function nonNegative(q: string): string {
+  return String(q ?? "").replace(/-/g, "");
+}
+
 export function isScreenRoomLine(state: ConfigureState): boolean {
-  return state.selectedProductLine?.wall_system === "2_inch";
+  // A patio cover has no walls, whatever product line was picked before Roof
+  // Only. Without this a screen room switched to a cover kept billing its
+  // screen walls and handrail (QA 2026-10-29, finding 1).
+  return state.selectedProductLine?.wall_system === "2_inch" && state.roofStyle !== "roof_only";
 }
 
 /**
@@ -651,7 +661,7 @@ export function sidingSqFt(state: ConfigureState): number {
   // The Solid Wing Panel line was NOT part of this — gableLineFor already
   // handles both room types (see its priceGlass note). Only the clad material
   // under it was missing.
-  if (state.selectedProductLine?.wall_system === "2_inch") {
+  if (isScreenRoomLine(state)) {
     const kn = state.screenRoom.kneewall;
     // The solid style lives on the FEATURE for a screen room's kneewall
     // (`screenRoom.kneewall.solidStyle`), not in `state.solidStyles` — the
@@ -1842,7 +1852,14 @@ export function useConfigureState() {
 
       // Switching away from roof_only: clear sub-style
       // Also clear gable/wing glass when switching roof styles
-      const updatedWalls = prev.walls.map((w) => {
+      const updatedWalls = prev.walls.map((w0) => {
+        // KEEP gaps exist only under an existing roof. Left on a new build the
+        // wall billed short by the column's width and the render drew an empty
+        // bay (QA 2026-10-29, finding 16).
+        const w =
+          style !== "under_existing" && w0.frameKeep?.some(Boolean)
+            ? { ...w0, frameKeep: undefined }
+            : w0;
         if (w.gableGlass === null) return w;
         const isGableWall = w.id === "B";
         const isWingWall = w.id === "A" || w.id === "C";
@@ -1997,6 +2014,10 @@ export function useConfigureState() {
         ...prev,
         numberOfWalls: n,
         walls: ids.map((id) => makeWall(id)),
+        // Fresh walls carry no add-ons. Keeping the old ones billed a removed
+        // wall's transom glass on the plain wall that came back under the same
+        // id (QA 2026-10-29, finding 2).
+        wallAddOns: {},
         screenRoom: {
           ...prev.screenRoom,
           walls: ids.map((id) => makeScreenWall(id)),
@@ -2038,6 +2059,7 @@ export function useConfigureState() {
         ...prev,
         wallCombo: combo,
         walls,
+        wallAddOns: {},
         screenRoom: { ...prev.screenRoom, walls: screenWalls },
       };
     });
@@ -2487,7 +2509,7 @@ export function useConfigureState() {
   const setLineItemQuantity = (optionId: string, quantity: string) =>
     setState((prev) => ({
       ...prev,
-      lineItems: { ...prev.lineItems, [optionId]: quantity },
+      lineItems: { ...prev.lineItems, [optionId]: nonNegative(quantity) },
     }));
 
   const isLineItemChecked = (optionId: string) =>
@@ -3038,7 +3060,7 @@ export function useConfigureState() {
     setState((prev) => {
       const wallAddOns = { ...prev.wallAddOns };
       const wallOptions = { ...(wallAddOns[wallId] || {}) };
-      wallOptions[optionId] = quantity;
+      wallOptions[optionId] = nonNegative(quantity);
       wallAddOns[wallId] = wallOptions;
       return { ...prev, wallAddOns };
     });
@@ -3064,7 +3086,7 @@ export function useConfigureState() {
   const setRoofAddOnQuantity = (optionId: string, quantity: string) =>
     setState((prev) => ({
       ...prev,
-      roofAddOns: { ...prev.roofAddOns, [optionId]: quantity },
+      roofAddOns: { ...prev.roofAddOns, [optionId]: nonNegative(quantity) },
     }));
 
   // ─── Customer ──────────────────────────────────────────────────────────────

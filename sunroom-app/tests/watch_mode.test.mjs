@@ -132,4 +132,26 @@ assert.ok(/if \(getWatch\(\)\) return;/.test(read("./app/quote.tsx")), "a watchi
   assert.ok(/\(isSavedDraft \|\| watchesIt\) && !item\.archived/.test(read("./app/(tabs)/index.tsx")), "Watch shows on a live completed card");
 }
 
+// The Design screen follows the watched row's renders, so a rep's new version
+// or touch-up shows there too, not only on Home and the quote (2026-10-29).
+{
+  const ed = read("./app/editor.tsx");
+  assert.ok(/watch\.id === rowId \? watch\.row : null/.test(ed), "the editor reads the watched row");
+  assert.ok(/setUrls\(next\);[\s\S]{0,200}setSelectedIndex\(idx\)/.test(ed), "and shows its renders");
+  assert.ok(/reloadKey=\{watchKey\}/.test(ed), "and reloads the saved versions with them");
+  assert.ok(/\[sessionId, loadAttempt, reloadKey\]/.test(read("./components/CheckpointStrip.tsx")), "the strip reloads on that key");
+}
+
+// ...and so does the quote. The flow menu used to hand the quote
+// lastRender.renderUrls[0], the OLDEST render, which won over the row's pick
+// (2026-10-29: Design showed the newest, Quote snapped back to the first).
+{
+  const nav = read("./components/FlowNav.tsx");
+  const quoteJump = nav.slice(nav.indexOf('step.route === "/quote") {'));
+  assert.ok(!/renderUrls\[0\]/.test(quoteJump.slice(0, 600)), "the flow menu's quote jump names no render");
+  const q = read("./app/quote.tsx");
+  assert.ok(/watch\.id === sessionId \? watch\.row\?\.render_url/.test(q), "the quote reads the watched row's render");
+  assert.ok(/afterUrl = watchRender \|\| renderUrl \|\| session\?\.render_url/.test(q), "and shows it first");
+}
+
 console.log("watch mode: real screens, read-only guard, override flush, follow, points both ways");

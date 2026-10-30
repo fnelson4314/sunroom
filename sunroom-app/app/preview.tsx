@@ -48,7 +48,7 @@ export default function PreviewScreen() {
       return [];
     }
   })();
-  const { lastRender, photoUri } = useDesignSession();
+  const { lastRender, photoUri, setLiveAuto } = useDesignSession();
   const [compositeUrl, setCompositeUrl] = useState<string | null>(null);
   const [fit, setFit] = useState<PreviewFit | null>(null);
   const [photoUrl, setPhotoUrl] = useState<string>("");
@@ -190,6 +190,11 @@ export default function PreviewScreen() {
 
   const goGenerate = () => {
     const push = () => {
+      // Generating commits the design (the server clears auto_created), the
+      // same as the configurator's Generate. Without it a failed render left
+      // the row flagged unsaved and Home's Discard deleted it (QA 2026-10-29,
+      // finding 10).
+      setLiveAuto(false);
       if (pushedRef.current) return;
       pushedRef.current = true;
       router.push({
