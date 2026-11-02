@@ -118,6 +118,11 @@ assert.ok(/<LivePresence \/>/.test(layout) && /<NotificationBell \/>/.test(layou
 assert.ok(/ref=\{photoAreaRef\} style=\{styles\.photoArea\}/.test(camera),
   "the screenshot is of the photo AND its overlay together");
 assert.ok(/shotOfCapture\(photoAreaRef\.current/.test(camera) && /queueCaptureShot\(shot/.test(camera));
+// Confirm must not WAIT for the screenshot (user, 2026-10-30: it read as a
+// frozen screen); the node is cloned synchronously and rasterized behind.
+assert.ok(!/await[\s\S]{0,40}shotOfCapture/.test(camera), "Confirm awaits the screenshot again");
+assert.ok(/cloneNode\(true\)/.test(read("./services/contract/rasterize.web.ts")),
+  "the overlay is cloned before navigating, so the camera can unmount");
 assert.ok(/session\?\.capture_image_url\s*\?\s*toBase64DataUri\(session\.capture_image_url\)/.test(quote),
   "Print all prints the screenshot, and only falls back to drawn points without one");
 assert.ok(/flushCaptureShot\(draftId\)/.test(read("./components/LivePresence.tsx")),

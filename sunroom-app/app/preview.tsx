@@ -12,6 +12,7 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import { isNetworkError } from "@/services/offlineQueue";
 import { type PreviewFit, type SceneConfig } from "@/services/api";
 import { compositeFor, durablePhoto, lookConfig } from "@/services/previewWarm";
+import { WATCH_ALLOW } from "@/services/watchMode";
 import { confirmLeave } from "@/utils/confirm";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -253,12 +254,14 @@ export default function PreviewScreen() {
                 as it can.
               </Text>
             ) : null}
+            <View {...WATCH_ALLOW}>
             <Button
               label="Try again"
               icon="refresh-cw"
               variant="secondary"
               onPress={() => setAttempt((a) => a + 1)}
             />
+            </View>
           </View>
         )}
 
@@ -270,17 +273,15 @@ export default function PreviewScreen() {
               resizeMode="contain"
             />
             {/* The composite shows the room from ONE place — wherever the rep
-                stood — so the third wall and the inside can never appear in it.
-                Web only: reps are on the web app, and a native build would need
-                react-native-webview for a surface nobody is on yet. */}
-            {Platform.OS === "web" && (
+                stood — so the third wall and the inside can never appear in it. */}
+              <View {...WATCH_ALLOW}>
               <Button
                 label="Rotate in 3D"
                 icon="box"
                 variant="secondary"
                 onPress={() => setViewer(true)}
               />
-            )}
+              </View>
           </>
         )}
       </ScrollView>
@@ -312,14 +313,15 @@ export default function PreviewScreen() {
           ]}
         />
         <View style={styles.footerRow}>
+          <View style={styles.backButton} {...WATCH_ALLOW}>
           <Button
             label={phone ? "Edit" : "Edit config"}
             icon="arrow-left"
             variant="secondary"
             size="lg"
             onPress={() => router.back()}
-            style={styles.backButton}
           />
+          </View>
           {/* Offline this is the ONLY way forward, so it must not stay disabled
               behind a preview the server cannot draw. It parks the design and
               the render happens later; the button says so. */}

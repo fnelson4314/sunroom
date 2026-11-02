@@ -17,6 +17,7 @@ import { Stack } from "expo-router";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import { useEffect } from "react";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
+import { watchReadOnly } from "@/services/watchMode";
 
 /**
  * The gate. Renders the login screen INSTEAD of the navigator rather than
@@ -121,7 +122,13 @@ function RootNavigator() {
         // (services/watchMode) can swallow presses there and nowhere else:
         // headers, dialogs and the chat stay usable.
         screenLayout={({ children }) => (
-          <View style={{ flex: 1 }} {...({ dataSet: { watchGuard: "1" } } as any)}>
+          <View
+            style={{ flex: 1 }}
+            {...({ dataSet: { watchGuard: "1" } } as any)}
+            // Native has no document listeners: claim the touch before any
+            // child while read-only. Start only, so native scrolling still works.
+            onStartShouldSetResponderCapture={Platform.OS === "web" ? undefined : () => watchReadOnly()}
+          >
             {children}
           </View>
         )}

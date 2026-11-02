@@ -111,3 +111,11 @@ assert.equal(land(["quote"]), "(tabs)");
 assert.equal(land(["session/[id]"].map(() => "editor")), "(tabs)");
 
 console.log("go home: PASS — every stack shape lands on home, walked or reloaded");
+
+// Home NEVER shows a back arrow (user, 2026-10-30): its nested stack inherits
+// "back" from the root whenever a route sits under it.
+import { readFileSync as readHomeLayout } from "node:fs";
+if (!/name="index" options=\{\{[^}]*headerLeft: \(\) => null/.test(readHomeLayout(new URL("../app/(tabs)/_layout.tsx", import.meta.url), "utf8"))) {
+  throw new Error("home must pin headerLeft to null");
+}
+console.log("go home: no back arrow on home");

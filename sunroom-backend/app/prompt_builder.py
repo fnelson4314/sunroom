@@ -1525,13 +1525,24 @@ def _cover_posts_phrase(cover_posts, is_gable, gable_solid):
 # value from the rep's tap, never something the model is asked to judge: that
 # is the shape the deleted "match the house unless brick" clause failed on.
 # Common siding colours, sRGB. Measured against 10 paid renders 2026-10-27.
+# The WARM NEUTRALS carry their undertone in words (user, 2026-10-30,
+# session 12c9653c). Without them a greige house (#A9A599, Lab b +6.7) was
+# nearest to plain "grey" and gpt-image-2 painted a cool BLUE-grey kneewall
+# beside tan-grey siding. Greige/taupe is the commonest siding colour there
+# is, so the gloss in brackets is part of the name the model reads.
 SIDING_NAMES = {
     "white": "#F2F2EE", "cream": "#EDE3C8", "almond": "#D9CBB0",
-    "tan": "#C8B08A", "clay": "#B3A38A", "light grey": "#C8CACA",
+    "beige": "#D2C5AB", "tan": "#C8B08A", "khaki": "#B7AB8D", "clay": "#B3A38A",
+    "light greige (a pale warm grey-beige)": "#C9C4B7",
+    "greige (a warm grey-beige)": "#A8A396",
+    "taupe (a warm brown-grey)": "#8B8276",
+    "dark taupe (a deep warm brown-grey)": "#665E55",
+    "light grey": "#C8CACA",
     "grey": "#9A9E9F", "dark grey": "#6C7073", "charcoal": "#4F5355",
-    "blue-grey": "#8E9CA6",
+    "blue-grey": "#8E9CA6", "navy blue": "#34425A",
     "slate blue": "#6D7F91", "light blue": "#A9BFCF", "sage green": "#A3AE94",
-    "green": "#6F7F62", "yellow": "#E6D48F", "brown": "#7A5E45",
+    "olive green": "#787759", "green": "#6F7F62", "dark green": "#46523F",
+    "pale yellow": "#ECE2B6", "yellow": "#E6D48F", "brown": "#7A5E45",
     "dark brown": "#4E3B2C", "barn red": "#8E3B2E", "brick red": "#9C5240",
 }
 

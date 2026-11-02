@@ -5,7 +5,8 @@ import { Space } from "@/constants/Theme";
 import { type SceneConfig } from "@/services/api";
 import { sceneFor, viewerPage, viewerThree } from "@/services/previewWarm";
 import { reportError } from "@/services/observability";
-import { useEffect, useRef, useState } from "react";
+import SceneFrame, { type SceneFrameHandle } from "@/components/SceneFrame";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -35,9 +36,8 @@ import {
  * static route. The scene is then handed over by postMessage, which also sizes
  * out of the URL-length question entirely.
  *
- * WEB ONLY, deliberately. Reps use the web app; a native build would need
- * react-native-webview, and adding a dependency for a surface nobody is on is
- * the wrong order to do this in.
+ * On native the page goes into a react-native-webview instead (SceneFrame is
+ * the platform twin), with the r186 bundle fetched from the web host.
  */
 export default function SceneViewer({
   visible,
@@ -51,7 +51,7 @@ export default function SceneViewer({
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const frame = useRef<any>(null);
+  const frame = useRef<SceneFrameHandle>(null);
   const scene = useRef<any>(null);
 
   useEffect(() => {
@@ -90,26 +90,10 @@ export default function SceneViewer({
     };
   }, [visible, config]);
 
-  // The scene goes in by postMessage once the frame's own script is up. The
-  // frame announces itself rather than being raced with a timer — a slow
-  // device would otherwise get an empty viewer with nothing to retry.
-  useEffect(() => {
-    if (Platform.OS !== "web" || !visible) return;
-    const onMessage = (e: MessageEvent) => {
-      if (e?.data?.sunroom === "ready") setReady(true);
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [visible]);
-
-  const post = (msg: any) => {
-    try {
-      frame.current?.contentWindow?.postMessage(msg, "*");
-    } catch {
-      // A frame that has gone away is not worth an error: the buttons are
-      // conveniences and the rep can close and reopen.
-    }
-  };
+  // The frame says when its own script is up (SceneFrame), so a slow device
+  // gets a spinner rather than an empty viewer with nothing to retry.
+  const markReady = useCallback(() => setReady(true), []);
+  const post = (msg: any) => frame.current?.post(msg);
 
   // srcDoc, with the scene injected as a config param the page already knows
   // how to read — the same base64 query string the renderer uses, so there is
@@ -124,19 +108,11 @@ export default function SceneViewer({
         )
       : null;
 
-  if (Platform.OS !== "web") return null;
-
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         {doc ? (
-          <iframe
-            ref={frame}
-            srcDoc={doc}
-            title="3D view"
-            sandbox="allow-scripts"
-            style={FRAME_STYLE as any}
-          />
+          <SceneFrame ref={frame} doc={doc} onReady={markReady} />
         ) : (
           <View style={styles.centre}>
             {error ? (
@@ -192,6 +168,9 @@ const R128_TAG =
 let fxOk: boolean | null = null;
 export function canRunViewerFx(): boolean {
   if (fxOk !== null) return fxOk;
+  // iPad WebKit has WebGL2 and float targets; scene.html's own first-frame
+  // probe still drops the AO chain if a device draws nothing.
+  if (Platform.OS !== "web") return (fxOk = true);
   try {
     const gl = document.createElement("canvas").getContext("webgl2");
     fxOk =
@@ -230,12 +209,8 @@ function b64(s: string): string {
   return btoa(bin);
 }
 
-const FRAME_STYLE = { flex: 1, width: "100%", border: "none" };
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.background },
-  // A raw <iframe> is not a react-native View, so its style is plain CSS and
-  // StyleSheet.create would reject `border`. Kept as an object for that reason.
 
   centre: {
     flex: 1,

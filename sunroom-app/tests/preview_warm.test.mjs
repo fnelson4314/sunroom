@@ -24,7 +24,7 @@ const api = {
 };
 const req = (m) =>
   m === "@/services/api" ? api
-  : m === "react-native" ? { Image: { prefetch: async () => true } }
+  : m === "react-native" ? { Image: { prefetch: async () => true }, Platform: { OS: "web" } }
   : (() => { throw new Error("unexpected import " + m); })();
 const exports = {};
 new Function("exports", "require", "fetch",

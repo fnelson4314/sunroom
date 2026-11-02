@@ -24,6 +24,12 @@ assert siding_name("#6A7078") == "grey"
 # A brick tap has somewhere to land that is not "charcoal" (the gap the paid
 # run found in the list).
 assert siding_name("#5B463D") in ("dark brown", "brown")
+# A WARM neutral keeps its undertone (12c9653c, 2026-10-30): #A9A599 was
+# "grey" and the model painted a blue-grey kneewall beside greige siding.
+# A true neutral grey (27237039) stays grey.
+assert siding_name("#A9A599").startswith("greige"), siding_name("#A9A599")
+assert siding_name("#8F877B").startswith("taupe")
+assert siding_name("#999C9A") == "grey"
 
 
 def walls(siding=None):

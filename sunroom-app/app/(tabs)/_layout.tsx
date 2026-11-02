@@ -11,7 +11,11 @@ export default function TabLayout() {
         header: (props) => <AppHeader {...props} />,
       }}
     >
-      <Stack.Screen name="index" options={{ title: "Home" }} />
+      {/* NEVER a back arrow on home (user, 2026-10-30). A nested stack's
+          header inherits "back" from the root stack, so whenever a route sits
+          under home (a reload onto /configure, then Home, which REPLACES it
+          with home) the arrow appeared and led back into the old design. */}
+      <Stack.Screen name="index" options={{ title: "Home", headerLeft: () => null }} />
     </Stack>
   );
 }

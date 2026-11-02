@@ -80,8 +80,11 @@ assert.ok(!fire("click", body).stopped, "stopped watching: nothing blocked");
 
 // ── The wiring ────────────────────────────────────────────────────────────
 const layout = read("./app/_layout.tsx");
-assert.ok(/screenLayout=\{\(\{ children \}\) => \(\s*<View style=\{\{ flex: 1 \}\} \{\.\.\.\(\{ dataSet: \{ watchGuard: "1" \} \}/.test(layout),
+assert.ok(/screenLayout=\{\(\{ children \}\) => \(\s*<View\s+style=\{\{ flex: 1 \}\}\s+\{\.\.\.\(\{ dataSet: \{ watchGuard: "1" \} \}/.test(layout),
   "every screen BODY is marked for the guard");
+// Native has no document listeners: the same body claims touches while read-only.
+assert.ok(/onStartShouldSetResponderCapture=\{Platform\.OS === "web" \? undefined : \(\) => watchReadOnly\(\)\}/.test(layout),
+  "native: the screen body swallows presses while watching read-only");
 assert.ok(/<WatchBar \/>/.test(layout), "the bar is in the root layout");
 // BOTH step-rail variants: the phone strip AND the tablet sidebar. Only the
 // strip had it, so a manager on an iPad could not step through without
@@ -155,3 +158,16 @@ assert.ok(/if \(getWatch\(\)\) return;/.test(read("./app/quote.tsx")), "a watchi
 }
 
 console.log("watch mode: real screens, read-only guard, override flush, follow, points both ways");
+
+// ── a watcher can open both free looks without Override (user, 2026-10-30) ──
+{
+  const cfg = read("./app/configure.tsx");
+  assert.ok(/freeButtons, compact && styles\.freeButtonsFill\]\} \{\.\.\.WATCH_ALLOW\}/.test(cfg), "last step's free looks stay live");
+  assert.ok(/<View style=\{styles\.freeMinor\} \{\.\.\.WATCH_ALLOW\}>/.test(cfg), "every step's free looks stay live");
+  const pv = read("./app/preview.tsx");
+  assert.ok(/<View \{\.\.\.WATCH_ALLOW\}>\s*<Button\s*label="Rotate in 3D"/.test(pv), "Rotate in 3D stays live");
+  assert.ok(!/WATCH_ALLOW\}>\s*<Button[^>]*goGenerate/.test(pv), "Generate stays guarded");
+  // Override with no real edit is not a change: no save, no chat on Done.
+  assert.ok(/watchOverriding\(activeDraftId\) && !designChanged\(/.test(cfg), "a look-only override saves nothing");
+}
+console.log("watch mode: free looks open read-only, look-only override is no change");

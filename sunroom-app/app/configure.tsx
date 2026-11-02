@@ -7,6 +7,7 @@ import {
   useWatch,
   watchOverriding,
   watchReadOnly,
+  WATCH_ALLOW,
 } from "@/services/watchMode";
 import Money from "@/components/ui/Money";
 import SaveDraftModal from "@/components/configure/SaveDraftModal";
@@ -638,9 +639,17 @@ export default function ConfigureScreen() {
       if (activeDraftId) {
         try {
           const base = rowSavedRef.current?.id === activeDraftId ? rowSavedRef.current.state : null;
+          const patch = base ? changedKeys(base, draftState) : null;
+          // A manager on Override who only LOOKS (steps through, opens a
+          // wall tab) moves nothing but `_meta.step`. That is not a change:
+          // no save, no override ping to the rep, and Done opens no "I
+          // changed your design" chat (user, 2026-10-30).
+          if (patch && watchOverriding(activeDraftId) && !designChanged(base!, draftState, patch)) {
+            return activeDraftId;
+          }
           await updateDraft(activeDraftId, {
             session_name: name,
-            ...(base ? { draft_patch: changedKeys(base, draftState) } : { draft_state: draftState }),
+            ...(patch ? { draft_patch: patch } : { draft_state: draftState }),
             ...(house_photo_url ? { house_photo_url } : {}),
           });
           rowSavedRef.current = { id: activeDraftId, state: draftState };
@@ -1504,8 +1513,7 @@ export default function ConfigureScreen() {
         {/* The two FREE checks, in their own row so they read as a choice
             between each other rather than as two more steps beside Generate.
             They answer different questions and the rep has to be able to tell
-            which is which at a glance, hence the line above them. The 3D one
-            is web-only, like SceneViewer itself. */}
+            which is which at a glance, hence the line above them. */}
         {isLastStep && (
           <View style={styles.freeRow}>
             {!compact ? (
@@ -1514,7 +1522,7 @@ export default function ConfigureScreen() {
                 it and step inside.
               </Text>
             ) : null}
-            <View style={[styles.freeButtons, compact && styles.freeButtonsFill]}>
+            <View style={[styles.freeButtons, compact && styles.freeButtonsFill]} {...WATCH_ALLOW}>
               <Button
                 label="See on photo"
                 icon="image"
@@ -1523,7 +1531,6 @@ export default function ConfigureScreen() {
                 onPress={() => handleGenerate("preview")}
                 disabled={!configure.canPreview(wallCorners) || isGenerating}
               />
-              {Platform.OS === "web" && (
                 <Button
                   label="See in 3D"
                   icon="box"
@@ -1532,7 +1539,6 @@ export default function ConfigureScreen() {
                   onPress={() => handleGenerate("scene")}
                   disabled={!configure.canPreview(wallCorners) || isGenerating}
                 />
-              )}
             </View>
           </View>
         )}
@@ -1549,24 +1555,24 @@ export default function ConfigureScreen() {
             />
           )}
           {configure.canPreview(wallCorners) && !isLastStep && (
-            <Button
-              label="See it on the photo now"
-              icon="image"
-              variant="ghost"
-              size="sm"
-              onPress={() => handleGenerate("preview")}
-              disabled={isGenerating}
-            />
-          )}
-          {configure.canPreview(wallCorners) && !isLastStep && Platform.OS === "web" && (
-            <Button
-              label="See in 3D"
-              icon="box"
-              variant="ghost"
-              size="sm"
-              onPress={() => handleGenerate("scene")}
-              disabled={isGenerating}
-            />
+            <View style={styles.freeMinor} {...WATCH_ALLOW}>
+              <Button
+                label="See it on the photo now"
+                icon="image"
+                variant="ghost"
+                size="sm"
+                onPress={() => handleGenerate("preview")}
+                disabled={isGenerating}
+              />
+                <Button
+                  label="See in 3D"
+                  icon="box"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => handleGenerate("scene")}
+                  disabled={isGenerating}
+                />
+            </View>
           )}
         </View>
         )}
@@ -1653,6 +1659,7 @@ const styles = StyleSheet.create({
   },
   freeButtons: { flexDirection: "row", gap: Space.sm },
   freeButtonsFill: { flexGrow: 1 },
+  freeMinor: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs },
   footerHint: {
     flex: 1,
     minWidth: 220,
@@ -1688,6 +1695,18 @@ const styles = StyleSheet.create({
 /** The top-level keys of `next` whose value differs from `base`: what an
  *  auto-save sends as draft_patch. Every key the configurator serializes is
  *  always present, so a key is never removed by leaving it out. */
+/** A patch that changes the DESIGN: any config key, or the plotted points.
+ *  The rest of `_meta` (step, overrideAt, photo) is bookkeeping. */
+function designChanged(
+  base: Record<string, unknown>,
+  next: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): boolean {
+  if (Object.keys(patch).some((k) => k !== "_meta")) return true;
+  const corners = (s: Record<string, unknown>) => (s._meta as Record<string, unknown> | undefined)?.wall_corners;
+  return !sameJson(corners(base), corners(next));
+}
+
 function changedKeys(
   base: Record<string, unknown>,
   next: Record<string, unknown>,

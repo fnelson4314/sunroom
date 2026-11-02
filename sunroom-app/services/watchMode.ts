@@ -27,6 +27,12 @@ export type WatchState = {
   row: WatchRow | null;
 };
 
+// Spread onto a View to keep it live while watching read-only. Only for
+// controls that change nothing on the row: the free looks (photo preview and
+// 3D, user 2026-10-30) write nothing, and configure's save path already
+// refuses to write for a read-only watcher.
+export const WATCH_ALLOW = { dataSet: { watchAllow: "1" } } as any;
+
 let state: WatchState | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());

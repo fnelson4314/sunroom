@@ -859,18 +859,13 @@ export default function CameraScreen() {
 
   useEffect(() => {
     if (!photoUri) return;
-    fetch(photoUri)
-      .then((r) => r.blob())
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const img = new window.Image();
-        img.onload = () => {
-          setPhotoSize({ w: img.naturalWidth, h: img.naturalHeight });
-          URL.revokeObjectURL(url);
-        };
-        img.src = url;
-      })
-      .catch(() => {});
+    // RN's getSize works on web (it loads an <img>, so EXIF orientation is
+    // honoured as before) and on native, where `window.Image` does not exist.
+    Image.getSize(
+      photoUri,
+      (w, h) => setPhotoSize({ w, h }),
+      () => {},
+    );
   }, [photoUri]);
 
   // onLayout is the primary measurement, but on web it does not reliably fire
@@ -1150,8 +1145,8 @@ export default function CameraScreen() {
     // differ from it (DevTools open, browser chrome, resize) — using them was
     // producing normalized y > 1.0 (points below the photo), which floated the
     // whole structure. Fall back to window dims only if the layout hasn't fired.
-    const screenW = overlaySize?.w ?? window.innerWidth;
-    const screenH = overlaySize?.h ?? window.innerHeight;
+    const screenW = overlaySize?.w ?? Dimensions.get("window").width;
+    const screenH = overlaySize?.h ?? Dimensions.get("window").height;
 
     const wallCorners = buildWallCorners(points, wallCount, wallCombo);
 
@@ -1239,18 +1234,18 @@ export default function CameraScreen() {
     );
 
     // THE SCREEN AS THE REP SEES IT, for Print all: lines, keep objects,
-    // roofline and numbered markers, cropped to the photo. Capped at 4s so a
-    // slow device never holds up Confirm; a miss falls back to drawn points.
-    const shot = await Promise.race([
-      shotOfCapture(photoAreaRef.current, {
-        x: offsetX,
-        y: offsetY,
-        w: displayedW,
-        h: displayedH,
-      }),
-      new Promise<null>((r) => setTimeout(() => r(null), 4000)),
-    ]).catch(() => null);
-    if (shot) queueCaptureShot(shot, draftId || null);
+    // roofline and numbered markers, cropped to the photo. NOT awaited: the
+    // overlay is cloned right here, before navigating, and rasterized in the
+    // background, so Confirm is immediate. A miss falls back to drawn points.
+    const shotDraftId = draftId || null;
+    shotOfCapture(photoAreaRef.current, {
+      x: offsetX,
+      y: offsetY,
+      w: displayedW,
+      h: displayedH,
+    })
+      .then((shot) => { if (shot) queueCaptureShot(shot, shotDraftId); })
+      .catch(() => {});
 
     // The photo and the points go through the shared session, NOT route params
     // — on web the photo is a multi-MB data: URI and expo-router puts every

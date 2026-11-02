@@ -886,9 +886,13 @@ ${
       });
       const filename = thankYouFilename(session?.customer_name || "");
       confirmLeave(
-        customerEmail
-          ? `Ready to email to ${customerEmail}. Their address is copied, so paste it into To.`
-          : "Ready. This design has no customer email, so type theirs into To.",
+        Platform.OS !== "web"
+          ? customerEmail
+            ? `Ready to email to ${customerEmail}.`
+            : "Ready. This design has no customer email, so type theirs into To."
+          : customerEmail
+            ? `Ready to email to ${customerEmail}. Their address is copied, so paste it into To.`
+            : "Ready. This design has no customer email, so type theirs into To.",
         async () => {
           const how = await emailThankYou(bytes, filename, customerEmail);
           if (how === "downloaded") {
@@ -1720,8 +1724,8 @@ ${
             />
           </View>
           <View style={[styles.footerGroup, styles.footerGroupEnd, phone && styles.footerGroupPhone]}>
-            {/* Needs the render, and it is web only (canvas + share sheet). */}
-            {Platform.OS === "web" && afterUrl && beforeUrl ? (
+            {/* Needs the render. Native mails it (services/thankYouIO). */}
+            {afterUrl && beforeUrl ? (
               <Button
                 label="Thank you"
                 icon="heart"

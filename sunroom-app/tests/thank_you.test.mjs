@@ -10,7 +10,7 @@ const read = (f) => fs.readFileSync(path.join(APP_ROOT, f), "utf8").replace(/\r\
 const ts = createRequire(import.meta.url)("typescript");
 
 // The message is the user's, verbatim; lift the real functions.
-const src = read("services/thankYou.ts");
+const src = read("services/thankYou.ts") + read("services/thankYouIO.web.ts");
 const lift = (name) => {
   const a = src.indexOf(`export function ${name}(`);
   return src.slice(a, src.indexOf("\n}\n", a) + 3).replace("export ", "");

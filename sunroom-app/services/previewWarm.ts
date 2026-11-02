@@ -12,7 +12,7 @@
  * Every cache is keyed on the full payload: any change that alters the
  * picture misses and is fetched fresh, never served stale.
  */
-import { Image } from "react-native";
+import { Image, Platform } from "react-native";
 import {
   photoUploadName,
   previewComposite,
@@ -110,7 +110,9 @@ export function sceneFor(config: SceneConfig): Promise<any> {
 // srcDoc. A failed fetch keeps r128: the same viewer, without the AO.
 let threeCache: Promise<string | null> | null = null;
 export function viewerThree(): Promise<string | null> {
-  threeCache ??= fetch("/viewer/three-viewer.js")
+  // Native has no origin of its own: read the same file off the web host.
+  const base = Platform.OS === "web" ? "" : "https://sunroom-henna.vercel.app";
+  threeCache ??= fetch(`${base}/viewer/three-viewer.js`)
     .then((r) => (r.ok ? r.text() : null))
     .then((t) => (t && t.includes("VIEWER_FX") ? t : null))
     .catch(() => null)

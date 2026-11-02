@@ -6,38 +6,19 @@
 //
 // The node is the camera's photo area (the photo plus its overlay); `box` is
 // where the photo sits inside it (camera.tsx's photoBox), so the letterbox
-// bars are cropped off. Web only in practice: nodeToPng is a platform twin
-// that returns null on native, and nothing below it runs then.
-import { nodeToPng } from "@/services/contract/rasterize";
+// bars are cropped off. shotOfNode is a platform twin: a DOM clone on web,
+// react-native-view-shot on native.
+import { shotOfNode } from "@/services/contract/rasterize";
 import { photoUploadName, updateSession, uploadHousePhoto } from "@/services/api";
 
-export async function shotOfCapture(
-  node: unknown,
-  box: { x: number; y: number; w: number; h: number },
-  scale = 2,
-): Promise<string | null> {
-  const png = await nodeToPng(node, scale);
-  if (!png) return null;
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new window.Image();
-      i.onload = () => resolve(i);
-      i.onerror = reject;
-      i.src = png;
-    });
-    const c = document.createElement("canvas");
-    c.width = Math.round(box.w * scale);
-    c.height = Math.round(box.h * scale);
-    c.getContext("2d")!.drawImage(
-      img,
-      box.x * scale, box.y * scale, box.w * scale, box.h * scale,
-      0, 0, c.width, c.height,
-    );
-    return c.toDataURL("image/jpeg", 0.9);
-  } catch {
-    return png;
-  }
-}
+// CONFIRM DOES NOT WAIT FOR THIS (user, 2026-10-30: the 1-4s rasterize read
+// as a frozen screen). The node is CLONED synchronously, before the caller
+// navigates away and the camera unmounts, and the clone is parked off screen
+// in its own fixed-size box. RNW's atomic classes stay in the page's
+// stylesheet, so the clone lays out exactly like the original, and the slow
+// html-to-image pass runs on it in the background. The overlay is plain
+// Views (no canvas), so cloneNode carries everything that is drawn.
+export const shotOfCapture = shotOfNode;
 
 // The screenshot is taken at Confirm, and the row may not exist yet (the live
 // row is still uploading, or there is no signal). Held here until there is
@@ -45,13 +26,20 @@ export async function shotOfCapture(
 // ponytail: in memory only, so a refresh before the row exists loses it and
 // Print all falls back to the drawn points. Persist it if that shows up.
 let pending: string | null = null;
+// The design's row as LivePresence last reported it. The shot now lands after
+// Confirm, so the live row can arrive WHILE it is being taken; without this
+// the flush on that id change would find nothing pending and the shot would
+// wait for a row id that never changes again.
+let currentId: string | null = null;
 
 export function queueCaptureShot(dataUrl: string, draftId: string | null) {
   pending = dataUrl;
-  if (draftId) void flushCaptureShot(draftId);
+  const id = draftId || currentId;
+  if (id) void flushCaptureShot(id);
 }
 
 export async function flushCaptureShot(draftId: string | null) {
+  currentId = draftId;
   if (!pending || !draftId) return;
   const shot = pending;
   try {

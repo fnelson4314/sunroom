@@ -48,3 +48,55 @@ export async function nodeToPng(node: unknown, scale = 3): Promise<string | null
     return null;
   }
 }
+
+// THE CAMERA SCREEN FOR PRINT ALL (utils/captureShot). The node is CLONED
+// synchronously into an off-screen box before the caller navigates away, then
+// rasterized in the background and cropped to the photo.
+export function shotOfNode(
+  node: unknown,
+  box: { x: number; y: number; w: number; h: number },
+  scale = 2,
+): Promise<string | null> {
+  if (!node || typeof document === "undefined") return Promise.resolve(null);
+  const el = node as HTMLElement;
+  const rect = el.getBoundingClientRect();
+  const holder = document.createElement("div");
+  holder.style.cssText =
+    `position:fixed;left:-${Math.ceil(rect.width) + 200}px;top:0;` +
+    `width:${rect.width}px;height:${rect.height}px;overflow:hidden;pointer-events:none;`;
+  const clone = el.cloneNode(true) as HTMLElement;
+  clone.style.width = `${rect.width}px`;
+  clone.style.height = `${rect.height}px`;
+  holder.appendChild(clone);
+  document.body.appendChild(holder);
+  return rasterize(clone, box, scale).finally(() => holder.remove());
+}
+
+async function rasterize(
+  node: HTMLElement,
+  box: { x: number; y: number; w: number; h: number },
+  scale: number,
+): Promise<string | null> {
+  const png = await nodeToPng(node, scale);
+  if (!png) return null;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new window.Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = png;
+    });
+    const c = document.createElement("canvas");
+    c.width = Math.round(box.w * scale);
+    c.height = Math.round(box.h * scale);
+    c.getContext("2d")!.drawImage(
+      img,
+      box.x * scale, box.y * scale, box.w * scale, box.h * scale,
+      0, 0, c.width, c.height,
+    );
+    return c.toDataURL("image/jpeg", 0.9);
+  } catch {
+    return png;
+  }
+}
+

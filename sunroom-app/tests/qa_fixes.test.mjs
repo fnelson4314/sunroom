@@ -16,7 +16,7 @@ assert.ok(/rowSavedRef\.current = \{ id: activeDraftId, state: draftState \};\s*
   "3: a successful auto-save drops the parked draft");
 // 14: auto-save sends only the changed keys, and flushes the rep's own edit
 // before adopting a manager's override.
-assert.ok(/draft_patch: changedKeys\(base, draftState\)/.test(cfg), "14: auto-save sends a draft_patch");
+assert.ok(/const patch = base \? changedKeys\(base, draftState\) : null;/.test(cfg) && /draft_patch: patch/.test(cfg), "14: auto-save sends a draft_patch");
 assert.ok(/const p = pendingSaveRef\.current;\s*if \(p\) \{[\s\S]{0,200}await autoSaveRef\.current\(\);\s*\}\s*const draft = await loadDraft\(draftId\);/.test(cfg),
   "14: the rep's pending edit lands before an override is adopted");
 
