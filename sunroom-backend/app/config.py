@@ -17,6 +17,10 @@ SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
 REPLICATE_API_TOKEN = os.getenv("REPLICATE_API_TOKEN")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 API_KEY = os.getenv("API_KEY", "dev-key-123")
+# Comma-separated: every value is accepted. Rotation is "new,old" for one web
+# release (iPads keep a cached bundle), then "new". Not a secret either way --
+# it ships in the bundle -- just a speed bump (security audit 2026-11, L-1).
+API_KEYS = {k.strip() for k in API_KEY.split(",") if k.strip()}
 
 # ─── Auth ─────────────────────────────────────────────────────────────────────
 # Real per-salesperson identity, behind a switch so dev stays frictionless.

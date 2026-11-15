@@ -127,9 +127,13 @@ export default function FeedbackScreen() {
 }
 
 function FeedbackCard({ item, onSaved }: { item: Feedback; onSaved: (f: Feedback) => void }) {
-  const [prompt, setPrompt] = useState(item.prompt ?? item.description);
+  // The prompt starts EMPTY (security audit 2026-11, M-6): it goes to an agent
+  // with build access, so it is the owner's words, never the rep's by default.
+  // "Use the rep's words" is there, but it has to be pressed.
+  const [prompt, setPrompt] = useState(item.prompt ?? "");
   const [busy, setBusy] = useState<FeedbackStatus | "save" | null>(null);
-  const edited = prompt !== (item.prompt ?? item.description);
+  const edited = prompt !== (item.prompt ?? "");
+  const hasPrompt = prompt.trim().length > 0;
   const mailto = mailtoFor(item);
 
   const save = async (status?: FeedbackStatus) => {
@@ -172,7 +176,16 @@ function FeedbackCard({ item, onSaved }: { item: Feedback; onSaved: (f: Feedback
             .join(" · ")}
         </Text>
       ) : null}
-      <Text style={styles.label}>Prompt for the agent (edit before approving)</Text>
+      <Text style={styles.label}>Prompt for the agent (write it before approving)</Text>
+      {!hasPrompt ? (
+        <Button
+          label="Use the rep's words"
+          variant="ghost"
+          size="sm"
+          onPress={() => setPrompt(item.description)}
+          style={styles.alignStart}
+        />
+      ) : null}
       <TextInput
         style={styles.prompt}
         value={prompt}
@@ -183,7 +196,7 @@ function FeedbackCard({ item, onSaved }: { item: Feedback; onSaved: (f: Feedback
       />
       <View style={styles.actions}>
         {item.status !== "approved" && item.status !== "done" ? (
-          <Button label="Approve" icon="check" onPress={() => save("approved")} loading={busy === "approved"} />
+          <Button label="Approve" icon="check" onPress={() => save("approved")} loading={busy === "approved"} disabled={!hasPrompt} />
         ) : null}
         {item.status !== "denied" ? (
           <Button label="Deny" icon="x" variant="danger" onPress={() => save("denied")} loading={busy === "denied"} />

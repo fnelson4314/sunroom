@@ -298,7 +298,10 @@ def find_trim(arr, x, y, min_l, radius=110):
     # A tint is allowed (shade lights trim blue), but it must be clearly lighter
     # than the siding, or a grey wall is taken as its own trim. Mirrors
     # utils/sidingColor.ts findTrim.
-    neutral = (np.hypot(lab[:, 1], lab[:, 2]) < 8) & (lab[:, 0] > min_l)
+    # Shade only turns white BLUE, so a blue tint is still trim; any other
+    # tint is not (the pink house).
+    blue = (np.abs(lab[:, 1]) < 6) & (lab[:, 2] < 0) & (lab[:, 2] > -25)
+    neutral = ((np.hypot(lab[:, 1], lab[:, 2]) < 8) | blue) & (lab[:, 0] > min_l)
     if neutral.sum() < 30:
         return None
     L = lab[:, 0]

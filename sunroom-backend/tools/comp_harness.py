@@ -21,7 +21,7 @@ import json
 import os
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 
 # app/ lives one level up now that this file is in tests/ (or tools/).
 import os
@@ -55,9 +55,12 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
     ds = row["draft_state"]
     meta = ds.get("_meta") or {}
 
-    img = Image.open(
+    # exif_transpose, like _fetch_photo in production: an iPhone original
+    # stores its pixels sideways or upside down with an Orientation tag, and
+    # without this the harness tone-matched against the wrong part of the photo.
+    img = ImageOps.exif_transpose(Image.open(
         io.BytesIO(httpx.get(row["house_photo_url"], timeout=60).content)
-    ).convert("RGB")
+    )).convert("RGB")
     if max(img.size) > 1280:
         img.thumbnail((1280, 1280), Image.LANCZOS)
     buf = io.BytesIO()
@@ -76,6 +79,9 @@ def build_payload(session_id: str, repaint_mode: str = None) -> tuple[dict, dict
             m.setdefault("transomSolidStyle", ss.get("transom", "panel"))
         if isinstance(w.get("gableGlass"), dict):
             w["gableGlass"].setdefault("solidStyle", ss.get("wing", "panel"))
+        # ...and the matched siding colour (wallDataForBackend, flag on in prod).
+        if (ds.get("sidingMatch") or {}).get("hex"):
+            w["sidingHex"] = ds["sidingMatch"]["hex"]
 
     # Three capture shapes, each under its own key - mirrors _parse_capture in
     # app/tasks.py. A 6-long "_5pt" would be read as an L plus a corner-top.

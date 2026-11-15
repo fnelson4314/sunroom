@@ -54,7 +54,8 @@ const exp = spawnSync(
   {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, EXPO_PUBLIC_API_URL: "/api", CI: "1" },
+    // CAPTURE_ASSIST: the live room outline on the camera screen, as in production.
+    env: { ...process.env, EXPO_PUBLIC_API_URL: "/api", EXPO_PUBLIC_CAPTURE_ASSIST: "1", CI: "1" },
   },
 );
 if (exp.status !== 0) process.exit(exp.status ?? 1);

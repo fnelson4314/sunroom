@@ -24,6 +24,8 @@ import {
   unitSpaceIn,
   frameColorsFor,
   handrailLinFt,
+  isScreenDoorUnit,
+  screenDoorCharges,
   railOnWall,
   unitCountFor,
   evenUnitsWall,
@@ -47,6 +49,7 @@ import {
 import * as look from "./canvasLook";
 import { RakeFrame } from "./RakeFrame";
 import { SolidFill, SolidStylePicker } from "./solids";
+import Segmented from "@/components/ui/Segmented";
 
 // ─── Visual constants ─────────────────────────────────────────────────────────
 
@@ -365,7 +368,10 @@ function ScreenUnitCell({
   const wallH = parseFloat(wallHeightIn) || 96;
   const noTopEdge = openTop ? { borderTopWidth: 0 } : {};
   const pxPerIn = canvasHeight / wallH;
-  const isDoor = type === "door";
+  const isDoor = isScreenDoorUnit(type);
+  // A glass STORM door in a screen wall (user, 2026-11-09): drawn as glass in
+  // a frame, the way a glass room draws one, so the rep can see it is not mesh.
+  const isStorm = type === "storm";
   const nonDoorTransomPx =
     transomEnabled && parseFloat(transomHeightIn) > 0
       ? Math.round(parseFloat(transomHeightIn) * pxPerIn)
@@ -430,7 +436,8 @@ function ScreenUnitCell({
               left: 0,
               right: 0,
               bottom: 0,
-              ...look.mesh(DOOR_COLOR),
+              ...(isStorm ? look.glass : look.mesh(DOOR_COLOR)),
+              ...(isStorm ? { borderWidth: 4, borderColor: resolvedFrameColor } : {}),
             }}
           >
             {/* Door frame rails + stiles use resolvedFrameColor (the wall's
@@ -481,17 +488,30 @@ function ScreenUnitCell({
                 backgroundColor: resolvedFrameColor,
               }}
             />
-            {/* Door handle — right side, vertically centered */}
+            {/* Door handle. A storm door's is the short SIDEWAYS lever a
+                glass room's storm door carries; a screen door keeps its pull. */}
             <View
-              style={{
-                position: "absolute",
-                right: 6,
-                top: Math.round(doorHeightPx * 0.42),
-                width: 4,
-                height: Math.max(6, Math.round(doorHeightPx * 0.14)),
-                backgroundColor: "#999",
-                borderRadius: 2,
-              }}
+              style={
+                isStorm
+                  ? {
+                      position: "absolute",
+                      right: 4,
+                      top: Math.round(doorHeightPx * 0.48),
+                      width: Math.max(6, Math.round(unitWidthPx * 0.18)),
+                      height: 3,
+                      backgroundColor: "#2b2f33",
+                      borderRadius: 1.5,
+                    }
+                  : {
+                      position: "absolute",
+                      right: 6,
+                      top: Math.round(doorHeightPx * 0.42),
+                      width: 4,
+                      height: Math.max(6, Math.round(doorHeightPx * 0.14)),
+                      backgroundColor: "#999",
+                      borderRadius: 2,
+                    }
+              }
             />
           </View>
         </>
@@ -1018,6 +1038,7 @@ interface ScreenRoomBuilderProps {
   /** "Match house siding?" (being tested), its own section under the drawing. */
   sidingSlot?: React.ReactNode;
   extraDoorOption: Option | null;
+  stormDoorOption?: Option | null;
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -1050,6 +1071,7 @@ export default function ScreenRoomBuilder({
   onWallColorChange,
   handrailOption,
   extraDoorOption,
+  stormDoorOption = null,
   sidingSlot,
 }: ScreenRoomBuilderProps) {
   const phoneCanvas = usePhoneCanvasBox();
@@ -1129,7 +1151,7 @@ export default function ScreenRoomBuilder({
   // Auto counts the panels in what the frames leave, the same as the layout.
   const autoUnitCount = unitCountFor(
     activeWall ? unitSpaceIn(activeWall) : 0,
-    (activeWall?.unitTypes ?? []).filter((t) => t === "door").length,
+    (activeWall?.unitTypes ?? []).filter(isScreenDoorUnit).length,
     undefined,
     activeWall ? evenUnitsWall(activeWall) : false,
   );
@@ -1142,23 +1164,29 @@ export default function ScreenRoomBuilder({
   const builtWidths = activeWall ? builtUnitWidthsIn(activeWall) : [];
   const overWideUnits = builtWidths.filter(
     (w, i) =>
-      (activeWall?.unitTypes ?? [])[i] !== "door" && w > MAX_UNIT_IN + 0.05,
+      !isScreenDoorUnit((activeWall?.unitTypes ?? [])[i]) && w > MAX_UNIT_IN + 0.05,
   ).length;
   // Pricing
   // Mirrors handrailLinFt in useConfigureState: only the walls the rail is on,
   // and a 36in door leaf comes off each door (no handrail across a doorway).
   const totalLinFt = handrailLinFt(screenRoom);
   const totalDoors = walls.reduce(
-    (s, w) => s + w.unitTypes.filter((t) => t === "door").length,
+    (s, w) => s + w.unitTypes.filter(isScreenDoorUnit).length,
     0,
   );
+  // The same rule the price uses, so this card and the quote cannot disagree.
+  const doorCharges = screenDoorCharges(walls);
+  const stormDoorCost =
+    doorCharges.storms > 0 && stormDoorOption
+      ? stormDoorOption.unit_price * doorCharges.storms
+      : 0;
   const handrailCost =
     screenRoom.handrail.enabled && handrailOption
       ? handrailOption.unit_price * totalLinFt
       : 0;
   const extraDoorCost =
-    totalDoors > 1 && extraDoorOption
-      ? extraDoorOption.unit_price * (totalDoors - 1)
+    doorCharges.additional > 0 && extraDoorOption
+      ? extraDoorOption.unit_price * doorCharges.additional
       : 0;
 
   const pricingWFt = inToCeilFt(activeWall?.widthIn || "");
@@ -1563,6 +1591,10 @@ export default function ScreenRoomBuilder({
                 frameColor={dynamicFrame}
                 canHaveGableScreen={canHaveGableScreen}
                 onUnitPress={(i) => {
+                  // A tap toggles screen <-> door. A STORM door is rare, so it
+                  // is NOT in the tap (user, 2026-11-09); it is the door-type
+                  // switch under the drawing. A storm door tapped goes back to
+                  // a screen like any door.
                   const cur = activeWall.unitTypes[i] ?? "screen";
                   onUnitTypeChange(activeWall.id, i, cur === "screen" ? "door" : "screen");
                 }}
@@ -1591,9 +1623,33 @@ export default function ScreenRoomBuilder({
                     ]}
                   />
                   <Text style={styles.legendText}>
-                    Screen Door ← tap to toggle
+                    Door ← tap a unit to toggle
                   </Text>
                 </View>
+              )}
+
+              {/* WHICH KIND OF DOOR, only once a unit IS a door (user,
+                  2026-11-09). A glass storm door is rare, so it stays out of
+                  the tap; each door on this wall gets its own switch. */}
+              {activeWall.unitTypes.map((t, i) =>
+                isScreenDoorUnit(t) ? (
+                  <View key={`doorkind-${i}`} style={styles.doorKindRow}>
+                    <Text style={styles.legendText}>
+                      {`Door (unit ${i + 1})`}
+                    </Text>
+                    <Segmented
+                      accessibilityLabel={`Door type, unit ${i + 1}`}
+                      options={[
+                        { key: "door", label: "Screen door" },
+                        { key: "storm", label: "Storm door" },
+                      ]}
+                      value={t === "storm" ? "storm" : "door"}
+                      onChange={(k) => {
+                        if (k !== t) onUnitTypeChange(activeWall.id, i, k);
+                      }}
+                    />
+                  </View>
+                ) : null,
               )}
 
               {/* HOW MANY PANELS. Auto is ceil(remaining / 48in) and is right
@@ -1940,13 +1996,16 @@ export default function ScreenRoomBuilder({
           {totalDoors > 0 && (
             <View style={styles.sectionCard}>
               <View style={styles.sectionBlock}>
-                <Text style={styles.sectionLabel}>Screen Doors</Text>
+                <Text style={styles.sectionLabel}>Doors</Text>
                 <Text style={styles.sectionHint}>
                   1 door included ·{" "}
-                  {totalDoors > 1
-                    ? `${totalDoors - 1} additional`
-                    : "no additional"}{" "}
+                  {doorCharges.additional > 0
+                    ? `${doorCharges.additional} additional screen`
+                    : "no additional screen"}{" "}
                   doors
+                  {doorCharges.storms > 0
+                    ? ` · ${doorCharges.storms} storm door${doorCharges.storms > 1 ? "s" : ""}`
+                    : ""}
                 </Text>
                 {extraDoorCost > 0 && extraDoorOption && (
                   <View style={[styles.priceNote, { marginTop: 8 }]}>
@@ -1955,8 +2014,18 @@ export default function ScreenRoomBuilder({
                       <Money
                         text={`$${extraDoorOption.unit_price.toLocaleString()}`}
                       />{" "}
-                      × {totalDoors - 1} ={" "}
+                      × {doorCharges.additional} ={" "}
                       <Money text={`$${extraDoorCost.toLocaleString()}`} />
+                    </Text>
+                  </View>
+                )}
+                {stormDoorCost > 0 && stormDoorOption && (
+                  <View style={[styles.priceNote, { marginTop: 8 }]}>
+                    <Text style={styles.priceNoteText}>
+                      Storm doors:{" "}
+                      <Money text={`$${stormDoorOption.unit_price.toLocaleString()}`} />{" "}
+                      × {doorCharges.storms} ={" "}
+                      <Money text={`$${stormDoorCost.toLocaleString()}`} />
                     </Text>
                   </View>
                 )}
@@ -2008,6 +2077,13 @@ function RailWallPicker({
 }
 
 const styles = StyleSheet.create({
+  doorKindRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flexWrap: "wrap",
+    justifyContent: "center",
+  },
   container: { gap: 12 },
   sectionCard: {
     backgroundColor: Colors.surface,

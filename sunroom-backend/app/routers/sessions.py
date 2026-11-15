@@ -73,8 +73,8 @@ class UpdateSessionRequest(BaseModel):
     total_price: Optional[float] = None
     deal_note: Optional[str] = None
     house_photo_url: Optional[str] = None
-    status: Optional[str] = None
-    total_price: Optional[float] = None
+    # NO `status`: it is the generation state machine and only the server moves
+    # it (security audit 2026-11, L-4). Nothing in the app ever sent it.
     notes: Optional[str] = None
     width_ft: Optional[float] = None
     depth_ft: Optional[float] = None

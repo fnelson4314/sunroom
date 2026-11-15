@@ -686,6 +686,94 @@ def union_masks(a_bytes: bytes, b_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _core_median(a, mask_bytes, size):
+    """Median colour of the pixels well inside a renderer mask (None if tiny)."""
+    import numpy as np
+
+    m = Image.open(io.BytesIO(mask_bytes)).convert("L").resize(size, Image.NEAREST)
+    core = np.asarray(m.filter(ImageFilter.MinFilter(7))) > 200
+    return np.median(a[core], axis=0) if core.sum() >= 300 else None
+
+
+def siding_contrast(img_bytes: bytes, siding_mask_bytes: bytes, glass_mask_bytes: bytes):
+    """Keep matched siding from looking like GLASS in the composite the AI sees.
+
+    3294cc1e (2026-11-11): the tapped siding #8E9CA6 drew at (143,156,165) and
+    the door's glass at (141,162,165). A door is told apart from a window over
+    a kneewall by its glass running to the floor, so with the two the same
+    colour every bay read alike and the model moved the door onto the other
+    unit. When they are that close, the composite's siding is darkened (same
+    hue) for the MODEL only; match_siding puts the tap back on the output.
+    Returns (bytes, changed). The free preview never comes through here.
+    """
+    import numpy as np
+
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    a = np.asarray(img, np.float32)
+    siding = _core_median(a, siding_mask_bytes, img.size)
+    glass = _core_median(a, glass_mask_bytes, img.size)
+    if siding is None or glass is None or np.abs(siding - glass).max() >= SIDING_GLASS_MIN_DIFF:
+        return img_bytes, False
+    luma = np.array([0.299, 0.587, 0.114], np.float32)
+    target = np.clip(siding * (0.6 * float(glass @ luma) / max(float(siding @ luma), 1.0)), 0, 255)
+    hex_ = "#" + "".join(f"{int(round(v)):02X}" for v in target)
+    return match_siding(img_bytes, siding_mask_bytes, hex_, reach_px=1), True
+
+
+# Closest the composite's siding may sit to its glass (max channel difference).
+# 3294cc1e collided at 9; the default white siding sits ~90 away.
+SIDING_GLASS_MIN_DIFF = 40
+
+
+def match_siding(img_bytes: bytes, siding_mask_bytes: bytes, hex_: str, reach_px: int = 25) -> bytes:
+    """Put the model's siding back on the rep's tapped colour (user, 2026-11-06).
+
+    The composite draws the siding at exactly `hex_` (scene.html
+    correctSiding), and the model repaints it anyway, following the colour
+    WORD: #A2A29C, named "greige (a warm grey-beige)", came back beige on
+    6724f789. So the same correction runs on the model's output: the median of
+    its siding pixels (darkest and brightest fifth dropped) is scaled in
+    linear light onto the tap. A gain, so courses and sun/shade survive.
+
+    Where: the renderer's siding mask, grown 12px because the model draws a
+    few pixels off it, and only pixels within reach of the siding's own colour,
+    so a frame or glass inside that band is left alone.
+    """
+    import numpy as np
+
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    m = Image.open(io.BytesIO(siding_mask_bytes)).convert("L").resize(img.size, Image.NEAREST)
+    a = np.asarray(img, np.float32)
+    core = np.asarray(m.filter(ImageFilter.MinFilter(7))) > 200  # off the edges
+    if core.sum() < 300:
+        return img_bytes
+    lin = lambda v: np.where(v > 10.31475, ((v / 255 + 0.055) / 1.055) ** 2.4, v / 255 / 12.92)
+    px = a[core]
+    luma = px @ np.array([0.299, 0.587, 0.114], np.float32)
+    lo, hi = np.percentile(luma, [20, 80])
+    landed = np.median(px[(luma >= lo) & (luma <= hi)], axis=0)
+    target = np.array([int(hex_[k:k + 2], 16) for k in (1, 3, 5)], np.float32)
+    gain = np.clip(lin(target) / np.maximum(lin(landed), 1e-4), 0.25, 4)
+    # Reach: the grown mask, AND close to what the model drew as siding.
+    # reach_px=1 is the exact mask (the composite, where nothing drifted).
+    near = np.asarray(m.filter(ImageFilter.MaxFilter(reach_px)) if reach_px > 1 else m) > 128
+    near &= np.abs(a - landed).max(axis=2) < 45
+    w = np.asarray(
+        Image.fromarray((near * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.5)),
+        np.float32,
+    )[..., None] / 255
+    out = lin(a) * (1 + (gain - 1) * w)
+    out = np.clip(out, 0, 1)
+    out = np.where(out > 0.0031308, 1.055 * out ** (1 / 2.4) - 0.055, out * 12.92) * 255
+    logger.info(
+        f"match_siding: landed {landed.round().astype(int).tolist()} -> "
+        f"{target.astype(int).tolist()} gains {np.round(gain, 3).tolist()}"
+    )
+    buf = io.BytesIO()
+    Image.fromarray(out.round().astype(np.uint8)).save(buf, format="JPEG", quality=95)
+    return buf.getvalue()
+
+
 def keep_mask(size: tuple[int, int], polys: list, feather_px: float = 1.5) -> "Image.Image":
     """WHITE everywhere except the rep's traced KEEP regions, which are black.
 
@@ -916,6 +1004,26 @@ def restore_unchanged(
         )
         return new_bytes
 
+    # A SCATTERED change is the model redrawing everything slightly off, not an
+    # edit (user, 2026-11-05, cb14c8bc: blotchy, jagged siding after every
+    # touch-up). gpt-image re-renders the frame a pixel or two out, so every
+    # lap course, window edge and frame line differs a little; the mask became
+    # strips across the whole house, and splicing them into the previous
+    # render made a striped patchwork. A real edit (a roof colour, a gutter, a
+    # wider overhang) is a SOLID shape: closing it barely grows it. Measured on
+    # that session's four touch-ups: solidity 0.53-0.70 at a 31px close (on a
+    # 640px-wide copy), against ~1.0 for a band or a line. Below 0.8 ship the
+    # model's one coherent picture instead of a patchwork of two.
+    small = mask.resize((640, max(1, round(640 * mask.size[1] / mask.size[0]))), Image.NEAREST)
+    solid = small.filter(ImageFilter.MaxFilter(31)).filter(ImageFilter.MinFilter(31))
+    solidity = ImageStat.Stat(small).mean[0] / max(1e-6, ImageStat.Stat(solid).mean[0])
+    if solidity < 0.8:
+        logger.info(
+            f"restore_unchanged: change is scattered (solidity {solidity:.2f}, "
+            f"covers {coverage:.1%}) — a redraw, not a local edit; passing output through"
+        )
+        return new_bytes
+
     logger.info(
         f"restore_unchanged: edit covers {coverage:.1%}, rest restored bit-exact "
         "from the previous render"
@@ -1046,7 +1154,7 @@ def run_gpt_image(image_url: str, prompt: str, model_slug: str = None) -> str:
     # model untouched. We just need its shape to pick the ratio and to hand the
     # caller back the size it passed in.
     with httpx.Client(timeout=60) as client:
-        src = _Image.open(_io.BytesIO(client.get(image_url).content))
+        src = _Image.open(_io.BytesIO(client.get(image_url).content), formats=PHOTO_FORMATS)
         src_size = src.size
 
     ar = src_size[0] / src_size[1]
@@ -1069,7 +1177,7 @@ def run_gpt_image(image_url: str, prompt: str, model_slug: str = None) -> str:
     out_url = run_model_prediction(model, input_data)
 
     with httpx.Client(timeout=180) as client:
-        out = _Image.open(_io.BytesIO(client.get(out_url).content)).convert("RGB")
+        out = _Image.open(_io.BytesIO(client.get(out_url).content), formats=PHOTO_FORMATS).convert("RGB")
     if out.size != src_size:
         out = out.resize(src_size, _Image.LANCZOS)
     buf = _io.BytesIO()

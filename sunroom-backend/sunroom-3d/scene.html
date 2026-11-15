@@ -122,6 +122,7 @@
       // Bare declaration on purpose — same clobber note as SKY_ENV above.
       var GLASS_STYLE;
       var SIDING_HEX = null; // payload.sidingHex as a number; see kneewallHex
+      var SIDING_TAP = null; // payload.sidingHex as sRGB [r,g,b]; see viewerFinish
       // WALL SYSTEM -> how heavy the posts between units read (user,
       // 2026-10-21, from photos of real Champion rooms). 3-season (4in): every
       // post, the king included, the old band width, about flush with the
@@ -752,7 +753,7 @@
             ? 8 / 12
             : 0;
       }
-      function lapFaceMat(style, h) {
+      function lapFaceMat(style, h, top = false) {
         const base = kneewallHex(style);
         const css = (v) => "#" + v.toString(16).padStart(6, "0");
         const c = document.createElement("canvas");
@@ -762,14 +763,20 @@
         // Canvas row 0 = the TOP of the board, which sits under the butt of
         // the board above: a soft shadow there, then the face, then a lit lip
         // where the board rounds over at its own butt.
+        // A THIN, SOFT shadow (user, 2026-11-05: "dark lines, even starting
+        // at the top"). It was darken 170 fading over a quarter of the board,
+        // which drew a near-black stripe on every course, the top one under
+        // the rail included. A real butt is about an inch of shade; the
+        // board's tilt and its edge already carry the rest. Most of the face
+        // is the base colour, so the board reads as the colour picked.
         const g = x.createLinearGradient(0, 0, 0, 64);
-        g.addColorStop(0, css(darken(base, 170)));
-        g.addColorStop(0.1, css(darken(base, 120)));
-        g.addColorStop(0.24, css(darken(base, 50)));
-        g.addColorStop(0.45, css(darken(base, 12)));
-        g.addColorStop(0.85, css(base));
-        g.addColorStop(0.95, css(lighten(base, 12)));
-        g.addColorStop(1, css(darken(base, 20)));
+        // The TOP course has no board above it, so no butt shadow either.
+        g.addColorStop(0, css(darken(base, top ? 0 : 95)));
+        g.addColorStop(0.05, css(darken(base, top ? 0 : 50)));
+        g.addColorStop(0.13, css(darken(base, top ? 0 : 12)));
+        g.addColorStop(0.24, css(base));
+        g.addColorStop(0.92, css(lighten(base, 6)));
+        g.addColorStop(1, css(darken(base, 8)));
         x.fillStyle = g;
         x.fillRect(0, 0, 64, 64);
         if (style === "hardieboard") {
@@ -838,9 +845,10 @@
         const n = Math.max(1, Math.round((y1 - y0) / H));
         const h = (y1 - y0) / n;
         const face = lapFaceMat(style, h);
+        const topFace = lapFaceMat(style, h, true);
         const edge = tagSiding(
           new THREE.MeshStandardMaterial({
-            color: darken(kneewallHex(style), 70),
+            color: darken(kneewallHex(style), 35),
             roughness: 0.8,
             metalness: 0,
             side: THREE.DoubleSide,
@@ -862,7 +870,7 @@
             depth: LAP_THICK,
             bevelEnabled: false,
           });
-          const m = new THREE.Mesh(geo, [face, edge]);
+          const m = new THREE.Mesh(geo, [i === n - 1 ? topFace : face, edge]);
           m.position.y = hi;
           m.rotation.x = -tilt; // butt (local y=-h) swings out to +z
           m.castShadow = m.receiveShadow = true;
@@ -1301,7 +1309,9 @@
         }
         if (hasTransom) {
           const texturedLapT = readsPixels();
-          const tmat = isScreen
+          // A storm door in a SCREEN room (user, 2026-11-09) is a glass "door"
+          // panel whose transom the app sends as "screen": mesh, like its walls.
+          const tmat = isScreen || unit.transom_mat === "screen"
             ? screenMat()
             : unit.transom_mat === "glass"
               ? glassMat(0x2b4754, 0.8)
@@ -2442,6 +2452,10 @@
             // Shadow reveal under the cap rail: the rail is white on a near-white
             // band, so the boundary was a tone step; this makes it a hard
             // dark/light transition, which is what the repaint actually follows.
+            // NOT over real lap boards (user, 2026-11-05: "dark lines, even
+            // starting at the top"): their courses already mark the band, and
+            // the strip read as a black line under every window.
+            if (!lapped)
             g.add(
               box(
                 bw,
@@ -2870,14 +2884,18 @@
                   g.add(box(b - a, 0.08, Df + 0.04, sm, (a + b) / 2, y, 0));
             }
           } else if (fillH > 0) {
-            // Walls-only: seamless continuation, no accent above the header.
+            // Walls-only: FRAME up to the line, never glass (user, 2026-11-03:
+            // "there should never be glass above the transom"). Only the strip
+            // between the header and the traced roofline survives the clip,
+            // and as glass it showed as a sliver over the transom wherever the
+            // fit left the line a few px above the walls (d1ad538b wall C).
             for (const [a, b] of fillSegs)
               g.add(
                 box(
                   b - a,
                   fillH,
                   Df,
-                  contMat,
+                  fmat,
                   (a + b) / 2,
                   wallH + fillH / 2,
                   0,
@@ -4661,6 +4679,42 @@
       // photo (so the existing roof shows through) and lays a header beam along
       // the line. Returns updated { composite, mask } data URLs.
       // roofline = normalized [[x,y], ...] left->right; ends = back-top corners.
+      // Median colour of the drawn FRAMES in a band 3-14px under a polyline:
+      // structure-mask pixels that are not glass. Null when too few are found
+      // (a line over solid panels only), and the caller keeps the albedo.
+      async function frameColourUnder(ctx, maskImg, glassImg, pts, W, H) {
+        const read = (img) => {
+          const c = document.createElement("canvas");
+          c.width = W;
+          c.height = H;
+          const x = c.getContext("2d");
+          x.drawImage(img, 0, 0, W, H);
+          return x.getImageData(0, 0, W, H).data;
+        };
+        const comp = ctx.getImageData(0, 0, W, H).data;
+        const mask = read(maskImg);
+        const glass = glassImg ? read(glassImg) : null;
+        const rs = [], gs = [], bs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+          const n = Math.max(2, Math.round(Math.abs(x1 - x0) / 3));
+          for (let k = 0; k <= n; k++) {
+            const t = k / n, x = Math.round(x0 + (x1 - x0) * t);
+            const yl = y0 + (y1 - y0) * t;
+            for (let d = 3; d <= 14; d += 2) {
+              const y = Math.round(yl + d);
+              if (x < 0 || x >= W || y < 0 || y >= H) continue;
+              const o = (y * W + x) * 4;
+              if (mask[o] < 128 || (glass && glass[o] > 128)) continue;
+              rs.push(comp[o]); gs.push(comp[o + 1]); bs.push(comp[o + 2]);
+            }
+          }
+        }
+        if (rs.length < 30) return null;
+        const med = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+        return `rgb(${med(rs)},${med(gs)},${med(bs)})`;
+      }
+
       async function applyUnderExisting(
         compositeURL,
         maskURL,
@@ -4670,6 +4724,7 @@
         photoH,
         frameHex,
         drawHead,
+        glassMaskURL,
       ) {
         const pts = roofline.map(([x, y]) => [x * photoW, y * photoH]);
 
@@ -4749,12 +4804,25 @@
         // frameHex is a NUMBER (fcHex returns an albedo like 0xd4b270); a
         // canvas strokeStyle needs a CSS string, and a number silently strokes
         // BLACK — which is what the first attempt drew along the roof.
-        if (drawHead)
-          strokeHeader(
-            cx,
-            "#" + (frameHex >>> 0).toString(16).padStart(6, "0"),
-            Math.max(4, photoH * 0.007),
-          );
+        // THE COLOUR THE FRAMES RENDERED, not their albedo (d1ad538b,
+        // 2026-11-03). The 3D frames are lit and tone-matched, so FRAME_TAN
+        // 0xdccfb0 lands as a greyer almond while the same hex painted flat in
+        // 2D reads as a yellow stripe along the roof. So sample the drawn
+        // frames (structure mask, not glass) just under the line and use
+        // their median; the albedo is only the fallback.
+        if (drawHead) {
+          let head = "#" + (frameHex >>> 0).toString(16).padStart(6, "0");
+          try {
+            const sampled = await frameColourUnder(
+              cx, maskImg, glassMaskURL ? await loadImg(glassMaskURL) : null,
+              pts, photoW, photoH,
+            );
+            if (sampled) head = sampled;
+          } catch (e) {
+            console.warn("[scene] header colour sample failed:", e.message);
+          }
+          strokeHeader(cx, head, Math.max(4, photoH * 0.007));
+        }
         const composite = cc.toDataURL("image/jpeg", 0.95);
 
         // Mask: black out above the roofline; header beam is white (it IS
@@ -4832,6 +4900,11 @@
           const v = mid.map((i) => cd.data[i + ch]).sort((a, b) => a - b);
           return v[v.length >> 1];
         });
+        // EXACTLY the swatch the rep saw ("Drawn as"), no adjustment (user,
+        // 2026-11-06: "can we not just give it the exact same color I'm
+        // picking"). The rep picks it ON this photo, in this photo's light,
+        // and matches the swatch to the siding by eye. Dimming it with the
+        // frames' tone-match gain was tried for one deploy and reverted.
         const target = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
         // Clamped: past this the measurement is wrong (a sliver of siding,
         // mostly shadow); a sunlit cover wing needs 0.22 on a dark slate.
@@ -5062,6 +5135,35 @@
           : [];
         for (const m of mats) {
           m.side = THREE.DoubleSide;
+          if (m.userData && m.userData.isSiding && SIDING_TAP && !m.userData.viewerSiding) {
+            // The composite corrects a matched siding colour after rendering
+            // (correctSiding); the viewer has nothing like it, and its light
+            // lifts mid tones hard: a #B8B1A8 tap showed as (221,218,213),
+            // greige washed to white (user, 2026-11-05). So scale the
+            // albedo down through the inverse of the viewer's own curve,
+            // measured on the r186 AO path: albedo grey -> screen grey.
+            // ponytail: one fixed curve; re-measure (scratch harness that
+            // samples isLap boards) if the viewer's lights change.
+            m.userData.viewerSiding = true;
+            const ALB = [0, 30, 60, 90, 120, 150, 180, 210, 240, 255];
+            const OUT = [0, 69, 112, 146, 178, 204, 219, 230, 237, 239];
+            const inv = (t) => {
+              for (let i = 1; i < OUT.length; i++)
+                if (t <= OUT[i])
+                  return ALB[i - 1] + ((ALB[i] - ALB[i - 1]) * (t - OUT[i - 1])) / (OUT[i] - OUT[i - 1]);
+              return 255;
+            };
+            // The curve is in the sRGB values the hex was tapped in; the
+            // albedo is linear (SIDING_HEX), so the scale is a linear ratio.
+            const lin = (v) => {
+              const c = v / 255;
+              return c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92;
+            };
+            const k = SIDING_TAP.map((t) =>
+              Math.min(1, lin(inv(t)) / Math.max(lin(t), 1e-4)),
+            );
+            m.color.setRGB(m.color.r * k[0], m.color.g * k[1], m.color.b * k[2]);
+          }
           if (m.userData && m.userData.isGlass) {
             // The composite puts a solid dark box behind the glass so the
             // house cannot bleed through. The viewer skips that box (looking
@@ -6370,6 +6472,9 @@
         // sidingHex is the colour as SEEN (sRGB, read off the photo). r128 here
         // treats a material hex as LINEAR, which lifts a dark colour a lot
         // (#3D4346 landed as #AFB1AC), so convert it once on the way in.
+        SIDING_TAP = payload.sidingHex
+          ? [1, 3, 5].map((i) => parseInt(payload.sidingHex.slice(i, i + 2), 16))
+          : null;
         SIDING_HEX = payload.sidingHex
           ? [1, 3, 5].reduce((acc, i) => {
               const c = parseInt(payload.sidingHex.slice(i, i + 2), 16) / 255;
@@ -7505,6 +7610,7 @@
             photoH,
             fc,
             threeWall,
+            glassMaskURL,
           );
           compositeURL = ue.composite;
           maskURL = ue.mask;
@@ -7521,6 +7627,9 @@
           mask: maskURL,
           glassMask: glassMaskURL,
           shadowMask: shadowMaskURL,
+          // The model repaints the siding; tasks.py puts it back on the tap
+          // with this (match_siding). null when no colour was matched.
+          sidingMask: sidingMaskURL,
           // For roofVisible() in server.js. The RISE is only final here --
           // it is fitted (riseScale / fitScale) after the camera solve, so
           // server.js cannot recompute it -- and whether a roof exists at all

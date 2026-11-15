@@ -99,4 +99,27 @@ const ui = read("components/configure/SidingMatch.tsx");
 assert.ok(!/Brick \/ stone|Move trim/.test(ui), "no brick or trim controls");
 assert.match(ui, /presentationStyle="fullScreen"/, "the photo opens full screen");
 
+// Blue shade (2026-11-03, d1ad538b's gable): white trim in shade is BLUE, and
+// a blue-tinted white still counts as trim. A pink-tinted one does not.
+const blueImg = photo(GREY, [0.55, 0.62, 0.78]);
+assert.ok(dE(rgb(S.matchFromPixels(blueImg, [0.4, 0.5])), GREY) < 6, "blue shade is corrected");
+const pinkImg = photo(GREY, [0.78, 0.6, 0.62]);
+assert.equal(S.findTrim(pinkImg, 360, 300, S.toLab(S.patchColor(pinkImg, 360, 300))[0] + 8), null, "a pink white is not trim");
+
+// The palette IS prompt_builder.SIDING_NAMES: a chip's hex goes to the AI and
+// comes back as that chip's name.
+const py = readFileSync(new URL("../sunroom-backend/app/prompt_builder.py", APP_ROOT), "utf8");
+const block = py.match(/SIDING_NAMES = \{([\s\S]*?)\r?\n\}/)[1];
+const names = [...block.matchAll(/"([^"]+)": "(#[0-9A-F]{6})"/g)].map((m) => m[1] + m[2]);
+assert.deepEqual(S.SIDING_PALETTE.map((c) => c.name + c.hex), names, "palette matches SIDING_NAMES");
+assert.equal(S.nearestColors("#A9A599", 1)[0].name, "greige (a warm grey-beige)");
+assert.equal(S.nearestColors("#A9A599", 4).length, 4);
+assert.equal(S.shortName("greige (a warm grey-beige)"), "greige");
+const lighter = S.nudge("#A8A396", 1.2), darker = S.nudge("#A8A396", 1 / 1.2);
+assert.ok(S.toLab(rgb(lighter))[0] > S.toLab(rgb("#A8A396"))[0] + 2, "lighter is lighter");
+assert.ok(S.toLab(rgb(darker))[0] < S.toLab(rgb("#A8A396"))[0] - 2, "darker is darker");
+assert.ok(dE(rgb(S.nudge(lighter, 1 / 1.2)), rgb("#A8A396")) < 1, "and they undo each other");
+assert.match(ui, /onResponderMove=\{move\}/, "the circle drags");
+assert.match(ui, /onChange\(\{ tap: p, hex, auto: hex \}\)/, "the suggestions rank off the tap, not the pick");
+
 console.log("siding_color: ok");

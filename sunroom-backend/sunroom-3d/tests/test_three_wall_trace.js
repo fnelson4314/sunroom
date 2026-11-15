@@ -59,3 +59,16 @@ const bc = [0.7917, 0.3930], ab = [0.3762, 0.2598];
 }
 
 console.log("3-wall trace: clip chain left to right, front corners found, wing points kept");
+
+// d1ad538b's real capture (2026-11-03): shot from off the BC corner, BOTH
+// house tops land right of the taps. Top A (x 0.535) is the far side wall's
+// top, hidden behind wall C, and joining it dipped the clip line. Only the
+// outer one (Top C) extends the chain.
+{
+  const pts = [[0.5346, 0.4424], [0.8320, 0.4237], [0.8356, 0.5946], [0.5368, 0.5885], [0.4026, 0.6818], [0.1061, 0.6307]];
+  const ab = [0.0961, 0.4347], bc = [0.3936, 0.3827];
+  const { chain, roofPts } = threeWallTrace([pts[0], ab, bc, pts[1]], pts);
+  assert.deepStrictEqual(roofPts, [bc, ab]);
+  assert.deepStrictEqual(chain, [ab, bc, pts[1]], "the hidden Top A is not in the clip line");
+}
+console.log("3-wall trace: a hidden house top on the same side is dropped (d1ad538b)");

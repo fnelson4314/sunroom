@@ -584,6 +584,10 @@ export function underbuildApplies(state: ConfigureState): boolean {
 }
 
 /** Sq ft the underbuild up-charge bills for these walls. */
+/** A new studio or gable roof sits on ONE plate height: every wall shares it. */
+export const sharesPlateHeight = (roofStyle: string | null | undefined) =>
+  roofStyle === "studio" || roofStyle === "gable";
+
 export function underbuildSqFt(walls: (Parameters<typeof billedWallWidthIn>[0] & { heightIn: string })[]): number {
   return walls.reduce(
     (s, w) => s + inToCeilFt(billedWallWidthIn(w)) * inToCeilFt(w.heightIn),
@@ -674,7 +678,7 @@ export function sidingSqFt(state: ConfigureState): number {
         // same rule handrailLinFt already follows and the same thing the
         // drawing does — scene.html breaks every horizontal at a door bay, so
         // there is no skirt across a doorway to bill for.
-        const doors = wall.unitTypes.filter((t) => t === "door").length;
+        const doors = wall.unitTypes.filter(isScreenDoorUnit).length;
         const netIn = Math.max(
           0,
           (parseFloat(wall.widthIn) || 0) - doors * DOOR_UNIT_IN,
@@ -791,7 +795,32 @@ function applyGableAddOn(
 
 // ─── Screen room types ────────────────────────────────────────────────────────
 
-export type ScreenUnitType = "screen" | "door";
+export type ScreenUnitType = "screen" | "door" | "storm";
+
+/**
+ * A screen DOOR or a glass STORM door in a screen wall (user, 2026-11-09).
+ * Both are a fixed 36in hinged leaf with no kneewall, chairrail or handrail
+ * across them, so every LAYOUT rule asks this, never `=== "door"`. Only the
+ * drawing and the price tell them apart: a storm door bills the catalog's
+ * "Storm Door" in place of an "Additional Screen Door" (screenDoorCharges).
+ */
+export const isScreenDoorUnit = (t?: string | null): boolean =>
+  t === "door" || t === "storm";
+
+/**
+ * What a screen room's doors bill. The first DOOR is in the room's price and
+ * each one after it is an Additional Screen Door; a door made a storm door
+ * takes its additional-door charge away and bills the Storm Door instead
+ * (user, 2026-11-09). So: additional = every door after the first, less the
+ * storm doors. A room whose ONLY door is a storm door gets no credit for the
+ * included screen door.
+ */
+export function screenDoorCharges(walls: { unitTypes: ScreenUnitType[] }[]) {
+  const all = walls.flatMap((w) => w.unitTypes ?? []);
+  const doors = all.filter(isScreenDoorUnit).length;
+  const storms = all.filter((t) => t === "storm").length;
+  return { additional: Math.max(0, doors - 1 - storms), storms };
+}
 
 // Screen doors are a fixed 7ft — matches DOOR_MAX_IN in ScreenRoomBuilder.tsx
 export const DOOR_MAX_IN = 84;
@@ -1143,7 +1172,7 @@ export function relayoutScreenUnits(
   unitCount?: string | number | null,
   even = false,
 ): { unitTypes: ScreenUnitType[]; unitWidths: string[] } {
-  const doors = types.filter((t) => t === "door").length;
+  const doors = types.filter(isScreenDoorUnit).length;
   const count = unitCountFor(totalIn, doors, unitCount, even);
 
   const slots: (ScreenUnitType | null)[] = Array.from(
@@ -1153,7 +1182,7 @@ export function relayoutScreenUnits(
   const n = types.length;
 
   types.forEach((t, oldIndex) => {
-    if (t !== "door") return;
+    if (!isScreenDoorUnit(t)) return;
     // Same fraction of the way across the wall, in the new unit count. With a
     // single old unit there is no span to scale along, so it stays at the left.
     const target =
@@ -1172,7 +1201,7 @@ export function relayoutScreenUnits(
         (i) => i >= 0 && i < count && slots[i] === null,
       );
       if (free !== undefined) {
-        slots[free] = "door";
+        slots[free] = t; // a storm door stays a storm door
         return;
       }
     }
@@ -1184,7 +1213,7 @@ export function relayoutScreenUnits(
     unitTypes,
     unitWidths: distributeUnitWidths(
       totalIn,
-      unitTypes.map((t) => t === "door"),
+      unitTypes.map(isScreenDoorUnit),
     ),
   };
 }
@@ -1247,6 +1276,29 @@ export function distributeUnitWidths(
   return isDoor.map((d) =>
     d ? String(DOOR_UNIT_IN) : String(Math.round(each * 10) / 10),
   );
+}
+
+/**
+ * A screen wall's widths with its PINS kept: a pinned unit keeps its number,
+ * every door (screen or storm) not pinned takes DOOR_UNIT_IN, and the other
+ * panels share what is left evenly. Nothing left to share keeps their old
+ * numbers rather than laying a panel out at zero.
+ */
+export function shareScreenWidths(
+  spaceIn: number,
+  types: ScreenUnitType[],
+  locked: boolean[],
+  widths: string[],
+): string[] {
+  const fixedW = (i: number) =>
+    locked[i] ? parseFloat(widths[i]) || 0 : isScreenDoorUnit(types[i]) ? DOOR_UNIT_IN : null;
+  const taken = types.reduce((s, _, i) => s + (fixedW(i) ?? 0), 0);
+  const free = types.filter((_, i) => fixedW(i) === null).length;
+  const share = free > 0 && spaceIn - taken > 0 ? String(Math.round(((spaceIn - taken) / free) * 10) / 10) : null;
+  return types.map((_, i) => {
+    const f = fixedW(i);
+    return f !== null ? String(f) : share ?? widths[i] ?? "";
+  });
 }
 
 /**
@@ -1529,7 +1581,7 @@ export function handrailLinFt(screenRoom: ScreenRoomConfig): number {
   return screenRoom.walls
     .filter((w) => railOnWall(screenRoom.handrail, w.id))
     .reduce((sum, w) => {
-      const doors = w.unitTypes.filter((t) => t === "door").length;
+      const doors = w.unitTypes.filter(isScreenDoorUnit).length;
       const netIn = Math.max(0, (parseFloat(w.widthIn) || 0) - doors * DOOR_UNIT_IN);
       return sum + inToCeilFt(String(netIn));
     }, 0);
@@ -1726,15 +1778,46 @@ function resizeFrameWidths(old: string[] | undefined, units: number): string[] |
   });
 }
 
+/**
+ * A glass wall's widths once entry/storm doors (the fixed 36in leaf) are
+ * honoured, WITH THE REP'S PINS KEPT (user, 2026-11-09). It used to re-split
+ * the whole wall evenly whenever the wall had a fixed-width door, so changing
+ * ANY unit's type on such a wall threw away every width the rep had typed.
+ * Now: a pinned unit keeps its number; a unit that BECOMES an entry/storm door,
+ * or stops being one, is unpinned (36in, or back to the share); every other
+ * unit shares what is left. A wall with no fixed-width door, before or after,
+ * is left exactly as it was.
+ */
 function relayoutGlassWidths(
   w: WallSelection,
   prev?: WallSelection,
-): string[] {
+): { unitWidths: string[]; unitLocked: boolean[] } {
   const totalIn = unitSpaceIn(w);
   const flags = fixedDoorFlags(w);
-  const had = prev ? fixedDoorFlags(prev).some(Boolean) : false;
-  if (!flags.some(Boolean) && !had) return w.unitWidths;
-  return distributeUnitWidths(totalIn, flags);
+  const prevFlags = prev ? fixedDoorFlags(prev) : flags;
+  const pins = Array.from({ length: flags.length }, (_, i) => !!w.unitLocked?.[i]);
+  if (!flags.some(Boolean) && !prevFlags.some(Boolean)) {
+    return { unitWidths: w.unitWidths, unitLocked: w.unitLocked };
+  }
+  const locked = pins.map((l, i) => l && flags[i] === (prevFlags[i] ?? flags[i]));
+  if (!locked.some(Boolean)) {
+    return { unitWidths: distributeUnitWidths(totalIn, flags), unitLocked: locked };
+  }
+  const fixedW = (i: number) =>
+    locked[i] ? parseFloat(w.unitWidths[i]) || 0 : flags[i] ? DOOR_UNIT_IN : null;
+  const taken = flags.reduce((sum, _, i) => sum + (fixedW(i) ?? 0), 0);
+  const free = flags.filter((_, i) => fixedW(i) === null).length;
+  const share =
+    free > 0 && totalIn - taken > 0 ? String(Math.round(((totalIn - taken) / free) * 10) / 10) : null;
+  return {
+    unitWidths: flags.map((_, i) => {
+      // A pin keeps its own STRING: "" mid-delete must stay "", not "0".
+      if (locked[i]) return w.unitWidths[i] ?? "";
+      const f = fixedW(i);
+      return f !== null ? String(f) : share ?? w.unitWidths[i] ?? "";
+    }),
+    unitLocked: locked,
+  };
 }
 
 function applyGlassDim(
@@ -1755,7 +1838,7 @@ function applyGlassDim(
     locked[i] ? w.unitWidths[i] : evenWidth,
   );
   const sized = { ...w, widthIn: value, unitWidths: newWidths };
-  return { ...sized, unitWidths: relayoutGlassWidths(sized) };
+  return { ...sized, ...relayoutGlassWidths(sized) };
 }
 
 /**
@@ -2076,23 +2159,32 @@ export function useConfigureState() {
   // ─── Screen room setters ───────────────────────────────────────────────────
 
   // Writes BOTH builders — see applyGlassDim/applyScreenDim above.
+  //
+  // ONE HEIGHT UNDER A NEW ROOF (user, 2026-11-05, cb14c8bc): a studio or
+  // gable sits on one plate height, so a height typed on any wall goes on
+  // every wall. Per-wall heights let a gable's 8 ft side walls survive a
+  // switch to a studio with B at 7 ft, and the side walls standing a foot
+  // over the front wall drew the wing as a trapezoid. Under an existing roof
+  // the walls stop at a traced line and keep their own heights.
   const setWallDimension = (
     wallId: "A" | "B" | "C",
     field: "widthIn" | "heightIn",
     value: string,
   ) =>
-    setState((prev) => ({
-      ...prev,
-      walls: prev.walls.map((w) =>
-        w.id === wallId ? applyGlassDim(w, field, value) : w,
-      ),
-      screenRoom: {
-        ...prev.screenRoom,
-        walls: prev.screenRoom.walls.map((w) =>
-          w.id === wallId ? applyScreenDim(w, field, value) : w,
-        ),
-      },
-    }));
+    setState((prev) => {
+      const hit = (id: string) =>
+        id === wallId || (field === "heightIn" && sharesPlateHeight(prev.roofStyle));
+      return {
+        ...prev,
+        walls: prev.walls.map((w) => (hit(w.id) ? applyGlassDim(w, field, value) : w)),
+        screenRoom: {
+          ...prev.screenRoom,
+          walls: prev.screenRoom.walls.map((w) =>
+            hit(w.id) ? applyScreenDim(w, field, value) : w,
+          ),
+        },
+      };
+    });
   const setScreenWallDimension = setWallDimension;
 
   const setScreenUnitWidth = (
@@ -2191,36 +2283,34 @@ export function useConfigureState() {
           if (w.id !== wallId) return w;
           const newTypes = [...w.unitTypes];
           newTypes[unitIndex] = type;
-          // Turning a unit into (or out of) a door changes its FIXED 36in width,
-          // so the other units have to re-share what's left. Hand-locked widths
-          // are respected — only unlocked units absorb the difference.
-          const totalIn = unitSpaceIn(w);
-          const anyLocked = (w.unitLocked || []).some(Boolean);
-          if (anyLocked) {
-            // The rep has taken manual control of at least one width, so the
-            // wall keeps its shape: set the door to its fixed leaf and leave
-            // every other number where it was put.
+          // A unit that becomes a door, or stops being one, is UNPINNED (user,
+          // 2026-11-09): a door is its fixed 36in leaf, and a door turned back
+          // into a screen goes back to the share. Every OTHER pin stays.
+          const locked = Array.from({ length: newTypes.length }, (_, i) =>
+            i === unitIndex ? false : !!w.unitLocked?.[i],
+          );
+          if (!locked.some(Boolean)) {
+            // Nothing pinned: the auto-divide, so the unit COUNT itself can
+            // move. Adding a 36in door to a 96in wall leaves 60in, more than
+            // one panel may carry, so the wall becomes three units.
+            const relaid = relayoutScreenUnits(unitSpaceIn(w), newTypes, w.unitCount, evenUnitsWall(w));
             return {
               ...w,
-              unitTypes: newTypes,
-              unitWidths: w.unitWidths.map((uw, i) =>
-                newTypes[i] === "door" ? String(DOOR_UNIT_IN) : uw,
-              ),
+              frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
+              unitTypes: relaid.unitTypes,
+              unitWidths: relaid.unitWidths,
+              unitLocked: relaid.unitTypes.map(() => false),
             };
           }
-          // Nothing locked, so this is the auto-divide: the UNIT COUNT itself
-          // has to move. Adding a 36in door to a 96in wall leaves 60in, which
-          // is more than one panel may carry, so the wall becomes three units.
-          const relaid = relayoutScreenUnits(totalIn, newTypes, w.unitCount, evenUnitsWall(w));
+          // Something is still pinned: the count stays, pins keep their width,
+          // doors take 36in and the other panels share what is left. It used to
+          // leave every other number where it was, so a 60/8 wall whose 60 went
+          // to a door read 36/8, 44in of a 68in wall (user, 2026-11-09).
           return {
             ...w,
-            frameWidths: resizeFrameWidths(w.frameWidths, relaid.unitTypes.length),
-            unitTypes: relaid.unitTypes,
-            unitWidths: relaid.unitWidths,
-            unitLocked: Array.from(
-              { length: relaid.unitTypes.length },
-              (_, i) => w.unitLocked?.[i] ?? false,
-            ),
+            unitTypes: newTypes,
+            unitLocked: locked,
+            unitWidths: shareScreenWidths(unitSpaceIn(w), newTypes, locked, w.unitWidths),
           };
         }),
       },
@@ -2250,9 +2340,9 @@ export function useConfigureState() {
           const framed = { ...w, frameWidths };
           const space = unitSpaceIn(framed);
           const locked = Array.from({ length: n }, (_, i) => !!w.unitLocked?.[i]);
-          const fixed = (i: number) => locked[i] || w.unitTypes[i] === "door";
+          const fixed = (i: number) => locked[i] || isScreenDoorUnit(w.unitTypes[i]);
           const width = (i: number) =>
-            w.unitTypes[i] === "door" && !locked[i] ? DOOR_UNIT_IN : parseFloat(w.unitWidths[i]) || 0;
+            isScreenDoorUnit(w.unitTypes[i]) && !locked[i] ? DOOR_UNIT_IN : parseFloat(w.unitWidths[i]) || 0;
           const taken = w.unitWidths.reduce((s, _, i) => (fixed(i) ? s + width(i) : s), 0);
           const free = w.unitWidths.filter((_, i) => !fixed(i)).length;
           const share = free > 0 && space - taken > 0 ? String(Math.round(((space - taken) / free) * 10) / 10) : null;
@@ -2684,7 +2774,7 @@ export function useConfigureState() {
         // entry/storm take the fixed 36in leaf; switching to or from one changes
         // this unit's width, so the rest of the wall re-shares what is left.
         const withStyle = { ...w, unitDoorStyles: newStyles };
-        return { ...withStyle, unitWidths: relayoutGlassWidths(withStyle, w) };
+        return { ...withStyle, ...relayoutGlassWidths(withStyle, w) };
       });
 
       const wallAddOns = { ...prev.wallAddOns };
@@ -2801,21 +2891,22 @@ export function useConfigureState() {
         const newGable = w.gableGlass
           ? { ...w.gableGlass, count: gablePaneCount(clamped, w.id) }
           : null;
-        const relaid = {
+        const relaid = relayoutGlassWidths({
           ...w,
           units: clamped,
           frameWidths,
           unitWidths: newWidths,
+          unitLocked: newLocked,
           panelTypes: newPanelTypes,
           unitDoorStyles: newDoorStyles,
-        };
+        });
         return {
           ...w,
           units: clamped,
           frameWidths,
           frameKeep,
-          unitWidths: relayoutGlassWidths(relaid),
-          unitLocked: newLocked,
+          unitWidths: relaid.unitWidths,
+          unitLocked: relaid.unitLocked,
           panelTypes: newPanelTypes,
           unitMaterials: newMaterials,
           unitTransomHeights: newTransomHeights,
@@ -2869,7 +2960,9 @@ export function useConfigureState() {
           newWidths[unitIndex] = String(
             Math.round((totalIn / w.units) * 10) / 10,
           );
-        return { ...w, unitWidths: newWidths, unitLocked: newLocked };
+        // An entry/storm door keeps its 36in leaf while the rep types
+        // elsewhere; it used to take a share like any other unit.
+        return { ...w, ...relayoutGlassWidths({ ...w, unitWidths: newWidths, unitLocked: newLocked }) };
       }),
     }));
 
@@ -2906,8 +2999,7 @@ export function useConfigureState() {
         // the wall has one, and shares the rest of the unit space.
         return {
           ...framed,
-          unitLocked: locked,
-          unitWidths: relayoutGlassWidths({ ...framed, unitWidths }),
+          ...relayoutGlassWidths({ ...framed, unitWidths, unitLocked: locked }),
         };
       }),
     }));
@@ -2940,7 +3032,7 @@ export function useConfigureState() {
           i === unitIndex ? panelTypeId : pt,
         );
         const withType = { ...w, panelTypes: newPanelTypes };
-        return { ...withType, unitWidths: relayoutGlassWidths(withType, w) };
+        return { ...withType, ...relayoutGlassWidths(withType, w) };
       });
 
       const updatedWall = updatedWalls.find((w) => w.id === wallId);
@@ -3181,16 +3273,18 @@ export function useConfigureState() {
             total += handrailOpt.unit_price * totalLinFt;
           }
         }
-        // Extra doors — first is free, each additional priced
-        const totalDoors = state.screenRoom.walls.reduce(
-          (s, w) => s + w.unitTypes.filter((t) => t === "door").length,
-          0,
-        );
-        if (totalDoors > 1) {
+        // Extra doors: first is free, each additional priced, and a storm
+        // door replaces its additional-door charge (screenDoorCharges).
+        const sd = screenDoorCharges(state.screenRoom.walls);
+        if (sd.additional > 0) {
           const doorOpt = allOptions.find((o) =>
             o.name.toLowerCase().includes("additional screen door"),
           );
-          if (doorOpt) total += doorOpt.unit_price * (totalDoors - 1);
+          if (doorOpt) total += doorOpt.unit_price * sd.additional;
+        }
+        if (sd.storms > 0) {
+          const stormOpt = allOptions.find((o) => o.name.toLowerCase().includes("storm door"));
+          if (stormOpt) total += stormOpt.unit_price * sd.storms;
         }
       } else {
         // Sunroom
@@ -3318,16 +3412,23 @@ export function useConfigureState() {
               });
           }
         }
-        const totalDoors = state.screenRoom.walls.reduce(
-          (s, w) => s + w.unitTypes.filter((t) => t === "door").length,
-          0,
-        );
-        if (totalDoors > 1) {
+        const sd = screenDoorCharges(state.screenRoom.walls);
+        if (sd.storms > 0) {
+          const stormOpt = allOptions.find((o) => o.name.toLowerCase().includes("storm door"));
+          if (stormOpt)
+            items.push({
+              step: 5,
+              name: stormOpt.name,
+              amount: stormOpt.unit_price * sd.storms,
+              detail: `${sd.storms} storm door${sd.storms > 1 ? "s" : ""}`,
+            });
+        }
+        if (sd.additional > 0) {
           const doorOpt = allOptions.find((o) =>
             o.name.toLowerCase().includes("additional screen door"),
           );
           if (doorOpt) {
-            const extra = totalDoors - 1;
+            const extra = sd.additional;
             items.push({
           step: 5,
               name: doorOpt.name,
@@ -3883,8 +3984,10 @@ export function useConfigureState() {
       const unitAreaIn = (parseFloat(wall.heightIn) || 0) - gableFlatIn;
       const doorTransomIn = Math.max(0, unitAreaIn - DOOR_MAX_IN);
       const panelTypes = wall.unitTypes.map((t) => {
-        const door = t === "door";
-        if (door) return doorTransomIn > 0 ? "screen_door_t" : "screen_door";
+        // A storm door is a glass hinged door: the renderer's own "door" with
+        // door_style "storm" (unitDoorStyles below), its transom screen.
+        if (t === "storm") return doorTransomIn > 0 ? "door_t" : "door";
+        if (t === "door") return doorTransomIn > 0 ? "screen_door_t" : "screen_door";
         return bandIn > 0 ? "screen_t" : "screen";
       });
       const units = panelTypes.length;
@@ -3918,7 +4021,7 @@ export function useConfigureState() {
         // One transom for the whole room, fanned out per unit — except doors,
         // which always get their own auto transom above the fixed 7ft door.
         unitTransomHeights: Array.from({ length: units }, (_, i) => {
-          if (wall.unitTypes[i] === "door") {
+          if (isScreenDoorUnit(wall.unitTypes[i])) {
             return doorTransomIn > 0 ? String(doorTransomIn) : "";
           }
           return bandIn > 0 ? String(bandIn) : "";
@@ -3930,7 +4033,9 @@ export function useConfigureState() {
           transom: "screen" as const,
           kneewall: "screen" as const,
         })),
-        unitDoorStyles: Array.from({ length: units }, () => "screen" as const),
+        unitDoorStyles: Array.from({ length: units }, (_, i) =>
+          wall.unitTypes[i] === "storm" ? ("storm" as const) : ("screen" as const),
+        ),
         splitTransom: false,
         splitKneewall: false,
         // Screen rooms store the wing solid style ON gableGlass.solidStyle (the

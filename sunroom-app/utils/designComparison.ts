@@ -35,7 +35,7 @@ export function designHighlights(left: unknown, right: unknown): string[] {
     const doors = (w: Record<string, any>, isScreen: boolean) => {
       const units = isScreen ? w.unitTypes : w.panelTypes;
       if (!Array.isArray(units)) return null;
-      return units.filter((unit) => unit === "door" || (!isScreen && unit === "door_t")).length;
+      return units.filter((unit) => unit === "door" || (isScreen ? unit === "storm" : unit === "door_t")).length;
     };
     change(`Wall ${wall.id} door openings`, doors(wall, screen(a)), doors(other, screen(b)));
     for (const [key, label] of [["widthIn", "width"], ["heightIn", "height"]]) {

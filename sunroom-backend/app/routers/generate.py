@@ -13,7 +13,7 @@ from app.config import validate_uuid
 from app.worker import celery_app
 from app.auth import Identity, load_owned_session, require_identity
 from app import checkpoints as cp
-from app.rate_limit import rate_limit
+from app.rate_limit import charge_daily, rate_limit
 import logging
 
 router = APIRouter()
@@ -82,7 +82,7 @@ class GenerateRequest(BaseModel):
 async def start_generation(
     body: GenerateRequest,
     me: Identity = Depends(require_identity),
-    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS)),
+    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS, "generate")),
 ):
     validate_uuid(body.session_id)
 
@@ -116,6 +116,9 @@ async def start_generation(
             )
         supabase.table("configurations").update({"status": "queued"})\
             .eq("id", body.session_id).eq("status", "generating").execute()
+
+    # The day's money ceiling, counted only now that the request is accepted.
+    charge_daily(me, "ai")
 
     # A generate is the rep committing to the design: a row the camera made
     # automatically (auto_created) becomes a real session, which Home's
@@ -190,7 +193,7 @@ async def start_generation(
 def preview_composite(
     body: GenerateRequest,
     me: Identity = Depends(require_identity),
-    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 3, GENERATE_WINDOW_SECONDS)),
+    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 3, GENERATE_WINDOW_SECONDS, "preview")),
 ):
     """3D composite only — no AI, no credits, no session row touched.
 
@@ -199,6 +202,7 @@ def preview_composite(
     just awaits the URL — no Celery, no polling. Rate limit is looser than
     /generate because this costs nothing but renderer time.
     """
+    charge_daily(me, "preview")
     try:
         result = render_composite_preview(
             house_photo_url=body.house_photo_url,
@@ -239,7 +243,7 @@ def preview_composite(
 def scene(
     body: GenerateRequest,
     me: Identity = Depends(require_identity),
-    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 6, GENERATE_WINDOW_SECONDS)),
+    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW * 6, GENERATE_WINDOW_SECONDS, "scene")),
 ):
     """The 3D VIEWER's scene — the structure, solved, with no image rendered.
 
@@ -307,7 +311,7 @@ class RefineRequest(BaseModel):
 def refine(
     body: RefineRequest,
     me: Identity = Depends(require_identity),
-    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS)),
+    _rl: None = Depends(rate_limit(GENERATE_MAX_PER_WINDOW, GENERATE_WINDOW_SECONDS, "refine")),
 ):
     """Queue a follow-up edit of an existing render, in the salesperson's words.
 
@@ -327,6 +331,7 @@ def refine(
             status_code=400, detail="Keep the change request under 300 characters"
         )
     load_owned_session(body.session_id, me, "id")
+    charge_daily(me, "ai")
 
     try:
         refine_render_task.delay(body.session_id, text, body.source_render_url)
@@ -414,7 +419,7 @@ def get_generation_status(
         raise
     except Exception as e:
         logger.error(f"Status check error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Could not read the render status")
     
 @router.post("/cancel/{session_id}")
 def cancel_generation(
@@ -459,4 +464,4 @@ def cancel_generation(
         raise
     except Exception as e:
         logger.error(f"Cancel error: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Could not cancel the render")

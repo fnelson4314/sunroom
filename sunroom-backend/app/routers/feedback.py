@@ -50,7 +50,11 @@ def submit_feedback(body: FeedbackIn, me: Identity = Depends(require_identity)):
     row = {
         "kind": body.kind,
         "description": body.description.strip(),
-        "prompt": body.description.strip(),
+        # EMPTY on purpose (security audit 2026-11, M-6): an approved prompt goes to
+        # an agent with build access, so it must be words the OWNER wrote or
+        # chose, never the rep's text by default. The dashboard will not approve
+        # an empty prompt.
+        "prompt": "",
         "submitter_id": me.salesperson_id,
         "submitter_email": me.email,
         "submitter_name": me.display_name,
@@ -81,6 +85,11 @@ def update_feedback(feedback_id: UUID, body: FeedbackPatch,
     patch = body.model_dump(exclude_none=True)
     if not patch:
         raise HTTPException(status_code=400, detail="Nothing to change")
+    if patch.get("status") == "approved":
+        current = (supabase.table("feedback").select("prompt").eq("id", str(feedback_id))
+                   .limit(1).execute().data or [{}])[0].get("prompt")
+        if not (patch.get("prompt") or current or "").strip():
+            raise HTTPException(status_code=400, detail="Write the prompt before approving")
     if "status" in patch:
         patch["decided_at"] = (None if patch["status"] == "new"
                                else datetime.now(timezone.utc).isoformat())

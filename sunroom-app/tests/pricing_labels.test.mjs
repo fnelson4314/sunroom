@@ -133,7 +133,9 @@ console.log("3-wall: no combo — labels name the walls and never vary by viewpo
   // "Trace the roof underside:" lead-in (user, 2026-10-08).
   const banner = readFileSync(new URL("./components/camera/InstructionBanner.tsx", APP_ROOT), "utf8");
   assert.ok(!/Trace the roof underside/.test(banner), "the trace line drops its lead-in");
-  assert.ok(/`Top \$\{ends\.left\} → along the roofline[^`]*→ Top \$\{ends\.right\}/.test(banner), "the trace line names corners");
+  assert.ok(/`Top \$\{ends\.left\} → trace the line your new walls will go up to → Top \$\{ends\.right\}/.test(banner), "the trace line names corners");
+  // Generic, no roof shape (user, 2026-11-04): not every job traces a peak.
+  assert.ok(!/over the peak|on a gable/.test(banner), "the trace line names no roof shape");
   console.log("1/2-wall: outer points named by their corner (AB, BC), the trace line too");
 }
 
@@ -260,6 +262,9 @@ const lifted = [
   "stepGablePaneCount",
 ]
   .map(lift)
+  // isScreenDoorUnit is a one-line arrow the brace-matcher cannot lift; it is
+  // read straight off the hook's own line instead, so it still cannot drift.
+  .concat(HOOK.match(/export const isScreenDoorUnit = [^;]+;/)[0])
   .join(String.fromCharCode(10))
   .replace(/^export /gm, "");
 const [sidingSqFt, gablePaneCount, stepGablePaneCount, GABLE_PANE_MAX] =

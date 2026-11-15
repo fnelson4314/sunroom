@@ -263,8 +263,9 @@ def select_render_patch(row: Dict[str, Any], url: str) -> Optional[Dict[str, Any
     stored: the column feeds a public page, and a row pointing at another
     session's picture is worse than an unchanged one.
     """
-    urls = [u for u in (row.get("render_urls") or []) if u]
-    if urls and url not in urls:
+    urls = [u for u in (row.get("render_urls") or [row.get("render_url")]) if u]
+    # A session with no renders has nothing to pick (audit 2026-11, M-1).
+    if url not in urls:
         return None
     patch: Dict[str, Any] = {"render_url": url}
     entries = normalize(row.get("checkpoints"))

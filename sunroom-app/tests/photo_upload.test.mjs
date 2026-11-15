@@ -181,7 +181,9 @@ assert.equal(
 // Authorization header that decides which role the storage policy sees.
 token = null;
 await uploadHousePhoto("file:///tmp/b.jpg", "draft-anon");
-assert.equal(sentAuth.at(-1), `Bearer ${SUPABASE_ANON_KEY}`, "a dev build still uploads");
+// The project key is a publishable sb_ key, which storage REFUSES as a bearer
+// token, so signed out sends no Authorization at all (audit 2026-11, C-1).
+assert.equal(sentAuth.at(-1), undefined, "no session = no bearer header, apikey alone");
 
 // ── upload names must not be guessable ──────────────────────────────────────
 // Kept, but it is DEFENCE IN DEPTH and never was the protection: the bucket

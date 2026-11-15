@@ -21,7 +21,9 @@ export type Pixels = {
 // Per DESIGN, not per photo: a retake is the same house, and the photo's
 // string changes on upload anyway. `tap` is 0-1 photo space, kept so the
 // picker can show where the colour came from.
-export type SidingMatch = { tap: [number, number]; hex: string };
+// `auto` is what the tap computed, before the rep picked a chip or nudged it:
+// the suggestions are ranked off it, so they stay put while the rep chooses.
+export type SidingMatch = { tap: [number, number]; hex: string; auto?: string };
 
 // What painted white trim actually is. Dividing by the trim the tap sits
 // beside cancels shade (darker AND bluer) and the camera's white balance.
@@ -81,9 +83,9 @@ export function patchColor(img: Pixels, x: number, y: number): number[] {
  *  siding is itself neutral, and without the floor the search took the siding
  *  as its own trim and corrected it to white (caught by
  *  tests/siding_color.test.mjs). The tint limit stays at the measured chroma
- *  8: widening it to allow blue shade let real photos pick coloured things
- *  (one house came out pink), so deep blue shade finds no trim and the rep
- *  taps a sunnier spot.
+ *  8, except for a BLUE tint: widening it in every direction let real photos
+ *  pick coloured things (one house came out pink), but shade only ever turns
+ *  white blue, so a blue-tinted white is still trim.
  *
  *  Null when nothing in reach qualifies (a white house, no trim nearby). A
  *  rep-movable trim mark was built and REMOVED (user, 2026-10-27: confusing);
@@ -98,7 +100,11 @@ export function findTrim(
     for (let i = Math.max(0, x - rad); i < Math.min(img.width, x + rad); i++) {
       const c = px(img, i, j);
       const [L, a, b] = toLab(c);
-      if (Math.hypot(a, b) < 8 && L > minL && L < 99.5) cand.push({ L, c, x: i, y: j });
+      // Shade is skylight, so white trim in shade goes BLUE, never pink or
+      // green: a blue tint counts (d1ad538b's gable, 2026-11-03), any other
+      // tint does not (the pink house).
+      const blueShade = Math.abs(a) < 6 && b < 0 && b > -25;
+      if ((Math.hypot(a, b) < 8 || blueShade) && L > minL && L < 99.5) cand.push({ L, c, x: i, y: j });
     }
   if (cand.length < 30) return null;
   cand.sort((p, q) => p.L - q.L);
@@ -127,3 +133,43 @@ export function matchFromPixels(img: Pixels, tap: [number, number]): string {
   const t = findTrim(img, tx, ty, toLab(siding)[0] + 8);
   return toHex(t ? shadeCorrect(siding, t.rgb) : siding);
 }
+
+/** The common siding colours, EXACTLY prompt_builder.SIDING_NAMES (the test
+ *  reads both): a chip the rep picks is sent as its own hex, so the AI is told
+ *  that chip's name. The automatic colour is only a starting point, because a
+ *  photo holds colour times light, and at dusk or in shade the pixel is not the
+ *  colour the rep sees standing there (d1ad538b, 2026-11-03). */
+export const SIDING_PALETTE: { name: string; hex: string }[] = [
+  ["white", "#F2F2EE"], ["cream", "#EDE3C8"], ["almond", "#D9CBB0"],
+  ["beige", "#D2C5AB"], ["tan", "#C8B08A"], ["khaki", "#B7AB8D"], ["clay", "#B3A38A"],
+  ["light greige (a pale warm grey-beige)", "#C9C4B7"],
+  ["greige (a warm grey-beige)", "#A8A396"],
+  ["taupe (a warm brown-grey)", "#8B8276"],
+  ["dark taupe (a deep warm brown-grey)", "#665E55"],
+  ["light grey", "#C8CACA"],
+  ["grey", "#9A9E9F"], ["dark grey", "#6C7073"], ["charcoal", "#4F5355"],
+  ["blue-grey", "#8E9CA6"], ["navy blue", "#34425A"],
+  ["slate blue", "#6D7F91"], ["light blue", "#A9BFCF"], ["sage green", "#A3AE94"],
+  ["olive green", "#787759"], ["green", "#6F7F62"], ["dark green", "#46523F"],
+  ["pale yellow", "#ECE2B6"], ["yellow", "#E6D48F"], ["brown", "#7A5E45"],
+  ["dark brown", "#4E3B2C"], ["barn red", "#8E3B2E"], ["brick red", "#9C5240"],
+].map(([name, hex]) => ({ name, hex }));
+
+export const hexRgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+/** A chip's label: the name without the gloss the AI gets ("greige"). */
+export const shortName = (name: string) => name.replace(/ \(.*\)$/, "");
+
+/** The palette nearest to `hex`, closest first. */
+export function nearestColors(hex: string, n = 4) {
+  const lab = toLab(hexRgb(hex));
+  const d = (h: string) => {
+    const q = toLab(hexRgb(h));
+    return Math.hypot(q[0] - lab[0], q[1] - lab[1], q[2] - lab[2]);
+  };
+  return [...SIDING_PALETTE].sort((a, b) => d(a.hex) - d(b.hex)).slice(0, n);
+}
+
+/** One step lighter (k > 1) or darker (k < 1): scales the LIGHT, in linear
+ *  light, so the hue stays put. */
+export const nudge = (hex: string, k: number) => toHex(hexRgb(hex).map((c) => srgb(lin(c) * k)));

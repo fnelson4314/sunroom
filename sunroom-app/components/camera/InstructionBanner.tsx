@@ -103,9 +103,10 @@ export default function InstructionBanner({
   if (inTracePhase) {
     // Points 1 and 2 are POSITIONAL (far-left top, far-right top), so these name
     // them by the corner they sit on, the same names as their point labels.
-    // The existing roof's SHAPE is asked on the walls step now (user,
-    // 2026-10-28), so the camera does not know it: one line covers both.
-    subLine = `Top ${ends.left} → along the roofline (over the peak on a gable) → Top ${ends.right}, then Done Tracing.`;
+    // GENERIC on purpose (user, 2026-11-04): the rep traces the top of what
+    // they are building, which is not always the roofline (a solid gable
+    // already there is not traced). No shape words; training covers it.
+    subLine = `Top ${ends.left} → trace the line your new walls will go up to → Top ${ends.right}, then Done Tracing.`;
   } else if (wallCount === 3 && pointsPlaced === 0) {
     subLine =
       "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +

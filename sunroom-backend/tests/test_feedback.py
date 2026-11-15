@@ -42,6 +42,15 @@ class Table:
     def eq(self, *_):
         return self
 
+    stored_prompt = ""
+
+    def select(self, *_):
+        self._res = Res([{"prompt": self.stored_prompt}])
+        return self
+
+    def limit(self, *_):
+        return self
+
     def execute(self):
         return self._res
 
@@ -68,7 +77,8 @@ body = feedback.FeedbackIn.model_validate({
 assert feedback.submit_feedback(body, me) == {"id": "f1"}
 row = db.t.inserted[-1]
 assert row["submitter_id"] == "rep-1" and row["submitter_email"] == "rep@x.com", row
-assert row["description"] == "The quote froze" == row["prompt"], "the prompt starts as the description"
+assert row["description"] == "The quote froze", row
+assert row["prompt"] == "", "the agent prompt starts EMPTY: the owner writes it, never the rep"
 
 for bad in ({"kind": "rant", "description": "abc"},
             {"kind": "bug", "description": ""},
@@ -86,6 +96,14 @@ def dep(fn, name):
 assert dep(feedback.submit_feedback, "me") is require_identity
 assert dep(feedback.list_feedback, "_") is require_admin, "only an admin reads feedback"
 assert dep(feedback.update_feedback, "_") is require_admin, "only an admin decides"
+
+from fastapi import HTTPException  # noqa: E402
+try:
+    feedback.update_feedback("00000000-0000-0000-0000-000000000001",
+                             feedback.FeedbackPatch(status="approved"), me)
+    raise AssertionError("approved a card whose prompt nobody wrote")
+except HTTPException as e:
+    assert e.status_code == 400
 
 out = feedback.update_feedback(
     "00000000-0000-0000-0000-000000000001",

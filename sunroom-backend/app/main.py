@@ -60,6 +60,24 @@ if AUTH_ENABLED and CORS_ORIGINS == ["*"]:
         "CORS_ORIGINS to the real web origin(s) before this host is public."
     )
 
+# Body size ceiling (security audit 2026-11, L-3). Nothing in the app sends more
+# than a draft_state, and the biggest real one measured 4.3MB (a data: photo
+# that should not be there). 8MB keeps that working and stops a signed-in
+# script storing tens of MB per row. Registered BEFORE CORS so CORS wraps it and a 413 still
+# reaches the browser readable. ponytail: Content-Length only, a chunked
+# body is not counted; uvicorn has no body limit of its own to lean on.
+MAX_BODY_BYTES = int(os.getenv("MAX_BODY_BYTES", str(8 * 1024 * 1024)))
+
+
+@app.middleware("http")
+async def _body_limit(request, call_next):
+    size = request.headers.get("content-length")
+    if size and size.isdigit() and int(size) > MAX_BODY_BYTES:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=413, content={"detail": "Request too large"})
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

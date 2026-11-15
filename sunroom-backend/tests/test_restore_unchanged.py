@@ -86,4 +86,22 @@ assert restore_unchanged(same, same) == same, "no-op edit must pass through"
 whole = np.clip(prev + 90, 0, 255)
 assert restore_unchanged(png(whole), same) == png(whole), "global edit must pass through"
 
+# A SCATTERED change (user, 2026-11-05, cb14c8bc): the model redrew the house
+# a little off, so the diff is strips along every siding course. Splicing those
+# strips in is the blotchy patchwork; the model's own picture must ship instead.
+siding = prev.copy()
+siding[:, :, :] = 200
+for r in np.cumsum(rng.integers(34, 46, 14)):
+    siding[r:r + 10] = 150  # lap course shadows, irregular like a real wall
+redraw = siding.copy()
+redraw[:, 320:] = 200  # the house half redrawn: same siding, courses landed elsewhere
+for r in np.cumsum(rng.integers(34, 46, 14)) + 17:
+    redraw[r:r + 10, 320:] = 150
+redraw = np.clip(redraw, 0, 255)
+assert restore_unchanged(png(redraw), png(siding)) == png(redraw), "a scattered redraw must pass through"
+# ...while one solid edit beside unchanged texture is still restored around.
+local = siding.copy()
+local[300:420, 80:560] = [200, 150, 90]
+assert restore_unchanged(png(local), png(siding)) != png(local), "a solid local edit is still spliced"
+
 print("ok — edits land where asked, everything else survives untouched")

@@ -24,6 +24,8 @@ from app.replicate_service import (
     build_silhouette_mask,
     prepare_render_mask,
     composite_masked,
+    match_siding,
+    siding_contrast,
     composite_bytes_masked,
     union_masks,
     paste_keep,
@@ -677,6 +679,11 @@ def refine_render(
     src = source_render_url or (urls[-1] if urls else None)
     if not src:
         raise ValueError("no existing render to refine")
+    # Only our own bucket (security audit 2026-11, M-1): run_gpt_image fetches
+    # this URL inside Railway's private network, same as _fetch_photo.
+    from app.replicate_service import PHOTO_URL_PREFIX
+    if not PHOTO_URL_PREFIX or not src.startswith(PHOTO_URL_PREFIX):
+        raise ValueError("source render is not in storage")
 
     request_text = (request_text or "").strip()
     if not request_text:
@@ -1060,6 +1067,22 @@ def generate_sunroom(
             shadow_mask_bytes = (
                 base64.b64decode(_shadow_mask_b64) if _shadow_mask_b64 else None
             )
+            _siding_mask_b64 = render_data.get("sidingMask")
+            siding_mask_bytes = (
+                base64.b64decode(_siding_mask_b64) if _siding_mask_b64 else None
+            )
+            siding_hex = render_data.get("sidingHex")
+            if siding_hex and siding_mask_bytes and glass_mask_bytes:
+                # A matched siding the colour of the glass hides which bay is
+                # the door (3294cc1e). Model-only; match_siding restores the tap.
+                try:
+                    composite_bytes, _darkened = siding_contrast(
+                        composite_bytes, siding_mask_bytes, glass_mask_bytes
+                    )
+                    if _darkened:
+                        logger.info(f"[{session_id}] siding too close to glass: darkened for the model")
+                except Exception as sc_err:
+                    logger.warning(f"[{session_id}] siding contrast failed: {sc_err}")
 
             logger.info(
                 f"[{session_id}] 3D render succeeded "
@@ -1363,6 +1386,15 @@ def generate_sunroom(
                     composited_bytes = composite_masked(
                         out_url, photo_bytes, lock_mask_bytes
                     )
+                    if siding_mask_bytes and siding_hex:
+                        # The model follows the colour WORD, not the drawn
+                        # siding; this puts it back on the rep's tap.
+                        try:
+                            composited_bytes = match_siding(
+                                composited_bytes, siding_mask_bytes, siding_hex
+                            )
+                        except Exception as sm_err:
+                            logger.warning(f"[{session_id}] siding match failed: {sm_err}")
                     out_url = upload_bytes(composited_bytes, "jpg", "renders")
                     logger.info(f"[{session_id}] [v{index}] Masked composite applied")
                 except Exception as comp_err:

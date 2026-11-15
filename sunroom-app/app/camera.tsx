@@ -19,6 +19,8 @@ import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
 import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPane";
 import Icon from "@/components/ui/Icon";
+import RoomOutline from "@/components/camera/RoomOutline";
+import { CAPTURE_ASSIST, roomOutline } from "@/utils/captureAssist";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -632,6 +634,9 @@ export default function CameraScreen() {
   // The roof-trace point under the finger (user, 2026-10-20: trace points
   // drag like the corner points do).
   const [dragTrace, setDragTrace] = useState<number | null>(null);
+  // CAPTURE ASSIST (utils/captureAssist.ts): the live room outline, with a
+  // switch on screen. Snapping was built, measured and REMOVED (CLAUDE.md).
+  const [assistOutline, setAssistOutline] = useState(true);
   // KEEP regions: finished outlines, the one being traced (null = not tracing
   // one), and which vertex the finger is moving. r === -1 is the draft.
   const [keepRegions, setKeepRegions] = useState<PlacedPoint[][]>([]);
@@ -1459,6 +1464,21 @@ export default function CameraScreen() {
 
   // ─── Review mode ───────────────────────────────────────────────────────────
 
+  // Capture assist: the room the points describe so far, redrawn on every drag.
+  const outline =
+    CAPTURE_ASSIST && assistOutline && overlaySize
+      ? roomOutline(
+          points,
+          wallCount,
+          { x: overlaySize.w / 2, y: overlaySize.h / 2 },
+          // Under an existing roof the walls stop at the orange line, exactly
+          // as it is drawn on screen (RoofTraceLines: Top A, taps, Top C).
+          needsRoofTrace && allPlaced && roofTrace.length > 0
+            ? [points[0], ...roofTrace, points[1]]
+            : null,
+        )
+      : null;
+
   return (
     <View style={styles.container}>
       {/* Photo + tap overlay live in their OWN area, inset to clear the banner
@@ -1614,7 +1634,16 @@ export default function CameraScreen() {
             beforeGesture.current = null;
           }}
         >
-          <GuideLines points={points} wallCount={wallCount} />
+          {outline && outline.walls.length > 0 && overlaySize ? (
+            <RoomOutline
+              outline={outline}
+              width={overlaySize.w}
+              height={overlaySize.h}
+              roofOnly={isRoofOnly}
+            />
+          ) : (
+            <GuideLines points={points} wallCount={wallCount} />
+          )}
 
           {needsRoofTrace && allPlaced && (
             <RoofTraceLines
@@ -1667,6 +1696,27 @@ export default function CameraScreen() {
           ))}
         </View>
       </View>
+
+      {CAPTURE_ASSIST && (
+        <View style={styles.assistBar}>
+          {outline?.issue ? (
+            <View style={[styles.keepChip, styles.assistIssue]}>
+              <Icon name="alert-triangle" size="sm" color="#ffd24a" />
+              <Text style={styles.keepChipText}>{outline.issue}</Text>
+            </View>
+          ) : null}
+          <Pressable
+            style={[styles.keepChip, styles.assistChip, assistOutline && styles.assistChipOn]}
+            onPress={() => setAssistOutline(!assistOutline)}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: assistOutline }}
+            accessibilityLabel="Outline"
+          >
+            <Icon name={assistOutline ? "check" : "x"} size="sm" color="#fff" />
+            <Text style={styles.keepChipText}>Outline</Text>
+          </Pressable>
+        </View>
+      )}
 
       <InstructionBanner
         mainLine={instructionMainLine}
@@ -1893,6 +1943,11 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     userSelect: "none",
+    // Zoomed in, a one-finger drag PANNED the page instead of moving the point
+    // (user, 2026-11-05, Surface): the browser claims the touch and cancels
+    // ours. pinch-zoom keeps two-finger pan and zoom, so the rep can still
+    // move around zoomed in, and leaves one finger to the points.
+    touchAction: "pinch-zoom",
   },
   hidden: { display: "none" },
   crosshair: { position: "absolute", backgroundColor: "rgba(255,255,255,0.85)" },
@@ -2132,6 +2187,19 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
   },
   keepChipText: { ...overCamera.text, fontSize: FontSize.small, fontWeight: "600" },
+  // Capture assist switches and its one warning: bottom-left over the photo,
+  // above the footer, clear of the centred keep chips.
+  assistBar: {
+    position: "absolute",
+    left: Space.md,
+    bottom: 196,
+    maxWidth: 340,
+    gap: Space.sm,
+    alignItems: "flex-start",
+  },
+  assistChip: { borderColor: "rgba(255,255,255,0.55)", opacity: 0.75 },
+  assistChipOn: { borderColor: "#fff", opacity: 1 },
+  assistIssue: { borderColor: "#ffd24a", borderRadius: Radius.md },
   keepVertex: {
     position: "absolute",
     width: 14,

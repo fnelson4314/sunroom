@@ -950,7 +950,10 @@ const putHousePhoto = async (localUri: string, name: string): Promise<string> =>
     {
       method: "PUT",
       headers: {
-        Authorization: `Bearer ${token ?? SUPABASE_ANON_KEY}`,
+        // No token = no Authorization header. The project key is a publishable
+        // `sb_publishable_` key now (audit 2026-11, C-1), which is NOT a JWT and
+        // is refused as a bearer token; `apikey` alone already means "anon".
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         apikey: SUPABASE_ANON_KEY,
         "Content-Type": "image/jpeg",
         "x-upsert": "true",

@@ -1047,15 +1047,88 @@ const r1 = (n) => Math.round(n * 10) / 10;
  *    rule the 2-wall path uses to lift its corner top out of its trace. A
  *    corner with no tap near it is left out of the fit.
  */
+// THE WALLS NEVER BUILD ABOVE THE TRACED ROOFLINE (2026-11-03, d1ad538b).
+// The 2D clip follows the rep's trace; the 3D walls follow the camera. Off by a
+// few px of fit error, a wall whose top lands ABOVE the line gets its own top
+// rail and transom sliced by the clip (wall B there, 27px). This reads the
+// line's height along the top of every visible wall (each sample's ray hit on
+// that wall's own plane) and returns the lowest, so the caller can build
+// everything under it; the gap above then shows the frame fill, not photo.
+// Measured over all 31 under-existing sessions on that date (gap.js in
+// replay_check): most within 4px, d1ad538b +27, 5d4f7c79 +26, 50ed8f3e +44.
+function traceFloorHeight(cam, dims, combo, line, W, H) {
+  if (!cam?.position || !Array.isArray(line) || line.length < 2) return null;
+  const e = [cam.position.x, cam.position.y, cam.position.z];
+  const tg = [cam.target.x, cam.target.y, cam.target.z];
+  const sub = (a, b) => a.map((v, i) => v - b[i]);
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const un = (a) => { const n = Math.hypot(...a); return a.map((v) => v / n); };
+  const f = un(sub(tg, e)), s = un(cr(f, [cam.up.x, cam.up.y, cam.up.z])), u = cr(s, f);
+  const t = Math.tan((cam.fovY * Math.PI) / 360);
+  const proj = (X) => {
+    const d = sub(X, e), z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+    if (z <= 0) return null;
+    return [(((d[0] * s[0] + d[1] * s[1] + d[2] * s[2]) / z / (t * cam.aspect)) + 1) / 2,
+      (1 - (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / z / t) / 2];
+  };
+  // The ray through normalized (nx, ny), hit on the plane X[axis] = at.
+  const hitY = (nx, ny, axis, at) => {
+    const ax = (2 * nx - 1) * t * cam.aspect, ay = (1 - 2 * ny) * t;
+    const dir = [0, 1, 2].map((i) => s[i] * ax + u[i] * ay + f[i]);
+    if (Math.abs(dir[axis]) < 1e-9) return null;
+    const k = (at - e[axis]) / dir[axis];
+    return k > 0 ? e[1] + k * dir[1] : null;
+  };
+  const lineY = (x) => {
+    for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]];
+      if (x >= a[0] && x <= b[0] && b[0] > a[0])
+        return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+    }
+    return null;
+  };
+  const h0 = cam.solvedHeight || dims.wallH, D = dims.wallW_B, Wd = dims.wallW_C;
+  // Wall id -> its plane and top edge, the slots scene.html builds them in.
+  const slot = {
+    side: { axis: 0, at: 0, a: [0, (dims.jogAr || 0) * D], b: [0, D] },
+    front: { axis: 2, at: D, a: [0, D], b: [Wd, D] },
+    far: { axis: 0, at: Wd, a: [Wd, (dims.jogCr || 0) * D], b: [Wd, D] },
+  };
+  const bySlot = combo === "ABC" ? { A: "side", B: "front", C: "far" }
+    : combo === "AB" ? { A: "side", B: "front" } : { B: "side", C: "front" };
+  let low = null, overPx = 0;
+  for (const id of visibleWalls(combo, dims, cam) || []) {
+    const sl = slot[bySlot[id]];
+    if (!sl) continue;
+    for (let k = 0; k <= 24; k++) {
+      const q = k / 24;
+      const p = proj([sl.a[0] + (sl.b[0] - sl.a[0]) * q, h0, sl.a[1] + (sl.b[1] - sl.a[1]) * q]);
+      if (!p) continue;
+      const ly = lineY(p[0]);
+      if (ly == null) continue;
+      overPx = Math.max(overPx, (ly - p[1]) * H);
+      const h = hitY(p[0], ly, sl.axis, sl.at);
+      if (h != null && isFinite(h) && (low == null || h < low)) low = h;
+    }
+  }
+  // overPx: how far the highest wall top stands ABOVE the line, in photo px.
+  return low == null ? null : { low, overPx };
+}
+
 function threeWallTrace(roofline, pts) {
   const taps = roofline.slice(1, -1);
   const top0 = roofline[0];
   const top1 = roofline[roofline.length - 1];
   const chain = [...taps].sort((a, b) => a[0] - b[0]);
-  for (const t of [top0, top1]) {
-    if (t[0] < chain[0][0]) chain.unshift(t);
-    else if (t[0] > chain[chain.length - 1][0]) chain.push(t);
-  }
+  // Shot from off a corner, BOTH house tops can land past the same end of
+  // the taps: the inner one is the far side wall's top, hidden behind the
+  // near side wall, and joining it made the clip dip (d1ad538b). Only the
+  // outermost on each side extends the silhouette.
+  const lo = chain[0][0], hi = chain[chain.length - 1][0];
+  const left = [top0, top1].filter((t) => t[0] < lo).sort((a, b) => a[0] - b[0]);
+  const right = [top0, top1].filter((t) => t[0] > hi).sort((a, b) => b[0] - a[0]);
+  if (left.length) chain.unshift(left[0]);
+  if (right.length) chain.push(right[0]);
   const near = (flag, from = taps) => {
     let best = null;
     for (const v of from)
@@ -1192,12 +1265,35 @@ async function solveScene(body) {
       pts.length === 6 &&
       Array.isArray(body.roofPts) &&
       body.roofPts.length === 2;
-    camParams = solveCameraThreeWallAutoFit(
-      roofFit ? [...pts, ...body.roofPts] : pts,
-      dims,
-      photoW,
-      photoH,
-    );
+    const fitPts = roofFit ? [...pts, ...body.roofPts] : pts;
+    camParams = solveCameraThreeWallAutoFit(fitPts, dims, photoW, photoH);
+    // UNEQUAL SIDES MEAN ONE OF TWO THINGS, AND THE CLICKS SAY WHICH
+    // (2026-11-03). Either the house steps out (a bump-out: the short wall's
+    // house corner sits forward, 5d4f7c79, 069494ca), or the house wall is
+    // STRAIGHT and part of that side is something existing (a column, a post,
+    // the house corner), so the rep measured only the new wall and still
+    // plotted the corner ON the house. Reading every short side as a bump-out
+    // put that click 4ft from where it was plotted and the fit stretched the
+    // room to cope: over the 9 unequal-sided sessions, 7 fit far better
+    // straight (d1ad538b 30.7 -> 8.9px, e8f6e090 55.8 -> 5.5, e472d07c
+    // 43.8 -> 7.5) and 2 better stepped (069494ca 8.2 vs 86, 5d4f7c79 6.7 vs
+    // 22). So solve both and keep the better. Only the CORRESPONDENCE changes:
+    // the short wall is still drawn its measured length from the front corner
+    // (dims.jogAr/jogCr stay for scene.html).
+    if (dims.jogAr > 0 || dims.jogCr > 0) {
+      const straight = solveCameraThreeWallAutoFit(
+        fitPts, { ...dims, jogAr: 0, jogCr: 0 }, photoW, photoH,
+      );
+      const score = (c) => c.meanReprojErr + (c.plausibility || 0);
+      if (score(straight) < score(camParams)) {
+        console.log(
+          `[render] unequal sides read as a STRAIGHT house wall: ` +
+            `${camParams.meanReprojErr.toFixed(1)}px stepped -> ` +
+            `${straight.meanReprojErr.toFixed(1)}px straight`,
+        );
+        camParams = straight;
+      }
+    }
     if (camParams.fittedDims) {
       dims.wallW_B = camParams.fittedDims.wallW_B;
       dims.wallW_C = camParams.fittedDims.wallW_C;
@@ -1405,6 +1501,32 @@ async function solveScene(body) {
           `against a ${solved.toFixed(2)}ft header — ignoring them and building ` +
           `to the header. Points 7-8 go on the roof's OUTER edge, out past the ` +
           `posts, not on the ceiling behind it.`,
+      );
+    }
+  }
+
+  // Under the line, always (traceFloorHeight). Lowering also turns the fill
+  // back ON (wallsToRoofEdge off): the walls now stop below the line and the
+  // gap up to it is the frame fill, clipped to the trace like every other.
+  // Past 25% the trace is a mis-click, so keep what was built.
+  if (spec.roof.style === "under_existing" && Array.isArray(body.roofline)) {
+    const solved = camParams.solvedHeight || dims.wallH;
+    // Only past 6px: under that the overlap is inside the top rail and does
+    // not show, and lowering would only widen the band on sessions that
+    // already looked right (22dbf9a1/2e71aae7 sat at +4px).
+    const fl = traceFloorHeight(camParams, dims, combo, body.roofline, photoW, photoH);
+    const low = fl && fl.overPx > 6 ? fl.low : null;
+    if (low != null && low < solved * 0.99 && low > solved * 0.75) {
+      console.log(
+        `[render] under-existing: walls lowered under the traced line, ` +
+          `${solved.toFixed(2)} -> ${low.toFixed(2)}ft`,
+      );
+      camParams.solvedHeight = low;
+      wallsToRoofEdge = false;
+    } else if (low != null && low <= solved * 0.75) {
+      console.warn(
+        `[render] WARNING: the traced roofline dips to ${low.toFixed(2)}ft against ` +
+          `${solved.toFixed(2)}ft walls; not lowering (a mis-traced point?)`,
       );
     }
   }
@@ -1726,6 +1848,8 @@ async function render3D(body) {
       mask: strip(result.mask),
       glassMask: strip(result.glassMask),
       shadowMask: strip(result.shadowMask),
+      sidingMask: result.sidingMask ? strip(result.sidingMask) : null,
+      sidingHex: payload.sidingHex,
       combo,
       // Which walls the camera can see. Same contract as : the renderer
       // is the one thing that knows what it actually drew, and the backend must
@@ -1936,4 +2060,5 @@ module.exports = {
   solveScene,
   underExistingClipPlane,
   threeWallTrace,
+  traceFloorHeight,
 };

@@ -82,6 +82,8 @@ export default function Step5Walls({
     allOptions.find((o) =>
       o.name.toLowerCase().includes("additional screen door"),
     ) ?? null;
+  const stormDoorOption =
+    allOptions.find((o) => o.name.toLowerCase().includes("storm door")) ?? null;
 
   // Under-existing reuses the gable/wing config of the existing roof's shape
   // (gable → wall B gable area; studio → A/C wing area), so the user can pick
@@ -226,6 +228,7 @@ export default function Step5Walls({
           onWallColorChange={configure.setWallColor}
           handrailOption={handrailOption}
           extraDoorOption={extraDoorOption}
+          stormDoorOption={stormDoorOption}
           sidingSlot={sidingSlot}
         />
         </SidingColor.Provider>

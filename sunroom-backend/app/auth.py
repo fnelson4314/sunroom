@@ -33,7 +33,7 @@ from fastapi import Depends, HTTPException, Security, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import (
-    API_KEY,
+    API_KEYS,
     AUTH_ENABLED,
     DEV_SALESPERSON_ID,
     SUPABASE_JWKS_URL,
@@ -242,7 +242,7 @@ class Identity:
 
 
 def require_api_key(key: str = Security(api_key_header)) -> str:
-    if not key or key != API_KEY:
+    if not key or key not in API_KEYS:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key",

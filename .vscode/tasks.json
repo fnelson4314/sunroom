@@ -82,6 +82,8 @@
           "EXPO_PUBLIC_API_URL": "https://sunroom-backend-production.up.railway.app",
           // "Match house siding?" on vinyl/hardieboard designs (live 2026-10-28).
           "EXPO_PUBLIC_SIDING_MATCH": "1",
+          // Live room outline + edge snapping on the camera screen (live 2026-11-14).
+          "EXPO_PUBLIC_CAPTURE_ASSIST": "1",
           "EXPO_PUBLIC_SENTRY_DSN": "https://1c6afd5026dea2e9606028de20bbff07@o4512047293202432.ingest.us.sentry.io/4512047338291200"
         }
       },

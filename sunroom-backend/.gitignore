@@ -13,3 +13,5 @@ sunroom-3d/tests/_ue_out/
 .jwks-cache.json
 # Siding-sample sheet: embeds customer house photos
 tools/siding_output/
+# Replay check: caches payloads and renders built from customer photos
+tools/replay_output/

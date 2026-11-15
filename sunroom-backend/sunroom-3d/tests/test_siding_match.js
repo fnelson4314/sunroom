@@ -127,7 +127,14 @@ async function render(browser, sidingHex) {
   const page = await browser.newPage();
   await page.setCacheEnabled(false);
   await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
-  if (process.env.SCENE_LOG) page.on("console", (m) => console.log("[browser]", m.text()));
+  let target = null, gains = [1, 1, 1];
+  page.on("console", (m) => {
+    if (process.env.SCENE_LOG) console.log("[browser]", m.text());
+    const t = m.text().match(/siding: .* target rgb\((\d+),(\d+),(\d+)\)/);
+    if (t) target = t.slice(1).map(Number);
+    const g = m.text().match(/tone-match: .* gains ([\d.]+)\/([\d.]+)\/([\d.]+)/);
+    if (g) gains = g.slice(1).map(Number);
+  });
   await page.goto(url, { waitUntil: "networkidle0", timeout: 30000 });
   await page.waitForFunction(() => window.__result !== undefined || window.__error !== undefined, { timeout: 60000 });
   const err = await page.evaluate(() => window.__error);
@@ -141,6 +148,8 @@ async function render(browser, sidingHex) {
     return Array.from(c.getContext("2d").getImageData(0, 0, img.width, img.height).data);
   });
   await page.close();
+  px.target = target;
+  px.gains = gains;
   return px;
 }
 
@@ -173,9 +182,13 @@ async function run() {
       const s = [...mask].sort((a, b) => luma(a) - luma(b));
       const mid = s.slice(Math.floor(s.length * 0.2), Math.ceil(s.length * 0.8));
       const landed = [0, 1, 2].map((ch) => mid.map((i) => px[i + ch]).sort((a, b) => a - b)[mid.length >> 1]);
-      const d = dE(landed, rgb(hex));
-      console.log(`${hex} landed rgb(${landed.join(",")}) dE ${d.toFixed(1)}`);
-      assert(d < 4, `${hex} landed ${d.toFixed(1)} dE off the tapped colour -- correctSiding is not running`);
+      // The target is the swatch the rep saw, exactly (user, 2026-11-06).
+      const want = px.target;
+      assert(want, "correctSiding logged no target -- it is not running");
+      assert.deepStrictEqual(want, rgb(hex), `${hex}: target rgb(${want}) is not the tapped colour`);
+      const d = dE(landed, want);
+      console.log(`${hex} landed rgb(${landed.join(",")}) target rgb(${want}) dE ${d.toFixed(1)}`);
+      assert(d < 4, `${hex} landed ${d.toFixed(1)} dE off its target -- correctSiding is not running`);
     }
     console.log("ok -- the matched siding lands on the colour the rep tapped");
   } finally {

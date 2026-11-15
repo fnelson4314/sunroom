@@ -137,6 +137,25 @@ const SRC = readFileSync(new URL("./app/camera.tsx", APP_ROOT), "utf8");
   );
 }
 
+// ── ONE FINGER MOVES A POINT, EVEN ZOOMED IN (user, 2026-11-05) ──────────────
+// Pinch-zoomed, a one-finger drag panned the page and the point stopped. Two
+// fingers must still pan and zoom, so it is pinch-zoom, never none.
+{
+  const overlay = SRC.slice(SRC.indexOf("  overlay: {", SRC.indexOf("StyleSheet.create")));
+  assert.ok(
+    /^  overlay: \{[^}]*touchAction: "pinch-zoom"/s.test(overlay),
+    "styles.overlay must carry touchAction: pinch-zoom",
+  );
+  const { createRequire } = await import("node:module");
+  const mod = createRequire(APP_ROOT)("react-native-web/dist/cjs/exports/StyleSheet/index.js");
+  const SS = mod.default || mod;
+  SS.create({ probe2: { touchAction: "pinch-zoom" } });
+  assert.ok(
+    SS.getSheet().textContent.includes("touch-action:pinch-zoom"),
+    "react-native-web must keep touchAction, or the page pans again with no error",
+  );
+}
+
 // Roof-trace points DRAG (user, 2026-10-20): a touch on one picks it up
 // instead of cutting the trace back to it, and the move handler moves it.
 assert.ok(/if \(nearT !== -1\) \{\s*setDragTrace\(nearT\);/.test(SRC), "a touch on a trace point picks it up");

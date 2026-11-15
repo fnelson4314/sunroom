@@ -49,10 +49,24 @@ named = build_gpt_instruction(
     wall_system="4_inch", wall_data=walls("#B6BABB"), visible_walls=["B"])
 
 assert "white vinyl lap siding" in plain, plain
-assert "light grey vinyl lap siding" in named, named
-assert "white vinyl lap siding" not in named
-# Nothing else moves: the only difference is the colour word.
-assert named.replace("light grey vinyl", "white vinyl") == plain
+# A matched colour (user, 2026-11-06): COPY the house's siding. No colour name
+# (it drifted the model) and no material name (it draws our generic board).
+from app.prompt_builder import _KNEE_COPY, _ACCENT_COPY, COPY_HOUSE  # noqa: E402
+
+assert _KNEE_COPY in named and named.index(_KNEE_COPY) < named.index("Change ONLY"), named
+assert "light grey" not in named and "vinyl" not in named, named
+assert "house's own siding" not in plain and COPY_HOUSE not in plain
+# Nothing else moves: only the material sentence is swapped.
+assert named.replace(_KNEE_COPY, "They are white vinyl lap siding (closely spaced "
+                     "horizontal lap courses with shadow lines). ") == plain, named
+# A solid wing in the house's siding gets the same copy sentence.
+ww = json.loads(walls("#B6BABB"))
+ww.append({"id": "A", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""],
+           "unitMaterials": [{}], "sidingHex": "#B6BABB",
+           "gableGlass": {"enabled": True, "glassType": "solid", "solidStyle": "hardieboard", "count": 2}})
+wing = build_gpt_instruction(wall_system="4_inch", wall_data=json.dumps(ww),
+                             roof_style="studio", visible_walls=["A", "B"])
+assert _ACCENT_COPY in wing, wing
 # A malformed value is ignored rather than named.
 assert build_gpt_instruction(
     wall_system="4_inch", wall_data=walls("grey"), visible_walls=["B"]) == plain
@@ -75,7 +89,10 @@ def cover(style, hex_=None):
                                  roof_only_opts=opts)
 
 
-assert "slate blue vinyl lap siding" in cover("vinyl", "#5B6D97"), cover("vinyl", "#5B6D97")
+assert "copy the house's siding exactly" in cover("vinyl", "#5B6D97"), cover("vinyl", "#5B6D97")
+assert "slate blue" not in cover("vinyl", "#5B6D97")
+# 850: the cap test_gpt_prompt sets for a prompt that states a needed fact.
+assert len(cover("vinyl", "#5B6D97")) < 850, len(cover("vinyl", "#5B6D97"))
 # No colour, or a smooth panel: exactly today's wording.
 assert cover("vinyl") == cover("vinyl", None)
 assert "lap siding" not in cover("vinyl")

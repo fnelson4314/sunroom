@@ -25,10 +25,16 @@ def _frame_color_word(wall_color: str) -> str:
     #   "light cream"          → plastic YELLOW; the cartoonish look users flagged
     #   "soft warm grey-beige" → near-WHITE, lost the tan identity entirely
     #   "warm sandstone beige" → saturated ORANGE-tan, overshot the other way
-    #   "pale almond"          → current. Almond is the industry colour name for
-    #                            this finish, so the model has seen it on real
-    #                            window products; our installs photograph as a
-    #                            light, barely-warm, low-saturation almond.
+    #   "pale almond"          → CARTOONISH CREAM again (user, 2026-11-05,
+    #                            d1ad538b: posts rendered (200,193,177) beside
+    #                            a composite frame at (187,191,190)). The
+    #                            composite's tan was lightened to 0xdccfb0 on
+    #                            2026-10-28 and the word never followed it.
+    #   "warm off-white"       → current, unmeasured. Kept short on purpose:
+    #                            the roof-only prompt sits at its 700 cap. Says what
+    #                            the composite and the 3D view now show: white
+    #                            first, a touch warm. If it comes back pure
+    #                            white, the step back is "almond white".
     # Bronze gets the same treatment, and for the same reason (2026-08-22, user
     # with the real photo beside the render). The bare word "bronze" reads to the
     # model as a warm metallic COPPER and it painted milk chocolate; the real
@@ -38,7 +44,7 @@ def _frame_color_word(wall_color: str) -> str:
     # way. Paired with the composite fix (frameMat's unlit bronze is now a neutral
     # 0x0f0f0f instead of a warm 0x0a0705), which is the measured half of this.
     if color == "tan":
-        return "pale almond"
+        return "warm off-white"
     if color == "bronze":
         return "dark bronze"
     return color
@@ -275,9 +281,14 @@ GPT_DOOR_PHRASES = {
         "a sliding glass patio door, two glass panels split by a central "
         "stile with a small dark C-shaped pull on the frame at the sliding panel's outer edge"
         + _THRESHOLD_CLAUSE
-        + ", under a separate glass transom panel spanning the full width "
-        "above the door's head rail"
+        + ", under its own glass transom panel above the door's head rail, "
+        "the same width as the door and framed off from the transoms beside "
+        "it by the posts"
     ),
+    # "spanning the full width" was read as the WALL's width (d1ad538b,
+    # 2026-11-03): the door's transom and the fixed pane's beside it came back
+    # as one long piece of glass with the post between them gone. The width is
+    # now the door's, and the posts that bound it are named.
     # ...and that transom can be SOLID. `door_t` exposes a transom material
     # control (PANEL_TYPE_FEATURE_MAP) and scene.html draws it with lap courses
     # or a panel when unitMaterials[i].transom says "solid" -- so "a separate
@@ -326,8 +337,9 @@ GPT_DOOR_PHRASES = {
     ),
 }
 GPT_DOOR_PHRASES["sliding_ts"] = GPT_DOOR_PHRASES["sliding_t"].replace(
-    "a separate glass transom panel", "a separate solid panel"
+    "its own glass transom panel", "its own solid panel"
 )
+assert GPT_DOOR_PHRASES["sliding_ts"] != GPT_DOOR_PHRASES["sliding_t"]
 
 
 def _base_door_style(key: str) -> str:
@@ -1149,6 +1161,13 @@ def _door_styles(wall_data: str, visible_walls: list | None = None) -> list:
     return out
 
 
+def _num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
     """Every panel bay the camera can SEE, with its kneewall RESOLVED.
 
@@ -1182,6 +1201,8 @@ def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
         if visible_walls is not None and wid is not None and wid not in visible_walls:
             continue
         mats = wall.get("unitMaterials", []) or []
+        t_hs = wall.get("unitTransomHeights", []) or []
+        k_hs = wall.get("unitKneewallHeights", []) or []
         split_k = bool(wall.get("splitKneewall"))
         split_t = bool(wall.get("splitTransom"))
         for i, pt in enumerate(wall.get("panelTypes", []) or []):
@@ -1217,6 +1238,12 @@ def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
                     "split_kneewall": split_k and pt in KNEEWALL_PANEL_TYPES,
                     "transom": _panel_has_transom(pt),
                     "split_transom": split_t,
+                    # For _transoms_line_up: the transom's height and the
+                    # wall's, as the app resolved them (blank = the renderer's
+                    # default, the same for every bay that has it).
+                    "transom_h": _num(t_hs[i] if i < len(t_hs) else ""),
+                    "kneewall_h": _num(k_hs[i] if i < len(k_hs) else ""),
+                    "wall_h": _num(wall.get("heightIn")),
                 }
             )
     return bays
@@ -1257,6 +1284,65 @@ def _all_kneewalls_glass(wall_data: str, visible_walls: list | None = None) -> b
     """
     bays = [b for b in _visible_bays(wall_data, visible_walls) if "door" not in b["type"]]
     return bool(bays) and all(b["kneewall"] and not b["solid_kneewall"] for b in bays)
+
+
+def _kneewall_one_piece(wall_data: str, visible_walls: list | None = None) -> bool:
+    """Is every visible window a sliding window over an UNSPLIT glass kneewall?
+
+    Session e940d1c9 (user, 2026-11-12): oper_tk windows, glass kneewalls, no
+    splits. The composite drew each kneewall as one pane; the model ran the
+    window's mid-width meeting stile straight down through it. The mirror of
+    _transom_one_piece (5d4f7c79, where it ran the line UP), and the glass
+    sentence it replaces said "the same as the glass above it" -- and the glass
+    above is two panes split by that stile.
+
+    Only when it is true of EVERY visible window: each non-door bay is an
+    operable (it has the stile the sentence names), has a kneewall, and none is
+    split. Callers have already checked _all_kneewalls_glass.
+    """
+    bays = [b for b in _visible_bays(wall_data, visible_walls) if "door" not in b["type"]]
+    return bool(bays) and all(
+        b["type"].startswith("oper") and b["kneewall"] and not b["split_kneewall"]
+        for b in bays
+    )
+
+
+def _transoms_line_up(wall_data: str, visible_walls: list | None = None) -> bool:
+    """Do the visible door transoms and window transoms end at one height?
+
+    Session e940d1c9 V2 (user, 2026-11-12): the composite drew the door_t
+    transoms ending level with the oper_tk transoms round the corner; the model
+    made the doors taller and the transoms over them shorter. Nothing in the
+    prompt gave the door a height, so the patio-door prior won.
+
+    Only when it is TRUE BY CONSTRUCTION: at least one door AND one window with
+    a transom in view, every one of them the same transom height, on walls of
+    the same height. Glass rooms only -- a screen door's transom is the
+    leftover above an 84in door and sits lower on purpose (2026-10-15).
+    """
+    seen = _visible_bays(wall_data, visible_walls)
+    # EVERY door in view must have one: a plain door beside a door_t would make
+    # "the transoms over the doors" false about it (and the door phrase drops
+    # the word transom for that mix on purpose, see _door_phrases).
+    if any("door" in b["type"] and not b["transom"] for b in seen):
+        return False
+    bays = [b for b in seen if b["transom"]]
+    doors = [b for b in bays if "door" in b["type"]]
+    if not doors or len(doors) == len(bays):
+        return False
+    if any(b["type"].startswith("screen") for b in bays):
+        return False
+    # buildPanel (scene.html) squeezes a window's transom AND kneewall to 25%
+    # each when the two pass 70% of the panel, and a door (no kneewall) keeps
+    # its typed transom -- the two would then NOT line up. 60% of the wall
+    # leaves the frames' share as margin. Blank heights use the renderer's own
+    # 18% / 22%, well under it.
+    for b in bays:
+        if b["kneewall"] and b["transom_h"] and b["kneewall_h"] and (
+            b["transom_h"] + b["kneewall_h"] > 0.6 * b["wall_h"]
+        ):
+            return False
+    return len({b["transom_h"] for b in bays}) == 1 and len({b["wall_h"] for b in bays}) == 1
 
 
 def _door_in_view(wall_data: str, visible_walls: list | None = None) -> bool:
@@ -1471,7 +1557,12 @@ def _wing_phrase(
             # distinction _describe_gable_glass makes for the long prompt.
             mats.add("charcoal insect screen, the same as the walls below it")
         else:
-            mats.add("glass, the same as the walls below it")
+            # A GLASS wing earns NO sentence (user, 2026-11-05, cb14c8bc).
+            # Glass is what the composite shows and what the model draws
+            # unprompted, so the sentence carried no fact -- and "the accent
+            # panel above the wall panels is glass" reads as a transom row: a
+            # studio's front wall of full-height doors came back with one.
+            return ""
 
     if len(mats) != 1:
         return ""
@@ -1589,13 +1680,36 @@ def _siding_hex(wall_data: str) -> str | None:
     return None
 
 
+# Said once, after the sections are named, before "Change ONLY" (user,
+# 2026-11-06: renders drifted off the house's siding, e.g. a sage-greige house
+# got a tan-greige kneewall). The rep matched the colour, so the house HAS
+# siding: no "unless brick" condition, which is what sank the August clause
+# (it bled brick colour onto the glass). It names only the sections this
+# instruction already describes as siding, and the named colour stays: that
+# carried 7 of 8 houses in the paid run; this backs it up.
+# A matched siding colour (the rep confirmed the house has siding): the model is
+# told to COPY the house's siding, not given a colour name or a material (user,
+# 2026-11-06). A name drifted it ("greige (a warm grey-beige)" came back beige
+# on 6724f789) and "hardieboard"/"vinyl" draws our generic board, while the
+# touch-ups that worked just said to match the house. match_siding
+# (replicate_service) still pulls the colour onto the tap after the render.
+COPY_HOUSE = ("the same lap siding as the house wall right beside the sunroom: copy "
+              "the house's siding exactly, the same colour, the same board height and "
+              "the same shadow lines")
+_KNEE_COPY = (f"They are {COPY_HOUSE}, so the kneewall looks like it was sided at "
+              "the same time as the house. ")
+_ACCENT_COPY = f"The accent panel above the wall panels is {COPY_HOUSE}. "
+
+
 def _name_siding(wall_data: str, instruction: str) -> str:
-    h = _siding_hex(wall_data)
-    if not h:
+    if not _siding_hex(wall_data):
         return instruction
-    name = siding_name(h)
-    return (instruction.replace("white vinyl lap siding", f"{name} vinyl lap siding")
-            .replace("white painted fiber-cement", f"{name} painted fiber-cement"))
+    out = instruction
+    for style in ("vinyl", "hardieboard"):
+        phrase = _solid_style_phrase(style)
+        out = (out.replace(f"They are {phrase}. ", _KNEE_COPY)
+               .replace(f"The accent panel above the wall panels is {phrase}. ", _ACCENT_COPY))
+    return out
 
 
 def build_gpt_instruction(
@@ -1743,7 +1857,27 @@ def build_gpt_instruction(
         # "not a solid skirt" would put `solid skirt` in the sentence, which is
         # how this project painted hinged doors over sliding ones.
         else (
-            f"The low panel at the bottom of every "
+            # ONE PANE (e940d1c9, 2026-11-12): sliding windows over unsplit
+            # glass kneewalls get the pane count instead of "the same as the
+            # glass above it", which the model read as copying the split pane
+            # above. Says BOTH ends of the stile when the transom is there and
+            # whole too, the 5d4f7c79 lesson: one half alone moves the other.
+            "The low panel at the bottom of each window is glass: one single "
+            "pane across the full width of the window, under the window's two "
+            "sliding halves"
+            + (
+                ", and the transom across the top of each window is one single "
+                "piece too. "
+                if all(
+                    b["transom"] and not b["split_transom"]
+                    for b in _visible_bays(wall_data, visible_walls)
+                    if "door" not in b["type"]
+                )
+                else ". "
+            )
+            if _all_kneewalls_glass(wall_data, visible_walls)
+            and _kneewall_one_piece(wall_data, visible_walls)
+            else f"The low panel at the bottom of every "
             f"{'window' if _door_in_view(wall_data, visible_walls) else 'bay'} "
             f"is glass, the same as the glass above it. "
             if _all_kneewalls_glass(wall_data, visible_walls)
@@ -1757,8 +1891,20 @@ def build_gpt_instruction(
             # "solid" and "skirt" nowhere in it, and every VISIBLE bay has to
             # carry the claim or it is not made.
             else (
-                f"The {'insect screen' if wall_system == '2_inch' else 'glass'} "
-                f"runs all the way down to the floor in every bay. "
+                (
+                    # NO TRANSOM IN VIEW: say the top too (user, 2026-11-05,
+                    # cb14c8bc). A studio front wall of full-height sliders came
+                    # back with a transom row the composite never drew; the
+                    # model's prior is a sunroom with transoms. Affirmative, no
+                    # "transom" noun, and only when every visible bay is one
+                    # piece from floor to wall top.
+                    "The glass in every bay is one piece from the floor all the "
+                    "way up to the top of the wall. "
+                    if wall_system != "2_inch"
+                    and not any(b["transom"] for b in _visible_bays(wall_data, visible_walls))
+                    else f"The {'insect screen' if wall_system == '2_inch' else 'glass'} "
+                    f"runs all the way down to the floor in every bay. "
+                )
                 if _reaches_the_floor(wall_data, visible_walls, screen_options)
                 else ""
             )
@@ -1879,8 +2025,10 @@ def build_gpt_instruction(
             # the tapped colour's name in place of "white" (_name_siding).
             cover_hex = roof_only_opts.get("sidingHex")
             if cover_hex and roof_only_opts.get("solidStyle") in ("vinyl", "hardieboard"):
-                verb += " of " + _solid_style_phrase(roof_only_opts["solidStyle"]).replace(
-                    "white", siding_name(cover_hex), 1)
+                # The lap-course description in brackets is dropped here: the
+                # composite draws the courses, and a cover's prompt is the one
+                # where length has cost renders (see-through at 774).
+                verb += " of " + COPY_HOUSE.replace(" wall right beside the sunroom", "")
             roof_only_clause = (
                 f"The roof rests on {posts or 'slim solid posts'} and a ledger on the house "
                 f"wall. {centre}Make sure to keep these posts fully solid and ensure that there is no transparent or see-through material anywhere. Above the beam, {parts} {verb}, exactly as drawn. "
@@ -2013,6 +2161,16 @@ def build_gpt_instruction(
         + _door_floor_contrast(wall_data, visible_walls)
         + _door_position_phrase(door_spots, noun)
         + _door_width_phrase(door_spots)
+        # Beside the door it is about (e940d1c9 V2): the door's transom height
+        # is a known value, and only said when every visible one agrees.
+        + (
+            f"The {'transoms over the doors are' if _n_doors > 1 else 'transom over the door is'} "
+            f"exactly the same height as the "
+            f"transoms over the windows, so their bottom edges line up at one "
+            f"height across the whole {noun}. "
+            if wall_system != "2_inch" and _transoms_line_up(wall_data, visible_walls)
+            else ""
+        )
         if doors
         else ""
     )
@@ -2041,6 +2199,14 @@ def build_gpt_instruction(
         else (
             f"Make sure that the {'patio cover' if is_roof_only else 'sunroom'} "
             f"roof is done with shingles matching the house."
+            # OVERHANGS (user, 2026-11-05, cb14c8bc): renders came back with
+            # the roof edge flush on the frame, though the composite draws the
+            # overhang. Affirmative, and only beside the shingle sentence, so it
+            # is never said about a roof that is not in view. Not on a patio
+            # cover: its prompt is already at the length where renders went
+            # see-through (the 774-char gutter clause).
+            + ("" if is_roof_only else
+               " Its edges overhang past the walls below, as drawn in the composite.")
         )
     )
 

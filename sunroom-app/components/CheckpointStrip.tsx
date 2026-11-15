@@ -381,6 +381,25 @@ function CompareModal({
     items.find((c) => c.id === leftId) ??
     items[activeIdx === 0 ? Math.min(1, items.length - 1) : activeIdx - 1];
   const right = items.find((c) => c.id === rightId) ?? items[activeIdx];
+  // Which of a version's renders each side shows (user, 2026-11-09): a
+  // touch-up is appended to the version it started on, so one version can hold
+  // several pictures at the same price. Keyed "<version>|<url>" so picking
+  // another version drops back to that version's own pick, never a url from
+  // the version it replaced.
+  // THE TWO SIDES ARE NEVER THE SAME VERSION (user, 2026-11-09). Picking the
+  // version the other side shows SWAPS them: that side takes this side's old
+  // version. With two versions this is "pick one, the other goes opposite";
+  // with more, nothing else on screen moves.
+  const pickLeft = (id: string) => {
+    if (right && id === right.id && left) setRightId(left.id);
+    setLeftId(id);
+  };
+  const pickRight = (id: string) => {
+    if (left && id === left.id && right) setLeftId(right.id);
+    setRightId(id);
+  };
+  const [leftImg, setLeftImg] = useState<string | null>(null);
+  const [rightImg, setRightImg] = useState<string | null>(null);
 
   // Side by side is the whole point, but two halves of a phone screen are worse
   // than one design at a time. Below tablet width they stack.
@@ -393,11 +412,20 @@ function CompareModal({
     ? `Price difference: ${PRICE_MASK}`
     : comparisonPrice(left, right);
 
-  const side = (cp: Checkpoint | undefined, onPick: (id: string) => void) => (
+  const side = (
+    cp: Checkpoint | undefined,
+    onPick: (id: string) => void,
+    img: string | null,
+    onImg: (key: string) => void,
+  ) => {
+    const urls = (cp?.render_urls?.length ? cp.render_urls : cp?.render_url ? [cp.render_url] : []) as string[];
+    const picked = img && cp && img.startsWith(cp.id + "|") ? img.slice(cp.id.length + 1) : null;
+    const shown = picked && urls.includes(picked) ? picked : cp?.render_url ?? urls[0];
+    return (
     <View style={styles.cmpCol}>
-      {cp?.render_url ? (
+      {shown ? (
         <Image
-          source={{ uri: cp.render_url }}
+          source={{ uri: shown }}
           style={styles.cmpImage}
           resizeMode="contain"
         />
@@ -406,6 +434,28 @@ function CompareModal({
           <Icon name="image" size="lg" color={Colors.text.tertiary} />
         </View>
       )}
+      {urls.length > 1 && cp ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.cmpPickerScroll}
+        >
+          <View style={styles.cmpPicker}>
+            {urls.map((u, i) => (
+              <Pressable
+                key={u}
+                onPress={() => onImg(cp.id + "|" + u)}
+                accessibilityRole="button"
+                accessibilityLabel={`Show render ${i + 1} of ${urls.length}`}
+                accessibilityState={{ selected: u === shown }}
+                style={[styles.cmpThumb, u === shown && styles.cmpThumbActive]}
+              >
+                <Image source={{ uri: u }} style={styles.cmpThumbImg} resizeMode="cover" />
+              </Pressable>
+            ))}
+          </View>
+        </ScrollView>
+      ) : null}
       <Text style={styles.cmpLabel} numberOfLines={1}>
         {cp?.id === activeId ? `Current · ${cp.label}` : cp?.label ?? "-"}
       </Text>
@@ -443,7 +493,8 @@ function CompareModal({
         </View>
       </ScrollView>
     </View>
-  );
+    );
+  };
 
   return (
     <Modal
@@ -472,8 +523,8 @@ function CompareModal({
           </View>
           <Text style={styles.chipMeta}>Compare saved versions here. Your current design stays unchanged.</Text>
           <View style={[styles.cmpRow, narrow && styles.cmpRowStacked]}>
-            {side(left, setLeftId)}
-            {side(right, setRightId)}
+            {side(left, pickLeft, leftImg, setLeftImg)}
+            {side(right, pickRight, rightImg, setRightImg)}
           </View>
           {/* The whole point of putting two designs next to each other. */}
           <Text style={styles.cmpDelta}>{deltaText}</Text>
@@ -545,6 +596,16 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     backgroundColor: Colors.background,
   },
+  cmpThumb: {
+    width: 72,
+    height: 48,
+    borderRadius: Radius.sm,
+    borderWidth: 2,
+    borderColor: "transparent",
+    overflow: "hidden",
+  },
+  cmpThumbActive: { borderColor: Colors.primary },
+  cmpThumbImg: { width: "100%", height: "100%" },
   cmpImageEmpty: { alignItems: "center", justifyContent: "center" },
   cmpLabel: {
     fontSize: FontSize.subhead,

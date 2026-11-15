@@ -971,8 +971,8 @@ ${
       const doors = isScreen
         ? st.screenRoom.walls.flatMap((w) =>
             w.unitTypes
-              .filter((t) => t === "door")
-              .map(() => ({ wall: w.id, style: "screen" })),
+              .filter((t) => t === "door" || t === "storm")
+              .map((t) => ({ wall: w.id, style: t === "storm" ? "storm" : "screen" })),
           )
         : st.walls.flatMap((w) =>
             w.panelTypes.flatMap((pt, i) =>

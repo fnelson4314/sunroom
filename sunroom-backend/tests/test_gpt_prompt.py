@@ -79,8 +79,8 @@ def walls_json(walls, kneewall="solid"):
 
 MATCH = "same colour as the house"
 
-# Frame colour is always stated, using the measured word ladder (tan -> almond).
-assert "pale almond" in build_gpt_instruction(wall_color="tan", wall_data=wall_data())
+# Frame colour is always stated, using the measured word ladder (tan -> warm off-white).
+assert "warm off-white" in build_gpt_instruction(wall_color="tan", wall_data=wall_data())
 assert "are white" in build_gpt_instruction(wall_color="white", wall_data=wall_data())
 
 # The prompt is short and says nothing about siding, whatever the config uses.
@@ -94,7 +94,8 @@ panel_only = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
 # 620: the base prompt plus the kneewall clause (user-requested 2026-08-25,
 # ~140 chars, and only on configs that HAVE a kneewall). Bumped from 480 with
 # that clause, not because a number was in the way.
-assert len(panel_only) < 620, len(panel_only)
+# 690: +70 for the roof-overhang sentence (user, 2026-11-05, cb14c8bc).
+assert len(panel_only) < 690, len(panel_only)
 
 # ── The kneewall clause ──────────────────────────────────────────────────────
 # Conditional: a config with no kneewall must not pay for it.
@@ -102,7 +103,7 @@ no_knee = build_gpt_instruction(
     wall_color="tan", wall_data=wall_data(panel_type="fixed_glass")
 )
 assert "kneewall" not in no_knee, "no kneewall in the config, no kneewall clause"
-assert len(no_knee) < 480, len(no_knee)  # base prompt stays where it was
+assert len(no_knee) < 550, len(no_knee)  # base prompt + the 70-char overhang sentence
 
 has_knee = build_gpt_instruction(wall_color="tan", wall_data=wall_data())
 assert "kneewall" in has_knee
@@ -441,7 +442,7 @@ for wd in (wall_data(), wall_data(panel_type="fixed_glass"), wall_data(knee="vin
 # Missing / unparseable wall_data must not explode or invent siding.
 for bad in ("", "not json", "[]", None):
     p = build_gpt_instruction(wall_color="tan", wall_data=bad)
-    assert MATCH not in p and "pale almond" in p, repr(bad)
+    assert MATCH not in p and "warm off-white" in p, repr(bad)
 
 # Screen rooms are a screened porch, not a sunroom.
 assert "screened porch" in build_gpt_instruction(wall_system="2_inch")
@@ -1028,6 +1029,12 @@ def test_a_glass_kneewall_is_never_called_solid():
 
 
 
+def _glass_low(txt):
+    """The glass-kneewall sentence in either form: the measured 47dc11d9 one,
+    or the one-pane wording sliding windows get since e940d1c9."""
+    return bool(re.search(r"The low panel at the bottom of (every|each) (bay|window) is glass", txt))
+
+
 def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
     """Session 47dc11d9 (user, 2026-09-19). Silence is not neutral.
 
@@ -1051,7 +1058,7 @@ def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
          {"id": "C", "panelTypes": ["oper_kneewall", "oper_kneewall"],
           "unitDoorStyles": ["", ""]}], kneewall="glass")
     txt = build_gpt_instruction(wall_data=glassy, **kw)
-    assert "The low panel at the bottom of every bay is glass" in txt, txt
+    assert _glass_low(txt), txt
     # AFFIRMATIVE. It may not reach for the thing it is trying to prevent: the
     # noun in the sentence is the noun the model draws (hinged doors, 2026-07).
     assert "solid" not in txt and "skirt" not in txt, txt
@@ -1064,7 +1071,7 @@ def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
         [{"id": "B", "panelTypes": ["oper_kneewall", "oper_kneewall"],
           "unitDoorStyles": ["", ""]}], kneewall="solid"), **kw)
     assert "keep the solid kneewall sections" in solid
-    assert "The low panel at the bottom of every bay is glass" not in solid, solid
+    assert not _glass_low(solid), solid
 
     # A DOOR BAY HAS NO KNEEWALL SECTION, so "every bay" would be a false claim
     # about the doorway. It says "every window" instead -- and never "glass
@@ -1073,7 +1080,7 @@ def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
         [{"id": "B", "panelTypes": ["door", "oper_kneewall"],
           "unitDoorStyles": ["sliding", ""]}], kneewall="glass"), **kw)
     assert "The low panel at the bottom of every bay" not in mixed, mixed
-    assert "The low panel at the bottom of every window is glass" in mixed, mixed
+    assert _glass_low(mixed), mixed
     assert "all the way down to the floor in every bay" not in mixed, mixed
 
     # VISIBLE WALLS ONLY, like everything else in this builder. The real
@@ -1085,11 +1092,11 @@ def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
             {"id": "C", "panelTypes": ["oper_kneewall", "oper_kneewall"],
              "unitDoorStyles": ["", ""]}]
     seen = build_gpt_instruction(wall_data=walls_json(real, kneewall="glass"), **kw)
-    assert "The low panel at the bottom of every bay is glass" in seen, seen
+    assert _glass_low(seen), seen
     all_walls = build_gpt_instruction(
         wall_data=walls_json(real, kneewall="glass"),
         **{**kw, "visible_walls": None})
-    assert "The low panel at the bottom of every window is glass" in all_walls, all_walls
+    assert _glass_low(all_walls), all_walls
 
     # 069494ca itself (2026-10-26): glass-kneewall operables with a french
     # door in view. The instruction said the glass ran to the floor in every
@@ -1100,7 +1107,7 @@ def test_a_glass_kneewall_is_named_rather_than_left_unsaid():
          {"id": "C", "panelTypes": ["door_t", "oper_tk"],
           "unitDoorStyles": ["french", "sliding"]}], kneewall="glass"),
         **{**kw, "roof_style": "gable"})
-    assert "The low panel at the bottom of every window is glass" in french, french
+    assert _glass_low(french), french
     assert "down to the floor in every bay" not in french, french
 
     # The helper's own contract, because the if/else above hides half of it:
@@ -1126,6 +1133,10 @@ print("kneewall: a GLASS kneewall is stated, not left for the model to guess")
 
 
 FLOOR = "runs all the way down to the floor in every bay"
+ONEPIECE = "one piece from the floor all the way up to the top of the wall"
+def reaches(t):  # either floor sentence (the second when no transom is in view)
+    return FLOOR in t or ONEPIECE in t
+
 
 
 def test_a_room_with_no_kneewall_says_its_glass_reaches_the_floor():
@@ -1153,9 +1164,15 @@ def test_a_room_with_no_kneewall_says_its_glass_reaches_the_floor():
         txt = build_gpt_instruction(
             wall_data=walls_json([{"id": "B", "panelTypes": types,
                                    "unitDoorStyles": ["sliding"] * len(types)}]), **kw)
-        assert f"The glass {FLOOR}" in txt, (types, txt)
+        # With a transom in view: the floor sentence. Without one: one piece
+        # floor to wall top (user, 2026-11-05, cb14c8bc: a transom row appeared
+        # over a studio front wall of full-height doors).
+        if types[0] == "fixed_transom":
+            assert f"The glass {FLOOR}" in txt, (types, txt)
+        else:
+            assert "one piece from the floor all the way up to the top of the wall" in txt, (types, txt)
         # AFFIRMATIVE: the noun in the sentence is the noun the model draws.
-        assert "skirt" not in txt, txt
+        assert "skirt" not in txt and "transom" not in txt.split("one piece")[0][-200:], txt
 
     # A glass kneewall beside a DOOR must NOT earn it: a kneewall bay has a
     # rail and a low panel, and "glass to the floor" erased all six on
@@ -1163,36 +1180,36 @@ def test_a_room_with_no_kneewall_says_its_glass_reaches_the_floor():
     with_door = build_gpt_instruction(
         wall_data=walls_json([{"id": "B", "panelTypes": ["door", "oper_kneewall"],
                                "unitDoorStyles": ["sliding", ""]}], kneewall="glass"), **kw)
-    assert FLOOR not in with_door, with_door
+    assert not reaches(with_door), with_door
     # ...and beside a fixed pane, which never reaches the low-panel sentence,
     # so only _reaches_the_floor's own kneewall test stops it here.
     with_pane = build_gpt_instruction(
         wall_data=walls_json([{"id": "B", "panelTypes": ["fixed_glass", "oper_kneewall"],
                                "unitDoorStyles": ["", ""]}], kneewall="glass"), **kw)
-    assert FLOOR not in with_pane, with_pane
+    assert not reaches(with_pane), with_pane
 
     # ONE solid band anywhere in view and the claim is false, so it is not
     # made. This is the whole guard: the sentence is about EVERY bay.
     solid = build_gpt_instruction(
         wall_data=walls_json([{"id": "B", "panelTypes": ["fixed_glass", "oper_kneewall"],
                                "unitDoorStyles": ["", ""]}], kneewall="solid"), **kw)
-    assert FLOOR not in solid, solid
+    assert not reaches(solid), solid
     # ...and a full-height SOLID PANEL bay kills it too, which the case above
     # cannot prove: a solid kneewall sends the clause down the other branch
     # entirely, so only a solid bay with no kneewall reaches this test.
     panel_bay = build_gpt_instruction(
         wall_data=walls_json([{"id": "B", "panelTypes": ["fixed_glass", "solid_panel"],
                                "unitDoorStyles": ["", ""]}], kneewall="glass"), **kw)
-    assert FLOOR not in panel_bay, panel_bay
+    assert not reaches(panel_bay), panel_bay
 
     # VISIBLE walls only, like everything else here.
     hidden_solid = walls_json([
         {"id": "B", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""]},
         {"id": "A", "panelTypes": ["oper_kneewall"], "unitDoorStyles": [""]},
     ], kneewall="solid")
-    assert f"The glass {FLOOR}" in build_gpt_instruction(wall_data=hidden_solid, **kw)
-    assert FLOOR not in build_gpt_instruction(
-        wall_data=hidden_solid, **{**kw, "visible_walls": None})
+    assert reaches(build_gpt_instruction(wall_data=hidden_solid, **kw))
+    assert not reaches(build_gpt_instruction(
+        wall_data=hidden_solid, **{**kw, "visible_walls": None}))
 
     # A SCREEN room says insect screen, not glass -- and only when its
     # structure-wide kneewall skirt is off. That band is solid panel / vinyl /
@@ -1242,9 +1259,9 @@ def test_a_doors_transom_follows_its_material():
                           {"transom": "glass", "kneewall": "glass"}]}])
 
     glass = build_gpt_instruction(wall_data=wall("glass"), **kw)
-    assert "a separate glass transom panel spanning the full width" in glass
+    assert "its own glass transom panel above" in glass and "the same width as the door" in glass
     solid = build_gpt_instruction(wall_data=wall("solid"), **kw)
-    assert "a separate solid panel spanning the full width" in solid
+    assert "its own solid panel above" in solid
     assert "glass transom" not in solid, solid
     # Either way the door's own glass must NOT be called full-height, which is
     # the claim that erased a transom the composite had drawn correctly.
@@ -1464,7 +1481,8 @@ assert "accent panel above the wall panels" in out_solid, out_solid
 # sentence must not.)
 assert "above the wall panels is charcoal insect screen" not in out_solid, out_solid
 
-# A glass room's non-solid wing is GLAZING, not mesh.
+# A glass room's glass wing gets NO sentence (user, 2026-11-05, cb14c8bc):
+# "the accent panel above the wall panels is glass" drew a transom row.
 glass = json.dumps([
     {"id": "B", "panelTypes": ["fixed_glass"], "unitDoorStyles": [""],
      "gableGlass": {"glassType": "uninsulated"}},
@@ -1472,7 +1490,7 @@ glass = json.dumps([
 out_glass = build_gpt_instruction(
     wall_system="4_inch", wall_data=glass, roof_style="gable", visible_walls=["B"],
 )
-assert "accent panel above the wall panels is glass" in out_glass, out_glass
+assert "accent panel" not in out_glass and "mesh" not in out_glass, out_glass
 
 # SILENT when it cannot say something true of every visible wing:
 #   - a wing the camera cannot see has no pixels to describe
@@ -1632,19 +1650,21 @@ def test_an_unsplit_transom_over_a_split_kneewall_is_stated():
     assert "low panel at the bottom of each window is two panes" in txt, txt
     # AFFIRMATIVE: the divider it is preventing is not named.
     assert "divider" not in txt and "split" not in txt, txt
-    # Both split, or neither: there is no line to carry on, so nothing is said.
-    for sk, st in ((True, True), (False, False)):
-        w = [{**real[0], "splitKneewall": sk, "splitTransom": st}]
-        assert ONE not in build_gpt_instruction(
-            wall_data=walls_json(w, kneewall="glass"), **kw), (sk, st)
+    # Both split: there is no line to carry on, so nothing is said.
+    both = [{**real[0], "splitKneewall": True, "splitTransom": True}]
+    assert ONE not in build_gpt_instruction(wall_data=walls_json(both, kneewall="glass"), **kw)
+    # Neither split: the e940d1c9 one-pane sentence instead, never "two panes".
+    neither = build_gpt_instruction(wall_data=walls_json(
+        [{**real[0], "splitKneewall": False, "splitTransom": False}], kneewall="glass"), **kw)
+    assert "one single pane across" in neither and "two panes" not in neither, neither
     # VISIBLE walls only.
     hidden = [{**real[0], "id": "A"},
               {"id": "B", "panelTypes": ["oper_tk"], "unitDoorStyles": [""]}]
-    assert ONE not in build_gpt_instruction(
+    assert "two panes side by side" not in build_gpt_instruction(
         wall_data=walls_json(hidden, kneewall="glass"), **kw)
     # No transom section above the split kneewall: nothing to say.
     nok = [{**real[0], "panelTypes": ["oper_kneewall"] * 4}]
-    assert ONE not in build_gpt_instruction(
+    assert "two panes side by side" not in build_gpt_instruction(
         wall_data=walls_json(nok, kneewall="glass"), **kw)
 
 
@@ -1659,3 +1679,72 @@ assert _mesh in build_gpt_instruction(wall_system="2_inch", wall_data=solid, roo
 assert _mesh not in build_gpt_instruction(wall_system="4_inch", wall_data=glass, roof_style="studio")
 assert _mesh not in build_gpt_instruction(wall_system="2_inch", roof_style="roof_only")
 print("screen mesh: a screened porch is told its mesh is see-through, nothing else is")
+
+# The overhang sentence rides with the shingle sentence: walled rooms only,
+# and never when the roof is out of view.
+_wall = build_gpt_instruction(wall_color="white", wall_data=wall_data(), roof_style="gable")
+assert "overhang past the walls" in _wall, _wall
+assert "overhang past" not in build_gpt_instruction(wall_color="white", wall_data=wall_data(), roof_style="gable", roof_visible=False)
+assert "overhang past" not in build_gpt_instruction(wall_color="white", wall_data=wall_data(), roof_style="under_existing")
+print("overhang: said beside the shingles, only when the roof is drawn and in view")
+
+
+# ONE PANE, AND TRANSOMS THAT LINE UP (session e940d1c9, user 2026-11-12).
+# V1: the model ran a sliding window's meeting stile down through an unsplit
+# glass kneewall. V2: it made the door_t doors taller, shrinking their transoms
+# below the oper_tk transoms round the corner. Both composites were right.
+def test_one_pane_kneewall_and_transoms_line_up():
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
+              visible_walls=["B", "C"])
+    def room(b, c, split=False, th=("", ""), kh=("", ""), bh="112", ch="112"):
+        ws = [{"id": "B", "panelTypes": b, "unitDoorStyles": ["sliding"] * len(b),
+               "heightIn": bh, "unitTransomHeights": [th[0]] * len(b),
+               "unitKneewallHeights": [kh[0]] * len(b), "splitKneewall": split},
+              {"id": "C", "panelTypes": c, "unitDoorStyles": ["sliding"] * len(c),
+               "heightIn": ch, "unitTransomHeights": [th[1]] * len(c),
+               "unitKneewallHeights": [kh[1]] * len(c), "splitKneewall": split}]
+        return build_gpt_instruction(wall_data=walls_json(ws, kneewall="glass"), **kw)
+    ONE = "one single pane across the full width of the window"
+    LINE = "line up at one height across the whole"
+    e940 = room(["door_t", "door_t"], ["oper_tk", "oper_tk"])
+    # Plural follows the door count the lead sentence uses (door_spots).
+    e940 = build_gpt_instruction(wall_data=walls_json([
+        {"id": "B", "panelTypes": ["door_t", "door_t"], "unitDoorStyles": ["sliding"] * 2,
+         "heightIn": "112", "unitTransomHeights": ["", ""], "unitKneewallHeights": ["", ""]},
+        {"id": "C", "panelTypes": ["oper_tk", "oper_tk"], "unitDoorStyles": ["sliding"] * 2,
+         "heightIn": "112", "unitTransomHeights": ["", ""], "unitKneewallHeights": ["", ""]}],
+        kneewall="glass"), door_spots=[{"wall": "B", "t": 0.12}, {"wall": "B", "t": 0.40}], **kw)
+    assert ONE in e940 and LINE in e940, e940
+    assert "transom across the top of each window is one single piece" in e940
+    assert "the same as the glass above it" not in e940, e940
+    assert "transoms over the doors are" in e940  # two doors, plural
+    one_door = room(["door_t", "oper_tk"], ["oper_tk", "oper_tk"])
+    assert "transom over the door is" in one_door, one_door
+    # A split kneewall is the 5d4f7c79 clause's job; the two never co-fire.
+    split = room(["door_t"], ["oper_tk", "oper_tk"], split=True)
+    assert ONE not in split and "two panes side by side" in split, split
+    # A fixed window has no meeting stile to continue: old sentence, unchanged.
+    fixed = room(["door_t"], ["fixed_tk", "oper_tk"])
+    assert ONE not in fixed and "the same as the glass above it" in fixed, fixed
+    # No transom on the windows: kneewall half only, no transom claims.
+    no_t = room(["door"], ["oper_kneewall", "oper_kneewall"])
+    assert ONE in no_t and "one single piece too" not in no_t and LINE not in no_t, no_t
+    # Transom line: only when true by construction.
+    assert LINE not in room(["door_t"], ["oper_tk"], th=("18", "24"))     # heights differ
+    assert LINE not in room(["door_t"], ["oper_tk"], bh="112", ch="116")  # walls differ
+    assert LINE not in room(["door_t"], ["door_t"])                       # no window
+    assert LINE not in room(["oper_tk"], ["oper_tk"])                     # no door
+    assert LINE not in room(["door_t", "door"], ["oper_tk"])              # a door with no transom
+    # buildPanel squeezes transom + kneewall over 70% to 25% each; a door keeps
+    # its transom, so they would not line up.
+    assert LINE not in room(["door_t"], ["oper_tk"], th=("40", "40"), kh=("40", "40"))
+    assert LINE in room(["door_t"], ["oper_tk"], th=("18", "18"), kh=("24", "24"))
+    # Never on a screened porch (a screen door's transom sits lower on purpose).
+    assert LINE not in build_gpt_instruction(wall_system="2_inch", wall_data=walls_json([
+        {"id": "B", "panelTypes": ["screen_door_t", "screen_t"], "heightIn": "112",
+         "unitTransomHeights": ["", ""]}]), roof_style="studio")
+    assert len(e940) < 1400, len(e940)
+
+
+test_one_pane_kneewall_and_transoms_line_up()
+print("e940d1c9: one-pane kneewall and transom line, only when true of every bay")
