@@ -1,5 +1,7 @@
 import { FontSize } from "@/constants/Typography";
+import { Colors } from "@/constants/Colors";
 import { StyleSheet, Text, View } from "react-native";
+import Svg, { Circle, Path } from "react-native-svg";
 
 type WallCombo = "AB" | "BC" | null;
 
@@ -71,7 +73,58 @@ type Props = {
   // Required points are all placed and the optional corner-top slot is still
   // free — camera.tsx owns that decision (it reads the capture flag).
   cornerTopOpen: boolean;
+  /** A small sketch of the capture with the next (or dragged) point marked.
+   *  Omitted while tracing a roofline or a keep region. */
+  sketch?: SketchState | null;
 };
+
+export type SketchState = {
+  shape: 1 | 2 | 3;
+  /** Points placed so far. */
+  placed: number;
+  /** Points the capture asks for (the optional corner top included). */
+  total: number;
+  /** The point under the finger, if any. */
+  active: number | null;
+};
+
+// Where each point sits on the sketch, per capture shape, in tap order
+// (camera.tsx getPointLabels). 76 x 50 box.
+const SKETCH: Record<1 | 2 | 3, { pts: [number, number][]; lines: string }> = {
+  // The nook: one opening, four corners.
+  1: { pts: [[18, 6], [58, 6], [58, 44], [18, 44]], lines: "M18 6 H58 V44 H18 Z" },
+  // The L: far ends on the house, both walls meeting at the near corner.
+  2: {
+    pts: [[8, 6], [68, 6], [68, 34], [8, 34], [38, 46], [38, 14]],
+    lines: "M8 6 L38 14 L68 6 M8 34 L38 46 L68 34 M8 6 V34 M68 6 V34 M38 14 V46",
+  },
+  // Off a flat wall: the square on the house, then the two ground flags.
+  3: {
+    pts: [[18, 4], [58, 4], [58, 28], [18, 28], [70, 46], [6, 46]],
+    lines: "M18 4 H58 V28 H18 Z M18 28 L6 46 L70 46 L58 28",
+  },
+};
+
+function CaptureSketch({ shape, placed, total, active }: SketchState) {
+  const s = SKETCH[shape];
+  return (
+    <Svg width={76} height={50} viewBox="0 0 76 50">
+      <Path d={s.lines} fill="none" stroke="rgba(255,255,255,0.75)" strokeWidth={1.4} strokeLinejoin="round" />
+      {s.pts.slice(0, total).map(([x, y], i) =>
+        i === active ? (
+          <Circle key={i} cx={x} cy={y} r={5} fill={Colors.primary} stroke="#fff" strokeWidth={2} />
+        ) : i < placed ? (
+          <Circle key={i} cx={x} cy={y} r={2.8} fill="#fff" />
+        ) : i === placed && active === null ? (
+          // The next point to place: an open ring, a size up.
+          <Circle key={i} cx={x} cy={y} r={4.2} fill="rgba(15,18,21,0.9)" stroke="#fff" strokeWidth={1.6} />
+        ) : (
+          <Circle key={i} cx={x} cy={y} r={2.4} fill="rgba(15,18,21,0.9)" stroke="rgba(255,255,255,0.45)" strokeWidth={1.2} />
+        ),
+      )}
+    </Svg>
+  );
+}
 
 // The point-plotting review screen's top banner. Previously five mutually-
 // exclusive conditional <Text> blocks in the same visual slot (one of the four
@@ -89,6 +142,7 @@ export default function InstructionBanner({
   wallCount,
   wallCombo,
   cornerTopOpen,
+  sketch,
 }: Props) {
   const { side, front } = wallLetters(wallCombo);
   const ends = cornerNames(wallCount, wallCombo);
@@ -118,7 +172,7 @@ export default function InstructionBanner({
   } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
     subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
-    subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the green one on the ground at the near corner.`;
+    subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the ground point at the near corner.`;
   } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {
     subLine = "The four corners of the nook opening";
   } else if (cornerTopOpen) {
@@ -134,10 +188,21 @@ export default function InstructionBanner({
     subLine = "Drag any point to adjust it";
   }
 
+  if (!sketch) {
+    return (
+      <View style={styles.banner}>
+        <Text style={styles.mainText}>{mainLine}</Text>
+        {subLine && <Text style={styles.subText}>{subLine}</Text>}
+      </View>
+    );
+  }
   return (
-    <View style={styles.banner}>
-      <Text style={styles.mainText}>{mainLine}</Text>
-      {subLine && <Text style={styles.subText}>{subLine}</Text>}
+    <View style={[styles.banner, styles.bannerRow]}>
+      <CaptureSketch {...sketch} />
+      <View style={styles.textCol}>
+        <Text style={[styles.mainText, styles.left]}>{mainLine}</Text>
+        {subLine && <Text style={[styles.subText, styles.left]}>{subLine}</Text>}
+      </View>
     </View>
   );
 }
@@ -148,12 +213,18 @@ const styles = StyleSheet.create({
     top: 24,
     left: 16,
     right: 16,
-    backgroundColor: "rgba(0,0,0,0.7)",
-    borderRadius: 10,
+    backgroundColor: "rgba(15,18,21,0.86)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    borderRadius: 12,
     padding: 12,
     alignItems: "center",
     gap: 4,
   },
+  // With the sketch: sketch on the left, the words beside it.
+  bannerRow: { flexDirection: "row", gap: 14, paddingVertical: 8, paddingHorizontal: 14 },
+  textCol: { flex: 1, gap: 2 },
+  left: { textAlign: "left" },
   mainText: {
     color: "#fff",
     fontSize: FontSize.callout,
@@ -161,7 +232,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   subText: {
-    color: "rgba(255,255,255,0.6)",
+    color: "rgba(255,255,255,0.68)",
     fontSize: FontSize.body,
     textAlign: "center",
   },

@@ -266,6 +266,7 @@ node tests/offline_queue.test.mjs           # offline sync rules
 node tests/rep_stats.test.mjs               # dashboard aggregation
 node tests/session_revisit.test.mjs         # reopening a saved design
 node tests/roof_only.test.mjs               # patio cover: posts, area, solid panels
+node tests/camera_magnifier.test.mjs        # parked magnifier: side per touch, no flip
 ```
 
 Or all of one group at once, which is what to do before calling something done:

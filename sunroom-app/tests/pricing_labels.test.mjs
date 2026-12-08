@@ -122,11 +122,12 @@ console.log("3-wall: no combo — labels name the walls and never vary by viewpo
   const head = (wc, combo) => getPointLabels(wc, combo).slice(0, 5);
   assert.deepStrictEqual(
     head(2, "BC"),
-    ["Top AB", "Top C", "Bottom C", "Bottom AB", "Bottom BC (green) — nearest ground corner"],
+    // No "(green)" since 2026-12-08: every marker is a white ring now.
+    ["Top AB", "Top C", "Bottom C", "Bottom AB", "Bottom BC — nearest ground corner"],
   );
   assert.deepStrictEqual(
     head(2, "AB"),
-    ["Top A", "Top BC", "Bottom BC", "Bottom A", "Bottom AB (green) — nearest ground corner"],
+    ["Top A", "Top BC", "Bottom BC", "Bottom A", "Bottom AB — nearest ground corner"],
   );
   assert.deepStrictEqual(getPointLabels(1, null), ["Top AB", "Top BC", "Bottom BC", "Bottom AB"]);
   // The trace line under the banner uses the same corner names, with no

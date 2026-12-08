@@ -19,12 +19,16 @@ import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
 import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPane";
 import Icon from "@/components/ui/Icon";
+import Magnifier from "@/components/camera/Magnifier";
+import PointMarkers from "@/components/camera/PointMarkers";
 import RoomOutline from "@/components/camera/RoomOutline";
-import { CAPTURE_ASSIST, roomOutline } from "@/utils/captureAssist";
+import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
+import { pickMagnifierSide, type Side } from "@/utils/magnifier";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Svg, { Line as SvgLine } from "react-native-svg";
 import {
   Dimensions,
   Image,
@@ -33,6 +37,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  type ViewStyle,
 } from "react-native";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
@@ -40,7 +45,6 @@ const SCREEN_HEIGHT = Dimensions.get("window").height;
 type BuildType = "new_roof" | "under_existing" | "roof_only";
 
 const POINT_RADIUS = 26;
-const DOT_RADIUS = 11;
 
 type WallCount = 1 | 2 | 3;
 type WallCombo = "AB" | "BC" | null;
@@ -171,7 +175,7 @@ function getPointLabels(
     `Top ${ends.right}`,
     `Bottom ${ends.right}`,
     `Bottom ${ends.left}`,
-    `Bottom ${left}${right} (green) — nearest ground corner`,
+    `Bottom ${left}${right} — nearest ground corner`,
     // The OPTIONAL corner-post top (CAPTURE_CORNER_TOP_POINT). getInstruction
     // reads labels[5] for it and there was no entry, so the one time this flag
     // is on the banner read "Point 6 (optional): undefined".
@@ -305,11 +309,18 @@ function buildWallCorners(
 function GuideLines({
   points,
   wallCount,
+  width,
+  height,
+  active = null,
 }: {
   points: PlacedPoint[];
   wallCount: WallCount;
+  width: number;
+  height: number;
+  /** The point under the finger: the lines it moves are drawn dashed. */
+  active?: number | null;
 }) {
-  if (points.length < 2) return null;
+  if (points.length < 2 || !width) return null;
 
   let pairs: [number, number][] = [];
 
@@ -352,43 +363,57 @@ function GuideLines({
     ];
   }
 
+  // White with a dark edge of its own (2026-12-08): it holds on light siding,
+  // sky and grass alike, which the old yellow and green did not, and colour no
+  // longer has to mean anything. The lines the dragged point moves go dashed.
+  const segs = pairs.filter(([a, b]) => a < points.length && b < points.length);
   return (
-    <>
-      {pairs.map(([a, b], i) => {
-        if (a >= points.length || b >= points.length) return null;
-        const pa = points[a];
-        const pb = points[b];
-        const dx = pb.x - pa.x;
-        const dy = pb.y - pa.y;
-        const len = Math.sqrt(dx * dx + dy * dy);
-        const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-        const cx = (pa.x + pb.x) / 2;
-        const cy = (pa.y + pb.y) / 2;
-        // Front corner lines shown in different colour
-        const isFrontLine = (a === 3 && b === 4) || (a === 2 && b === 4);
-        return (
-          <View
-            key={i}
-            // Never the touch target: the overlay owns every gesture, and a line
-            // that captured one would make locationX relative to ITSELF, so a
-            // point dragged along a guide line would jump.
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: cx - len / 2,
-              top: cy - 1,
-              width: len,
-              height: 2,
-              backgroundColor: isFrontLine
-                ? "rgba(100, 255, 100, 0.9)"
-                : "rgba(255, 220, 0, 0.9)",
-              transform: [{ rotate: `${angle}deg` }],
-            }}
+    // Never the touch target: the overlay owns every gesture, and a line that
+    // captured one would make locationX relative to ITSELF, so a point dragged
+    // along a guide line would jump.
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg width={width} height={height}>
+        {segs.map(([a, b], i) => (
+          <SvgLine
+            key={`h${i}`}
+            x1={points[a].x}
+            y1={points[a].y}
+            x2={points[b].x}
+            y2={points[b].y}
+            stroke="rgba(0,0,0,0.4)"
+            strokeWidth={4.5}
+            strokeLinecap="round"
           />
-        );
-      })}
-    </>
+        ))}
+        {segs.map(([a, b], i) => (
+          <SvgLine
+            key={`w${i}`}
+            x1={points[a].x}
+            y1={points[a].y}
+            x2={points[b].x}
+            y2={points[b].y}
+            stroke="#fff"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeDasharray={a === active || b === active ? "7 5" : undefined}
+          />
+        ))}
+      </Svg>
+    </View>
   );
+}
+
+// The outline in the magnifier's own pixels.
+function mapOutline(o: Outline, f: (p: PlacedPoint) => PlacedPoint): Outline {
+  return {
+    ...o,
+    walls: o.walls.map((q) => q.map(f)),
+    faces: o.faces.map((fc) => ({
+      poly: fc.poly.map(f),
+      bays: fc.bays.map(([a, b]) => [f(a), f(b)] as [PlacedPoint, PlacedPoint]),
+    })),
+    top: o.top ? o.top.map(f) : null,
+  };
 }
 
 // ─── Roofline trace (under-existing) ───────────────────────────────────────────
@@ -634,6 +659,10 @@ export default function CameraScreen() {
   // The roof-trace point under the finger (user, 2026-10-20: trace points
   // drag like the corner points do).
   const [dragTrace, setDragTrace] = useState<number | null>(null);
+  // Which band the magnifier parks in. Chosen when a finger goes down and held
+  // for the whole drag (utils/magnifier.ts): opposite the finger, and a touch
+  // in the middle fifth keeps the last side, so it can never flip mid-move.
+  const [loupeSide, setLoupeSide] = useState<Side>("left");
   // CAPTURE ASSIST (utils/captureAssist.ts): the live room outline, with a
   // switch on screen. Snapping was built, measured and REMOVED (CLAUDE.md).
   const [assistOutline, setAssistOutline] = useState(true);
@@ -1479,6 +1508,50 @@ export default function CameraScreen() {
         )
       : null;
 
+  // Where the photo sits in the overlay: the magnifier parks in the bands
+  // around it.
+  const box =
+    overlaySize && photoSize
+      ? photoBox(overlaySize.w, overlaySize.h, photoSize.w / photoSize.h)
+      : null;
+  const pointLabels = getPointLabels(wallCount, wallCombo, isRoofOnly, isUnderExisting);
+  // A point's name without its qualifier: "Top A", not the whole instruction.
+  const shortLabel = (i: number) =>
+    (pointLabels[i] ?? `Point ${i + 1}`).split(" — ")[0];
+  // Name tags beside the markers where there is room; the number alone on a
+  // phone, where a name per point would cover the photo.
+  const wideTags = (overlaySize?.w ?? 0) >= 700;
+  const markerTags = points.map((_, i) =>
+    wideTags ? `${i + 1} ${shortLabel(i)}` : `${i + 1}`,
+  );
+  // The wall letter on each outline face, in roomOutline's face order.
+  const faceLetters = isRoofOnly
+    ? null
+    : wallCount === 3
+      ? ["A", "C", "B"]
+      : wallCount === 2
+        ? [wallLetters(wallCombo).left, wallLetters(wallCombo).right]
+        : ["B"];
+  // What the finger is moving right now, for the magnifier.
+  const dragAt: PlacedPoint | undefined =
+    dragIndex !== null
+      ? points[dragIndex]
+      : dragTrace !== null
+        ? roofTrace[dragTrace]
+        : dragKeep
+          ? dragKeep.r === -1
+            ? keepDraft?.[dragKeep.i]
+            : keepRegions[dragKeep.r]?.[dragKeep.i]
+          : undefined;
+  const dragLabel =
+    dragIndex !== null
+      ? `${dragIndex + 1} · ${shortLabel(dragIndex)}`
+      : dragTrace !== null
+        ? "Roofline"
+        : dragKeep
+          ? `Keep ${dragKeep.r === -1 ? keepRegions.length + 1 : dragKeep.r + 1}`
+          : "";
+
   return (
     <View style={styles.container}>
       {/* Photo + tap overlay live in their OWN area, inset to clear the banner
@@ -1513,6 +1586,8 @@ export default function CameraScreen() {
             };
             pinchedRef.current = false;
             const { locationX, locationY } = evt.nativeEvent;
+            // The magnifier's side, decided once per touch (utils/magnifier.ts).
+            if (box) setLoupeSide((prev) => pickMagnifierSide(prev, locationX, box));
             const near = (p: PlacedPoint) =>
               Math.hypot(p.x - locationX, p.y - locationY) < POINT_RADIUS;
             // Tracing a keep region: a touch on one of ITS points moves it,
@@ -1640,9 +1715,17 @@ export default function CameraScreen() {
               width={overlaySize.w}
               height={overlaySize.h}
               roofOnly={isRoofOnly}
+              active={dragIndex !== null ? points[dragIndex] : null}
+              letters={faceLetters}
             />
           ) : (
-            <GuideLines points={points} wallCount={wallCount} />
+            <GuideLines
+              points={points}
+              wallCount={wallCount}
+              width={overlaySize?.w ?? 0}
+              height={overlaySize?.h ?? 0}
+              active={dragIndex}
+            />
           )}
 
           {needsRoofTrace && allPlaced && (
@@ -1668,32 +1751,49 @@ export default function CameraScreen() {
               return at ? <Crosshair at={at} /> : null;
             })()}
 
-          {points.map((pt, i) => (
-            <View
-              key={i}
-              // The overlay owns every touch. A marker that could become the
-              // event target would make locationX relative to ITSELF mid-drag,
-              // and the point would jump.
-              pointerEvents="none"
-              style={[
-                styles.pointDot,
-                {
-                  left: pt.x - DOT_RADIUS,
-                  top: pt.y - DOT_RADIUS,
-                  width: DOT_RADIUS * 2,
-                  height: DOT_RADIUS * 2,
-                  borderRadius: DOT_RADIUS,
-                  // Front corner ground (4) green, its TOP (5) orange — the pair
-                  // the user has to keep vertically aligned.
-                  backgroundColor:
-                    i === 4 ? "#22cc44" : i === 5 ? "#ff9500" : Colors.primary,
-                },
-                i === dragIndex && styles.pointDotDragging,
-              ]}
-            >
-              <Text style={styles.pointDotLabel}>{i + 1}</Text>
-            </View>
-          ))}
+          {overlaySize ? (
+            <PointMarkers
+              points={points}
+              width={overlaySize.w}
+              height={overlaySize.h}
+              active={dragIndex}
+              tags={markerTags}
+            />
+          ) : null}
+
+          {/* PARKED beside the photo, never on it, and on the side chosen when
+              the finger went down (utils/magnifier.ts). The outline is drawn
+              again inside it at the same magnification as the photo. */}
+          {dragAt && box && photoUri && overlaySize ? (
+            <Magnifier
+              photoUri={photoUri}
+              at={dragAt}
+              box={box}
+              overlayW={overlaySize.w}
+              overlayH={overlaySize.h}
+              side={loupeSide}
+              label={dragLabel}
+              renderOverlay={(project, size) =>
+                outline && outline.walls.length > 0 ? (
+                  <RoomOutline
+                    outline={mapOutline(outline, project)}
+                    width={size}
+                    height={size}
+                    roofOnly={isRoofOnly}
+                    active={dragIndex !== null ? project(points[dragIndex]) : null}
+                  />
+                ) : (
+                  <GuideLines
+                    points={points.map(project)}
+                    wallCount={wallCount}
+                    width={size}
+                    height={size}
+                    active={dragIndex}
+                  />
+                )
+              }
+            />
+          ) : null}
         </View>
       </View>
 
@@ -1706,14 +1806,16 @@ export default function CameraScreen() {
             </View>
           ) : null}
           <Pressable
-            style={[styles.keepChip, styles.assistChip, assistOutline && styles.assistChipOn]}
+            style={styles.assistSwitch}
             onPress={() => setAssistOutline(!assistOutline)}
             accessibilityRole="switch"
             accessibilityState={{ checked: assistOutline }}
-            accessibilityLabel="Outline"
+            accessibilityLabel="Room outline"
           >
-            <Icon name={assistOutline ? "check" : "x"} size="sm" color="#fff" />
-            <Text style={styles.keepChipText}>Outline</Text>
+            <Text style={styles.assistSwitchText}>Room outline</Text>
+            <View style={[styles.switchTrack, assistOutline && styles.switchTrackOn]}>
+              <View style={[styles.switchKnob, assistOutline && styles.switchKnobOn]} />
+            </View>
           </Pressable>
         </View>
       )}
@@ -1728,10 +1830,17 @@ export default function CameraScreen() {
         wallCount={wallCount}
         wallCombo={wallCombo}
         cornerTopOpen={allPlaced && points.length < maxPoints}
+        sketch={
+          !inTracePhase && !inKeepPhase
+            ? { shape: wallCount, placed: points.length, total: maxPoints, active: dragIndex }
+            : null
+        }
       />
 
       {((canKeep && !inKeepPhase) || (readyToConfirm && !inKeepPhase)) && (
-        <View style={styles.keepBar}>
+        // box-none: the bar spans the full width over the bottom of the
+        // photo; only its pills take touches, so bottom points stay draggable.
+        <View style={styles.keepBar} pointerEvents="box-none">
           {readyToConfirm ? (
             // Optional extra photos once the main one is plotted (user,
             // 2026-10-15). A floating pill like Upload, NOT one of the footer
@@ -1948,14 +2057,13 @@ const styles = StyleSheet.create({
     // ours. pinch-zoom keeps two-finger pan and zoom, so the rep can still
     // move around zoomed in, and leaves one finger to the points.
     touchAction: "pinch-zoom",
-  },
+    // A web-only property React Native's style types do not list; RNW passes
+    // it through as `touch-action` (tests/camera_overlay.test.mjs checks that).
+  } as ViewStyle,
   hidden: { display: "none" },
-  crosshair: { position: "absolute", backgroundColor: "rgba(255,255,255,0.85)" },
-  pointDotDragging: {
-    borderWidth: 2,
-    borderColor: Colors.white,
-    transform: [{ scale: 1.25 }],
-  },
+  // Faint now that the magnifier does the aiming: it stays for lining a point
+  // up with a siding course or a corner across the photo.
+  crosshair: { position: "absolute", backgroundColor: "rgba(255,255,255,0.4)" },
   permissionText: {
     fontSize: FontSize.label,
     color: Colors.text.secondary,
@@ -2138,18 +2246,6 @@ const styles = StyleSheet.create({
     fontSize: FontSize.callout,
     fontWeight: "600",
   },
-  pointDot: {
-    position: "absolute",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    borderColor: "#fff",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 3,
-  },
-  pointDotLabel: { color: "#fff", fontSize: FontSize.body, fontWeight: "700" },
   reviewFooter: {
     position: "absolute",
     bottom: 0,
@@ -2197,8 +2293,31 @@ const styles = StyleSheet.create({
     gap: Space.sm,
     alignItems: "flex-start",
   },
-  assistChip: { borderColor: "rgba(255,255,255,0.55)", opacity: 0.75 },
-  assistChipOn: { borderColor: "#fff", opacity: 1 },
+  // The outline on/off, as a switch: a dark chip like the rest of the controls
+  // over the photo, the brand blue only when it is on.
+  assistSwitch: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: Space.sm,
+    paddingLeft: Space.md,
+    paddingRight: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
+    backgroundColor: "rgba(15,18,21,0.82)",
+  },
+  assistSwitchText: { color: "#fff", fontSize: FontSize.caption, fontWeight: "600" },
+  switchTrack: {
+    width: 34,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.22)",
+  },
+  switchTrackOn: { backgroundColor: Colors.primary },
+  switchKnob: { width: 14, height: 14, borderRadius: 7, marginLeft: 3, backgroundColor: "#fff" },
+  switchKnobOn: { marginLeft: 17 },
   assistIssue: { borderColor: "#ffd24a", borderRadius: Radius.md },
   keepVertex: {
     position: "absolute",
