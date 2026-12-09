@@ -92,6 +92,7 @@ export default function ConfigureScreen() {
     preset_wall_count?: string;
     preset_wall_combo?: string;
     preset_roof_style?: string;
+    fit_dims?: string;
   }>();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -318,6 +319,44 @@ export default function ConfigureScreen() {
     // re-plot's stale value back over the rep's Step 5 answer.
     if (params.preset_roof_style === "under_existing") {
       configure.setRoofStyle("under_existing");
+    }
+    applyFitSize(count);
+  };
+
+  // FIT THE ROOM (camera.tsx confirmFit): the room was fitted to the photo at a
+  // size, and the camera's points are a box of exactly that size, so the walls
+  // start there. Feet from the camera, inches here. Only on the navigation that
+  // carries it, and re-applied after a hydrate like the presets above, because
+  // the fit is newer than whatever the row last saved.
+  const applyFitSize = (count: number) => {
+    let fd: { kind?: string; W?: number; D?: number; H?: number } | null = null;
+    try {
+      fd = params.fit_dims ? JSON.parse(params.fit_dims) : null;
+    } catch {
+      fd = null;
+    }
+    if (!fd || !(Number(fd.W) > 0) || !(Number(fd.D) > 0)) return;
+    const inch = (ft: number) => String(Math.round(ft * 12));
+    const W = Number(fd.W), D = Number(fd.D), H = Number(fd.H);
+    if (params.preset_roof_style === "roof_only") {
+      configure.setRoofOnlyWidthIn(inch(W));
+      configure.setRoofOnlyDepthIn(inch(D));
+      return;
+    }
+    // Which wall is which: a flat fit's W runs along the house (B) and D is
+    // how far the sides come out; a corner fit's D is the left wall in the
+    // photo and W the right, the same pair the renderer reads (getPnPDims).
+    const sides: ["A" | "B" | "C", number][] =
+      count === 3
+        ? [["A", D], ["B", W], ["C", D]]
+        : count === 2
+          ? params.preset_wall_combo === "AB"
+            ? [["A", D], ["B", W]]
+            : [["B", D], ["C", W]]
+          : [];
+    for (const [id, ft] of sides) {
+      configure.setWallDimension(id, "widthIn", inch(ft));
+      if (H > 0) configure.setWallDimension(id, "heightIn", inch(H));
     }
   };
 

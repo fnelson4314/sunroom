@@ -55,7 +55,15 @@ const exp = spawnSync(
     cwd: root,
     stdio: "inherit",
     // CAPTURE_ASSIST: the live room outline on the camera screen, as in production.
-    env: { ...process.env, EXPO_PUBLIC_API_URL: "/api", EXPO_PUBLIC_CAPTURE_ASSIST: "1", CI: "1" },
+    // FIT_ROOM: Fit the Room (utils/fitRoom.ts), on the test site only until
+    // it is tried in the field. The production export does not set it.
+    env: {
+      ...process.env,
+      EXPO_PUBLIC_API_URL: "/api",
+      EXPO_PUBLIC_CAPTURE_ASSIST: "1",
+      EXPO_PUBLIC_FIT_ROOM: "1",
+      CI: "1",
+    },
   },
 );
 if (exp.status !== 0) process.exit(exp.status ?? 1);
