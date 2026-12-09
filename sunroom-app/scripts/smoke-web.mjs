@@ -40,6 +40,7 @@ const SCREENS = {
   generate: "startGeneration payload:",
   preview: "Check the design",
   home: "Search by customer or draft name",
+  "ar-capture": "Measure the room in the yard with the camera.",
 };
 
 const MIME = {

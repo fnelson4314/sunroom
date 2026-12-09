@@ -39,14 +39,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Sunroom uses the camera to photograph the house the sunroom will be designed on."
+          "cameraPermission": "Sunroom uses the camera to photograph the house the sunroom will be designed on, and to measure the room in AR."
         }
       ],
       [
         "expo-image-picker",
         {
           "photosPermission": "Sunroom opens your photo library so you can choose a photo of the house.",
-          "cameraPermission": "Sunroom uses the camera to photograph the house the sunroom will be designed on."
+          "cameraPermission": "Sunroom uses the camera to photograph the house the sunroom will be designed on, and to measure the room in AR."
         }
       ],
       [

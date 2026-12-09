@@ -154,6 +154,11 @@ function RootNavigator() {
           name="camera"
           options={{ title: "Take Photo", headerRight: flowTools("camera") }}
         />
+        {/* The photo step on an ARKit iPhone or iPad (camera.tsx sends it here). */}
+        <Stack.Screen
+          name="ar-capture"
+          options={{ title: "Measure with AR", headerRight: flowTools("camera") }}
+        />
         <Stack.Screen
           name="configure"
           options={{

@@ -24,6 +24,7 @@ import PointMarkers from "@/components/camera/PointMarkers";
 import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
 import { pickMagnifierSide, type Side } from "@/utils/magnifier";
+import { isArSupported } from "@/modules/sightline-ar";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -935,6 +936,8 @@ export default function CameraScreen() {
   // on this same overlay. Not while they are overriding: then the points on
   // screen are the manager's own edit, saved by Confirm like the rep's.
   const watch = useWatch();
+  // Asked once: whether this build has the ARKit view and the device runs it.
+  const [arSupported] = useState(isArSupported);
   const watchRow = watch && watch.id === draftId ? watch.row : null;
   const watchKey = watchRow
     ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
@@ -1418,6 +1421,29 @@ export default function CameraScreen() {
         </View>
 
         <View style={styles.cameraFooter}>
+          {/* AR CAPTURE (app/ar-capture.tsx) on an ARKit iPhone or iPad: the
+              room is measured in the yard and the points placed for the rep.
+              Not for under an existing roof or a one-wall nook, which keep
+              hand-placed points. */}
+          {arSupported && !isUnderExisting && wallCount !== 1 && (
+            <Button
+              label="Measure with AR"
+              icon="box"
+              size="lg"
+              onPress={() =>
+                router.replace({
+                  pathname: "/ar-capture",
+                  params: {
+                    draftId,
+                    preset_wall_count: String(wallCount),
+                    preset_wall_combo: wallCombo ?? "",
+                    preset_roof_style: isRoofOnly ? "roof_only" : "",
+                  },
+                })
+              }
+              style={{ alignSelf: "center" }}
+            />
+          )}
           <View style={styles.buildTypeRow}>
             {(
               [

@@ -1,0 +1,568 @@
+import ARKit
+import CoreImage
+import ImageIO
+import ExpoModulesCore
+import SceneKit
+import UIKit
+
+/// The live AR camera. Deliberately thin: it finds the ground, draws whatever
+/// shapes JS hands it (in ARKit world metres), answers "where is the centre of
+/// the screen aiming on the ground", and takes the photo with the exact camera
+/// pose and lens. Every decision about the room lives in utils/arCapture.ts,
+/// where it is tested without a device.
+class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
+  let onStatus = EventDispatcher()
+  let onError = EventDispatcher()
+
+  private let sceneView = ARSCNView(frame: .zero)
+  private let shapesNode = SCNNode()
+
+  // Plane nodes are added on SceneKit's render thread and shown/hidden from
+  // the main thread, so every touch of the table goes through the lock.
+  private let planeLock = NSLock()
+  private var planeNodes: [UUID: SCNNode] = [:]
+  private var showPlanes = false
+
+  /// Every point of every shape, for the "whole room in view" check.
+  private var shapePoints: [SIMD3<Float>] = []
+
+  private var wantActive = true
+  private var running = false
+  private var capturing = false
+  private var lastStatusAt: TimeInterval = 0
+  /// Recent camera poses, for "held steady".
+  private var poses: [(t: TimeInterval, m: simd_float4x4)] = []
+
+  required init(appContext: AppContext? = nil) {
+    super.init(appContext: appContext)
+    clipsToBounds = true
+    backgroundColor = .black
+    sceneView.delegate = self
+    sceneView.session.delegate = self
+    sceneView.automaticallyUpdatesLighting = true
+    sceneView.autoenablesDefaultLighting = true
+    sceneView.rendersContinuously = true
+    sceneView.scene.rootNode.addChildNode(shapesNode)
+    addSubview(sceneView)
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    sceneView.frame = bounds
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil && wantActive {
+      start()
+    } else {
+      pause()
+    }
+  }
+
+  deinit {
+    sceneView.session.pause()
+  }
+
+  // MARK: Session
+
+  func setActive(_ active: Bool) {
+    wantActive = active
+    if active && window != nil {
+      start()
+    } else if !active {
+      pause()
+    }
+  }
+
+  private func makeConfiguration() -> ARWorldTrackingConfiguration {
+    let config = ARWorldTrackingConfiguration()
+    config.planeDetection = [.horizontal]
+    config.worldAlignment = .gravity
+    config.isAutoFocusEnabled = true
+    if #available(iOS 16.0, *) {
+      // The video format ARKit recommends for full-resolution stills, so the
+      // photo sent to the render is the camera's best, not the preview's.
+      if let format = ARWorldTrackingConfiguration.recommendedVideoFormatForHighResolutionFrameCapturing {
+        config.videoFormat = format
+      }
+    }
+    return config
+  }
+
+  private func start() {
+    guard !running else { return }
+    guard ARWorldTrackingConfiguration.isSupported else {
+      onError(["code": "unsupported", "message": "This device can't run AR."])
+      return
+    }
+    sceneView.session.run(makeConfiguration(), options: [])
+    running = true
+  }
+
+  private func pause() {
+    guard running else { return }
+    sceneView.session.pause()
+    running = false
+  }
+
+  func resetSession() {
+    planeLock.lock()
+    planeNodes.removeAll()
+    planeLock.unlock()
+    poses.removeAll()
+    sceneView.session.run(makeConfiguration(), options: [.resetTracking, .removeExistingAnchors])
+    running = true
+  }
+
+  // MARK: Planes (the "grid on the lawn")
+
+  func setShowPlanes(_ show: Bool) {
+    planeLock.lock()
+    showPlanes = show
+    let nodes = Array(planeNodes.values)
+    planeLock.unlock()
+    for node in nodes {
+      node.isHidden = !show
+    }
+  }
+
+  private lazy var planeMaterial: SCNMaterial = {
+    let material = SCNMaterial()
+    material.diffuse.contents = SightlineArView.gridImage()
+    material.diffuse.wrapS = .repeat
+    material.diffuse.wrapT = .repeat
+    material.lightingModel = .constant
+    material.isDoubleSided = true
+    material.writesToDepthBuffer = false
+    material.transparency = 0.9
+    return material
+  }()
+
+  /// A light grid: white lines on clear, one cell per tile.
+  private static func gridImage() -> UIImage {
+    let size = CGSize(width: 64, height: 64)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    return renderer.image { ctx in
+      UIColor(white: 1, alpha: 0.12).setFill()
+      ctx.fill(CGRect(origin: .zero, size: size))
+      UIColor(white: 1, alpha: 0.75).setStroke()
+      ctx.cgContext.setLineWidth(2)
+      ctx.cgContext.stroke(CGRect(x: 1, y: 1, width: size.width - 2, height: size.height - 2))
+    }
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+    guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal,
+      let device = sceneView.device, let geometry = ARSCNPlaneGeometry(device: device)
+    else { return }
+    geometry.update(from: plane.geometry)
+    geometry.firstMaterial = planeMaterial
+    let child = SCNNode(geometry: geometry)
+    applyGridScale(child, plane: plane)
+    planeLock.lock()
+    child.isHidden = !showPlanes
+    planeNodes[anchor.identifier] = child
+    planeLock.unlock()
+    node.addChildNode(child)
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+    guard let plane = anchor as? ARPlaneAnchor else { return }
+    planeLock.lock()
+    let child = planeNodes[anchor.identifier]
+    planeLock.unlock()
+    guard let child, let geometry = child.geometry as? ARSCNPlaneGeometry else { return }
+    geometry.update(from: plane.geometry)
+    applyGridScale(child, plane: plane)
+  }
+
+  func renderer(_ renderer: SCNSceneRenderer, didRemove node: SCNNode, for anchor: ARAnchor) {
+    planeLock.lock()
+    planeNodes.removeValue(forKey: anchor.identifier)
+    planeLock.unlock()
+  }
+
+  /// ARSCNPlaneGeometry's texture runs 0-1 across the plane; repeat the grid
+  /// tile about every 30 cm of lawn so it reads as ground at any size.
+  private func applyGridScale(_ node: SCNNode, plane: ARPlaneAnchor) {
+    let w = max(0.3, Float(planeSize(plane).width))
+    let h = max(0.3, Float(planeSize(plane).height))
+    node.geometry?.firstMaterial?.diffuse.contentsTransform = SCNMatrix4MakeScale(w / 0.3, h / 0.3, 1)
+  }
+
+  private func planeSize(_ plane: ARPlaneAnchor) -> CGSize {
+    if #available(iOS 16.0, *) {
+      return CGSize(width: CGFloat(plane.planeExtent.width), height: CGFloat(plane.planeExtent.height))
+    }
+    return CGSize(width: CGFloat(plane.extent.x), height: CGFloat(plane.extent.z))
+  }
+
+  // MARK: Shapes
+
+  func setShapes(_ shapes: [ArShapeRecord]) {
+    SCNTransaction.begin()
+    SCNTransaction.disableActions = true
+    for child in shapesNode.childNodes {
+      child.removeFromParentNode()
+    }
+    var all: [SIMD3<Float>] = []
+    for shape in shapes {
+      let points = shape.points.compactMap { p -> SIMD3<Float>? in
+        p.count >= 3 ? SIMD3<Float>(Float(p[0]), Float(p[1]), Float(p[2])) : nil
+      }
+      guard points.count >= 2 else { continue }
+      all.append(contentsOf: points)
+      let color = SightlineArView.color(shape.color)
+      if shape.kind == "fill" {
+        if let node = fillNode(points, color: color, opacity: shape.opacity) {
+          shapesNode.addChildNode(node)
+        }
+      } else {
+        for node in lineNodes(points, color: color, width: Float(shape.width), dashed: shape.dashed) {
+          shapesNode.addChildNode(node)
+        }
+      }
+    }
+    SCNTransaction.commit()
+    shapePoints = all
+  }
+
+  private func fillNode(_ points: [SIMD3<Float>], color: UIColor, opacity: Double) -> SCNNode? {
+    guard points.count >= 3 else { return nil }
+    let vertices = points.map { SCNVector3($0.x, $0.y, $0.z) }
+    var indices: [Int32] = []
+    for i in 1..<(points.count - 1) {
+      indices.append(contentsOf: [0, Int32(i), Int32(i + 1)])
+    }
+    let geometry = SCNGeometry(
+      sources: [SCNGeometrySource(vertices: vertices)],
+      elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
+    )
+    let material = SCNMaterial()
+    material.diffuse.contents = color
+    material.lightingModel = .constant
+    material.isDoubleSided = true
+    material.transparency = CGFloat(max(0, min(1, opacity)))
+    material.writesToDepthBuffer = false
+    geometry.materials = [material]
+    let node = SCNNode(geometry: geometry)
+    node.renderingOrder = 10
+    return node
+  }
+
+  private func lineNodes(_ points: [SIMD3<Float>], color: UIColor, width: Float, dashed: Bool) -> [SCNNode] {
+    let material = SCNMaterial()
+    material.diffuse.contents = color
+    material.lightingModel = .constant
+    var nodes: [SCNNode] = []
+    let radius = CGFloat(max(0.003, width / 2))
+    for i in 0..<(points.count - 1) {
+      let a = points[i]
+      let b = points[i + 1]
+      let length = simd_length(b - a)
+      guard length > 0.001 else { continue }
+      let dir = (b - a) / length
+      let dash: Float = 0.15
+      let gap: Float = 0.1
+      var pieces: [(Float, Float)] = []
+      if dashed {
+        var s: Float = 0
+        while s < length {
+          pieces.append((s, min(length, s + dash)))
+          s += dash + gap
+        }
+      } else {
+        pieces = [(0, length)]
+      }
+      for (s, e) in pieces {
+        let cylinder = SCNCylinder(radius: radius, height: CGFloat(e - s))
+        cylinder.radialSegmentCount = 8
+        cylinder.materials = [material]
+        let node = SCNNode(geometry: cylinder)
+        node.simdPosition = a + dir * ((s + e) / 2)
+        node.simdOrientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: dir)
+        node.renderingOrder = 20
+        nodes.append(node)
+      }
+    }
+    return nodes
+  }
+
+  private static func color(_ hex: String) -> UIColor {
+    var s = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+    if s.hasPrefix("#") { s.removeFirst() }
+    guard s.count == 6, let v = UInt32(s, radix: 16) else { return .white }
+    return UIColor(
+      red: CGFloat((v >> 16) & 0xff) / 255,
+      green: CGFloat((v >> 8) & 0xff) / 255,
+      blue: CGFloat(v & 0xff) / 255,
+      alpha: 1
+    )
+  }
+
+  // MARK: Aim
+
+  /// Where the centre of the screen meets the ground: a hit on a found plane
+  /// if there is one, else ARKit's estimate. The ray comes back too, so JS can
+  /// hold every later point on the first end's ground height.
+  func aim() -> [String: Any] {
+    var result: [String: Any] = [:]
+    let center = CGPoint(x: bounds.midX, y: bounds.midY)
+    if let query = sceneView.raycastQuery(from: center, allowing: .existingPlaneInfinite, alignment: .horizontal) {
+      result["origin"] = SightlineArView.array(query.origin)
+      result["direction"] = SightlineArView.array(query.direction)
+      if let hit = sceneView.session.raycast(query).first {
+        result["hit"] = SightlineArView.array(hit.worldTransform.columns.3)
+      }
+    }
+    if result["hit"] == nil,
+      let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal) {
+      if result["origin"] == nil {
+        result["origin"] = SightlineArView.array(query.origin)
+        result["direction"] = SightlineArView.array(query.direction)
+      }
+      if let hit = sceneView.session.raycast(query).first {
+        result["hit"] = SightlineArView.array(hit.worldTransform.columns.3)
+        result["estimated"] = true
+      }
+    }
+    return result
+  }
+
+  // MARK: Status
+
+  func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    let now = frame.timestamp
+    poses.append((now, frame.camera.transform))
+    poses.removeAll { now - $0.t > 0.6 }
+    guard now - lastStatusAt > 0.12 else { return }
+    lastStatusAt = now
+
+    var status: [String: Any] = [:]
+    switch frame.camera.trackingState {
+    case .normal:
+      status["tracking"] = "normal"
+    case .notAvailable:
+      status["tracking"] = "notAvailable"
+    case .limited(let reason):
+      status["tracking"] = "limited"
+      switch reason {
+      case .initializing: status["reason"] = "initializing"
+      case .excessiveMotion: status["reason"] = "excessiveMotion"
+      case .insufficientFeatures: status["reason"] = "insufficientFeatures"
+      case .relocalizing: status["reason"] = "relocalizing"
+      @unknown default: status["reason"] = "other"
+      }
+    }
+
+    // The ground: the biggest horizontal plane found so far.
+    var best: (area: Float, y: Float)? = nil
+    var planes = 0
+    for anchor in frame.anchors {
+      guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal else { continue }
+      planes += 1
+      let size = planeSize(plane)
+      let area = Float(size.width * size.height)
+      let y = (plane.transform * SIMD4<Float>(plane.center, 1)).y
+      if best == nil || area > best!.area {
+        best = (area, y)
+      }
+    }
+    status["planes"] = planes
+    if let best {
+      status["groundY"] = Double(best.y)
+      status["groundArea"] = Double(best.area)
+    }
+
+    let cam = frame.camera.transform
+    status["position"] = SightlineArView.array(cam.columns.3)
+    let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
+    status["forward"] = [Double(forward.x), Double(forward.y), Double(forward.z)]
+
+    let aimed = aim()
+    if let hit = aimed["hit"] { status["aim"] = hit }
+    if let o = aimed["origin"], let d = aimed["direction"] {
+      status["rayOrigin"] = o
+      status["rayDirection"] = d
+    }
+
+    status["inView"] = shapesInView(frame)
+    status["steady"] = isSteady()
+    onStatus(status)
+  }
+
+  func session(_ session: ARSession, didFailWithError error: Error) {
+    running = false
+    onError(["code": "session", "message": error.localizedDescription])
+  }
+
+  private func interfaceOrientation() -> UIInterfaceOrientation {
+    return window?.windowScene?.interfaceOrientation ?? .landscapeRight
+  }
+
+  /// True when every drawn point is on screen (with a small margin) and in
+  /// front of the camera. False with nothing drawn.
+  private func shapesInView(_ frame: ARFrame) -> Bool {
+    guard !shapePoints.isEmpty, bounds.width > 0 else { return false }
+    let inverse = simd_inverse(frame.camera.transform)
+    let orientation = interfaceOrientation()
+    let margin: CGFloat = 0.03
+    let box = bounds.insetBy(dx: bounds.width * margin, dy: bounds.height * margin)
+    for p in shapePoints {
+      let local = inverse * SIMD4<Float>(p, 1)
+      if local.z > -0.05 { return false }
+      let screen = frame.camera.projectPoint(p, orientation: orientation, viewportSize: bounds.size)
+      if !box.contains(screen) { return false }
+    }
+    return true
+  }
+
+  /// Held steady: under 2 cm and 1.5° of movement over the last ~0.6 s.
+  private func isSteady() -> Bool {
+    guard let first = poses.first, let last = poses.last, last.t - first.t > 0.4 else { return false }
+    for pose in poses {
+      let move = simd_distance(
+        SIMD3<Float>(pose.m.columns.3.x, pose.m.columns.3.y, pose.m.columns.3.z),
+        SIMD3<Float>(last.m.columns.3.x, last.m.columns.3.y, last.m.columns.3.z)
+      )
+      if move > 0.02 { return false }
+      let a = SIMD3<Float>(pose.m.columns.2.x, pose.m.columns.2.y, pose.m.columns.2.z)
+      let b = SIMD3<Float>(last.m.columns.2.x, last.m.columns.2.y, last.m.columns.2.z)
+      if acos(max(-1, min(1, simd_dot(simd_normalize(a), simd_normalize(b))))) > 1.5 * .pi / 180 {
+        return false
+      }
+    }
+    return true
+  }
+
+  // MARK: Capture
+
+  /// The photo, upright, without anything drawn on it, plus the pose and lens
+  /// of the frame it came from (utils/arCapture.ts ArCameraInfo).
+  func capture(promise: Promise) {
+    guard !capturing else {
+      promise.reject("E_BUSY", "Already taking a photo")
+      return
+    }
+    capturing = true
+    let orientation = interfaceOrientation()
+    let finish: (ARFrame?) -> Void = { [weak self] highRes in
+      guard let self else { return }
+      guard let frame = highRes ?? self.sceneView.session.currentFrame else {
+        self.capturing = false
+        promise.reject("E_NO_FRAME", "The camera isn't ready yet")
+        return
+      }
+      let camera = frame.camera
+      let transform = camera.transform
+      let intrinsics = camera.intrinsics
+      let resolution = camera.imageResolution
+      let buffer = frame.capturedImage
+      DispatchQueue.global(qos: .userInitiated).async {
+        let result = SightlineArView.writePhoto(
+          buffer: buffer, transform: transform, intrinsics: intrinsics,
+          resolution: resolution, orientation: orientation
+        )
+        DispatchQueue.main.async {
+          self.capturing = false
+          switch result {
+          case .success(let info):
+            promise.resolve(info)
+          case .failure(let error):
+            promise.reject("E_CAPTURE", error.localizedDescription)
+          }
+        }
+      }
+    }
+    if #available(iOS 16.0, *) {
+      sceneView.session.captureHighResolutionFrame { frame, _ in
+        DispatchQueue.main.async { finish(frame) }
+      }
+    } else {
+      finish(nil)
+    }
+  }
+
+  private struct CaptureError: LocalizedError {
+    let errorDescription: String?
+  }
+
+  private static func writePhoto(
+    buffer: CVPixelBuffer,
+    transform: simd_float4x4,
+    intrinsics: simd_float3x3,
+    resolution: CGSize,
+    orientation: UIInterfaceOrientation
+  ) -> Result<[String: Any], Error> {
+    let sensorWidth = CVPixelBufferGetWidth(buffer)
+    let sensorHeight = CVPixelBufferGetHeight(buffer)
+    // The lens is given for camera.imageResolution; scale it to this buffer.
+    let k = resolution.width > 0 ? Double(sensorWidth) / Double(resolution.width) : 1
+
+    // How the sensor image (always landscape-right) is turned to stand upright.
+    let turn: CGImagePropertyOrientation
+    let turnName: String
+    switch orientation {
+    case .portrait:
+      turn = .right
+      turnName = "right"
+    case .portraitUpsideDown:
+      turn = .left
+      turnName = "left"
+    case .landscapeLeft:
+      turn = .down
+      turnName = "down"
+    default:
+      turn = .up
+      turnName = "up"
+    }
+
+    var image = CIImage(cvPixelBuffer: buffer).oriented(turn)
+    image = image.transformed(by: CGAffineTransform(translationX: -image.extent.origin.x, y: -image.extent.origin.y))
+    let context = CIContext()
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+      let data = context.jpegRepresentation(
+        of: image, colorSpace: space,
+        options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.9]
+      )
+    else {
+      return .failure(CaptureError(errorDescription: "Couldn't save the photo"))
+    }
+    let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("sightline-ar", isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      let file = dir.appendingPathComponent("\(UUID().uuidString).jpg")
+      try data.write(to: file)
+      var columns: [Double] = []
+      for c in [transform.columns.0, transform.columns.1, transform.columns.2, transform.columns.3] {
+        columns.append(contentsOf: [Double(c.x), Double(c.y), Double(c.z), Double(c.w)])
+      }
+      return .success([
+        "uri": file.absoluteString,
+        "width": Int(image.extent.width),
+        "height": Int(image.extent.height),
+        "transform": columns,
+        // simd_float3x3 is column-major: [0][0] fx, [1][1] fy, [2][0] cx, [2][1] cy.
+        "fx": Double(intrinsics.columns.0.x) * k,
+        "fy": Double(intrinsics.columns.1.y) * k,
+        "cx": Double(intrinsics.columns.2.x) * k,
+        "cy": Double(intrinsics.columns.2.y) * k,
+        "sensorWidth": sensorWidth,
+        "sensorHeight": sensorHeight,
+        "orientation": turnName,
+      ])
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  private static func array(_ v: SIMD3<Float>) -> [Double] {
+    return [Double(v.x), Double(v.y), Double(v.z)]
+  }
+
+  private static func array(_ v: SIMD4<Float>) -> [Double] {
+    return [Double(v.x), Double(v.y), Double(v.z)]
+  }
+}

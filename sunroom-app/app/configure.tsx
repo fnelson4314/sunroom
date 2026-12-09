@@ -55,6 +55,8 @@ import {
 } from "@/services/api";
 import { dropParkedDraft, queueDraft } from "@/services/offlineQueue";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { arDesignFrom, readArDims, wallSizesFromAr } from "@/utils/arCapture";
+import { isArSupported } from "@/modules/sightline-ar";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -92,6 +94,7 @@ export default function ConfigureScreen() {
     preset_wall_count?: string;
     preset_wall_combo?: string;
     preset_roof_style?: string;
+    ar_dims?: string;
   }>();
 
   const [currentStep, setCurrentStep] = useState(1);
@@ -234,6 +237,40 @@ export default function ConfigureScreen() {
     params.wall_corners ?? "",
   );
 
+  // SEE IT IN THE YARD (app/ar-capture.tsx, live mode) can retake the photo
+  // where the design stands, and comes back here with a new capture in the
+  // params of THIS screen rather than mounting a new one. Pick it up like a
+  // re-plot: the points, the box and the measured sizes, then save the row.
+  const arOk = useState(isArSupported)[0];
+  const seenCorners = useRef(params.wall_corners);
+  const saveCornersNext = useRef(false);
+  useEffect(() => {
+    if (!params.wall_corners || params.wall_corners === seenCorners.current) return;
+    seenCorners.current = params.wall_corners;
+    setWallCorners(params.wall_corners);
+    setBoxCoords({
+      box_x1: params.box_x1 ?? "0",
+      box_y1: params.box_y1 ?? "0",
+      box_x2: params.box_x2 ?? "1",
+      box_y2: params.box_y2 ?? "1",
+    });
+    applyArSize();
+    saveCornersNext.current = true;
+  }, [params.wall_corners]);
+  useEffect(() => {
+    if (!saveCornersNext.current) return;
+    saveCornersNext.current = false;
+    if (draftId) void autoSaveRef.current();
+  }, [wallCorners]);
+  const openArLive = () => {
+    const d = arDesignFrom(configure.state);
+    if ("issue" in d) {
+      notice(d.issue);
+      return;
+    }
+    router.push({ pathname: "/ar-capture", params: { mode: "live", design: JSON.stringify(d), draftId: draftId ?? "" } });
+  };
+
   // Keep the shared session's draftId in sync so the back-nav menu can route to
   // any screen with the right row.
   useEffect(() => {
@@ -318,6 +355,27 @@ export default function ConfigureScreen() {
     // re-plot's stale value back over the rep's Step 5 answer.
     if (params.preset_roof_style === "under_existing") {
       configure.setRoofStyle("under_existing");
+    }
+    applyArSize();
+  };
+
+  // AR CAPTURE (app/ar-capture.tsx): ARKit measured the room, and the capture's
+  // points are a box of exactly that size, so the walls start there. Only on
+  // the navigation that carries it, and re-applied after a hydrate like the
+  // presets above, because the measurement is newer than the row's last save.
+  const applyArSize = () => {
+    const dims = readArDims(params.ar_dims);
+    if (!dims) return;
+    const combo =
+      params.preset_wall_combo === "AB" || params.preset_wall_combo === "BC" ? params.preset_wall_combo : null;
+    const sizes = wallSizesFromAr(dims, { roofOnly: params.preset_roof_style === "roof_only", combo });
+    if (sizes.roofOnly) {
+      configure.setRoofOnlyWidthIn(sizes.roofOnly.widthIn);
+      configure.setRoofOnlyDepthIn(sizes.roofOnly.depthIn);
+    }
+    for (const w of sizes.walls) {
+      configure.setWallDimension(w.id, "widthIn", w.widthIn);
+      configure.setWallDimension(w.id, "heightIn", w.heightIn);
     }
   };
 
@@ -1539,6 +1597,15 @@ export default function ConfigureScreen() {
                   onPress={() => handleGenerate("scene")}
                   disabled={!configure.canPreview(wallCorners) || isGenerating}
                 />
+                {arOk && (
+                  <Button
+                    label="See it in the yard"
+                    icon="map-pin"
+                    variant="tinted"
+                    fill={compact}
+                    onPress={openArLive}
+                  />
+                )}
             </View>
           </View>
         )}
@@ -1572,6 +1639,9 @@ export default function ConfigureScreen() {
                   onPress={() => handleGenerate("scene")}
                   disabled={isGenerating}
                 />
+                {arOk && (
+                  <Button label="See it in the yard" icon="map-pin" variant="ghost" size="sm" onPress={openArLive} />
+                )}
             </View>
           )}
         </View>
