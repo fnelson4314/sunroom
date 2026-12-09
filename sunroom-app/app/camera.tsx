@@ -1524,14 +1524,6 @@ export default function CameraScreen() {
   const markerTags = points.map((_, i) =>
     wideTags ? `${i + 1} ${shortLabel(i)}` : `${i + 1}`,
   );
-  // The wall letter on each outline face, in roomOutline's face order.
-  const faceLetters = isRoofOnly
-    ? null
-    : wallCount === 3
-      ? ["A", "C", "B"]
-      : wallCount === 2
-        ? [wallLetters(wallCombo).left, wallLetters(wallCombo).right]
-        : ["B"];
   // What the finger is moving right now, for the magnifier.
   const dragAt: PlacedPoint | undefined =
     dragIndex !== null
@@ -1716,7 +1708,6 @@ export default function CameraScreen() {
               height={overlaySize.h}
               roofOnly={isRoofOnly}
               active={dragIndex !== null ? points[dragIndex] : null}
-              letters={faceLetters}
             />
           ) : (
             <GuideLines

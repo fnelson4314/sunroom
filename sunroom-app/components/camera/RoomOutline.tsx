@@ -3,11 +3,11 @@
 //
 // Restyled 2026-12-08 (the camera-points mockup): a light white wash instead of
 // a 38% blue that hazed the photo, thin white edges with a dark edge of their
-// own so they hold on light siding, softer bay lines, and the wall's letter on
-// each face. While a point is being dragged the walls it reshapes are tinted
+// own so they hold on light siding and softer bay lines. While a point is being dragged the walls it reshapes are tinted
 // blue and their edges go dashed, so the rep sees what that point moves.
+// The A/B/C letter on each face was tried and taken off (user, 2026-12-09).
 import { StyleSheet, View } from "react-native";
-import Svg, { G, Line, Polygon, Rect, Text as SvgText } from "react-native-svg";
+import Svg, { G, Line, Polygon } from "react-native-svg";
 import type { Outline, Pt } from "@/utils/captureAssist";
 
 const pts = (q: Pt[]) => q.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
@@ -24,7 +24,6 @@ export default function RoomOutline({
   height,
   roofOnly,
   active,
-  letters,
 }: {
   outline: Outline;
   width: number;
@@ -33,8 +32,6 @@ export default function RoomOutline({
   roofOnly?: boolean;
   /** The point being dragged, if any (overlay pixels). */
   active?: Pt | null;
-  /** The wall letter for each face, in outline.faces order; none to skip. */
-  letters?: string[] | null;
 }) {
   const live = outline.faces.map((f) => touches(f.poly, active));
   return (
@@ -94,23 +91,6 @@ export default function RoomOutline({
               />
             </G>
           ))}
-        {!roofOnly &&
-          letters &&
-          outline.faces.map((f, i) => {
-            if (!letters[i] || f.poly.length < 3) return null;
-            const c = {
-              x: f.poly.reduce((s, p) => s + p.x, 0) / f.poly.length,
-              y: f.poly.reduce((s, p) => s + p.y, 0) / f.poly.length,
-            };
-            return (
-              <G key={`l${i}`}>
-                <Rect x={c.x - 12} y={c.y - 11} width={24} height={22} rx={5} fill="rgba(15,18,21,0.78)" stroke="rgba(255,255,255,0.3)" strokeWidth={1} />
-                <SvgText x={c.x} y={c.y + 4.5} fill="#fff" fontSize={13} fontWeight="700" textAnchor="middle">
-                  {letters[i]}
-                </SvgText>
-              </G>
-            );
-          })}
       </Svg>
     </View>
   );
