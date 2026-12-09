@@ -96,15 +96,7 @@ assert.ok(
   camera.indexOf("const keepNorm") > camera.indexOf("const allNormPts"),
   "keep points must not widen the structure's bounding box",
 );
-// The two writes (the shared session and Configure's params), both from the
-// one cornersJson that carries _keep. Fit the Room passes its own through the
-// same finishCapture, so it is counted by the WRITES, not by every mention.
-assert.equal(
-  (camera.match(/wallCorners: cornersJson,|wall_corners: cornersJson,/g) || []).length,
-  2,
-  "both confirm writes carry _keep",
-);
-assert.match(camera, /finishCapture\(cornersJson, \{ box_x1, box_y1, box_x2, box_y2 \}, ""\)/);
+assert.equal((camera.match(/cornersJson,/g) || []).length, 2, "both confirm writes carry _keep");
 assert.match(camera, /const canKeep = isUnderExisting && readyToConfirm;/);
 
 console.log("keep + existing: offered only when traced under an existing roof; the bay bills $0");

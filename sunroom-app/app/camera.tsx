@@ -19,23 +19,10 @@ import { notice } from "@/utils/confirm";
 import { CAPTURE_CORNER_TOP_POINT } from "@/services/config";
 import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPane";
 import Icon from "@/components/ui/Icon";
-import FitRoom, { type FitStep } from "@/components/camera/FitRoom";
 import Magnifier from "@/components/camera/Magnifier";
 import PointMarkers from "@/components/camera/PointMarkers";
 import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
-import {
-  FIT_ROOM,
-  focal35FromJpeg,
-  lensFrom35,
-  newFit,
-  readFit,
-  upFromSensor,
-  type FitKind,
-  type FitState,
-  type V3,
-} from "@/utils/fitRoom";
-import { readTilt } from "@/utils/tiltSensor";
 import { pickMagnifierSide, type Side } from "@/utils/magnifier";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
@@ -45,7 +32,6 @@ import Svg, { Line as SvgLine } from "react-native-svg";
 import {
   Dimensions,
   Image,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -316,59 +302,6 @@ function buildWallCorners(
   return {
     _5pt: pts.length >= 6 ? [...five, p(5)] : five,
   };
-}
-
-// ─── Fit the Room helpers ─────────────────────────────────────────────────────
-
-// The size the design already has, so a fit on a configured design starts
-// from it rather than from 16 x 12. Inches in the configurator, feet here, to
-// the nearest half foot. undefined = nothing usable, use the defaults.
-function sizeFromDraft(
-  ds: Record<string, unknown> | null | undefined,
-  kind: FitKind,
-  combo: WallCombo,
-  roofOnly: boolean,
-): { W: number; D: number; H: number } | undefined {
-  if (!ds) return undefined;
-  const ft = (v: unknown) => {
-    const n = parseFloat(String(v ?? ""));
-    return n > 0 ? Math.round(n / 6) / 2 : null;
-  };
-  if (roofOnly) {
-    const W = ft(ds.roofOnlyWidthIn), D = ft(ds.roofOnlyDepthIn);
-    return W && D ? { W, D, H: 8 } : undefined;
-  }
-  const walls = Array.isArray(ds.walls)
-    ? (ds.walls as { id?: string; widthIn?: string; heightIn?: string }[])
-    : [];
-  const wall = (id: string) => walls.find((w) => w.id === id);
-  const H = Math.min(14, Math.max(6, ft(walls[0]?.heightIn) ?? 8));
-  if (kind === "flat") {
-    const W = ft(wall("B")?.widthIn);
-    const D = ft(wall("A")?.widthIn) ?? ft(wall("C")?.widthIn);
-    return W && D ? { W, D, H } : undefined;
-  }
-  // A corner fit's D is the LEFT wall in the photo, W the right (fitRoom.ts).
-  const [l, r] = combo === "AB" ? ["A", "B"] : ["B", "C"];
-  const D = ft(wall(l)?.widthIn), W = ft(wall(r)?.widthIn);
-  return W && D ? { W, D, H } : undefined;
-}
-
-// The lens a photo was taken with, from its own details: the native picker
-// hands them over, and on the web the file's bytes are read. null = unknown.
-async function focal35OfPhoto(
-  uri: string,
-  exif?: Record<string, unknown> | null,
-): Promise<number | null> {
-  const n = Number(exif?.FocalLenIn35mmFilm ?? exif?.FocalLengthIn35mmFormat);
-  if (n > 0) return n;
-  try {
-    const buf = await (await fetch(uri)).arrayBuffer();
-    // The details live at the front of the file.
-    return focal35FromJpeg(new Uint8Array(buf.slice(0, 262144)));
-  } catch {
-    return null;
-  }
 }
 
 // ─── Guide lines ──────────────────────────────────────────────────────────────
@@ -733,21 +666,6 @@ export default function CameraScreen() {
   // CAPTURE ASSIST (utils/captureAssist.ts): the live room outline, with a
   // switch on screen. Snapping was built, measured and REMOVED (CLAUDE.md).
   const [assistOutline, setAssistOutline] = useState(true);
-  // FIT THE ROOM (utils/fitRoom.ts, components/camera/FitRoom.tsx): "fit"
-  // shows the fit steps in place of the points, "hand" is the points screen.
-  // fitInit is what FitRoom starts from; a new key starts it afresh.
-  const [fitMode, setFitMode] = useState<"fit" | "hand">("hand");
-  const [fitInit, setFitInit] = useState<{
-    fit: FitState;
-    step: FitStep;
-    key: number;
-  } | null>(null);
-  // What the photo itself says about the lens and the tilt, read as it is
-  // taken or chosen.
-  const photoMeta = useRef<{ focal35: number | null; up: V3 | null }>({
-    focal35: null,
-    up: null,
-  });
   // KEEP regions: finished outlines, the one being traced (null = not tracing
   // one), and which vertex the finger is moving. r === -1 is the draft.
   const [keepRegions, setKeepRegions] = useState<PlacedPoint[][]>([]);
@@ -795,7 +713,6 @@ export default function CameraScreen() {
     setDraftId: setSessionDraftId,
     setLiveAuto,
     localId,
-    draftState: sessionDraftState,
   } = useDesignSession();
   const [photosOpen, setPhotosOpen] = useState(false);
 
@@ -844,19 +761,6 @@ export default function CameraScreen() {
     setTraceComplete(false);
     setKeepRegions([]);
     setKeepDraft(null);
-  };
-
-  // A saved capture made with Fit the Room carries its fit (wall_corners._fit):
-  // reopened, it comes back as that fit, ready to adjust. Anything else is
-  // hand-plotted and comes back as points.
-  const restoreFit = (wc: Record<string, unknown> | null | undefined) => {
-    const fit = FIT_ROOM ? readFit(wc?._fit) : null;
-    if (fit && fit.anchors) {
-      setFitInit({ fit, step: "place", key: Date.now() });
-      setFitMode("fit");
-    } else {
-      setFitMode("hand");
-    }
   };
 
   useEffect(() => {
@@ -920,7 +824,6 @@ export default function CameraScreen() {
             roofline: rooflineForTrace(wc),
             keep: keepFromWallCorners(wc),
           });
-        restoreFit(wc);
       } catch (e) {
         console.warn("Could not read in-session points:", e);
       }
@@ -960,7 +863,6 @@ export default function CameraScreen() {
             // records of the same fact and only one of them can be wrong.
             derivedCount = wallCountFromWallCorners(wc);
           }
-          restoreFit(wc);
         } catch (e) {
           console.warn("Could not read saved points:", e);
         }
@@ -1073,8 +975,6 @@ export default function CameraScreen() {
         const wc = meta.wall_corners ? (JSON.parse(meta.wall_corners) as Record<string, number[][]>) : null;
         const pts = pointsFromWallCorners(wc);
         if (pts.length) setSavedCapture({ pts, roofline: rooflineForTrace(wc), keep: keepFromWallCorners(wc) });
-        // A manager's edit is hand-plotted points: show them as points.
-        restoreFit(wc);
         if (meta.wall_corners)
           setSessionCapture({ wallCorners: meta.wall_corners, wallCount, wallCombo, buildType });
       } catch {
@@ -1160,34 +1060,6 @@ export default function CameraScreen() {
   };
 
   const isUnderExisting = buildType === "under_existing";
-  // Fit the Room covers the shapes whose hard points are imaginary: three walls
-  // on a flat wall (and a patio cover, the same six points) and the two-wall
-  // corner. A nook's four corners are real and easy to tap, and under an
-  // existing roof the trace still has to be drawn, so both stay on points. A
-  // watching manager sees the rep's points, never the fit steps.
-  const fitKind: FitKind = wallCount === 2 && !isRoofOnly ? "corner" : "flat";
-  const fitEligible =
-    FIT_ROOM && !watch && !isUnderExisting && (wallCount !== 1 || isRoofOnly);
-  const freshFit = (): FitState => {
-    const f = newFit(fitKind, sizeFromDraft(sessionDraftState, fitKind, wallCombo, isRoofOnly));
-    const m = photoMeta.current;
-    return {
-      ...f,
-      lens: m.focal35 ? lensFrom35(m.focal35) : f.lens,
-      lensFrom: m.focal35 ? "photo" : "typical",
-      up: m.up ?? f.up,
-      tiltFrom: m.up ? "sensor" : "level",
-    };
-  };
-  // A new photo: straight into the fit when the shape has one.
-  const beginFit = () => {
-    if (!fitEligible) {
-      setFitMode("hand");
-      return;
-    }
-    setFitInit({ fit: freshFit(), step: "size", key: Date.now() });
-    setFitMode("fit");
-  };
   // Every under-existing capture traces the roof edge after its points, 3
   // walls included (user, 2026-10-17). The renderer reads a 3-wall trace for
   // its own left-to-right line and front corners (threeWallTrace, server.js).
@@ -1258,21 +1130,9 @@ export default function CameraScreen() {
 
   const takePhoto = async () => {
     if (!cameraRef.current) return;
-    // The tilt FIRST, and before any await: on iPad Safari the permission to
-    // read it can only be asked inside this tap. Rear camera only (the sensor's
-    // axes are the device's, and only the rear lens looks out of its back), so
-    // a laptop's webcam never waits for a sensor it does not have.
-    const tilt =
-      FIT_ROOM && Platform.OS === "web" && cameraRef.current.facing() === "environment"
-        ? await readTilt()
-        : null;
     try {
-      const photo = await cameraRef.current?.takePictureAsync();
+      const photo = await cameraRef.current.takePictureAsync();
       if (photo) {
-        photoMeta.current = {
-          focal35: null,
-          up: tilt ? upFromSensor(tilt.beta, tilt.gamma, tilt.screenAngle) : null,
-        };
         setPhotoUri(photo.uri);
         // Into the shared session NOW, not at confirm: that copy is what is
         // kept on the device, so a refresh mid-plotting brings the photo back
@@ -1282,7 +1142,6 @@ export default function CameraScreen() {
         setSessionCapture(null);
         setMode("review");
         resetCapture();
-        beginFit();
         ensureLiveRow(photo.uri);
       }
     } catch (e) {
@@ -1296,23 +1155,13 @@ export default function CameraScreen() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.9,
         allowsEditing: false,
-        // The lens (Fit the Room). The web picker has no exif option and keeps
-        // the file's own bytes, which focal35OfPhoto reads instead.
-        exif: FIT_ROOM && Platform.OS !== "web",
       });
       if (!result.canceled && result.assets[0]) {
-        photoMeta.current = {
-          focal35: FIT_ROOM
-            ? await focal35OfPhoto(result.assets[0].uri, result.assets[0].exif)
-            : null,
-          up: null,
-        };
         setPhotoUri(result.assets[0].uri);
         setSessionPhoto(result.assets[0].uri); // see takePhoto
         setSessionCapture(null);
         setMode("review");
         resetCapture();
-        beginFit();
         ensureLiveRow(result.assets[0].uri);
       }
     } catch (e) {
@@ -1432,37 +1281,6 @@ export default function CameraScreen() {
       .then((shot) => { if (shot) queueCaptureShot(shot, shotDraftId); })
       .catch(() => {});
 
-    finishCapture(cornersJson, { box_x1, box_y1, box_x2, box_y2 }, "");
-  };
-
-  // Fit the Room's "Looks right": the fitted points are already 0-1 of the
-  // photo, so there is no overlay to measure. The fit rides along under _fit
-  // (nothing downstream reads it; it is for reopening) and the size goes to
-  // Configure so the walls start at the size the room was fitted at.
-  const confirmFit = (pts01: number[][], fit: FitState) => {
-    if (!photoUri) return;
-    const key = fit.kind === "flat" ? "_6pt" : "_5pt";
-    const cornersJson = JSON.stringify({ [key]: pts01, _fit: fit });
-    const xs = pts01.map(([x]) => x), ys = pts01.map(([, y]) => y);
-    finishCapture(
-      cornersJson,
-      {
-        box_x1: Math.min(...xs),
-        box_y1: Math.min(...ys),
-        box_x2: Math.max(...xs),
-        box_y2: Math.max(...ys),
-      },
-      JSON.stringify({ kind: fit.kind, W: fit.W, D: fit.D, H: fit.H }),
-    );
-  };
-
-  const finishCapture = (
-    cornersJson: string,
-    box: { box_x1: number; box_y1: number; box_x2: number; box_y2: number },
-    fitDims: string,
-  ) => {
-    if (!photoUri) return;
-    const { box_x1, box_y1, box_x2, box_y2 } = box;
     // The photo and the points go through the shared session, NOT route params
     // — on web the photo is a multi-MB data: URI and expo-router puts every
     // param in the URL. Keeping the points here too is what lets the rep walk
@@ -1499,9 +1317,6 @@ export default function CameraScreen() {
       // config (which must NOT reset just because points changed) and merges the
       // new points into it.
       draftId,
-      // Fit the Room: the size the room was fitted at, for the walls. Only on
-      // a fit, so a hand-plotted capture's URL is unchanged.
-      ...(fitDims ? { fit_dims: fitDims } : {}),
     };
     // Re-plotting an existing design: replace so we don't stack a second capture
     // screen. A brand-new capture pushes as before.
@@ -1677,53 +1492,6 @@ export default function CameraScreen() {
   }
 
   // ─── Review mode ───────────────────────────────────────────────────────────
-
-  if (fitMode === "fit" && fitInit && fitEligible && photoUri) {
-    const names = wallLetters(wallCombo);
-    return (
-      <View style={styles.container}>
-        <FitRoom
-          key={fitInit.key}
-          photoUri={photoUri}
-          photoSize={photoSize}
-          initial={fitInit.fit}
-          startStep={fitInit.step}
-          roofOnly={isRoofOnly}
-          wallNames={{ left: `Wall ${names.left}`, right: `Wall ${names.right}` }}
-          onDone={confirmFit}
-          onHand={(pts01, fit) => {
-            // Today's points screen, starting from the fitted points when there
-            // are any, so nothing the rep did is thrown away.
-            setFitInit({ fit, step: fit.anchors ? "place" : "size", key: Date.now() });
-            setFitMode("hand");
-            resetCapture();
-            setSavedCapture(pts01 ? { pts: pts01, roofline: [], keep: [] } : null);
-          }}
-          onRetake={() => {
-            setFitMode("hand");
-            setFitInit(null);
-            setMode("camera");
-            setPhotoUri(null);
-          }}
-          onLive={(pts01) =>
-            publishLive({
-              capture: (pts01 ?? []).map(([x, y]) => [
-                Math.round(x * 1000) / 1000,
-                Math.round(y * 1000) / 1000,
-              ]),
-            })
-          }
-          onAddPhotos={() => setPhotosOpen(true)}
-        />
-        <PhotosSheet
-          visible={photosOpen}
-          onClose={() => setPhotosOpen(false)}
-          sessionId={draftId || null}
-          mainPhoto={photoUri}
-        />
-      </View>
-    );
-  }
 
   // Capture assist: the room the points describe so far, redrawn on every drag.
   const outline =
@@ -2020,30 +1788,14 @@ export default function CameraScreen() {
         </View>
       </View>
 
-      {(CAPTURE_ASSIST || fitEligible) && (
+      {CAPTURE_ASSIST && (
         <View style={styles.assistBar}>
-          {fitEligible ? (
-            // Back to the fit (or a new one). The points on screen stay as
-            // they are until the fit's "Looks right" replaces them.
-            <Pressable
-              style={styles.assistSwitch}
-              onPress={() => {
-                if (!fitInit) setFitInit({ fit: freshFit(), step: "size", key: Date.now() });
-                setFitMode("fit");
-              }}
-              accessibilityRole="button"
-            >
-              <Icon name="maximize" size="sm" color="#fff" />
-              <Text style={styles.assistSwitchText}>Fit the Room instead</Text>
-            </Pressable>
-          ) : null}
-          {CAPTURE_ASSIST && outline?.issue ? (
+          {outline?.issue ? (
             <View style={[styles.keepChip, styles.assistIssue]}>
               <Icon name="alert-triangle" size="sm" color="#ffd24a" />
               <Text style={styles.keepChipText}>{outline.issue}</Text>
             </View>
           ) : null}
-          {CAPTURE_ASSIST && (
           <Pressable
             style={styles.assistSwitch}
             onPress={() => setAssistOutline(!assistOutline)}
@@ -2056,7 +1808,6 @@ export default function CameraScreen() {
               <View style={[styles.switchKnob, assistOutline && styles.switchKnobOn]} />
             </View>
           </Pressable>
-          )}
         </View>
       )}
 

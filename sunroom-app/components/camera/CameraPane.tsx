@@ -112,13 +112,6 @@ export function nextCameraId(ids: string[], activeId: string | null): string | n
 export type CameraPaneHandle = {
   takePictureAsync: () => Promise<{ uri: string } | null>;
   flip: () => void;
-  /**
-   * Which side the open camera faces, or null when the browser does not say
-   * (desktop). Fit the Room reads the tablet's tilt sensor only for the REAR
-   * camera: the sensor's axes are the device's, and only the rear lens looks
-   * out of its back.
-   */
-  facing: () => "user" | "environment" | null;
 };
 
 type Props = {
@@ -261,8 +254,6 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
     ref,
     () => ({
       flip,
-      facing: () =>
-        isWeb ? activeFacingRef.current : facing === "back" ? "environment" : "user",
       takePictureAsync: async () => {
         if (!isWeb) {
           const photo = await camRef.current?.takePictureAsync({
@@ -284,7 +275,7 @@ const CameraPane = forwardRef<CameraPaneHandle, Props>((props, ref) => {
         return { uri: canvas.toDataURL("image/jpeg", 0.9) };
       },
     }),
-    [flip, facing],
+    [flip],
   );
 
   if (!isWeb) {
