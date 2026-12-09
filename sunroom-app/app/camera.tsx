@@ -1422,10 +1422,9 @@ export default function CameraScreen() {
 
         <View style={styles.cameraFooter}>
           {/* AR CAPTURE (app/ar-capture.tsx) on an ARKit iPhone or iPad: the
-              room is measured in the yard and the points placed for the rep.
-              Not for under an existing roof or a one-wall nook, which keep
-              hand-placed points. */}
-          {arSupported && !isUnderExisting && wallCount !== 1 && (
+              room is measured in the yard and the points placed for the rep,
+              the roof's underside traced too under an existing roof. */}
+          {arSupported && (
             <Button
               label="Measure with AR"
               icon="box"
@@ -1437,7 +1436,7 @@ export default function CameraScreen() {
                     draftId,
                     preset_wall_count: String(wallCount),
                     preset_wall_combo: wallCombo ?? "",
-                    preset_roof_style: isRoofOnly ? "roof_only" : "",
+                    preset_roof_style: isRoofOnly ? "roof_only" : isUnderExisting ? "under_existing" : "",
                   },
                 })
               }

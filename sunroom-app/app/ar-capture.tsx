@@ -15,9 +15,12 @@
 // (utils/arCapture.ts), so Configure, the backend and the renderer are
 // unchanged. The measured sizes go to Configure as ar_dims.
 //
-// Under an existing roof, and a one-wall nook, stay on the camera screen: a
-// roof edge to trace and a recessed opening aren't things ARKit can place.
-// "Mark points by hand" goes there from any step.
+// Under an existing roof, after the room is placed the rep traces the roof's
+// underside wall by wall (each aim meets that wall's plane, extended upward),
+// which becomes the capture's _roofline. A one-wall nook is the opening's two
+// bottom corners and its top, aimed at the same way. Things to build around
+// (a column) are still marked on the photo afterwards, from the Photo step.
+// "Mark points by hand" goes to the camera screen from any step.
 import Button from "@/components/ui/Button";
 import FlowNav from "@/components/FlowNav";
 import Icon from "@/components/ui/Icon";
@@ -41,6 +44,11 @@ import {
   aimShapes,
   designRoom,
   designShapes,
+  topLineWorld,
+  topShapes,
+  topTap,
+  withTopHeight,
+  type TopTap,
   type ArDesign,
   arCapture,
   arRoomFromEnds,
@@ -61,19 +69,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-type ShapeKey = "flat" | "corner" | "roof";
-type Phase = "shape" | "ground" | "ends" | "adjust" | "shoot";
+type ShapeKey = "flat" | "corner" | "nook" | "roof";
+type Phase = "shape" | "ground" | "ends" | "adjust" | "top" | "shoot";
 
 const SHAPES: {
   key: ShapeKey;
   title: string;
   sub: string;
-  icon: "square" | "corner-down-right" | "umbrella";
+  icon: "square" | "corner-down-right" | "columns" | "umbrella";
   kind: ArKind;
   size: { W: number; D: number; H: number };
 }[] = [
   { key: "flat", title: "3 walls", sub: "Comes out from a flat wall of the house", icon: "square", kind: "flat", size: { W: 16, D: 12, H: 8 } },
   { key: "corner", title: "2 walls in a corner", sub: "Tucked into an inside corner of the house", icon: "corner-down-right", kind: "corner", size: { W: 14, D: 12, H: 8 } },
+  { key: "nook", title: "1 wall (nook)", sub: "Closes an opening with the house on three sides", icon: "columns", kind: "nook", size: { W: 10, D: 0, H: 8 } },
   { key: "roof", title: "Patio cover", sub: "A roof on posts, no walls", icon: "umbrella", kind: "flat", size: { W: 16, D: 12, H: 9 } },
 ];
 
@@ -158,8 +167,14 @@ export default function ArCaptureScreen() {
         ? "roof"
         : params.preset_wall_count === "2"
           ? "corner"
-          : "flat",
+          : params.preset_wall_count === "1"
+            ? "nook"
+            : "flat",
   );
+  // Under an existing roof (not for a patio cover, which IS a roof). In live
+  // mode the design's own height is drawn, so there is nothing to trace.
+  const [existingRoof, setExistingRoof] = useState(!live && params.preset_roof_style === "under_existing");
+  const underExisting = existingRoof && shape !== "roof" && !live;
   const [combo, setCombo] = useState<"AB" | "BC">(
     design ? (design.walls.some((w) => w.id === "A") ? "AB" : "BC") : params.preset_wall_combo === "AB" ? "AB" : "BC",
   );
@@ -172,6 +187,55 @@ export default function ArCaptureScreen() {
   const [firstEnd, setFirstEnd] = useState<V3 | null>(null);
   const [room, setRoom] = useState<ArRoom | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // ─── The top ───────────────────────────────────────────────────────────────
+  // Traced: under an existing roof (the roof's underside, wall by wall).
+  // Level: a nook under a new roof (the top of the opening, one height).
+  const needsTop = !live && (underExisting || shape === "nook");
+  const levelTop = shape === "nook" && !underExisting;
+  const [taps, setTaps] = useState<TopTap[]>([]);
+  const [topWall, setTopWall] = useState(0);
+  const wallCount = room ? (room.kind === "flat" ? 3 : room.kind === "corner" ? 2 : 1) : 0;
+  const wallIds: string[] =
+    shape === "nook" ? ["B"] : spec.kind === "flat" ? ["A", "B", "C"] : combo === "AB" ? ["A", "B"] : ["B", "C"];
+  /** The room as captured: its height read off the trace when there is one. */
+  const capRoom = useMemo(
+    () => (room && needsTop && !levelTop && taps.length ? withTopHeight(room, taps, false) : room),
+    [room, needsTop, levelTop, taps],
+  );
+  const topAim: TopTap | null =
+    phase === "top" && room && status?.rayOrigin && status.rayDirection
+      ? topTap(room, topWall, status.rayOrigin, status.rayDirection)
+      : null;
+  const addTap = async () => {
+    if (!room) return;
+    let t = topAim;
+    try {
+      const a = await arRef.current?.aim();
+      if (a?.origin && a.direction) t = topTap(room, topWall, a.origin, a.direction) ?? t;
+    } catch {
+      // keep the status's aim
+    }
+    if (!t) {
+      notice(
+        shape === "nook" && levelTop
+          ? "Aim the circle at the top of the opening, between its two sides."
+          : `Aim the circle at the roof's underside right above wall ${wallIds[topWall]}.`,
+      );
+      return;
+    }
+    setTaps((all) => [...all, t]);
+  };
+  const finishTop = () => {
+    if (!room || !taps.length) return;
+    if (levelTop) {
+      // The aimed height becomes the room's; the height stepper fine-tunes it.
+      setRoom(withTopHeight(room, taps, true));
+      setPhase("adjust");
+      return;
+    }
+    setPhase("shoot");
+  };
 
   // ─── Ground ────────────────────────────────────────────────────────────────
   const groundFound = !!status && status.planes > 0 && status.groundY != null && status.tracking === "normal";
@@ -218,12 +282,16 @@ export default function ArCaptureScreen() {
       return;
     }
     setRoom(design ? designRoom(r, design) : r);
-    setPhase("adjust");
+    setTaps([]);
+    setTopWall(0);
+    setPhase(needsTop && r.kind === "nook" ? "top" : "adjust");
   };
 
   const redoEnds = () => {
     setFirstEnd(null);
     setRoom(null);
+    setTaps([]);
+    setTopWall(0);
     setPhase("ends");
   };
 
@@ -231,10 +299,15 @@ export default function ArCaptureScreen() {
   // The room (or design) only changes when the rep changes it: kept apart from
   // the aim, which moves with every status, so the native view isn't handed a
   // fresh copy of the whole design eight times a second.
-  const roomShapes = useMemo(
-    () => (room ? (design ? designShapes(room, design) : outlineShapes(room)) : []),
-    [room, design],
-  );
+  const roomShapes = useMemo(() => {
+    if (!capRoom) return [];
+    if (design) return designShapes(capRoom, design);
+    const outline = outlineShapes(capRoom);
+    // The traced roof line stays on show once it is there.
+    return needsTop && !levelTop && taps.length ? [...outline, ...topShapes(capRoom, taps, -1, null)] : outline;
+  }, [capRoom, design, needsTop, levelTop, taps]);
+  const topLayer: ArShape[] =
+    phase === "top" && room ? [...outlineShapes(room), ...topShapes(room, taps, topWall, topAim)] : [];
   const aimLayer: ArShape[] = useMemo(() => {
     if (phase !== "ends") return [];
     // Before the second end the room's facing isn't known: point the hint
@@ -248,7 +321,7 @@ export default function ArCaptureScreen() {
     }
     return aimShapes(spec.kind, firstEnd, aimPoint, out, size.D);
   }, [phase, firstEnd, aimPoint, status?.position, spec.kind, size.D]);
-  const shapes = phase === "adjust" || phase === "shoot" ? roomShapes : aimLayer;
+  const shapes = phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : aimLayer;
 
   // ─── Adjust ────────────────────────────────────────────────────────────────
   const nudge = (field: "W" | "D" | "H" | "slide", by: number) => {
@@ -289,13 +362,15 @@ export default function ArCaptureScreen() {
     setSaving(true);
     try {
       const photo = await arRef.current.capture();
-      const result = arCapture(room, photo);
+      const capture = capRoom ?? room;
+      const traced = needsTop && !levelTop ? topLineWorld(capture, taps) : null;
+      const result = arCapture(capture, photo, traced ? { roofline: traced } : {});
       if ("issue" in result) {
         notice(result.issue, "Take it again");
         return;
       }
       const isRoofOnly = shape === "roof";
-      const wallCount = spec.kind === "flat" ? 3 : 2;
+      const wallCount = spec.kind === "flat" ? 3 : spec.kind === "corner" ? 2 : 1;
       const wallCombo = spec.kind === "corner" ? combo : null;
       const cornersJson = JSON.stringify(result.wallCorners);
       setSessionPhoto(photo.uri);
@@ -303,7 +378,7 @@ export default function ArCaptureScreen() {
         wallCorners: cornersJson,
         wallCount,
         wallCombo,
-        buildType: isRoofOnly ? "roof_only" : "new_roof",
+        buildType: isRoofOnly ? "roof_only" : underExisting ? "under_existing" : "new_roof",
       });
       ensureLiveRow(photo.uri);
       const configureParams = {
@@ -314,7 +389,7 @@ export default function ArCaptureScreen() {
         wall_corners: cornersJson,
         preset_wall_count: String(wallCount),
         preset_wall_combo: wallCombo ?? "",
-        preset_roof_style: isRoofOnly ? "roof_only" : "",
+        preset_roof_style: isRoofOnly ? "roof_only" : underExisting ? "under_existing" : "",
         ar_dims: JSON.stringify(result.dims),
         draftId,
       };
@@ -383,6 +458,10 @@ export default function ArCaptureScreen() {
             ? "Point at the ground where the room will go."
             : "Point at the ground where the room will go and move slowly side to side until a grid appears.";
       case "ends":
+        if (spec.kind === "nook")
+          return firstEnd
+            ? "Now aim at the bottom of the opening's other side."
+            : "Aim the circle at the bottom of one side of the opening, where the house wall meets the ground.";
         if (spec.kind === "corner")
           return firstEnd
             ? "Now aim at the bottom of the other house corner."
@@ -394,6 +473,11 @@ export default function ArCaptureScreen() {
         return live
           ? "This is the design, full size, where it will stand."
           : "This is the room, full size. Adjust it until it looks right.";
+      case "top":
+        if (levelTop) return "Aim at the top of the opening and add a point. One at each side reads it best.";
+        return topWall === 0
+          ? `Aim at the roof's underside above wall ${wallIds[0]}, starting where it meets the house. Add a point at each end of the wall and wherever the roof changes.`
+          : `Now the underside above wall ${wallIds[topWall]}. Add a point at each end and wherever the roof changes.`;
       case "shoot":
         return "Step back until the whole room is in view, hold still, and take the photo.";
     }
@@ -435,8 +519,23 @@ export default function ArCaptureScreen() {
               ))}
             </View>
           )}
+          {shape !== "roof" && (
+            <Pressable
+              onPress={() => setExistingRoof((v) => !v)}
+              style={styles.row}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: existingRoof }}
+            >
+              <Icon name={existingRoof ? "check-square" : "square"} size="md" color={existingRoof ? Colors.primary : Colors.text.tertiary} />
+              <Text style={styles.label}>Under an existing roof</Text>
+            </Pressable>
+          )}
+          {underExisting && (
+            <Text style={styles.note}>
+              You'll trace the roof's underside after placing the room. Something to build around, like a column? Mark it on the photo afterwards, from the Photo step.
+            </Text>
+          )}
           <Button label="Start" iconRight="arrow-right" size="lg" fill onPress={() => setPhase("ground")} />
-          <Text style={styles.note}>Under an existing roof, or a one-wall nook? Mark the points by hand.</Text>
         </>
       )}
 
@@ -450,7 +549,7 @@ export default function ArCaptureScreen() {
       {phase === "ends" && (
         <>
           <Button
-            label={firstEnd ? (spec.kind === "corner" ? "Set second corner" : "Set second end") : spec.kind === "corner" ? "Set first corner" : "Set first end"}
+            label={`Set ${firstEnd ? "second" : "first"} ${spec.kind === "corner" ? "corner" : spec.kind === "nook" ? "side" : "end"}`}
             icon="map-pin"
             size="lg"
             fill
@@ -461,7 +560,7 @@ export default function ArCaptureScreen() {
         </>
       )}
 
-      {(phase === "adjust" || phase === "shoot") && room && (
+      {(phase === "adjust" || phase === "top" || phase === "shoot") && room && (
         <>
           {phase === "adjust" && live && (
             <>
@@ -478,16 +577,23 @@ export default function ArCaptureScreen() {
           )}
           {phase === "adjust" && !live && (
             <>
-              {room.kind === "flat" ? (
+              {room.kind === "nook" ? (
+                <>
+                  <Text style={styles.note}>Opening {feetLabel(room.W)} wide, from the two sides you set.</Text>
+                  <Stepper label="Height of the opening" value={feetLabel(room.H)} onMinus={() => nudge("H", -STEP)} onPlus={() => nudge("H", STEP)} />
+                </>
+              ) : room.kind === "flat" ? (
                 <>
                   <Stepper label="Along the house" value={feetLabel(room.W)} onMinus={() => nudge("W", -STEP)} onPlus={() => nudge("W", STEP)} />
                   <Stepper label="Out from the house" value={feetLabel(room.D)} onMinus={() => nudge("D", -STEP)} onPlus={() => nudge("D", STEP)} />
-                  <Stepper
-                    label={shape === "roof" ? "Height at the house" : "Wall height"}
-                    value={feetLabel(room.H)}
-                    onMinus={() => nudge("H", -STEP)}
-                    onPlus={() => nudge("H", STEP)}
-                  />
+                  {!underExisting && (
+                    <Stepper
+                      label={shape === "roof" ? "Height at the house" : "Wall height"}
+                      value={feetLabel(room.H)}
+                      onMinus={() => nudge("H", -STEP)}
+                      onPlus={() => nudge("H", STEP)}
+                    />
+                  )}
                   <Stepper label="Slide along the house" value={feetLabel(Math.abs(room.slide)) + (room.slide < 0 ? " left" : room.slide > 0 ? " right" : "")} onMinus={() => nudge("slide", -STEP)} onPlus={() => nudge("slide", STEP)} minusIcon="chevron-left" plusIcon="chevron-right" />
                 </>
               ) : (
@@ -496,11 +602,66 @@ export default function ArCaptureScreen() {
                   <Text style={styles.note}>
                     Right wall {feetLabel(room.W)}: the two walls meet square between the house corners ({feetLabel(cornerSpan(room))} apart).
                   </Text>
-                  <Stepper label="Wall height" value={feetLabel(room.H)} onMinus={() => nudge("H", -STEP)} onPlus={() => nudge("H", STEP)} />
+                  {!underExisting && (
+                    <Stepper label="Wall height" value={feetLabel(room.H)} onMinus={() => nudge("H", -STEP)} onPlus={() => nudge("H", STEP)} />
+                  )}
                 </>
               )}
-              <Button label="Looks right" iconRight="arrow-right" size="lg" fill onPress={() => setPhase("shoot")} />
+              {underExisting && room.kind !== "nook" && (
+                <Text style={styles.note}>The walls' height comes from the roof, which you'll trace next.</Text>
+              )}
+              <Button
+                label="Looks right"
+                iconRight="arrow-right"
+                size="lg"
+                fill
+                onPress={() => setPhase(underExisting && room.kind !== "nook" ? "top" : "shoot")}
+              />
               <Button label="Set the ends again" variant="secondary" icon="rotate-ccw" onPress={redoEnds} />
+            </>
+          )}
+          {phase === "top" && (
+            <>
+              {!levelTop && wallCount > 1 && (
+                <View style={styles.row}>
+                  <Text style={styles.label}>Wall</Text>
+                  {wallIds.map((id, i) => (
+                    <Pressable key={id} onPress={() => setTopWall(i)} style={[styles.chip, topWall === i && styles.chipOn]}>
+                      <Text style={[styles.chipText, topWall === i && styles.chipTextOn]}>
+                        {id}
+                        {taps.some((t) => t.wall === i) ? " ✓" : ""}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              <Button label="Add point" icon="plus" size="lg" fill disabled={!topAim} onPress={addTap} />
+              <Text style={styles.note}>
+                {taps.length
+                  ? `${taps.length} point${taps.length === 1 ? "" : "s"}` +
+                    (levelTop ? `, ${feetLabel(taps.reduce((a, t) => a + t.y, 0) / taps.length)} high` : "")
+                  : "No points yet."}
+              </Text>
+              {!levelTop && topWall < wallCount - 1 ? (
+                <Button
+                  label={`Next: wall ${wallIds[topWall + 1]}`}
+                  iconRight="arrow-right"
+                  variant="secondary"
+                  disabled={!taps.some((t) => t.wall === topWall)}
+                  onPress={() => setTopWall(topWall + 1)}
+                />
+              ) : (
+                <Button label="Done" icon="check" disabled={!taps.length} onPress={finishTop} />
+              )}
+              {taps.length > 0 && (
+                <Button label="Undo last point" variant="secondary" icon="rotate-ccw" onPress={() => setTaps((all) => all.slice(0, -1))} />
+              )}
+              <Button
+                label={room.kind === "nook" ? "Set the sides again" : "Back to adjust"}
+                variant="secondary"
+                icon="arrow-left"
+                onPress={() => (room.kind === "nook" ? redoEnds() : setPhase("adjust"))}
+              />
             </>
           )}
           {phase === "shoot" && (
@@ -516,7 +677,12 @@ export default function ArCaptureScreen() {
                 disabled={!status?.inView || status.tracking !== "normal"}
                 onPress={takePhoto}
               />
-              <Button label={live ? "Back" : "Back to adjust"} variant="secondary" icon="arrow-left" onPress={() => setPhase("adjust")} />
+              <Button
+                label={live ? "Back" : underExisting ? "Back to the roof" : "Back to adjust"}
+                variant="secondary"
+                icon="arrow-left"
+                onPress={() => setPhase(underExisting ? "top" : "adjust")}
+              />
             </>
           )}
         </>
@@ -551,9 +717,9 @@ export default function ArCaptureScreen() {
             <Text style={styles.stageText}>Measure the room in the yard with the camera.</Text>
           </View>
         )}
-        {phase === "ends" && (
+        {(phase === "ends" || phase === "top") && (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centered]}>
-            <View style={[styles.reticle, aimPoint ? styles.reticleOn : null]}>
+            <View style={[styles.reticle, (phase === "top" ? topAim : aimPoint) ? styles.reticleOn : null]}>
               <View style={styles.reticleDot} />
             </View>
           </View>

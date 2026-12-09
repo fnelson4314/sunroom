@@ -230,8 +230,119 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const croom = A.arRoomFromEnds("corner", [0, 0, 0], [6, 0, 0], [3, 1.5, 6], { W: 12, D: 16, H: 8 });
   assert.ok(A.shapePoints(A.designShapes(croom, corner)).every((p) => p.every(Number.isFinite)));
 
-  assert.ok("issue" in A.arDesignFrom({ ...src, roofStyle: "under_existing" }));
-  assert.ok("issue" in A.arDesignFrom({ ...src, numberOfWalls: 1 }));
+  // Under an existing roof: the walls, and no new roof over them.
+  const ue = A.arDesignFrom({ ...src, roofStyle: "under_existing" });
+  assert.equal(ue.roof, "none");
+  const ueTop = Math.max(...A.shapePoints(A.designShapes(room, ue)).map((p) => p[1]));
+  assert.ok(Math.abs(ueTop - 8 * FT) < 1e-9, "under an existing roof nothing stands above the walls");
+  // A nook: the one wall, B.
+  const nook = A.arDesignFrom({ ...src, numberOfWalls: 1 });
+  assert.deepEqual([nook.kind, nook.W, nook.H, nook.roof, nook.walls.map((w) => w.id).join("")], ["nook", 16, 8, "none", "B"]);
+  assert.equal(A.designShapes(room, nook).filter((x) => x.kind === "fill" && x.opacity < 0.5).length > 0, true);
 }
 
-console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js, sizes reach Configure");
+// ── A one-wall nook: the opening's four corners, key "B" ─────────────────────
+{
+  const W = 10, H = 8;
+  const P = (x, y, z) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; };
+  const L = P(0, 0, 0), R = P(W, 0, 0);
+  const eye = P(3, 5.3, 26);
+  const room0 = A.arRoomFromEnds("nook", R, L, eye, { W: 12, D: 0, H: 7 });
+  assert.equal(room0.kind, "nook");
+  assert.ok(Math.abs(room0.W - W) < 1 / 48);
+  // The top of the opening, aimed at from where the rep stands: two aims, a
+  // hair apart in height, read as one level top.
+  const aims = [P(2, 8.02, 0), P(8, 7.98, 0)].map((T) => A.topTap(room0, 0, eye, nrm(sub(T, eye))));
+  aims.forEach((t) => assert.ok(t && t.wall === 0, "the aim meets the opening"));
+  assert.ok(Math.abs(aims[0].u - 0.2) < 1e-9 && Math.abs(aims[0].y - 8.02) < 1e-9, "the aim is read back exactly");
+  const room = { ...A.withTopHeight({ ...room0, W }, aims, true) };
+  assert.ok(Math.abs(room.H - H) < 1e-9, `the level top is the mean of the aims (${room.H})`);
+  const truth = [P(0, H, 0), P(W, H, 0), P(W, 0, 0), P(0, 0, 0)];
+  const cam = arCamera({ eye, target: P(5, 4, 0), orientation: "right" });
+  const out = A.arCapture(room, cam.info);
+  assert.ok(!out.issue, out.issue);
+  assert.equal(out.wallCorners._6pt ?? out.wallCorners._5pt, undefined);
+  const pts = out.wallCorners.B;
+  assert.equal(pts.length, 4);
+  pts.forEach((p, i) => close({ x: p[0] * cam.width, y: p[1] * cam.height }, cam.upright(truth[i]), 1e-6, `nook point ${i}`));
+  const sol = quiet(() => pnp.solveCameraFlatAutoHeight(pts, { wallW_C: W, wallW_B: 0, wallH: H }, cam.width, cam.height));
+  assert.equal(sol.solvedHeight, H, "the renderer's flat solve finds the same height");
+  assert.ok(sol.meanReprojErr < 1.5, `nook: the renderer's camera reprojects within 1.5px (${sol.meanReprojErr})`);
+  assert.deepEqual(A.wallSizesFromAr(out.dims, { roofOnly: false, combo: null }).walls, [{ id: "B", widthIn: "120", heightIn: "96" }]);
+  assert.deepEqual(A.readArDims(JSON.stringify(out.dims)), out.dims);
+}
+
+// ── Under an existing roof: the underside traced wall by wall ────────────────
+{
+  const W = 16, D = 12;
+  const P = (x, y, z) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; };
+  // A studio roof whose underside is 9 ft at the house and 8 ft at the front.
+  const under = (z) => 9 - z / D;
+  const eye = P(9, 5.4, 34);
+  const room0 = A.arRoomFromEnds("flat", P(0, 0, 0), P(W, 0, 0), eye, { W: 14, D, H: 8 });
+  const sized = { ...room0, W, D };
+  // Wall by wall, as the rep goes: A from the house out, B, then C back in.
+  const aimAt = [
+    [0, P(0, under(0), 0)], [0, P(0, under(D), D)],
+    [1, P(8, under(D), D)],
+    [2, P(W, under(D), D)], [2, P(W, under(0), 0)],
+  ];
+  const taps = aimAt.map(([wall, T]) => A.topTap(sized, wall, eye, nrm(sub(T, eye))));
+  taps.forEach((t, i) => assert.ok(t, `tap ${i} meets its wall`));
+  assert.deepEqual(taps.map((t) => Math.round(t.u * 1e6) / 1e6), [0, 1, 0.5, 0, 1]);
+  assert.equal(A.topTap(sized, 1, eye, nrm(sub(P(-6, 8, D), eye))), null, "aimed past the end of the wall: no point");
+  // Tapped out of order, the line still runs round the walls.
+  const chain = A.topChain(sized, [taps[2], taps[4], taps[0], taps[3], taps[1]]);
+  const want = [[0, 9, 0], [0, 8, D], [8, 8, D], [W, 8, D], [W, 9, 0]];
+  assert.equal(chain.points.length, want.length);
+  chain.points.forEach((p, i) => assert.ok(Math.hypot(...sub(p, want[i])) < 1e-6, `trace point ${i}: ${p}`));
+  const room = A.withTopHeight(sized, taps, false);
+  assert.ok(Math.abs(room.H - 9) < 1e-9, "the walls meet the house at the roof's underside");
+  // Fewer taps: the joins still get a point (the renderer looks for the
+  // front corners' tops there), at the height between the taps beside them.
+  const two = A.topChain(sized, [taps[0], taps[4]]);
+  assert.equal(two.points.length, 4);
+  assert.ok(two.points.slice(1, 3).every((p) => Math.abs(p[1] - 9) < 1e-9));
+
+  const cam = arCamera({ eye, target: P(8, 4, 3), orientation: "up" });
+  const out = A.arCapture(room, cam.info, { roofline: A.topLineWorld(room, taps) });
+  assert.ok(!out.issue, out.issue);
+  const pts = out.wallCorners._6pt;
+  const line = out.wallCorners._roofline;
+  assert.equal(line.length, 5);
+  assert.deepEqual(line[0], pts[0], "the trace starts at Top A, as on the camera screen");
+  assert.deepEqual(line[4], pts[1], "and ends at Top C");
+  [P(0, 8, D), P(8, 8, D), P(W, 8, D)].forEach((X, i) =>
+    close({ x: line[i + 1][0] * cam.width, y: line[i + 1][1] * cam.height }, cam.upright(X), 1e-6, `roofline ${i + 1}`));
+  assert.equal(out.dims.H, 9);
+  const sol = quiet(() => pnp.solveCameraThreeWall(pts, { wallW_B: D, wallW_C: W, wallH: 9 }, cam.width, cam.height));
+  assert.ok(quiet(() => pnp.reprojectionError(sol)) < 1.5, "under existing: the renderer's camera reprojects within 1.5px");
+}
+
+// ── Two walls in a corner under an existing roof: the trace's join is the
+// near corner's top, which the renderer uses as a sixth solve point ──────────
+{
+  const W = 14, D = 10;
+  const P = (x, y, z) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; };
+  const eye = P(11, 5.4, 32);
+  const room = A.withCornerDepth(A.arRoomFromEnds("corner", P(0, 0, 0), P(W, 0, D), eye, { W: 12, D: 12, H: 8 }), D);
+  const taps = [[0, P(0, 8.5, 0)], [0, P(0, 8.5, 6)], [1, P(7, 8.5, D)], [1, P(W, 8.5, D)]]
+    .map(([wall, T]) => A.topTap(room, wall, eye, nrm(sub(T, eye))));
+  taps.forEach((t, i) => assert.ok(t, `corner tap ${i}`));
+  const r2 = A.withTopHeight(room, taps, false);
+  assert.ok(Math.abs(r2.H - 8.5) < 1e-9);
+  const cam = arCamera({ eye, target: P(5, 3, 3), orientation: "right" });
+  const out = A.arCapture(r2, cam.info, { roofline: A.topLineWorld(r2, taps) });
+  assert.ok(!out.issue, out.issue);
+  const pts = out.wallCorners._5pt;
+  const line = out.wallCorners._roofline;
+  // The renderer's rule (server.js solveScene): the trace vertex nearest in x
+  // to the ground corner, within 0.08 of the photo, is that corner's top.
+  const near = line.reduce((b, v) => (Math.abs(v[0] - pts[4][0]) < Math.abs(b[0] - pts[4][0]) ? v : b));
+  assert.ok(Math.abs(near[0] - pts[4][0]) < 0.08, "a trace point sits over the near corner");
+  close({ x: near[0] * cam.width, y: near[1] * cam.height }, cam.upright(P(0, 8.5, D)), 1e-6, "and it is that corner's top");
+  const sol = quiet(() => pnp.solveCamera([...pts, near], { wallW_B: D, wallW_C: W, wallH: 8.5 }, cam.width, cam.height));
+  assert.ok(quiet(() => pnp.reprojectionError(sol)) < 1.5, "corner under existing: reprojects within 1.5px with the sixth point");
+}
+
+console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js (flat, corner, nook, under an existing roof), sizes reach Configure");

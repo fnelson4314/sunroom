@@ -29,8 +29,11 @@ export type Pt = { x: number; y: number };
  *         solver's _6pt capture.
  * corner: two walls tucked into an inside corner of the house; the two ends
  *         meet real house corners. The solver's _5pt capture.
+ * nook:   one wall closing a recessed opening (house on three sides); the two
+ *         ends are the bottoms of the opening's sides. The solver's flat
+ *         four-point capture, key "B".
  */
-export type ArKind = "flat" | "corner";
+export type ArKind = "flat" | "corner" | "nook";
 
 /** Metres in a foot. */
 export const FT = 0.3048;
@@ -130,6 +133,7 @@ export function arRoomFromEnds(
     out = scale(out, -1);
   }
   const c = groundFeet(L, R);
+  if (kind === "nook") return { kind, ends: [L, R], out, W: roundFeet(c), D: 0, H: size.H, slide: 0 };
   if (kind === "flat") {
     return { kind, ends: [L, R], out, W: roundFeet(c), D: size.D, H: size.H, slide: 0 };
   }
@@ -163,7 +167,7 @@ export function withCornerDepth(r: ArRoom, D: number): ArRoom {
 /** The room's frame: origin on the ground at the left end, x along, y up, z out. */
 function frame(r: ArRoom) {
   const [L, R] = r.ends;
-  if (r.kind === "flat") {
+  if (r.kind !== "corner") {
     const x = unit(flat(minus(R, L)));
     return { O: plus(L, scale(x, r.slide * FT)), x, z: r.out };
   }
@@ -198,6 +202,7 @@ export function roomToWorld(r: ArRoom, p: V3): V3 {
  */
 export function roomCornersFt(r: ArRoom): V3[] {
   const { W, D, H } = r;
+  if (r.kind === "nook") return [[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0]];
   if (r.kind === "flat") {
     return [[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0], [W, 0, D], [0, 0, D]];
   }
@@ -207,6 +212,7 @@ export function roomCornersFt(r: ArRoom): V3[] {
 /** Each wall as [top-a, top-b, bottom-b, bottom-a], in the room's frame, feet. */
 export function roomWallsFt(r: ArRoom): V3[][] {
   const { W, D, H } = r;
+  if (r.kind === "nook") return [[[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0]]];
   if (r.kind === "flat") {
     return [
       [[0, H, 0], [0, H, D], [0, 0, D], [0, 0, 0]],
@@ -380,7 +386,11 @@ const EDGE = 0.02;
  * The capture from the room and the camera at the shutter, or a reason in the
  * rep's words when there isn't one.
  */
-export function arCapture(r: ArRoom, cam: ArCameraInfo): ArCaptureResult | { issue: string } {
+export function arCapture(
+  r: ArRoom,
+  cam: ArCameraInfo,
+  opts: { roofline?: V3[] } = {},
+): ArCaptureResult | { issue: string } {
   const pts: number[][] = [];
   for (const c of roomCornersFt(r)) {
     const p = projectToPhoto(cam, roomToWorld(r, c));
@@ -390,9 +400,27 @@ export function arCapture(r: ArRoom, cam: ArCameraInfo): ArCaptureResult | { iss
       return { issue: "Part of the room was outside the photo. Step back or turn so the whole room is in view." };
     pts.push(n.map((v) => Math.min(1, Math.max(0, v))));
   }
+  // Under an existing roof: the traced underside, as the camera screen stores
+  // it ([Top A, ...taps, Top C], 0-1 of the photo). Its ends ARE the first two
+  // points, as on the camera screen. The roof edge may run a little past the
+  // photo's edge; it is clamped like the corners, with more room.
+  let roofline: number[][] | null = null;
+  if (opts.roofline && opts.roofline.length >= 2) {
+    const inner: number[][] = [];
+    for (const X of opts.roofline.slice(1, -1)) {
+      const p = projectToPhoto(cam, X);
+      if (!p) return { issue: "Part of the roof edge was behind the camera. Step back so the whole room is in view." };
+      const n = [p.x / cam.width, p.y / cam.height];
+      if (n.some((v) => v < -0.1 || v > 1.1))
+        return { issue: "Part of the roof edge was outside the photo. Step back or turn so it is in view." };
+      inner.push(n.map((v) => Math.min(1, Math.max(0, v))));
+    }
+    roofline = [pts[0], ...inner, pts[1]];
+  }
   const h = cameraHeightFt(cam, r);
   if (h < 1 || h > 40)
     return { issue: "The ground was lost. Point at the ground, wait for the grid, and set the ends again." };
+  // The box is the structure's points only, as on the camera screen.
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
   const W = roundFeet(r.W);
@@ -400,7 +428,8 @@ export function arCapture(r: ArRoom, cam: ArCameraInfo): ArCaptureResult | { iss
   const H = roundFeet(r.H);
   return {
     wallCorners: {
-      [r.kind === "flat" ? "_6pt" : "_5pt"]: pts,
+      [r.kind === "flat" ? "_6pt" : r.kind === "corner" ? "_5pt" : "B"]: pts,
+      ...(roofline ? { _roofline: roofline } : {}),
       _ar: {
         v: 1,
         kind: r.kind,
@@ -418,6 +447,7 @@ export function arCapture(r: ArRoom, cam: ArCameraInfo): ArCaptureResult | { iss
           orientation: cam.orientation,
         },
         corners: roomCornersFt(r).map((c) => roomToWorld(r, c)),
+        ...(opts.roofline ? { roofline: opts.roofline } : {}),
       },
     },
     box: {
@@ -428,6 +458,159 @@ export function arCapture(r: ArRoom, cam: ArCameraInfo): ArCaptureResult | { iss
     },
     dims: { kind: r.kind, W, D, H },
   };
+}
+
+// ─── The top: a roof edge traced above the walls, or a nook's opening ────────
+//
+// Under an existing roof the walls stop at the roof's underside, and on the
+// camera screen the rep traces that line on the photo. Here the rep aims the
+// centre circle at the underside, wall by wall. A point in the air can't be
+// found by ARKit (there is no surface there), but the wall it sits above is
+// known: the aim ray meets that wall's plane, extended upward, at exactly the
+// point aimed at. The same goes for the top of a nook's opening.
+
+/**
+ * One aimed point on the top edge, feet: which wall (roomWallsFt order) it is
+ * above, how far along that wall (0 = the end nearer the left house end, 1 =
+ * the other), and its height above the ground. Kept per wall rather than as a
+ * point, so it stays on its wall if the room is resized afterwards.
+ */
+export type TopTap = { wall: number; u: number; y: number };
+
+/** A world point (metres) in the room's own frame (feet). */
+export function worldToRoom(r: ArRoom, P: V3): V3 {
+  const f = frame(r);
+  const d = minus(P, f.O);
+  return [dot(d, f.x) / FT, d[1] / FT, dot(d, f.z) / FT];
+}
+
+/** Each wall's run on the ground, from its first end to its second, as (x, z) feet. */
+export function wallRuns(r: ArRoom): [[number, number], [number, number]][] {
+  return roomWallsFt(r).map((q) => [
+    [q[0][0], q[0][2]],
+    [q[1][0], q[1][2]],
+  ]);
+}
+
+/**
+ * Where the aim ray (world origin, direction) meets wall `wall`'s plane, or
+ * null when it misses the wall (aimed past either end, or behind the device)
+ * or lands somewhere a roof edge can't be (under 3 ft, over 30 ft).
+ */
+export function topTap(r: ArRoom, wall: number, origin: V3, dir: V3): TopTap | null {
+  const run = wallRuns(r)[wall];
+  if (!run) return null;
+  const f = frame(r);
+  const o = worldToRoom(r, origin);
+  const d: V3 = [dot(dir, f.x), dir[1], dot(dir, f.z)];
+  const [a, b] = run;
+  const e = [b[0] - a[0], b[1] - a[1]];
+  // o + t d = a + u e, in x and z.
+  const det = d[0] * -e[1] - d[2] * -e[0];
+  if (Math.abs(det) < 1e-9) return null;
+  const rx = a[0] - o[0];
+  const rz = a[1] - o[2];
+  const t = (rx * -e[1] - rz * -e[0]) / det;
+  const u = (d[0] * rz - d[2] * rx) / det;
+  if (t <= 0 || u < -0.15 || u > 1.15) return null;
+  const y = o[1] + t * d[1];
+  if (!(y >= 3 && y <= 30)) return null;
+  return { wall, u: Math.min(1, Math.max(0, u)), y };
+}
+
+/**
+ * The top edge from its taps: a point at each house end, at every join of two
+ * walls (where the renderer looks for the front corners' tops) and at every
+ * tap, in order round the walls, room feet. Between taps the height runs
+ * straight; past the first and last it stays level. `ends` are the heights at
+ * the two house ends (Top A and Top C on the camera screen). Null with no taps.
+ */
+export function topChain(r: ArRoom, taps: TopTap[]): { points: V3[]; ends: [number, number] } | null {
+  if (!taps.length) return null;
+  const runs = wallRuns(r);
+  const lens = runs.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const start: number[] = [];
+  lens.reduce((acc, l, i) => ((start[i] = acc), acc + l), 0);
+  const total = lens.reduce((a, b) => a + b, 0);
+  const sOf = (t: TopTap) => (start[t.wall] ?? 0) + t.u * (lens[t.wall] ?? 0);
+  const samples = taps
+    .filter((t) => t.wall < runs.length)
+    .map((t) => ({ s: sOf(t), y: t.y }))
+    .sort((p, q) => p.s - q.s);
+  if (!samples.length) return null;
+  const yAt = (s: number) => {
+    if (s <= samples[0].s) return samples[0].y;
+    for (let i = 1; i < samples.length; i++) {
+      const [p, q] = [samples[i - 1], samples[i]];
+      if (s <= q.s) return q.s > p.s ? p.y + ((q.y - p.y) * (s - p.s)) / (q.s - p.s) : q.y;
+    }
+    return samples[samples.length - 1].y;
+  };
+  const at = (s: number): V3 => {
+    let i = 0;
+    while (i < runs.length - 1 && s > start[i] + lens[i]) i++;
+    const u = lens[i] ? Math.min(1, Math.max(0, (s - start[i]) / lens[i])) : 0;
+    const [a, b] = runs[i];
+    return [a[0] + (b[0] - a[0]) * u, yAt(s), a[1] + (b[1] - a[1]) * u];
+  };
+  const NEAR = 0.25;
+  const marks = [0, total, ...samples.map((p) => p.s)];
+  for (let i = 1; i < runs.length; i++)
+    if (!samples.some((p) => Math.abs(p.s - start[i]) < NEAR)) marks.push(start[i]);
+  const ss = marks
+    .map((s) => Math.min(total, Math.max(0, s)))
+    .sort((a, b) => a - b)
+    .filter((s, i, all) => i === 0 || s - all[i - 1] > 1e-6);
+  return { points: ss.map(at), ends: [yAt(0), yAt(total)] };
+}
+
+/**
+ * The room with its height read off the traced top: the walls' height at the
+ * house is the mean of the two house ends (the camera screen's Top A and Top C
+ * share one height in the solve, too). A nook's level top: the mean of its taps.
+ */
+export function withTopHeight(r: ArRoom, taps: TopTap[], level: boolean): ArRoom {
+  if (!taps.length) return r;
+  if (level) return { ...r, H: taps.reduce((a, t) => a + t.y, 0) / taps.length };
+  const chain = topChain(r, taps);
+  return chain ? { ...r, H: (chain.ends[0] + chain.ends[1]) / 2 } : r;
+}
+
+/** The traced top in ARKit world metres, for arCapture's roofline. */
+export function topLineWorld(r: ArRoom, taps: TopTap[]): V3[] | null {
+  const chain = topChain(r, taps);
+  return chain ? chain.points.map((p) => roomToWorld(r, p)) : null;
+}
+
+const ROOFLINE = "#f2994a";
+
+/**
+ * The trace step: the wall being traced lit up, the line so far in orange,
+ * and a cross where the circle is aiming on that wall.
+ */
+export function topShapes(r: ArRoom, taps: TopTap[], wall: number, aim: TopTap | null): ArShape[] {
+  const w = (p: V3) => roomToWorld(r, p);
+  const shapes: ArShape[] = [];
+  const quad = roomWallsFt(r)[wall];
+  if (quad) shapes.push({ kind: "fill", points: quad.map(w), color: ACCENT, opacity: 0.3 });
+  const chain = topChain(r, taps);
+  if (chain && chain.points.length >= 2)
+    shapes.push({ kind: "line", points: chain.points.map(w), color: ROOFLINE, width: 0.03 });
+  const run = wallRuns(r);
+  const dotAt = (t: TopTap, color: string, size: number): ArShape[] => {
+    const [a, b] = run[t.wall];
+    const x = a[0] + (b[0] - a[0]) * t.u;
+    const z = a[1] + (b[1] - a[1]) * t.u;
+    const ax = (b[0] - a[0]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+    const az = (b[1] - a[1]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+    return [
+      { kind: "line", points: [w([x - ax * size, t.y, z - az * size]), w([x + ax * size, t.y, z + az * size])], color, width: 0.025 },
+      { kind: "line", points: [w([x, t.y - size, z]), w([x, t.y + size, z])], color, width: 0.025 },
+    ];
+  };
+  for (const t of taps) shapes.push(...dotAt(t, ROOFLINE, 0.4));
+  if (aim) shapes.push(...dotAt(aim, OUTLINE, 0.6));
+  return shapes;
 }
 
 // ─── Configure ───────────────────────────────────────────────────────────────
@@ -447,6 +630,7 @@ export function wallSizesFromAr(
 ): { walls: { id: "A" | "B" | "C"; widthIn: string; heightIn: string }[]; roofOnly?: { widthIn: string; depthIn: string } } {
   const inch = (ft: number) => String(Math.round(ft * 12));
   if (opts.roofOnly) return { walls: [], roofOnly: { widthIn: inch(dims.W), depthIn: inch(dims.D) } };
+  if (dims.kind === "nook") return { walls: [{ id: "B", widthIn: inch(dims.W), heightIn: inch(dims.H) }] };
   const pairs: ["A" | "B" | "C", number][] =
     dims.kind === "flat"
       ? [["A", dims.D], ["B", dims.W], ["C", dims.D]]
@@ -462,7 +646,8 @@ export function readArDims(raw: string | undefined | null): { kind: ArKind; W: n
   try {
     const d = JSON.parse(raw);
     const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 200;
-    if ((d?.kind !== "flat" && d?.kind !== "corner") || !ok(d.W) || !ok(d.D) || !ok(d.H)) return null;
+    const kindOk = d?.kind === "flat" || d?.kind === "corner" || d?.kind === "nook";
+    if (!kindOk || !ok(d.W) || !(d.kind === "nook" ? d.D === 0 || ok(d.D) : ok(d.D)) || !ok(d.H)) return null;
     return { kind: d.kind, W: d.W, D: d.D, H: d.H };
   } catch {
     return null;
@@ -497,7 +682,8 @@ export type ArDesign = {
   D: number;
   H: number;
   frame: string;
-  roof: "studio" | "gable";
+  /** none: under an existing roof, or a nook (the house is the roof). */
+  roof: "studio" | "gable" | "none";
   roofOnly: boolean;
   walls: ArDesignWall[];
 };
@@ -528,8 +714,8 @@ export type ArDesignSource = {
 const FRAME_HEX = { white: "#f2f2ee", tan: "#c9b48e", bronze: "#4b3a2b" } as const;
 
 /**
- * The design to draw, or a reason it can't be: under an existing roof and a
- * one-wall nook aren't drawn (they aren't placed in AR either).
+ * The design to draw, or a reason it can't be. Under an existing roof the
+ * walls are drawn without a roof: the house's own is already there.
  */
 export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
   const num = (v: string | undefined, fallback: number) => {
@@ -537,7 +723,6 @@ export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
   const frame = FRAME_HEX[s.wallColor ?? "white"];
-  if (s.roofStyle === "under_existing") return { issue: "A room under an existing roof can't be shown in the yard yet." };
   if (s.roofStyle === "roof_only") {
     return {
       kind: "flat",
@@ -550,9 +735,11 @@ export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
       walls: [],
     };
   }
-  if (s.numberOfWalls !== 2 && s.numberOfWalls !== 3) return { issue: "A one-wall room can't be shown in the yard yet." };
+  if (s.numberOfWalls !== 1 && s.numberOfWalls !== 2 && s.numberOfWalls !== 3)
+    return { issue: "Choose how many walls first." };
+  const existing = s.roofStyle === "under_existing";
   const ids: ("A" | "B" | "C")[] =
-    s.numberOfWalls === 3 ? ["A", "B", "C"] : s.wallCombo === "AB" ? ["A", "B"] : ["B", "C"];
+    s.numberOfWalls === 1 ? ["B"] : s.numberOfWalls === 3 ? ["A", "B", "C"] : s.wallCombo === "AB" ? ["A", "B"] : ["B", "C"];
   const kneeDefault = num(s.defaultKneewallHeightIn, 0);
   const walls: ArDesignWall[] = ids.map((id) => {
     const w = s.walls.find((x) => x.id === id);
@@ -577,14 +764,20 @@ export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
   const byId = (id: "A" | "B" | "C") => num(s.walls.find((x) => x.id === id)?.widthIn, 144) / 12;
   const H = num(s.walls.find((x) => x.id === ids[0])?.heightIn, 96) / 12;
   // Which size is which: the same pairs as wallSizesFromAr, the other way.
+  if (s.numberOfWalls === 1) return { kind: "nook", W: byId("B"), D: 0, H, frame, roof: "none", roofOnly: false, walls };
   if (s.numberOfWalls === 3)
-    return { kind: "flat", W: byId("B"), D: byId("A"), H, frame, roof: s.roofStyle === "gable" ? "gable" : "studio", roofOnly: false, walls };
-  return { kind: "corner", W: byId(ids[1]), D: byId(ids[0]), H, frame, roof: "studio", roofOnly: false, walls };
+    return {
+      kind: "flat", W: byId("B"), D: byId("A"), H, frame,
+      roof: existing ? "none" : s.roofStyle === "gable" ? "gable" : "studio",
+      roofOnly: false, walls,
+    };
+  return { kind: "corner", W: byId(ids[1]), D: byId(ids[0]), H, frame, roof: existing ? "none" : "studio", roofOnly: false, walls };
 }
 
 /** The design's room on the ends the rep set (same ends, out and slide; the design's sizes). */
 export function designRoom(r: ArRoom, d: ArDesign): ArRoom {
   if (r.kind === "corner" && d.kind === "corner") return withCornerDepth({ ...r, H: d.H }, d.D);
+  if (d.kind === "nook") return { ...r, kind: "nook", W: d.W, D: 0, H: d.H, slide: 0 };
   return { ...r, kind: d.kind, W: d.W, D: d.D, H: d.H };
 }
 
@@ -659,6 +852,7 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
   }
 
   // Roof, with a foot of overhang past the walls.
+  if (d.roof === "none") return shapes;
   const o = 1;
   const roof = (pts: V3[]) => {
     shapes.push({ kind: "fill", points: pts.map(w), color: ROOF, opacity: 0.85 });
