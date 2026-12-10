@@ -191,6 +191,27 @@ EAS Update; native-module changes need a new build and Apple review. Old app
 versions stay in reps' hands, so the backend must keep answering the previous
 version. Surface Pro reps cannot run an iPad app and stay on the web.
 
+**AR "See it in the yard" (2026-12-10).** `utils/arCapture.ts` `designShapes`
+draws the configured design in ARKit as fills and tubes
+(`modules/sightline-ar/ios/SightlineArView.swift`), matched to the 3D view:
+every unit's kneewall, transom and opening, the gable or wings where
+scene.html puts them, its shingle roof, fascia, overhangs and default pitches.
+The AR view draws unlit, so the light is baked into each face's colour
+(`shadeHex`). A fill marked `solid` hides what is behind it (builds from
+2026-12-10; older ones draw every fill see-through). The browser's fake AR
+draws nothing, so to SEE it: `node scripts/ar-design-preview.mjs <outdir>
+[case,...] --ref` renders the drawing the way the native view does, and with
+`--ref` the 3D view from the same spots, for every room type.
+
+**An update only reaches builds with the same native code.** The runtime
+version is a fingerprint of the native project, the AR module's Swift
+included, so `npm run update` after a Swift change publishes to a runtime no
+installed build has. To get JS to an older build, publish with that build's
+Swift: `git checkout <build commit> -- modules/sightline-ar/ios`, `npm run
+update`, `git checkout HEAD -- modules/sightline-ar/ios` (check with
+`npx @expo/fingerprint fingerprint:generate --platform ios`). The JS must
+then only read what the old native side has (optional fields, as `localAim`).
+
 ### QA PASS 2026-10-29: 17 bugs fixed, and the rules they leave behind
 
 Full write-up, with repro steps and line refs: `docs/QA_ADVERSARIAL_2026-10-29.md`.
