@@ -58,7 +58,11 @@ import {
   feetLabel,
   outlineShapes,
   aimReach,
-  cornerRoomThrough,
+  cornerArcShapes,
+  cornerRoomAimed,
+  cornerSide,
+  cornerWorld,
+  groundFeet,
   groundPoint,
   guideShapes,
   pinShapes,
@@ -311,6 +315,7 @@ export default function ArCaptureScreen() {
     setRoom(design ? designRoom(r, design) : r);
     setTaps([]);
     setTopWall(0);
+    side.current = 1;
     setPhase(
       needsTop && r.kind === "nook" ? "top" : live || r.kind === "nook" ? "adjust" : r.kind === "corner" ? "corner" : "front",
     );
@@ -319,14 +324,19 @@ export default function ArCaptureScreen() {
   // The room as it would be with the circle at `p` (see Phase), or null when
   // that is no room (a corner on top of an end, an end past the other).
   const [reaim, setReaim] = useState<0 | 1>(0);
-  const placeAt = (r: ArRoom, p: V3): ArRoom | null =>
-    phase === "end"
-      ? withEndAt(r, reaim, p)
-      : r.kind === "corner"
-        ? cornerRoomThrough(r, p)
-        : r.kind === "flat"
-          ? withFrontAt(r, p)
-          : r;
+  // Which side of the two ends the corner is going (utils/arCapture
+  // cornerSide): held while the aim wanders back and forth over the line
+  // between them, so the room doesn't flip round. Starts on the rep's side
+  // each time the corner is set.
+  const side = useRef<1 | -1>(1);
+  const placeAt = (r: ArRoom, p: V3): ArRoom | null => {
+    if (phase === "end") return withEndAt(r, reaim, p);
+    if (r.kind === "corner") {
+      side.current = cornerSide(r, p, side.current);
+      return cornerRoomAimed(r, p, side.current);
+    }
+    return r.kind === "flat" ? withFrontAt(r, p) : r;
+  };
   const setLast = async () => {
     if (!room) return;
     const p = await freshPoint();
@@ -345,6 +355,10 @@ export default function ArCaptureScreen() {
     }
     setRoom(next);
     setPhase("adjust");
+  };
+  const setCornerAgain = () => {
+    side.current = 1;
+    setPhase("corner");
   };
   const moveEnd = (which: 0 | 1) => {
     setReaim(which);
@@ -387,12 +401,27 @@ export default function ArCaptureScreen() {
     return aimShapes(spec.kind, firstEnd, aimPoint, out, size.D);
   }, [phase, firstEnd, aimPoint, status?.position, spec.kind, size.D]);
   const placing = phase === "corner" || phase === "front" || phase === "end";
-  const preview: ArRoom | null = placing && room ? ((aimPoint && placeAt(room, aimPoint)) || room) : null;
-  const lastLayer: ArShape[] = useMemo(
-    () => (preview ? [...outlineShapes(preview), ...pinShapes(roomPins(preview)), ...guideShapes(aimPoint)] : []),
+  const preview: ArRoom | null = useMemo(
+    () => (placing && room ? (aimPoint && placeAt(room, aimPoint)) || room : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [phase, room, aimPoint, reaim],
+    [placing, phase, room, aimPoint, reaim],
   );
+  // The pins stay where the rep set the points (user, 2026-12-10: "the 2
+  // points don't stay in place"): setting the corner, both ends as tapped;
+  // setting an end again, the other end and the corner as they were. The
+  // dashed curve is where the corner meets square with the ends as they are.
+  const lastLayer: ArShape[] = useMemo(() => {
+    if (!preview || !room) return [];
+    const pins =
+      phase === "corner"
+        ? [room.ends[0], cornerWorld(preview), room.ends[1]]
+        : phase === "end" && room.kind === "corner"
+          ? [room.ends[reaim === 0 ? 1 : 0], cornerWorld(room), ...(aimPoint ? [aimPoint] : [])]
+          : roomPins(preview);
+    const curve = phase === "corner" && preview.kind === "corner" ? cornerArcShapes(room, side.current) : [];
+    return [...outlineShapes(preview), ...curve, ...pinShapes(pins), ...guideShapes(aimPoint)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview]);
   const shapes =
     phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : placing ? lastLayer : aimLayer;
 
@@ -661,7 +690,10 @@ export default function ArCaptureScreen() {
           )}
           <Text style={styles.note}>
             {preview.kind === "corner"
-              ? `Left wall ${feetLabel(preview.D)}, right wall ${feetLabel(preview.W)}. They meet square.`
+              ? `Left wall ${feetLabel(preview.D)}, right wall ${feetLabel(preview.W)}. They meet square.` +
+                (phase === "corner" && aimPoint && groundFeet(cornerWorld(preview), aimPoint) > 1
+                  ? " They can't meet square at the circle with the ends where they are, so the corner keeps to the dashed curve."
+                  : "")
               : preview.kind === "nook"
                 ? `Opening ${feetLabel(preview.W)} wide.`
                 : `${feetLabel(preview.W)} along the house, ${feetLabel(preview.D)} out from it.`}
@@ -742,7 +774,7 @@ export default function ArCaptureScreen() {
               <View style={styles.pointRow}>
                 <Button label={room.kind === "nook" ? "Left side" : "Left end"} size="sm" variant="secondary" fill onPress={() => moveEnd(0)} />
                 {room.kind === "corner" ? (
-                  <Button label="Corner" size="sm" variant="secondary" fill onPress={() => setPhase("corner")} />
+                  <Button label="Corner" size="sm" variant="secondary" fill onPress={setCornerAgain} />
                 ) : room.kind === "flat" ? (
                   <Button label={shape === "roof" ? "Front posts" : "Front wall"} size="sm" variant="secondary" fill onPress={() => setPhase("front")} />
                 ) : null}

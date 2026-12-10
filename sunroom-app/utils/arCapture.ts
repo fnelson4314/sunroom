@@ -204,13 +204,158 @@ export function cornerRoomThrough(r: ArRoom, c: V3): ArRoom | null {
 }
 
 /**
+ * How far (metres) an end may give so a corner aimed a little off square
+ * still goes exactly where it was aimed: taps are good to a few inches, and
+ * this is what let the corner reach the spot the rep knew was right.
+ */
+export const CORNER_GIVE = 0.45;
+/** How far (metres) past that reach the aim goes before the ends give nothing. */
+const CORNER_FADE = 0.9;
+
+/**
+ * The half circle through a corner room's two ends: wherever the corner is on
+ * it, the two new walls meet square with the ends exactly where they are.
+ * `side` is which side of the ends it is on (+1: the side `cross(R - L, up)`
+ * points to, which is `out` for a room from arRoomFromEnds). The range keeps
+ * each new wall 3 ft or longer. phi runs from 0 at the second end to π at the
+ * first.
+ */
+function cornerArc(r: ArRoom, side: 1 | -1) {
+  const [L, R] = r.ends;
+  const y = (L[1] + R[1]) / 2;
+  const M: V3 = [(L[0] + R[0]) / 2, y, (L[2] + R[2]) / 2];
+  const along = flat(minus(R, L));
+  const rho = len(along) / 2;
+  const u = unit(along);
+  const n = scale(unit(cross(along, UP)), side);
+  // The wall to R is 2·rho·sin(phi/2), the one to L 2·rho·cos(phi/2): 3 ft
+  // or more, so with all the give each new wall is still over a foot.
+  const k = Math.min(Math.SQRT1_2, (1.5 * FT) / Math.max(rho, 1e-6));
+  const phiMin = 2 * Math.asin(k);
+  const phiMax = 2 * Math.acos(k);
+  /** The point `dist` from the centre at `phi` (on the curve: dist = rho). */
+  const at = (phi: number, dist = rho): V3 => [
+    M[0] + dist * (Math.cos(phi) * u[0] + Math.sin(phi) * n[0]),
+    y,
+    M[2] + dist * (Math.cos(phi) * u[2] + Math.sin(phi) * n[2]),
+  ];
+  /**
+   * Where `p` is round the curve (phi, kept in range) and how far from the
+   * centre. A point over the line on the house side counts as its mirror
+   * image in the yard, so an aim crossing the line moves nothing suddenly.
+   */
+  const polar = (p: V3) => {
+    const d = flat(minus(p, M));
+    const raw = Math.abs(Math.atan2(dot(d, n), dot(d, u)));
+    return { phi: Math.max(phiMin, Math.min(phiMax, raw)), raw, dist: len(d) };
+  };
+  return { M, n, rho, phiMin, phiMax, at, polar };
+}
+
+/**
+ * Which side of its two ends a corner room's corner is going (+1: the side
+ * `out` was on when the ends were set). The aim says which, but only once it
+ * is well over the line between the ends, a quarter of the way across
+ * (between 2 and 6.5 ft): waved back and forth over that line while the rep
+ * looks around, the room stays where it is instead of flipping round into
+ * the house (user, 2026-12-10: "it spins the room all around"). Standing
+ * inside the room when the ends were set (out pointing at the house) is put
+ * right by the first aim out in the yard.
+ */
+export function cornerSide(r: ArRoom, aim: V3, prev: 1 | -1): 1 | -1 {
+  const [L, R] = r.ends;
+  const along = flat(minus(R, L));
+  const off = dot(flat(minus(aim, L)), unit(cross(along, UP))) * prev;
+  const flip = Math.max(0.6, Math.min(2, len(along) / 4));
+  return off < -flip ? (prev === 1 ? -1 : 1) : prev;
+}
+
+/**
+ * The corner room the rep is aiming at, with its two ends HELD where they
+ * set them (user, 2026-12-10: "the 2 points don't stay in place ... it spins
+ * the room all around"). Before, the corner went exactly to the circle
+ * wherever it was and both ends swung round it to keep the walls square
+ * (cornerRoomThrough): aimed anywhere but the right spot, the ends flew feet
+ * from where they were set and the room turned with them.
+ *
+ * Now the corner goes round the half circle through the ends (cornerArc),
+ * where the walls meet square and the ends stay exactly put, to the aim's
+ * bearing from the middle of the ends; then in or out from there toward the
+ * aim as far as the ends can give (CORNER_GIVE). Aimed at the right spot, a
+ * little off the curve because a tap was a little off, it goes exactly there,
+ * as before; aimed anywhere else, it slides along the curve with the ends
+ * put, and it never jumps as the aim moves.
+ */
+export function cornerRoomAimed(r: ArRoom, aim: V3, side: 1 | -1): ArRoom | null {
+  const arc = cornerArc(r, side);
+  const { phi, raw, dist } = arc.polar(aim);
+  const [L, R] = r.ends;
+  // s = 0: on the curve, square with the ends exactly put; s = 1: as far in
+  // or out from the centre as the aim.
+  const along = (s: number) => arc.at(phi, arc.rho + (dist - arc.rho) * s);
+  // How far off square the two walls would meet there: it only grows going
+  // in or out from the curve, so the reach below never jumps about.
+  const offSquare = (c: V3) => {
+    const a = flat(minus(L, c));
+    const b = flat(minus(R, c));
+    return Math.abs(Math.acos(Math.max(-1, Math.min(1, dot(a, b) / (len(a) * len(b) || 1)))) - Math.PI / 2);
+  };
+  // The most it may be off: what moves an end CORNER_GIVE as the walls are
+  // squared up (cornerRoomThrough turns the end of the longer wall by the
+  // share shorter² / (sum of squares), the other end by the rest), less a
+  // little because the walls' lengths change on the way out from the curve.
+  const la = len(flat(minus(L, along(0))));
+  const lb = len(flat(minus(R, along(0))));
+  const most = Math.min(0.26, (0.85 * CORNER_GIVE * (la * la + lb * lb)) / (la * lb * Math.max(la, lb) || 1));
+  let reach = 1;
+  if (offSquare(along(1)) > most) {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (offSquare(along(mid)) <= most) lo = mid;
+      else hi = mid;
+    }
+    reach = lo;
+  }
+  // Out of reach: the further past it the aim is, the less the ends give, so
+  // a look round the yard leaves them exactly where they were set.
+  const past = groundFeet(arc.at(raw, dist), along(reach)) * FT;
+  const s = reach * Math.max(0, 1 - past / CORNER_FADE);
+  const room = cornerRoomThrough(r, along(s));
+  return room && dot(room.out, arc.n) > 0 ? room : cornerRoomThrough(r, along(0));
+}
+
+/**
+ * The half circle a corner room's corner meets square on, dashed on the
+ * ground, so the rep can see where to aim.
+ */
+export function cornerArcShapes(r: ArRoom, side: 1 | -1): ArShape[] {
+  const arc = cornerArc(r, side);
+  if (!(arc.phiMax > arc.phiMin)) return [];
+  // One dash and one gap (the native view's 15 cm and 10 cm) per piece.
+  const n = Math.max(2, Math.round((arc.rho * (arc.phiMax - arc.phiMin)) / 0.25));
+  const points: V3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const p = arc.at(arc.phiMin + ((arc.phiMax - arc.phiMin) * i) / n);
+    points.push([p[0], p[1] + 0.004, p[2]]);
+  }
+  return [{ kind: "line", points, color: OUTLINE, width: 0.012, dashed: true }];
+}
+
+/**
  * The room with one of its points set again (0: left end, 1: right end) at
  * `p`, the rest kept: a flat room or nook keeps its depth and side, a corner
- * room keeps its corner.
+ * room keeps its corner (as near as the walls can meet square with the other
+ * end where it is: the other end stays put, cornerRoomAimed).
  */
 export function withEndAt(r: ArRoom, which: 0 | 1, p: V3): ArRoom | null {
   const ends: [V3, V3] = which === 0 ? [p, r.ends[1]] : [r.ends[0], p];
-  if (r.kind === "corner") return cornerRoomThrough({ ...r, ends }, cornerWorld(r));
+  if (r.kind === "corner") {
+    // The corner is on the side `out` points to; an end moved past the other is no room.
+    if (dot(cross(flat(minus(ends[1], ends[0])), UP), r.out) <= 0) return null;
+    return cornerRoomAimed({ ...r, ends }, cornerWorld(r), 1);
+  }
   const y = (ends[0][1] + ends[1][1]) / 2;
   const L: V3 = [ends[0][0], y, ends[0][2]];
   const R: V3 = [ends[1][0], y, ends[1][2]];

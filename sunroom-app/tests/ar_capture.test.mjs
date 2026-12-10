@@ -191,6 +191,64 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const moved = A.withEndAt(exact, 1, P(W + 1, 0, D));
   assert.ok(near(A.cornerWorld(moved), P(0, 0, D)) && Math.abs(moved.W - (W + 1)) < 1e-9 && squareAt(moved), "a corner room's end set again keeps its corner");
   assert.deepEqual(A.roomPins(exact).length, 3, "a corner room shows three pins");
+
+  // Aiming the corner (user, 2026-12-10: "the 2 points don't stay in place
+  // ... it spins the room all around"). The ends are held where they were
+  // set: aimed anywhere at all, neither gives more than CORNER_GIVE, the room
+  // stays on its side of them and the walls meet square.
+  const give = A.CORNER_GIVE / FT + 1e-6;
+  const heldEnds = (r, base) => A.groundFeet(r.ends[0], base.ends[0]) <= give && A.groundFeet(r.ends[1], base.ends[1]) <= give;
+  for (const base of [room0, offEnds]) {
+    for (let x = -12; x <= W + 12; x += 1.5) {
+      for (let z = -12; z <= D + 14; z += 1.5) {
+        const r = A.cornerRoomAimed(base, P(x, 0, z), 1);
+        assert.ok(r && r.kind === "corner", `a room for an aim at (${x}, ${z})`);
+        assert.ok(heldEnds(r, base), `the ends stay put for an aim at (${x}, ${z})`);
+        assert.ok(dot(r.out, base.out) > 0.9, `the room doesn't turn round for an aim at (${x}, ${z})`);
+        assert.ok(squareAt(r), `square for an aim at (${x}, ${z})`);
+        assert.ok(r.D >= 1.4 && r.W >= 1.4, `each wall well over a foot for an aim at (${x}, ${z})`);
+      }
+    }
+  }
+  // Right on the curve, or a little off it because a tap was a little off,
+  // the corner still goes exactly where it is aimed.
+  const onCurve = A.cornerRoomAimed(room0, P(0, 0, D), 1);
+  assert.ok(near(A.cornerWorld(onCurve), P(0, 0, D)) && near(onCurve.ends[0], Lc) && near(onCurve.ends[1], Rc), "on the curve: the corner there, the ends exactly put");
+  const offAimed = A.cornerRoomAimed(offEnds, offCorner, 1);
+  assert.ok(near(A.cornerWorld(offAimed), offCorner), "ends a little off: the corner still exactly where aimed");
+  // Far off the curve it stops as near the aim as the ends allow.
+  const far = A.cornerRoomAimed(room0, P(-6, 0, D + 6), 1);
+  assert.ok(A.groundFeet(A.cornerWorld(far), P(-6, 0, D + 6)) > 3, "far off: the corner doesn't follow the aim out");
+  assert.ok(near(far.ends[0], Lc, 1e-6) && near(far.ends[1], Rc, 1e-6) && squareAt(far), "far off: the ends exactly where they were set");
+  // Swept slowly across the yard, over the line between the ends and past
+  // them, the corner moves smoothly: no jumps, no swing round.
+  let prev = null;
+  for (let t = 0; t <= 1; t += 0.002) {
+    const aim = P(-10 + 34 * t, 0, -4 + 22 * Math.sin(t * 7));
+    const r = A.cornerRoomAimed(room0, aim, 1);
+    const c = A.cornerWorld(r);
+    if (prev) assert.ok(Math.hypot(c[0] - prev[0], c[2] - prev[2]) < 0.35, `the corner jumps at t=${t.toFixed(3)}`);
+    prev = c;
+  }
+  // Which side the corner goes: held while the aim crosses the line between
+  // the ends by a little, turned once it is well over (the rep stood inside).
+  const across = (f) => P(W / 2 + f * D, 0, D / 2 - f * W); // f > 0: over the line toward the house
+  assert.equal(A.cornerSide(room0, P(0, 0, D), 1), 1, "aimed in the yard: the yard side");
+  assert.equal(A.cornerSide(room0, across(0.08), 1), 1, "a little over the line: the side is held");
+  assert.equal(A.cornerSide(room0, across(0.3), 1), -1, "well over the line: the other side");
+  assert.equal(A.cornerSide(room0, across(-0.08), -1), -1, "and held there coming back a little");
+  const inside = A.cornerRoomAimed(flipped, P(0, 0, D), A.cornerSide(flipped, P(0, 0, D), 1));
+  assert.ok(near(A.cornerWorld(inside), P(0, 0, D)) && squareAt(inside), "stood inside: the first aim in the yard puts it right");
+  // The dashed curve is the half circle through the ends.
+  const curve = A.cornerArcShapes(room0, 1)[0];
+  const mid = [(Lc[0] + Rc[0]) / 2, (Lc[2] + Rc[2]) / 2];
+  const rad = Math.hypot(Rc[0] - Lc[0], Rc[2] - Lc[2]) / 2;
+  assert.ok(curve.dashed && curve.points.every((p) => Math.abs(Math.hypot(p[0] - mid[0], p[2] - mid[1]) - rad) < 1e-9), "the curve is the circle through the ends");
+  assert.ok(curve.points.every((p) => dot(sub(p, Lc), room0.out) > 0), "on the yard side");
+  // Setting an end again: the other end stays put.
+  const reEnd = A.withEndAt(exact, 0, P(0.8, 0, 0.5));
+  assert.ok(A.groundFeet(reEnd.ends[1], exact.ends[1]) <= give && near(A.cornerWorld(reEnd), P(0, 0, D), 0.5 * FT), "an end set again: the other end stays, the corner stays near");
+  assert.equal(A.withEndAt(exact, 0, P(W + 6, 0, D + 4)), null, "an end moved past the other is no room");
   const truth = [P(0, H, 0), P(W, H, D), P(W, 0, D), P(0, 0, 0), P(0, 0, D)];
   A.roomCornersFt(room).forEach((c, i) => {
     assert.ok(Math.hypot(...sub(A.roomToWorld(room, c), truth[i])) < 1e-9, `corner-room corner ${i}`);

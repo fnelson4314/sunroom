@@ -203,6 +203,16 @@ draws nothing, so to SEE it: `node scripts/ar-design-preview.mjs <outdir>
 [case,...] --ref` renders the drawing the way the native view does, and with
 `--ref` the 3D view from the same spots, for every room type.
 
+**AR corner (2-wall) placement holds the two ends.** While the rep aims the
+corner, `cornerRoomAimed` keeps the corner on the half circle through the two
+tapped ends (where the new walls meet square; drawn dashed,
+`cornerArcShapes`) and lets it leave that curve toward the aim only as far as
+the ends can give (`CORNER_GIVE`, ~1.5 ft), fading to none as the aim goes
+further off. `cornerSide` holds which side of the ends the room is on until
+the aim is well over the line. Don't put the corner straight on the aim
+(`cornerRoomThrough` alone): aimed anywhere but the right spot, the ends flew
+feet from the taps and the room spun round (user, 2026-12-10).
+
 **An update only reaches builds with the same native code.** The runtime
 version is a fingerprint of the native project, the AR module's Swift
 included, so `npm run update` after a Swift change publishes to a runtime no

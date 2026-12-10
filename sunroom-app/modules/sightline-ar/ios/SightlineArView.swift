@@ -159,7 +159,10 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       let device = sceneView.device, let geometry = ARSCNPlaneGeometry(device: device)
     else { return }
     geometry.update(from: plane.geometry)
-    geometry.firstMaterial = planeMaterial
+    // Each plane its own copy: the grid's scale is set per plane, and on one
+    // shared material the last plane updated set it for every plane (a small
+    // patch found nearby turned the whole lawn's grid into big squares).
+    geometry.firstMaterial = (planeMaterial.copy() as? SCNMaterial) ?? planeMaterial
     let child = SCNNode(geometry: geometry)
     applyGridScale(child, plane: plane)
     planeLock.lock()
