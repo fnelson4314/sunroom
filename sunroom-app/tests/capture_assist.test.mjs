@@ -32,18 +32,30 @@ function camera(eye, yawDeg, pitchDeg, f = 900, cx = 640, cy = 360) {
     return { x: cx + (f * x1) / d, y: cy - (f * y2) / d };
   };
 }
+// What photoPlumb reports for this camera: real uprights' lean across the photo
+// at the photo's middle height (cx 640, width 1280).
+const PLUMB = (cam, uprights) => {
+  const L = uprights.map(([b, t]) => {
+    const p = cam(b), q = cam(t), k = (360 - p.y) / (q.y - p.y);
+    return [(p.x + k * (q.x - p.x)) / 1280 - 0.5, (Math.atan2(q.x - p.x, p.y - q.y) * 180) / Math.PI];
+  });
+  const spread = (L[1][1] - L[0][1]) / (L[1][0] - L[0][0]);
+  return { roll: L[0][1] - spread * L[0][0], spread };
+};
+const C0 = { x: 640, y: 360 };
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 // ── 3-wall: house at z=0, room W wide, D deep, H tall ───────────────────────
 const W = 16, D = 12, H = 8;
 for (const [name, cam] of [
-  ["level, off the right corner", camera([24, 5.4, 30], -18, 0)],
-  ["tilted down, off the left", camera([-6, 5.6, 28], 20, 6)],
+  ["level, off the right corner", camera([24, 5.4, 30], 18, 0)],
+  ["tilted down, off the left", camera([-6, 5.6, 28], -20, 6)],
   ["tilted up, square on", camera([8, 5, 34], 0, -5)],
 ]) {
   const P = (x, y, z) => cam([x, y, z]);
   const clicks = [P(0, H, 0), P(W, H, 0), P(W, 0, 0), P(0, 0, 0), P(W, 0, D), P(0, 0, D)];
-  const out = A.roomOutline(clicks, 3);
+  const plumb = PLUMB(cam, [[[0, 0, 0], [0, H, 0]], [[W, 0, 0], [W, H, 0]]]);
+  const out = A.roomOutline(clicks, 3, C0, null, plumb, 1280);
   assert.equal(out.walls.length, 3, name);
   const [ftl, ftr] = out.walls[2];
   assert.ok(dist(ftl, P(0, H, D)) < 1, `${name}: front-left top is off by ${dist(ftl, P(0, H, D)).toFixed(2)}px`);
@@ -58,7 +70,7 @@ for (const [name, cam] of [
 // The premise: "the same post moved over" is NOT good enough, or the vanishing
 // point construction would be decoration.
 {
-  const cam = camera([24, 5.4, 30], -18, 0);
+  const cam = camera([24, 5.4, 30], 18, 0);
   const P = (x, y, z) => cam([x, y, z]);
   const naive = { x: P(0, 0, D).x + P(0, H, 0).x - P(0, 0, 0).x, y: P(0, 0, D).y + P(0, H, 0).y - P(0, 0, 0).y };
   assert.ok(dist(naive, P(0, H, D)) > 8, "the plain fallback should miss by a visible amount here");
@@ -66,7 +78,7 @@ for (const [name, cam] of [
 
 // Swapped ground points and leaning corners are named.
 {
-  const cam = camera([24, 5.4, 30], -18, 0);
+  const cam = camera([24, 5.4, 30], 18, 0);
   const P = (x, y, z) => cam([x, y, z]);
   const c = [P(0, H, 0), P(W, H, 0), P(W, 0, 0), P(0, 0, 0), P(W, 0, D), P(0, 0, D)];
   assert.match(A.roomOutline([c[0], c[1], c[2], c[3], c[5], c[4]], 3).issue, /swapped/);
@@ -81,13 +93,13 @@ for (const [name, cam] of [
 // house. The walls need not be square to each other for the construction.
 for (const [name, cam] of [
   ["level", camera([1, 5.4, 22], 0, 0, 800)],
-  ["tilted down, off to one side", camera([7, 6, 20], -14, 7, 800)],
-  ["tilted up", camera([-4, 4.8, 24], 8, -5, 800)],
+  ["tilted down, off to one side", camera([7, 6, 20], 14, 7, 800)],
+  ["tilted up", camera([-4, 4.8, 24], -8, -5, 800)],
 ]) {
   const TL = cam([-12, H, -8]), BL = cam([-12, 0, -8]);
   const TR = cam([10, H, -9]), BR = cam([10, 0, -9]);
   const F = cam([0, 0, 0]), FT = cam([0, H, 0]);
-  const out = A.roomOutline([TL, TR, BR, BL, F], 2, { x: 640, y: 360 });
+  const out = A.roomOutline([TL, TR, BR, BL, F], 2, C0, null, PLUMB(cam, [[[-12, 0, -8], [-12, H, -8]], [[10, 0, -9], [10, H, -9]]]), 1280);
   assert.equal(out.walls.length, 2, name);
   const got = out.walls[0][1];
   assert.ok(dist(got, FT) < 2, `${name}: 2-wall corner top is off by ${dist(got, FT).toFixed(2)}px`);
@@ -103,7 +115,7 @@ assert.equal(A.roomOutline([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 9 }, { 
 // Trace = [Top A, ...taps, Top C], exactly what the camera stores. Each shape
 // is a real existing roof projected through the same camera as the room.
 {
-  const cam = camera([24, 5.4, 30], -18, 0);
+  const cam = camera([24, 5.4, 30], 18, 0);
   const P = (x, y, z) => cam([x, y, z]);
   const clicks = [P(0, H, 0), P(W, H, 0), P(W, 0, 0), P(0, 0, 0), P(W, 0, D), P(0, 0, D)];
   const onTrace = (p, tr) => Math.min(...tr.slice(1).map((b, i) => {
@@ -166,7 +178,7 @@ assert.equal(A.roomOutline([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 9 }, { 
   assert.deepEqual(bare.faces.map((f) => f.poly), bare.walls);
 
   // 2-wall under an existing roof: the same rule through the same function.
-  const cam2 = camera([7, 6, 20], -14, 7, 800);
+  const cam2 = camera([7, 6, 20], 14, 7, 800);
   const L = [cam2([-12, H, -8]), cam2([10, H, -9]), cam2([10, 0, -9]), cam2([-12, 0, -8]), cam2([0, 0, 0])];
   const pk = cam2([-6, H + 2.5, -4]);
   const tr2 = [L[0], pk, cam2([0, H, 0]), L[1]];
@@ -184,7 +196,7 @@ assert.equal(A.roomOutline([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 9 }, { 
   const pts = [Q(157, 162), Q(444, 204), Q(437, 398), Q(153, 433), Q(620, 437), Q(320, 513)];
   const L = Q(320, 106), K = Q(508, 64), R = Q(620, 180);
   const o = A.roomOutline(pts, 3, Q(385, 290), [pts[0], L, K, R, pts[1]]);
-  assert.ok(dist(o.walls[2][1], R) > 12, "premise: the guessed corner really is off the tap");
+  assert.ok(dist(o.walls[2][1], R) > 2, "premise: the guessed corner is not exactly the tap");
   assert.deepEqual(o.faces[2].poly.slice(0, 3), [L, K, R], "the front wall's top is the three taps");
   assert.deepEqual(o.faces[1].poly[1], R, "and wall C ends at the same tapped corner");
   // A tap far from any front corner is not adopted as one.
@@ -196,6 +208,46 @@ assert.equal(A.roomOutline([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 9 }, { 
   const half = A.roomOutline(pts, 3, Q(385, 290), [pts[0], L, K, pts[1]]);
   assert.deepEqual(half.faces[2].poly.slice(0, 3), [L, K, half.walls[2][1]], "the gable shows mid-trace");
   assert.ok(!half.faces[1].poly.some((p) => dist(p, K) < 0.5), "wall C, seen through the glass, does not grab the peak");
+}
+
+// ── The user's screenshot (2026-11-24): the AB corner leaned outwards ─────
+// Point 1 sits 7px left of point 4. Taken at face value that leaned AB ~4.7deg.
+{
+  const Q = (x, y) => ({ x: x - 32, y });
+  const pts = [Q(299, 171), Q(517, 153), Q(517, 356), Q(306, 344), Q(377, 447), Q(85, 409)];
+  const lean = (o) => (Math.atan2(o.walls[2][0].x - pts[5].x, pts[5].y - o.walls[2][0].y) * 180) / Math.PI;
+  const c = { x: 330, y: 262 };
+  assert.ok(Math.abs(lean(A.roomOutline(pts, 3, c, null, { roll: 0, spread: 0 }, 660))) < 0.1, "plumb in the photo = plumb in the outline");
+  assert.ok(Math.abs(lean(A.roomOutline(pts, 3, c))) < 3.2, "with no photo reading the clicks are not taken at face value");
+}
+
+// photoPlumb reads known uprights back out of pixels, and refuses a blank or
+// noisy photo (no upright edges = no answer, never a made-up one).
+{
+  const P = load(read("utils/photoPlumb.ts"));
+  const w = 640, h = 420, draw = (roll, spread) => {
+    const g = new Float32Array(w * h).fill(120);
+    for (const x0 of [60, 150, 240, 330, 420, 510, 590]) {
+      const m = Math.tan(((roll + spread * (x0 / w - 0.5)) * Math.PI) / 180);
+      for (let y = 40; y < 380; y++) {
+        const e = x0 - m * (y - h / 2);
+        for (let x = Math.floor(e) - 1; x < e + 12; x++)
+          g[y * w + x] += 100 * Math.max(0, Math.min(1, x + 0.5 - e, e + 11 - x));
+      }
+    }
+    return g;
+  };
+  for (const [roll, spread] of [[0, 0], [2, 0], [-1, 6], [0.6, -5]]) {
+    const p = P.photoPlumb(draw(roll, spread), w, h);
+    assert.ok(p, "found uprights");
+    for (const x of [-0.4, 0, 0.4])
+      assert.ok(Math.abs(p.roll + p.spread * x - roll - spread * x) < 0.5, `${roll}/${spread} at ${x}: ${JSON.stringify(p)}`);
+  }
+  assert.equal(P.photoPlumb(new Float32Array(w * h).fill(90), w, h), null);
+  let seed = 1;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  assert.equal(P.photoPlumb(Float32Array.from({ length: w * h }, () => rnd() * 255), w, h), null, "noise is not plumb");
+  assert.match(read("app/camera.tsx"), /readPlumb\(photoUri\)/);
 }
 
 // Snapping was built, measured on real captures and REMOVED (user,

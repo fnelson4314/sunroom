@@ -1,6 +1,7 @@
 import Icon from "@/components/ui/Icon";
 import { useLeaveHome, type FlowScreen } from "@/components/ExitToHome";
 import { Brand } from "@/constants/Brand";
+import { useFlowBar } from "@/hooks/useIsPhone";
 import { goHome } from "@/utils/goHome";
 import { Colors } from "@/constants/Colors";
 import { Radius, Space } from "@/constants/Theme";
@@ -47,7 +48,10 @@ export default function AppHeader({
   const { width } = useWindowDimensions();
   // Home asks for the wordmark at every width (`headerBrand`): it is the one
   // screen with nothing else in the bar to say whose app this is.
-  const showMark = width >= 760 || !!options.headerBrand;
+  const flow = useFlowBar();
+  const showMark =
+    !!options.headerBrand ||
+    (route && FLOW_SCREENS.has(route.name) ? flow.logo : width >= 760);
 
   // An explicit `headerLeft` wins, including one that returns null (configure
   // and editor hide back on purpose). Only an UNSET one gets the default back.

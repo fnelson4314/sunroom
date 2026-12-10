@@ -62,15 +62,22 @@ def sessions(ids):
 
 def payload_for(row):
     """build_payload downloads the photo; cache by updated_at so a re-run only
-    fetches sessions that changed. The solve needs the photo's SIZE only."""
+    fetches sessions that changed. The solve needs the photo's size and its
+    upright edges (photo_plumb.js reads them at 640 wide), so a small copy."""
     CACHE.mkdir(parents=True, exist_ok=True)
     f = CACHE / f"{row['id']}.json"
     if f.exists():
         c = json.loads(f.read_text())
-        if c.get("updated_at") == row["updated_at"]:
+        if c.get("updated_at") == row["updated_at"] and c["payload"].get("photoBase64"):
             return c["payload"]
     p, _ = build_payload(row["id"])
-    p["photoBase64"] = ""
+    from PIL import Image
+
+    im = Image.open(io.BytesIO(base64.b64decode(p["photoBase64"]))).convert("L")
+    im.thumbnail((640, 4000), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=95)
+    p["photoBase64"] = base64.b64encode(buf.getvalue()).decode()
     f.write_text(json.dumps({"updated_at": row["updated_at"], "payload": p}))
     return p
 

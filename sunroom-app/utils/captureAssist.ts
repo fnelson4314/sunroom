@@ -14,6 +14,8 @@
 // Pure, so tests/capture_assist.test.mjs can run it. Off unless the build sets
 // EXPO_PUBLIC_CAPTURE_ASSIST=1 (the production export task and preview-build).
 
+import type { Plumb } from "@/utils/photoPlumb";
+
 export const CAPTURE_ASSIST = process.env.EXPO_PUBLIC_CAPTURE_ASSIST === "1";
 
 export type Pt = { x: number; y: number };
@@ -49,12 +51,38 @@ const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
 const len = (a: Pt) => Math.hypot(a.x, a.y);
 const mid = (a: Pt, b: Pt): Pt => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-// The line "straight up" through q. Verticals in the room are parallel, so in
-// the photo they all pass through one point: where the two clicked house
-// corners (top-to-bottom) meet. A level camera puts that point at infinity,
-// which the homogeneous form handles without a branch.
-const verticalVp = (tl: Pt, bl: Pt, tr: Pt, br: Pt) =>
-  cross(lineOf(tl, bl), lineOf(tr, br));
+// The point every upright of the room heads for in the photo. A level camera
+// puts it at infinity, which the homogeneous form handles without a branch.
+//
+// FROM THE PHOTO'S OWN EDGES (photoPlumb), NOT THE TWO CLICKED CORNERS: those
+// sit close together, so meeting them stretches a few px of click error across
+// the photo (a 7px slip leaned the AB corner 22px, 2026-11-24). Measured on 57
+// real 3-wall captures: 0.92 deg off on average from the clicks, 0.26 from the
+// photo. Without a photo reading, the clicked leans pulled towards what real
+// photos look like (click noise 0.9 deg, roll 1.5, spread 5), never at face value.
+function verticalVp(
+  tl: Pt, bl: Pt, tr: Pt, br: Pt, c: Pt, width: number, plumb?: Plumb | null,
+): H {
+  let p = plumb;
+  if (!p) {
+    const lean = (t: Pt, b: Pt) => (Math.atan2(t.x - b.x, b.y - t.y) * 180) / Math.PI;
+    const n = 1 / 0.9 ** 2;
+    let a = 1 / 1.5 ** 2, b = 0, d = 1 / 5 ** 2, e = 0, f = 0;
+    for (const [t, q] of [[tl, bl], [tr, br]]) {
+      const x = ((t.x + q.x) / 2 - c.x) / width, l = lean(t, q);
+      a += n; b += n * x; d += n * x * x; e += n * l; f += n * l * x;
+    }
+    const det = a * d - b * b;
+    p = { roll: (e * d - b * f) / det, spread: (a * f - b * e) / det };
+  }
+  const { roll, spread } = p;
+  const up = (x: number): H => {
+    const r = ((roll + spread * x) * Math.PI) / 180;
+    const at = { x: c.x + x * width, y: c.y };
+    return lineOf(at, { x: at.x + 100 * Math.sin(r), y: at.y - 100 * Math.cos(r) });
+  };
+  return cross(up(-0.5), up(0.5));
+}
 
 // A corner nobody clicked: on the vertical through `foot`, and on the line
 // from `top` towards the vanishing point `vp` (the direction that wall runs).
@@ -253,8 +281,11 @@ export function roomOutline(
   center?: Pt,
   // Under an existing roof: the traced roofline, [Top A, ...taps, Top C].
   trace?: Pt[] | null,
+  // Which way is up, read off the photo, and the photo's width on screen.
+  plumb?: Plumb | null,
+  photoWidth?: number,
 ): Outline {
-  const o = boxOutline(points, wallCount, center);
+  const o = boxOutline(points, wallCount, center, plumb, photoWidth);
   const t = trace && trace.length >= 3 ? trace : null;
   let quads = o.walls;
   if (t && o.walls.length > 1) {
@@ -283,6 +314,8 @@ function boxOutline(
   points: Pt[],
   wallCount: 1 | 2 | 3,
   center?: Pt,
+  plumb?: Plumb | null,
+  photoWidth?: number,
 ): Omit<Outline, "faces"> {
   const none = { walls: [], top: null, issue: null };
   if (points.length < 4) return none;
@@ -297,7 +330,8 @@ function boxOutline(
 
   if (wallCount === 1) return { walls: [[tl, tr, br, bl]], top: null, issue };
 
-  const vv = verticalVp(tl, bl, tr, br);
+  const c = center ?? mid(mid(tl, br), mid(tr, bl));
+  const vv = verticalVp(tl, bl, tr, br, c, photoWidth ?? 2 * c.x, plumb);
   const vertAt = (q: Pt) => cross(h(q), vv);
 
   if (wallCount === 3) {
@@ -332,7 +366,7 @@ function boxOutline(
   if (!f) return { walls: [], top: null, issue };
   const ft =
     points[5] ??
-    cornerTop(tl, tr, br, bl, f, vertAt(f), vv, center ?? mid(mid(tl, br), mid(tr, bl))) ??
+    cornerTop(tl, tr, br, bl, f, vertAt(f), vv, c) ??
     add(f, mid(sub(tl, bl), sub(tr, br)));
   return {
     walls: [

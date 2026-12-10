@@ -34,3 +34,6 @@ PRODUCT.md
 /node_modules/
 /sunroom-backend/package-lock.json
 /sunroom-backend/node_modules/
+
+# Local git worktrees kept inside the checkout
+/sunroom-ar/

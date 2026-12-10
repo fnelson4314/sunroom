@@ -25,6 +25,7 @@ import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
 import { pickMagnifierSide, type Side } from "@/utils/magnifier";
 import { isArSupported } from "@/modules/sightline-ar";
+import { readPlumb, type Plumb } from "@/utils/photoPlumb";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -903,6 +904,19 @@ export default function CameraScreen() {
     );
   }, [photoUri]);
 
+  // Which way is up in this photo, for the outline (null until read, and on a
+  // photo with nothing upright in it).
+  const [plumb, setPlumb] = useState<Plumb | null>(null);
+  useEffect(() => {
+    let live = true;
+    setPlumb(null);
+    if (CAPTURE_ASSIST && photoUri)
+      readPlumb(photoUri).then((p) => live && setPlumb(p));
+    return () => {
+      live = false;
+    };
+  }, [photoUri]);
+
   // onLayout is the primary measurement, but on web it does not reliably fire
   // on a COLD load — it DOES fire after a fast-refresh remount, which is why
   // this looked fine in development and failed the moment a rep opened the
@@ -1530,6 +1544,10 @@ export default function CameraScreen() {
           needsRoofTrace && allPlaced && roofTrace.length > 0
             ? [points[0], ...roofTrace, points[1]]
             : null,
+          plumb,
+          photoSize
+            ? photoBox(overlaySize.w, overlaySize.h, photoSize.w / photoSize.h).displayedW
+            : undefined,
         )
       : null;
 

@@ -667,7 +667,7 @@ console.log("...and the summary screen is wired to it, wall tab and all");
     "only the engineering refusals are skipped for a preview",
   );
   assert.ok(
-    /generateBlockers\(wallCorners, true\)\.length === 0/.test(hook),
+    /generateBlockers\(wallCorners, true, allOptions\)\.length === 0/.test(hook),
     "canPreview is the same list with the refusals skipped",
   );
   assert.ok(

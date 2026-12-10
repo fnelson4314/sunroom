@@ -39,10 +39,12 @@ const {
   solveCameraAutoFit,
   solveCameraFlatAutoHeight,
   solveCameraThreeWallAutoFit,
+  setDeckElevation,
   reprojectionError,
   heightAtPlaneZ,
   projectPoint,
 } = require("./pnp");
+const { plumbFor } = require("./photo_plumb");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -1147,6 +1149,33 @@ function threeWallTrace(roofline, pts) {
   return { chain, roofPts, houseTops };
 }
 
+// The new deck under the room (the app's deckForBackend). It rides on every
+// wall in wallData, and in roofOnlyOpts for a cover, which has no walls.
+// `bWidthIn` is wall B as TYPED: the auto-fit rescales the drawn width, and the
+// 8 ft post rule is about real feet.
+function deckOf(body) {
+  let ws = [];
+  try {
+    ws = typeof body.wallData === "string" ? JSON.parse(body.wallData) : body.wallData;
+  } catch {}
+  ws = Array.isArray(ws) ? ws.filter(Boolean) : [];
+  const d = (body.roofOnly ? body.roofOnlyOpts : ws.find((w) => w.deck))?.deck;
+  const elevIn = parseFloat(d && d.elevIn);
+  if (!(elevIn > 0)) return null;
+  const b = body.roofOnly
+    ? body.roofOnlyWidthIn
+    : (ws.find((w) => w.id === "B") || {}).widthIn;
+  return {
+    elevIn: Math.min(elevIn, 360),
+    lattice: ["vinyl", "wood"].includes(d.lattice) ? d.lattice : null,
+    skirting: ["horizontal", "vertical"].includes(d.skirting) ? d.skirting : null,
+    skirtBoard: d.skirtBoard === true,
+    brace: d.brace === true,
+    sidePosts: d.sidePosts === true,
+    bWidthIn: parseFloat(b) || 0,
+  };
+}
+
 async function solveScene(body) {
   // A free 3-wall trace (no _roofpts) becomes the clip chain and the two
   // front-corner points; an older capture that stored _roofpts is untouched.
@@ -1168,6 +1197,8 @@ async function solveScene(body) {
   const { photoBase64, photoW, photoH } = body;
   let { pts } = body;
   const spec = parseConfig(body);
+  const deck = deckOf(body);
+  setDeckElevation(deck ? deck.elevIn / 12 : 0);
 
   // Under-existing captures trace the existing roofline, and its interior
   // vertex nearest (in x) to the front-corner GROUND marker is the front
@@ -1235,6 +1266,7 @@ async function solveScene(body) {
       jogAr: jogR(sideA),
       jogCr: jogR(sideC),
     };
+    const plumb = await plumbFor(photoBase64, pts, photoW, photoH);
     // Auto-fit, not just auto-height: the flags are the ground truth for how
     // far the room projects, and a depth typed into the form that disagrees
     // with them has nowhere to go but into the camera, which LEANS the whole
@@ -1266,7 +1298,6 @@ async function solveScene(body) {
       Array.isArray(body.roofPts) &&
       body.roofPts.length === 2;
     const fitPts = roofFit ? [...pts, ...body.roofPts] : pts;
-    camParams = solveCameraThreeWallAutoFit(fitPts, dims, photoW, photoH);
     // UNEQUAL SIDES MEAN ONE OF TWO THINGS, AND THE CLICKS SAY WHICH
     // (2026-11-03). Either the house steps out (a bump-out: the short wall's
     // house corner sits forward, 5d4f7c79, 069494ca), or the house wall is
@@ -1280,19 +1311,34 @@ async function solveScene(body) {
     // 22). So solve both and keep the better. Only the CORRESPONDENCE changes:
     // the short wall is still drawn its measured length from the front corner
     // (dims.jogAr/jogCr stay for scene.html).
-    if (dims.jogAr > 0 || dims.jogCr > 0) {
+    const score = (c) => c.meanReprojErr + (c.plausibility || 0);
+    const solveWith = (d) => {
+      const cam = solveCameraThreeWallAutoFit(fitPts, d, photoW, photoH);
+      if (!(d.jogAr > 0 || d.jogCr > 0)) return cam;
       const straight = solveCameraThreeWallAutoFit(
-        fitPts, { ...dims, jogAr: 0, jogCr: 0 }, photoW, photoH,
+        fitPts, { ...d, jogAr: 0, jogCr: 0 }, photoW, photoH,
       );
-      const score = (c) => c.meanReprojErr + (c.plausibility || 0);
-      if (score(straight) < score(camParams)) {
-        console.log(
-          `[render] unequal sides read as a STRAIGHT house wall: ` +
-            `${camParams.meanReprojErr.toFixed(1)}px stepped -> ` +
-            `${straight.meanReprojErr.toFixed(1)}px straight`,
-        );
-        camParams = straight;
-      }
+      if (score(straight) >= score(cam)) return cam;
+      console.log(
+        `[render] unequal sides read as a STRAIGHT house wall: ` +
+          `${cam.meanReprojErr.toFixed(1)}px stepped -> ` +
+          `${straight.meanReprojErr.toFixed(1)}px straight`,
+      );
+      return straight;
+    };
+    camParams = solveWith(dims);
+    // Straight up from the PHOTO (photo_plumb.js), kept only when the room
+    // still lands on the rep's points: on 1f80af67 and 3332879f it drew the
+    // room visibly taller to satisfy it, and the fit got worse by 4 and 1.6px.
+    // Over 1px worse means the clicks and the photo disagree; the clicks win.
+    if (plumb) {
+      const up = solveWith({ ...dims, plumb });
+      const ok = score(up) <= score(camParams) + 1;
+      console.log(
+        `[render] photo plumb: roll ${plumb.roll.toFixed(1)} spread ${plumb.spread.toFixed(1)} deg, ` +
+          `${camParams.meanReprojErr.toFixed(1)} -> ${up.meanReprojErr.toFixed(1)}px${ok ? "" : ", NOT used"}`,
+      );
+      if (ok) camParams = up;
     }
     if (camParams.fittedDims) {
       dims.wallW_B = camParams.fittedDims.wallW_B;
@@ -1681,6 +1727,7 @@ async function solveScene(body) {
     // True when the walls are insect screen rather than glass. Drives the panel
     // material: matte dark mesh, no sky sheen, no clearcoat.
     isScreenRoom: spec.wallSystem === "2_inch",
+    deck,
     // Which AI repaint consumes this composite. "kontext" (image editing) wants
     // photoreal glass with visible sky reflections — the model anchors to input
     // pixels. Canny wants the legacy low-reflection glass (frame edge contrast).

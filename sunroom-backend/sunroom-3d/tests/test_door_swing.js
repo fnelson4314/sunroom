@@ -185,7 +185,7 @@ const PROBE = `(cam) => {
     }
     // A SCREEN DOOR (user, 2026-10-28): its lever was on the INSIDE of every
     // mirrored wall and it did not move. Lever on the outside face, and a tap
-    // swings it IN, on all three walls.
+    // swings it OUT (user, 2026-11-24), on all three walls.
     const SC = `(cam) => {
       const THREE = window.THREE;
       const c = new THREE.PerspectiveCamera(cam.fovY, ${W} / ${H}, 0.1, 5000);
@@ -234,7 +234,7 @@ const PROBE = `(cam) => {
       await page.waitForFunction(() => window.__slidesRunning() === 0, { timeout: 20000 });
       const open = await probe();
       assert(Math.abs(open.rot - open.swing) < 1e-6 && Math.abs(open.swing) > 1, `${tag}: a tap swings it open`);
-      assert(along(open.leaf, shut.leaf) < -0.3, `${tag}: it swings IN (${along(open.leaf, shut.leaf).toFixed(2)}ft)`);
+      assert(along(open.leaf, shut.leaf) > 0.3, `${tag}: it swings OUT (${along(open.leaf, shut.leaf).toFixed(2)}ft)`);
       await page.evaluate((x, y) => window.__playSliderAt(x, y), open.tap[0], open.tap[1]);
       await page.waitForFunction(() => window.__slidesRunning() === 0, { timeout: 20000 });
       assert(Math.abs((await probe()).rot) < 1e-6, `${tag}: the next tap shuts it`);
@@ -244,7 +244,7 @@ const PROBE = `(cam) => {
   } finally {
     await browser.close();
   }
-  console.log(`door swing: ${n} cases -- hardware on the picked side, entry in, storm out, hinged opposite, tap toggles; french: two leaves, handles in the middle, both open on one tap; screen doors: lever outside, swing in`);
+  console.log(`door swing: ${n} cases -- hardware on the picked side, entry in, storm out, hinged opposite, tap toggles; french: two leaves, handles in the middle, both open on one tap; screen doors: lever outside, swing out`);
 })().catch((e) => {
   console.error(e);
   process.exit(1);

@@ -139,7 +139,7 @@ console.log("roof: no member stands proud of the slope it meets");
   assert.ok(/POST_MULT = sysFwIn >= 6 \? 1\.25 : 1;/.test(src), "post scale per wall system");
   assert.ok(/const king = !GLASS_SYS && dx0 === kingDx;/.test(src), "4in/6in king is an ordinary post");
   // `|| openTop`: a screen room with the gable/wing rail removed runs EVERY post up.
-  assert.ok(/aboveMx\.includes\(dx0\)( \|\| openTop)? \? unitH : unitH - fw/.test(src), "king post runs through the top rail");
+  assert.ok(/aboveMx\.includes\(dx0\)( \|\| openTop)? \? unitH - wingDrop : unitH - fw/.test(src), "king post runs through the top rail");
   assert.ok(/const gKingW = GLASS_SYS \? unitPostW\(fw\)/.test(src), "gable king matches the wall post");
   console.log("posts: scaled per system, king continuous");
 }

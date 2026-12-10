@@ -21,6 +21,8 @@ type Props = {
   onToggle: () => void;
   onQuantityChange: (value: string) => void;
   onDimsChange: (dims: string[], quantity: string) => void;
+  /** A choice that belongs to this row, shown under it once it is ticked. */
+  children?: React.ReactNode;
 };
 
 const formatUnitType = (unitType: string): string => {
@@ -47,6 +49,7 @@ export default function LineItemRow({
   onToggle,
   onQuantityChange,
   onDimsChange,
+  children,
 }: Props) {
   const isSqFt = unitType === "sq_ft";
   const isLinFt = unitType === "lin_ft";
@@ -167,6 +170,7 @@ export default function LineItemRow({
           )}
         </View>
       )}
+      {isChecked && children ? <View style={styles.choice}>{children}</View> : null}
     </View>
   );
 }
@@ -237,5 +241,6 @@ const styles = StyleSheet.create({
     minWidth: 72,
     textAlign: "center",
   },
+  choice: { paddingLeft: 52, paddingRight: Space.lg, paddingBottom: 14 },
   unitLabel: { fontSize: FontSize.small, color: Colors.text.secondary },
 });

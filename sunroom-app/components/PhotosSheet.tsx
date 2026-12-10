@@ -1,3 +1,4 @@
+import { useFlowBar } from "@/hooks/useIsPhone";
 import { pingLive } from "@/services/livePing";
 import Button from "@/components/ui/Button";
 import FloatPanel from "@/components/ui/FloatPanel";
@@ -237,6 +238,7 @@ export default function PhotosSheet({
 export function PhotosButton() {
   const { draftId, photoUri } = useDesignSession();
   const [open, setOpen] = useState(false);
+  const { photosWord } = useFlowBar();
   return (
     <>
       <Pressable
@@ -250,7 +252,7 @@ export function PhotosButton() {
         style={({ pressed }) => [headerBtn.pill, pressed && headerBtn.pressed]}
       >
         <Icon name="camera" size="sm" color={Colors.white} />
-        <Text style={headerBtn.pillText}>Photos</Text>
+        {photosWord && <Text style={headerBtn.pillText}>Photos</Text>}
       </Pressable>
       <PhotosSheet
         visible={open}

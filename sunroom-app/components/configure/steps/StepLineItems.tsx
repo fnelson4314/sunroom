@@ -12,7 +12,6 @@ import type { ConfigureApi } from "./types";
 const STEP_CATEGORIES: Record<number, string> = {
   2: "demo",
   3: "concrete",
-  4: "deck",
   7: "electrical",
   8: "miscellaneous",
 };
@@ -20,7 +19,6 @@ const STEP_CATEGORIES: Record<number, string> = {
 const STEP_TITLES: Record<number, string> = {
   2: "Demolition",
   3: "Concrete",
-  4: "Deck & Deck Options",
   7: "Electrical / HVAC",
   8: "Miscellaneous",
 };
@@ -31,14 +29,11 @@ type Props = {
   allOptions: Option[];
 };
 
-// Shared by steps 2/3/4/7/8 — each is just "check the items in this catalog
+// Shared by steps 2/3/7/8 — each is just "check the items in this catalog
 // category and enter quantities," parameterized by which category.
 export default function StepLineItems({ step, configure, allOptions }: Props) {
   const category = STEP_CATEGORIES[step];
-  const categoryOptions =
-    step === 4
-      ? allOptions.filter((o) => o.category === "deck" || o.category === "deck_options")
-      : allOptions.filter((o) => o.category === category);
+  const categoryOptions = allOptions.filter((o) => o.category === category);
 
   const stepTotal = categoryOptions
     .filter((o) => configure.isLineItemChecked(o.id))

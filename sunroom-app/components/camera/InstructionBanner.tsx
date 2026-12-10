@@ -163,16 +163,12 @@ export default function InstructionBanner({
     subLine = `Top ${ends.left} → trace the line your new walls will go up to → Top ${ends.right}, then Done Tracing.`;
   } else if (wallCount === 3 && pointsPlaced === 0) {
     subLine =
-      "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +
-      "up on a siding course. Then the two ground flags, right then left." +
-      (underExisting
-        ? " Top A and Top C go where the roof's underside meets the house." +
-          " Then trace the roofline."
-        : "");
+      "4 corners on the house, lined up on a siding course. Then 2 ground points, right then left." +
+      (underExisting ? " Then trace the roofline." : "");
   } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
-    subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
+    subLine = `Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
-    subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the ground point at the near corner.`;
+    subLine = `Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the ground point at the near corner.`;
   } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {
     subLine = "The four corners of the nook opening";
   } else if (cornerTopOpen) {
@@ -190,14 +186,14 @@ export default function InstructionBanner({
 
   if (!sketch) {
     return (
-      <View style={styles.banner}>
+      <View style={styles.banner} pointerEvents="none" accessibilityLiveRegion="polite">
         <Text style={styles.mainText}>{mainLine}</Text>
         {subLine && <Text style={styles.subText}>{subLine}</Text>}
       </View>
     );
   }
   return (
-    <View style={[styles.banner, styles.bannerRow]}>
+    <View style={[styles.banner, styles.bannerRow]} pointerEvents="none" accessibilityLiveRegion="polite">
       <CaptureSketch {...sketch} />
       <View style={styles.textCol}>
         <Text style={[styles.mainText, styles.left]}>{mainLine}</Text>
