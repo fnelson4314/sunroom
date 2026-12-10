@@ -164,6 +164,28 @@ export function withCornerDepth(r: ArRoom, D: number): ArRoom {
   return { ...r, D: d, W: Math.sqrt(Math.max(0, c * c - d * d)) };
 }
 
+/**
+ * A corner room with its near corner (where the two new walls meet) put as
+ * close as it can be to `p`, a point on the ground the rep aimed at. The walls
+ * still meet square, so the corner can only be on the half circle between the
+ * two house corners: this takes the point on it in the aimed direction from
+ * the left house corner. Without this the corner sat where the ROUGH size
+ * typed on the first step put it, and the only control (left wall) slid it
+ * along the circle with nothing to say so (user, 2026-12-10).
+ */
+export function withCornerAt(r: ArRoom, p: V3): ArRoom {
+  const [L, R] = r.ends;
+  const along = unit(flat(minus(R, L)));
+  const v = flat(minus(p, L));
+  const a = dot(v, along);
+  const o = Math.max(0, dot(v, r.out));
+  // Kept off the two ends of the circle: a wall under a foot long is no room.
+  const c = cornerSpan(r);
+  const lo = Math.asin(Math.min(0.99, 1 / Math.max(c, 1)));
+  const th = Math.max(lo, Math.min(Math.PI / 2 - lo, Math.atan2(o, a)));
+  return { ...r, D: c * Math.cos(th), W: c * Math.sin(th) };
+}
+
 /** The room's frame: origin on the ground at the left end, x along, y up, z out. */
 function frame(r: ArRoom) {
   const [L, R] = r.ends;

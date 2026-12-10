@@ -142,6 +142,16 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const room0 = A.arRoomFromEnds("corner", Lc, Rc, yard, { W: 12, D: 12, H });
   const room = A.withCornerDepth(room0, D);
   assert.ok(Math.abs(room.W - W) < 1e-9 && Math.abs(room.D - D) < 1e-9, "the left wall sets the right one, meeting square");
+  // Aiming at where the walls meet puts the corner there, whatever rough size
+  // was typed; a sloppy aim (off the circle) lands on the nearest square one.
+  const aimed = A.withCornerAt(room0, P(0, 0, D));
+  assert.ok(Math.abs(aimed.W - W) < 1e-9 && Math.abs(aimed.D - D) < 1e-9, "aiming at the corner sets both walls");
+  const sloppy = A.withCornerAt(room0, P(0, 0, D * 1.3));
+  assert.ok(Math.abs(sloppy.W - W) < 1e-9 && Math.abs(sloppy.D - D) < 1e-9, "an aim past the corner, in line with the left wall, gives the same square corner");
+  const wide = A.withCornerAt(room0, P(3, 0, D));
+  assert.ok(Math.abs(Math.hypot(wide.W, wide.D) - A.cornerSpan(room0)) < 1e-9 && wide.D > D, "an aim off the circle still meets square (turned toward the right end: a longer left wall)");
+  const behind = A.withCornerAt(room0, P(3, 0, -5));
+  assert.ok(behind.W > 0.9 && behind.D > 0.9, "an aim behind the house still leaves two real walls");
   const truth = [P(0, H, 0), P(W, H, D), P(W, 0, D), P(0, 0, 0), P(0, 0, D)];
   A.roomCornersFt(room).forEach((c, i) => {
     assert.ok(Math.hypot(...sub(A.roomToWorld(room, c), truth[i])) < 1e-9, `corner-room corner ${i}`);

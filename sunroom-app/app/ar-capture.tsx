@@ -56,6 +56,7 @@ import {
   feetLabel,
   outlineShapes,
   rayToGround,
+  withCornerAt,
   withCornerDepth,
   type ArKind,
   type ArRoom,
@@ -67,10 +68,12 @@ import { useIsFocused } from "@react-navigation/native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenBottom } from "@/components/ScreenFrame";
 
 type ShapeKey = "flat" | "corner" | "nook" | "roof";
-type Phase = "shape" | "ground" | "ends" | "adjust" | "top" | "shoot";
+// "corner": a two-wall room, after its two house corners: the rep aims at
+// where the two new walls meet and the room follows the aim.
+type Phase = "shape" | "ground" | "ends" | "corner" | "adjust" | "top" | "shoot";
 
 const SHAPES: {
   key: ShapeKey;
@@ -128,7 +131,8 @@ export default function ArCaptureScreen() {
     }
   }, [live, params.design]);
   const isPhone = useIsPhone();
-  const insets = useSafeAreaInsets();
+  // Home bar plus anything the screen hangs below the display (ScreenFrame).
+  const screenBottom = useScreenBottom();
   const focused = useIsFocused();
   const watch = useWatch();
   const {
@@ -284,7 +288,26 @@ export default function ArCaptureScreen() {
     setRoom(design ? designRoom(r, design) : r);
     setTaps([]);
     setTopWall(0);
-    setPhase(needsTop && r.kind === "nook" ? "top" : "adjust");
+    setPhase(needsTop && r.kind === "nook" ? "top" : r.kind === "corner" && !live ? "corner" : "adjust");
+  };
+
+  // The corner where the two new walls meet: wherever the rep aims, held to
+  // the square-corner circle between the two house corners.
+  const setCorner = async () => {
+    if (!room || !firstEnd) return;
+    let p = aimPoint;
+    try {
+      const a = await arRef.current?.aim();
+      if (a?.origin && a.direction) p = rayToGround(a.origin, a.direction, firstEnd[1]) ?? p;
+    } catch {
+      // keep the status's aim
+    }
+    if (!p) {
+      notice("Aim the circle at the ground where the two walls meet.");
+      return;
+    }
+    setRoom(withCornerAt(room, p));
+    setPhase("adjust");
   };
 
   const redoEnds = () => {
@@ -321,7 +344,12 @@ export default function ArCaptureScreen() {
     }
     return aimShapes(spec.kind, firstEnd, aimPoint, out, size.D);
   }, [phase, firstEnd, aimPoint, status?.position, spec.kind, size.D]);
-  const shapes = phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : aimLayer;
+  const cornerLayer: ArShape[] = useMemo(
+    () => (phase === "corner" && room ? outlineShapes(aimPoint ? withCornerAt(room, aimPoint) : room) : []),
+    [phase, room, aimPoint],
+  );
+  const shapes =
+    phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : phase === "corner" ? cornerLayer : aimLayer;
 
   // ─── Adjust ────────────────────────────────────────────────────────────────
   const nudge = (field: "W" | "D" | "H" | "slide", by: number) => {
@@ -466,6 +494,8 @@ export default function ArCaptureScreen() {
           return firstEnd
             ? "Now aim at the bottom of the other house corner."
             : "Aim the circle at the bottom of one house corner the room tucks into.";
+      case "corner":
+        return "Now aim at the spot on the ground where the two new walls will meet. The room follows the circle.";
         return firstEnd
           ? "Now aim at the other end, where the room meets the house."
           : "Aim the circle at one end of the room, on the ground where it meets the house.";
@@ -486,7 +516,7 @@ export default function ArCaptureScreen() {
   const panel = (
     <ScrollView
       style={[styles.panel, isPhone ? styles.panelPhone : styles.panelTablet]}
-      contentContainerStyle={[styles.panelBody, { paddingBottom: Space.lg + (isPhone ? insets.bottom : 0) }]}
+      contentContainerStyle={[styles.panelBody, { paddingBottom: Space.lg + screenBottom }]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.instruction}>{instruction}</Text>
@@ -560,6 +590,17 @@ export default function ArCaptureScreen() {
         </>
       )}
 
+      {phase === "corner" && room && (
+        <>
+          <Text style={styles.note}>
+            Left wall {feetLabel((aimPoint ? withCornerAt(room, aimPoint) : room).D)}, right wall{" "}
+            {feetLabel((aimPoint ? withCornerAt(room, aimPoint) : room).W)}. They meet square.
+          </Text>
+          <Button label="Set the corner" icon="map-pin" size="lg" fill disabled={!aimPoint} onPress={setCorner} />
+          <Button label="Set the ends again" variant="secondary" icon="rotate-ccw" onPress={redoEnds} />
+        </>
+      )}
+
       {(phase === "adjust" || phase === "top" || phase === "shoot") && room && (
         <>
           {phase === "adjust" && live && (
@@ -602,6 +643,7 @@ export default function ArCaptureScreen() {
                   <Text style={styles.note}>
                     Right wall {feetLabel(room.W)}: the two walls meet square between the house corners ({feetLabel(cornerSpan(room))} apart).
                   </Text>
+                  <Button label="Move the corner" variant="secondary" icon="move" onPress={() => setPhase("corner")} />
                   {!underExisting && (
                     <Stepper label="Wall height" value={feetLabel(room.H)} onMinus={() => nudge("H", -STEP)} onPlus={() => nudge("H", STEP)} />
                   )}
@@ -703,7 +745,7 @@ export default function ArCaptureScreen() {
           ref={arRef}
           style={StyleSheet.absoluteFill}
           active={focused && phase !== "shape"}
-          showPlanes={phase === "ground" || phase === "ends"}
+          showPlanes={phase === "ground" || phase === "ends" || phase === "corner"}
           shapes={shapes}
           onStatus={setStatus}
           onError={(e) => {
@@ -717,7 +759,7 @@ export default function ArCaptureScreen() {
             <Text style={styles.stageText}>Measure the room in the yard with the camera.</Text>
           </View>
         )}
-        {(phase === "ends" || phase === "top") && (
+        {(phase === "ends" || phase === "corner" || phase === "top") && (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centered]}>
             <View style={[styles.reticle, (phase === "top" ? topAim : aimPoint) ? styles.reticleOn : null]}>
               <View style={styles.reticleDot} />

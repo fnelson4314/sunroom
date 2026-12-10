@@ -139,8 +139,10 @@ function RootNavigator() {
             // child while read-only. Start only, so native scrolling still works.
             onStartShouldSetResponderCapture={Platform.OS === "web" ? undefined : () => watchReadOnly()}
           >
-            {route.name === "(tabs)" || route.name === "ar-capture" || route.name === "login" ? (
+            {route.name === "(tabs)" || route.name === "login" ? (
               children
+            ) : route.name === "ar-capture" ? (
+              <ScreenFrame name={route.name} bleed>{children}</ScreenFrame>
             ) : (
               <ScreenFrame name={route.name}>{children}</ScreenFrame>
             )}
