@@ -92,8 +92,8 @@ export default function Step1Setup({ configure, productLines }: Props) {
             label="Mount Height"
             hint={
               roofStyle === "gable"
-                ? "Total height from ground to the peak of the gable"
-                : "Total height from ground to the top edge of the wing glass"
+                ? "Total height from ground (or deck floor) to the peak of the gable"
+                : "Total height from ground (or deck floor) to the top edge of the wing glass"
             }
           />
           <FtInInput

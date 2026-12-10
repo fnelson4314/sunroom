@@ -1,4 +1,6 @@
 import InstructionBanner, {
+  BANNER_HEIGHT,
+  type Instruction,
   cornerNames,
   wallLetters,
 } from "@/components/camera/InstructionBanner";
@@ -21,6 +23,7 @@ import CameraPane, { type CameraPaneHandle } from "@/components/camera/CameraPan
 import Icon from "@/components/ui/Icon";
 import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline } from "@/utils/captureAssist";
+import { readPlumb, type Plumb } from "@/utils/photoPlumb";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -523,29 +526,51 @@ function KeepShapes({
 
 // ─── Instruction ──────────────────────────────────────────────────────────────
 
+// A marker's colour, and the banner badge for the same point: front corner
+// ground (4) green, its TOP (5) orange, the pair that must line up vertically.
+const pointColor = (i: number) =>
+  i === 4 ? "#22cc44" : i === 5 ? "#ff9500" : Colors.primary;
+const DONE_COLOR = "#1f9d4d";
+
 function getInstruction(
   wallCount: WallCount,
   wallCombo: WallCombo,
   nextIndex: number,
   isUnderExisting: boolean,
   isRoofOnly = false,
-): string {
+): Instruction {
   const labels = getPointLabels(
     wallCount,
     wallCombo,
     isRoofOnly,
     isUnderExisting,
   );
+  // The corner's NAME is the big line; what follows the dash explains it.
+  const point = (step: string): Instruction => {
+    const [title, detail] = labels[nextIndex].split(" — ");
+    return {
+      badge: String(nextIndex + 1),
+      color: pointColor(nextIndex),
+      step,
+      title: title.replace(" (green)", ""),
+      detail: detail && detail[0].toUpperCase() + detail.slice(1),
+    };
+  };
   const total = getPointCount(wallCount, isUnderExisting);
   const max = getMaxPointCount(wallCount, isUnderExisting);
   // Past the required points but the optional corner top is still open: offer it
   // rather than declaring the capture finished.
   if (nextIndex >= total && nextIndex < max) {
-    return `Point ${nextIndex + 1} (optional): ${labels[nextIndex]}`;
+    return point("Optional");
   }
   if (nextIndex >= total)
-    return "All points placed. Drag any point to adjust, or confirm.";
-  return `Point ${nextIndex + 1} of ${total}: ${labels[nextIndex]}`;
+    return {
+      icon: "check",
+      color: DONE_COLOR,
+      title: "All points placed",
+      detail: "Drag any point to adjust it, or confirm",
+    };
+  return point(`${nextIndex + 1} of ${total}`);
 }
 
 // Full-width/height hairlines through the point being dragged. The fingertip
@@ -873,6 +898,19 @@ export default function CameraScreen() {
     );
   }, [photoUri]);
 
+  // Which way is up in this photo, for the outline (null until read, and on a
+  // photo with nothing upright in it).
+  const [plumb, setPlumb] = useState<Plumb | null>(null);
+  useEffect(() => {
+    let live = true;
+    setPlumb(null);
+    if (CAPTURE_ASSIST && photoUri)
+      readPlumb(photoUri).then((p) => live && setPlumb(p));
+    return () => {
+      live = false;
+    };
+  }, [photoUri]);
+
   // onLayout is the primary measurement, but on web it does not reliably fire
   // on a COLD load — it DOES fire after a fast-refresh remount, which is why
   // this looked fine in development and failed the moment a rep opened the
@@ -1056,12 +1094,28 @@ export default function CameraScreen() {
   // standing there.
   const canKeep = isUnderExisting && readyToConfirm;
   const inKeepPhase = canKeep && keepDraft !== null;
-  const instructionMainLine = inKeepPhase
-    ? `Tap around the object to keep. ${keepDraft!.length} point${keepDraft!.length === 1 ? "" : "s"} added`
+  const added = (n: number) => `${n} point${n === 1 ? "" : "s"} added`;
+  const instruction: Instruction = inKeepPhase
+    ? {
+        icon: "edit-2",
+        color: KEEP_COLOR,
+        step: added(keepDraft!.length),
+        title: "Tap around the object to keep",
+      }
     : inTracePhase
-    ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
+    ? {
+        icon: "edit-2",
+        color: "#ff9500",
+        step: added(roofTrace.length),
+        title: "Trace the roof edge",
+      }
     : traceComplete
-      ? "Roofline traced. Confirm when ready."
+      ? {
+          icon: "check",
+          color: DONE_COLOR,
+          title: "Roofline traced",
+          detail: "Confirm when ready",
+        }
       : getInstruction(
           wallCount,
           wallCombo,
@@ -1476,6 +1530,10 @@ export default function CameraScreen() {
           needsRoofTrace && allPlaced && roofTrace.length > 0
             ? [points[0], ...roofTrace, points[1]]
             : null,
+          plumb,
+          photoSize
+            ? photoBox(overlaySize.w, overlaySize.h, photoSize.w / photoSize.h).displayedW
+            : undefined,
         )
       : null;
 
@@ -1683,10 +1741,7 @@ export default function CameraScreen() {
                   width: DOT_RADIUS * 2,
                   height: DOT_RADIUS * 2,
                   borderRadius: DOT_RADIUS,
-                  // Front corner ground (4) green, its TOP (5) orange — the pair
-                  // the user has to keep vertically aligned.
-                  backgroundColor:
-                    i === 4 ? "#22cc44" : i === 5 ? "#ff9500" : Colors.primary,
+                  backgroundColor: pointColor(i),
                 },
                 i === dragIndex && styles.pointDotDragging,
               ]}
@@ -1719,7 +1774,7 @@ export default function CameraScreen() {
       )}
 
       <InstructionBanner
-        mainLine={instructionMainLine}
+        instruction={instruction}
         inTracePhase={inTracePhase}
         needsRoofTrace={needsRoofTrace}
         underExisting={isUnderExisting}
@@ -1921,7 +1976,7 @@ const styles = StyleSheet.create({
   // footer/Confirm bar (bottom) so the WHOLE photo — including the ground at the
   // bottom — is tappable. The photo + overlay fill this box; normalization keys
   // off the overlay's measured size, so the inset never distorts the mapping.
-  photoArea: { position: "absolute", top: 92, left: 0, right: 0, bottom: 132 },
+  photoArea: { position: "absolute", top: BANNER_HEIGHT, left: 0, right: 0, bottom: 132 },
   photo: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   // NOTHING IN THE OVERLAY IS SELECTABLE (user, 2026-09-18: the point numbers
   // highlighting on the iPad). Plotting a point is a long-press drag over text,

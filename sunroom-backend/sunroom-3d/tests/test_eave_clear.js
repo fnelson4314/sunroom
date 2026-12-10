@@ -179,7 +179,7 @@ function measure() {
           at = c;
         }
       }
-      if (at) rows.push({ kind: o.geometry.type, above: worst, at });
+      if (at) rows.push({ kind: o.userData.isWingStrip ? "WingStrip" : o.geometry.type, above: worst, at });
     }
   });
   return { planes: planes.length, rows };
@@ -247,9 +247,9 @@ function measure() {
     // ── 2. ...and the wing still REACHES it ───────────────────────────────
     // The wing is the triangle between a side wall's top and the roof. Lift the
     // roof and leave the wing behind and the white line becomes a slit of sky,
-    // which is the same bug wearing the other colour. ShapeGeometry is the wing
-    // face and its dark backing plate; both are built from the same shape.
-    const wings = rows.filter((r) => r.kind === "ShapeGeometry");
+    // which is the same bug wearing the other colour. What meets the roof is the
+    // frame strip over the wing (the triangle sits one header below it).
+    const wings = rows.filter((r) => r.kind === "WingStrip");
     assert.ok(wings.length >= 2, `expected the studio wings, found ${wings.length}`);
     // EVERY wing, not just the closest one: a jogged room's two wings are
     // different shapes, and each has to meet the roof.

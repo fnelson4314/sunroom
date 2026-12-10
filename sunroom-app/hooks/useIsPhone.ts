@@ -10,6 +10,26 @@ export function useIsPhone() {
   return useWindowDimensions().width < PHONE_MAX;
 }
 
+/** What fits in a FLOW screen's app bar (tabs, Examples, Definitions, Photos,
+ *  bell, home). All of it is about 1030 wide with a back arrow, so it sat on top
+ *  of itself on an iPad. The logo goes first (the house button does the same
+ *  thing), then words, then the tabs become the menu. Examples keeps its word.
+ *  Widths measured in a browser; tests/phone_layout.test.mjs adds them up. */
+export function flowBar(width: number) {
+  const tabs = width >= 744; // an iPad mini in portrait
+  return {
+    tabs,
+    slimTabs: width < 800,
+    // With the menu instead of tabs there is room, and Preview never had tabs.
+    photosWord: !tabs || width >= 820,
+    definitionsWord: width >= 910,
+    logo: width >= 1040,
+  };
+}
+export function useFlowBar() {
+  return flowBar(useWindowDimensions().width);
+}
+
 /** The 2D wall drawing's box on a phone, or undefined (the builders' own
  *  680-wide default) on anything bigger. 62 = the screen's 16px gutters, the
  *  card's 1px border and its 14px padding, each side. The drawing used to stay

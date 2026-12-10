@@ -55,7 +55,8 @@ const payload = (rail) => ({
         return c.r + c.g + c.b > 1.5 ? "frame" : "screen";
       };
       const y = 8 - 0.13;
-      return { A: first([-6, y, 2], [1, 0, 0]), B: first([2, y, 6], [0, 0, 1]) };
+      // A is the wing wall: its rail sits one 0.35ft header lower.
+      return { A: first([-6, y - 0.35, 2], [1, 0, 0]), B: first([2, y, 6], [0, 0, 1]) };
     });
     await page.close();
     return out;

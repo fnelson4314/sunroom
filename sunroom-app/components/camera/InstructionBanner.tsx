@@ -1,4 +1,6 @@
+import Icon, { type IconName } from "@/components/ui/Icon";
 import { FontSize } from "@/constants/Typography";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import { StyleSheet, Text, View } from "react-native";
 
 type WallCombo = "AB" | "BC" | null;
@@ -54,10 +56,24 @@ export function cornerNames(
     : { left: "AB", right: "C" };
 }
 
+/** What to do now, computed by camera.tsx. `title` is the one thing to read. */
+export type Instruction = {
+  /** The point's number, in the colour its marker will be. */
+  badge?: string;
+  icon?: IconName;
+  color: string;
+  /** "2 of 6", "3 points added". */
+  step?: string;
+  title: string;
+  detail?: string;
+};
+
+/** The photo starts here. FIXED, never measured: points are stored in overlay
+ *  pixels, so a photo area that moved with the text would move them too. */
+export const BANNER_HEIGHT = 108;
+
 type Props = {
-  // The main line, already fully computed by camera.tsx (trace-phase / trace-
-  // complete / getInstruction(...) — unchanged logic, just handed down).
-  mainLine: string;
+  instruction: Instruction;
   inTracePhase: boolean;
   /** Under-existing AND a capture whose top points sit on the roof edge (not
    *  the 3-wall square, whose top points are on the house wall). */
@@ -80,7 +96,7 @@ type Props = {
 // here is state camera.tsx already computed from its point/phase data: this
 // component never touches the touch-responder or geometry math.
 export default function InstructionBanner({
-  mainLine,
+  instruction,
   inTracePhase,
   needsRoofTrace,
   underExisting,
@@ -109,16 +125,12 @@ export default function InstructionBanner({
     subLine = `Top ${ends.left} → trace the line your new walls will go up to → Top ${ends.right}, then Done Tracing.`;
   } else if (wallCount === 3 && pointsPlaced === 0) {
     subLine =
-      "Square on the house first (Top A, Top C, Bottom C, Bottom A) — line it " +
-      "up on a siding course. Then the two ground flags, right then left." +
-      (underExisting
-        ? " Top A and Top C go where the roof's underside meets the house." +
-          " Then trace the roofline."
-        : "");
+      "4 corners on the house, lined up on a siding course. Then 2 ground points, right then left." +
+      (underExisting ? " Then trace the roofline." : "");
   } else if (needsRoofTrace && !allPlaced && pointsPlaced === 0) {
-    subLine = `Under-existing L. Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
+    subLine = `Wall ${side} runs to the house, Wall ${front} runs across it. 5 corners, then trace the roofline.`;
   } else if (!needsRoofTrace && wallCount !== 1 && pointsPlaced === 0) {
-    subLine = `L-shape. Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the green one on the ground at the near corner.`;
+    subLine = `Wall ${side} runs to the house, Wall ${front} runs across it. 4 corners, then the green ground point.`;
   } else if (!needsRoofTrace && wallCount === 1 && pointsPlaced === 0) {
     subLine = "The four corners of the nook opening";
   } else if (cornerTopOpen) {
@@ -134,35 +146,83 @@ export default function InstructionBanner({
     subLine = "Drag any point to adjust it";
   }
 
+  // A point's own explanation first. The orientation line joins it only before
+  // the first tap; "drag to adjust" would just be noise beside it.
+  const { detail } = instruction;
+  const phone = useIsPhone();
+  const sub =
+    detail && subLine && pointsPlaced === 0 ? `${detail}. ${subLine}` : (detail ?? subLine);
+
   return (
-    <View style={styles.banner}>
-      <Text style={styles.mainText}>{mainLine}</Text>
-      {subLine && <Text style={styles.subText}>{subLine}</Text>}
+    // Never takes a touch: a long line may hang over the top of the photo, and
+    // the corner the rep wants can be under it.
+    <View style={styles.banner} pointerEvents="none" accessibilityLiveRegion="polite">
+      <View style={styles.row}>
+        <View style={[styles.badge, { backgroundColor: instruction.color }]}>
+          {instruction.badge ? (
+            <Text style={styles.badgeText}>{instruction.badge}</Text>
+          ) : instruction.icon ? (
+            <Icon name={instruction.icon} size="lg" color="#fff" />
+          ) : null}
+        </View>
+        <View style={styles.words}>
+          <View style={styles.titleRow}>
+            <Text style={[styles.title, phone && { fontSize: FontSize.heading }]}>{instruction.title}</Text>
+            {instruction.step ? <Text style={styles.step}>{instruction.step}</Text> : null}
+          </View>
+          {sub ? <Text style={styles.subText}>{sub}</Text> : null}
+        </View>
+      </View>
     </View>
   );
 }
 
+// A SOLID bar across the top, not a see-through card (rep feedback,
+// 2026-11-24): grey type on 70% black over a photo was hard to read outdoors.
+// The corner's name is the biggest thing on the screen and nothing is dimmed.
 const styles = StyleSheet.create({
   banner: {
     position: "absolute",
-    top: 24,
-    left: 16,
-    right: 16,
-    backgroundColor: "rgba(0,0,0,0.7)",
-    borderRadius: 10,
-    padding: 12,
+    top: 0,
+    left: 0,
+    right: 0,
+    minHeight: BANNER_HEIGHT,
+    justifyContent: "center",
+    backgroundColor: "#0B1526",
+    borderBottomWidth: 3,
+    borderBottomColor: "#fff",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  row: {
+    flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    maxWidth: 900,
+    gap: 16,
   },
-  mainText: {
-    color: "#fff",
-    fontSize: FontSize.callout,
-    textAlign: "center",
-    fontWeight: "600",
+  badge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 3,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
   },
+  badgeText: { color: "#fff", fontSize: FontSize.title, fontWeight: "800" },
+  words: { flexShrink: 1, gap: 2 },
+  titleRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "baseline",
+    columnGap: 12,
+  },
+  title: { color: "#fff", fontSize: FontSize.sectionTitle, fontWeight: "800" },
+  step: { color: "#fff", fontSize: FontSize.subhead, fontWeight: "600" },
   subText: {
-    color: "rgba(255,255,255,0.6)",
-    fontSize: FontSize.body,
-    textAlign: "center",
+    color: "#fff",
+    fontSize: FontSize.label,
+    lineHeight: 23,
+    fontWeight: "500",
   },
 });

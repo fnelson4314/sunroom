@@ -824,10 +824,18 @@ def test_roof_sentence_only_when_the_roof_is_in_the_picture():
     assert "shingles" in seen, "a visible roof must still be described"
 
     hidden = build_gpt_instruction(roof_style="studio", roof_visible=False, **kw)
-    assert "shingles" not in hidden
-    assert "roof" not in hidden.lower(), (
-        "a roof with no pixels must not be named at all -- naming it is what "
-        "makes the model draw one"
+    # Shingles only as the EDGE showing along the eave (user, 2026-11-16);
+    # never the shingle-surface sentence that invented a roof on 819de3bc.
+    assert "done with shingles" not in hidden
+    assert "shingles" not in hidden.split(" Make the top edge")[0]
+    # Only its EDGE may be named (user, 2026-11-16, 0c065d7a: the overhang
+    # vanished with the sentence). Never a roof SURFACE: naming one with no
+    # pixels is what makes the model draw one.
+    rest = hidden.split(" Make the top edge a real, finished roof eave")[0]
+    assert rest != hidden, hidden
+    assert "roof" not in rest.lower(), (
+        "a roof with no pixels must not be named beyond its edge -- naming it "
+        "is what makes the model draw one"
     )
 
     # FAILS OPEN. An older renderer, a harness, or an unsolved camera reports
@@ -1748,3 +1756,116 @@ def test_one_pane_kneewall_and_transoms_line_up():
 
 test_one_pane_kneewall_and_transoms_line_up()
 print("e940d1c9: one-pane kneewall and transom line, only when true of every bay")
+
+
+# THE DOORS REACH THE FLOOR (session dc5d8977, user 2026-11-17). Three door_t
+# sliders on B, one oper_tk on C. The one-pane sentence says "each window" is
+# two sliding halves under a transom, which a door_t is too; the model gave two
+# of the three doors a low panel. The doors' floor fact now follows the door
+# phrase, and ONLY where that sentence fires: every other prompt is unchanged.
+def test_doors_reach_floor_beside_one_pane_windows():
+    kw = dict(wall_system="4_inch", wall_color="white", roof_style="under_existing",
+              visible_walls=["B", "C"])
+    def room(b, c, split=False, spots=None):
+        ws = [{"id": "B", "panelTypes": b, "unitDoorStyles": ["sliding"] * len(b),
+               "heightIn": "112", "splitKneewall": split},
+              {"id": "C", "panelTypes": c, "unitDoorStyles": ["sliding"] * len(c),
+               "heightIn": "112", "splitKneewall": split}]
+        return build_gpt_instruction(wall_data=walls_json(ws, kneewall="glass"),
+                                     door_spots=spots, **kw)
+    FLOOR = "Each window stands on its low glass panel, so the"
+    dc5 = room(["door_t"] * 3, ["oper_tk"],
+               spots=[{"wall": "B", "t": t} for t in (0.06, 0.23, 0.46)])
+    assert FLOOR in dc5 and "the 3 doors are the only bays whose glass runs all the way down to the floor" in dc5, dc5
+    # After the door phrase, never before it: it is about the doors.
+    assert dc5.index("Pay very close attention to the 3 doors") < dc5.index(FLOOR), dc5
+    assert "the door is the only bay" in room(["door_t"], ["oper_tk"])
+    # Not where the one-pane sentence does not fire: those prompts are byte-identical.
+    for b, c, sp in [(["door_t"], ["fixed_tk", "oper_tk"], False),   # fixed window
+                     (["door_t"], ["oper_tk"], True),                 # split kneewall
+                     (["oper_tk"], ["oper_tk"], False),               # no door
+                     (["door_t"], ["door_t"], False)]:                # no window
+        assert FLOOR not in room(b, c, sp), (b, c, sp)
+    # A door on a hidden wall is not in view: no claim about it.
+    hidden = build_gpt_instruction(wall_data=walls_json([
+        {"id": "A", "panelTypes": ["door_t"], "unitDoorStyles": ["sliding"], "heightIn": "112"},
+        {"id": "B", "panelTypes": ["oper_tk"], "unitDoorStyles": ["sliding"], "heightIn": "112"}],
+        kneewall="glass"), **kw)
+    assert FLOOR not in hidden, hidden
+    # Solid kneewalls keep their own measured sentence.
+    solid = build_gpt_instruction(wall_data=walls_json([
+        {"id": "B", "panelTypes": ["door_t", "oper_tk"], "unitDoorStyles": ["sliding"] * 2}]),
+        **kw)
+    assert "stands on a solid kneewall panel" in solid and FLOOR not in solid, solid
+    assert len(dc5) < 1400, len(dc5)
+
+
+test_doors_reach_floor_beside_one_pane_windows()
+print("dc5d8977: doors reach the floor beside one-pane windows, only there")
+
+
+# ── SUNLIGHT and the HIDDEN-ROOF EDGE (user, 2026-11-16, 0c065d7a) ────────────
+# A studio shot from below its own roof: the shingle sentence is dropped (819de3bc,
+# never name a roof surface with no pixels) but the EDGE still overhangs, and
+# every walled room is told to take the photo's sun and cast a shadow.
+_wd = wall_data()
+low = build_gpt_instruction(wall_data=_wd, roof_style="studio", roof_visible=False)
+assert "done with shingles" not in low, low
+assert "real, finished roof eave" in low and "as drawn" not in low.split("Make the top edge")[1], low
+up = build_gpt_instruction(wall_data=_wd, roof_style="studio", roof_visible=True)
+assert "roof eave" not in up and "Its edges overhang" in up, up
+ue = build_gpt_instruction(wall_data=_wd, roof_style="under_existing", roof_visible=False)
+assert "overhang" not in ue, "no new roof under an existing one: no edge to describe"
+for t in (low, up, ue):
+    # The sunlight sentence was tried and REMOVED the same day (one paid render,
+    # no visible effect: the model copies the composite's lighting).
+    assert "sunlight" not in t, t
+cover = build_gpt_instruction(roof_style="roof_only", roof_visible=False, wall_data="[]")
+assert "overhang" not in cover, cover
+print("a hidden roof still names its overhanging edge")
+
+# WHAT THE ROOM STANDS ON (2026-11-24): the drawn deck, or a base that meets
+# the ground on a new build. Known values only.
+def _under(roof="studio", n=2, **wall):
+    ws = [{"id": i, "panelTypes": ["fixed_glass"], **wall} for i in "BCA"[:n]]
+    return build_gpt_instruction("4_inch", "white", json.dumps(ws), roof_style=roof)
+
+
+_d = dict(elevIn=60, lattice=None, skirting=None, skirtBoard=False, brace=False)
+assert "new wood deck frame" not in _under() and "thin concrete foundation" in _under()
+assert "new concrete slab" in _under(foundation="slab")
+assert "existing deck floor" in _under(foundation="existing_deck")
+assert "concrete" not in _under(foundation="existing_deck")
+assert "concrete foundation" not in _under("under_existing"), "it stands on what is there"
+assert "concrete foundation" not in _under(n=1), "a nook's porch is there"
+_open = _under(deck={**_d, "brace": True})
+assert "Y-shaped wood braces" in _open and "and the deck under it" in _open
+assert "concrete" not in _open and "lattice" not in _open
+_lat = _under(deck={**_d, "lattice": "wood", "skirtBoard": True})
+assert "natural wood diagonal lattice" in _lat and "trim board" in _lat and "posts" not in _lat.split("deck frame")[1].split("Change ONLY")[0]
+assert "white vinyl diagonal lattice" in _under(deck={**_d, "lattice": "vinyl"})
+assert "vertical vinyl siding" in _under(deck={**_d, "skirting": "vertical"})
+assert "new wood deck frame" in _under("under_existing", deck=_d), "a deck is drawn under any roof"
+print("under the room: deck, skirting, bracing, or a base that meets the ground")
+
+# MIXED KNEEWALLS IN VIEW (6520cec8, 2026-12-01): B's two operables on GLASS
+# kneewalls, C's one operable on SOLID hardieboard. "Keep the solid kneewall
+# sections" named no bay and the model sided all three windows. The prompt now
+# says which side of the corner the solid band is on.
+_g = {"transom": "glass", "kneewall": "glass", "kneewallSolidStyle": "hardieboard"}
+_s = {**_g, "kneewall": "solid"}
+_mixed = json.dumps([
+    {"id": "B", "heightIn": "90", "panelTypes": ["oper_tk", "door_t", "door_t", "oper_tk"], "unitMaterials": [_g] * 4},
+    {"id": "C", "heightIn": "90", "panelTypes": ["oper_tk"], "unitMaterials": [_s]},
+])
+_spots = [{"wall": "B", "t": 0.18, "index": 2, "bays": 5, "widthRatio": 0.53, "runs": [4, 1]},
+          {"wall": "B", "t": 0.36, "index": 3, "bays": 5, "widthRatio": 0.71, "runs": [4, 1]}]
+_mx = build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B", "C"], door_spots=_spots)
+assert "only under the window right of the outside corner; each window left of it has a glass low panel, like the glass above it" in _mx, _mx
+assert len(_mx) < 1400, len(_mx)
+# No door spots = no side known: counts instead, never a guessed side.
+_mx2 = build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B", "C"])
+assert "Only 1 of the 3 windows stands on a solid kneewall" in _mx2 and "right of" not in _mx2, _mx2
+# One material in view says nothing new: C hidden -> all glass, no mixed sentence.
+assert "only under" not in build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B"], door_spots=_spots)
+print("mixed glass/solid kneewalls in view name which side is solid")

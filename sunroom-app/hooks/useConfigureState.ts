@@ -355,6 +355,10 @@ export function isScreenRoomLine(state: ConfigureState): boolean {
  * Quantities follow the wall, not the stored string, for the two options quoted
  * by area (transom/kneewall glass) — unchanged, just no longer duplicated.
  */
+/** Wall add-ons the app writes itself: transom/kneewall glass and doors. */
+const AUTO_WALL_ADD_ON =
+  /transom glass|kneewall glass|storm door|(cambridge|premium) (double )?door/i;
+
 export function wallAddOnLines(
   state: ConfigureState,
   allOptions: Option[],
@@ -728,6 +732,93 @@ export function sidingSqFt(state: ConfigureState): number {
   return Math.round(sqft * 100) / 100;
 }
 
+// ─── New decks (user, 2026-11-24) ────────────────────────────────────────────
+
+const ROOM_DECK = /^(basic deck package|polydeck)/i;
+const OPEN_DECK = /^(open decking|cedar open decking)/i;
+/** The five rows that ask for an elevation and bring the auto add-ons. */
+export const isNewDeck = (name: string) => ROOM_DECK.test(name) || OPEN_DECK.test(name);
+
+const tickedOptions = (state: ConfigureState, allOptions: Option[]) =>
+  allOptions.filter((o) => state.lineItems[o.id] !== undefined);
+
+export const newDeckOn = (state: ConfigureState, allOptions: Option[]) =>
+  tickedOptions(state, allOptions).some((o) => isNewDeck(o.name));
+
+/** A deck WITH A ROOM ON IT. Open decking is priced only, never drawn. */
+export const roomDeckOn = (state: ConfigureState, allOptions: Option[]) =>
+  tickedOptions(state, allOptions).some((o) => ROOM_DECK.test(o.name));
+
+/** Deck posts stand under wall B's unit frames and may span at most this. */
+export const DECK_SPAN_MAX_IN = 96;
+
+/**
+ * What a new deck adds BY ITSELF. Derived, never stored, so an elevation or
+ * roof change cannot strand a quantity. While a line is here its row leaves
+ * the deck list and any amount typed there earlier is not billed as well;
+ * when it is not, the row is an ordinary row (a beef-up can need both).
+ */
+export function deckAutoLines(
+  state: ConfigureState,
+  allOptions: Option[],
+): { option: Option; qty: number; amount: number; detail: string }[] {
+  const decks = tickedOptions(state, allOptions).filter((o) => isNewDeck(o.name));
+  if (!decks.length) return [];
+  const out: { option: Option; qty: number; amount: number; detail: string }[] = [];
+  const add = (re: RegExp, qty: number, detail: string) => {
+    const option = allOptions.find((o) => re.test(o.name));
+    if (option && qty > 0) out.push({ option, qty, amount: option.unit_price * qty, detail });
+  };
+  // A gable's extra posts: one under A and one under C, never B.
+  if (state.roofStyle === "gable" && decks.some((o) => ROOM_DECK.test(o.name))) {
+    const sides = (isScreenRoomLine(state) ? state.screenRoom.walls : state.walls)
+      .map((w) => w.id)
+      .filter((id) => id !== "B");
+    add(
+      /^6x6 extra support posts/i,
+      sides.length,
+      `${sides.length} each (gable: one under wall ${sides.join(" and wall ")})`,
+    );
+  }
+  const elev = parseFloat(state.deckElevationIn) || 0;
+  if (elev > 48) {
+    // Rounded UP to the foot first: 5 ft 3 in is 6 ft, so 2 (Champion's sheet).
+    const over = inToCeilFt(state.deckElevationIn) - 4;
+    add(/^decks over 4ft/i, over, `${over} ft over 4 ft`);
+  }
+  if (elev > 0 && elev <= 18) {
+    const sqft = decks.reduce((t, o) => t + (parseFloat(state.lineItems[o.id]) || 0), 0);
+    add(/^decks within 18/i, sqft, `${sqft} sq ft (deck area)`);
+  }
+  return out;
+}
+
+/** The deck the renderer draws under the room, or null. */
+export function deckForBackend(state: ConfigureState, allOptions: Option[]) {
+  const elevIn = parseFloat(state.deckElevationIn) || 0;
+  if (elevIn <= 0 || !roomDeckOn(state, allOptions)) return null;
+  const has = (re: RegExp) => tickedOptions(state, allOptions).some((o) => re.test(o.name));
+  const lattice = has(/lattice skirting/i) ? state.latticeMaterial : null;
+  const skirting = has(/^vinyl skirting/i) ? state.skirtingDir : null;
+  return {
+    elevIn,
+    lattice,
+    skirting,
+    skirtBoard: has(/^composite skirt board/i),
+    // Y bracing over 4 ft, on B only, and only where it can be seen.
+    brace: elevIn > 48 && !lattice && !skirting,
+    sidePosts: state.roofStyle === "gable",
+  };
+}
+
+/** What a room with no new deck stands on, when the rep has said. */
+function foundationOf(state: ConfigureState, allOptions: Option[]) {
+  const has = (re: RegExp) => tickedOptions(state, allOptions).some((o) => re.test(o.name));
+  if (has(/beef[ -]up|osb overlay|^replace existing deck boards/i)) return "existing_deck";
+  if (has(/^4" slab|^slabs out of ground|with new slab/i)) return "slab";
+  return null;
+}
+
 /**
  * Solid Wing Panel units a patio cover implies. Same counts as a walled room
  * (see gableLineFor): a gable is 2 pieces, each wing is 1. DERIVED, never
@@ -976,6 +1067,12 @@ export type ConfigureState = {
   projectionDistance: string;
   mountHeight: string; // total height ground→peak/wing-top, in INCHES (converted to ft at the API boundary)
   wallColor: "white" | "tan" | "bronze" | null;
+  // NEW DECK (step 4). The HIGHEST elevation, inches, deck floor to ground. Asked
+  // once a new-deck row is ticked (isNewDeck); drives deckAutoLines and, under a
+  // room deck, the drawing (deckForBackend).
+  deckElevationIn: string;
+  latticeMaterial: "vinyl" | "wood";
+  skirtingDir: "horizontal" | "vertical";
   lineItems: Record<string, string>;
   // RAW sub-inputs behind a line item's computed quantity, keyed by SCOPE:
   //   "<optionId>"                  line-item steps (demo/concrete/deck/...)
@@ -1497,6 +1594,9 @@ const initialState: ConfigureState = {
   projectionDistance: "",
   mountHeight: "",
   wallColor: null,
+  deckElevationIn: "",
+  latticeMaterial: "vinyl",
+  skirtingDir: "horizontal",
   lineItems: {},
   lineItemDims: {},
   wallType: null,
@@ -2602,6 +2702,12 @@ export function useConfigureState() {
       lineItems: { ...prev.lineItems, [optionId]: nonNegative(quantity) },
     }));
 
+  const setDeck = (
+    patch: Partial<
+      Pick<ConfigureState, "deckElevationIn" | "latticeMaterial" | "skirtingDir">
+    >,
+  ) => setState((prev) => ({ ...prev, ...patch }));
+
   const isLineItemChecked = (optionId: string) =>
     state.lineItems[optionId] !== undefined;
 
@@ -3316,9 +3422,13 @@ export function useConfigureState() {
       }
     }
 
+    const deckAuto = deckAutoLines(state, allOptions);
+    deckAuto.forEach((l) => (total += l.amount));
+    const deckAutoIds = new Set(deckAuto.map((l) => l.option.id));
+
     Object.entries(state.lineItems).forEach(([optionId, qty]) => {
       const option = getOption(optionId);
-      if (!option) return;
+      if (!option || deckAutoIds.has(optionId)) return;
       total += option.unit_price * (parseFloat(qty) || 0);
     });
 
@@ -3375,6 +3485,8 @@ export function useConfigureState() {
       name: string;
       amount: number;
       detail: string;
+      /** The app added it; the summary says so. */
+      auto?: boolean;
     }> = [];
     const stepOfCategory = (c: string) =>
       ({ demo: 2, concrete: 3, deck: 4, deck_options: 4, electrical: 7 })[c] ??
@@ -3406,6 +3518,7 @@ export function useConfigureState() {
             if (cost > 0)
               items.push({
           step: 5,
+                auto: true,
                 name: handrailOpt.name,
                 amount: cost,
                 detail: `${totalLinFt} lin ft`,
@@ -3418,6 +3531,7 @@ export function useConfigureState() {
           if (stormOpt)
             items.push({
               step: 5,
+              auto: true,
               name: stormOpt.name,
               amount: stormOpt.unit_price * sd.storms,
               detail: `${sd.storms} storm door${sd.storms > 1 ? "s" : ""}`,
@@ -3431,6 +3545,7 @@ export function useConfigureState() {
             const extra = sd.additional;
             items.push({
           step: 5,
+              auto: true,
               name: doorOpt.name,
               amount: doorOpt.unit_price * extra,
               detail: `${extra} additional door${extra > 1 ? "s" : ""}`,
@@ -3476,6 +3591,7 @@ export function useConfigureState() {
       if (solidOpt)
         items.push({
           step: 6,
+          auto: true,
           name: solidOpt.name,
           amount: solidOpt.unit_price * roPanels,
           detail:
@@ -3524,14 +3640,18 @@ export function useConfigureState() {
     if (piers)
       items.push({
         step: 6,
+        auto: true,
         name: piers.option.name,
         amount: piers.amount,
         detail: `${piers.qty} each (pier footing under every post)`,
       });
 
+    const deckAuto = deckAutoLines(state, allOptions);
+    const deckAutoIds = new Set(deckAuto.map((l) => l.option.id));
+
     Object.entries(state.lineItems).forEach(([optionId, qty]) => {
       const option = getOption(optionId);
-      if (!option) return;
+      if (!option || deckAutoIds.has(optionId)) return;
       const quantity = parseFloat(qty) || 0;
       const cost = option.unit_price * quantity;
       if (cost > 0)
@@ -3543,6 +3663,10 @@ export function useConfigureState() {
         });
     });
 
+    deckAuto.forEach((l) =>
+      items.push({ step: 4, auto: true, name: l.option.name, amount: l.amount, detail: l.detail }),
+    );
+
     // Same derivation as calculateTotal - the two MUST agree, which is exactly
     // what a stored second copy of the pane count stopped doing.
     const breakdownGableWalls = isScreenRoom
@@ -3553,6 +3677,7 @@ export function useConfigureState() {
       if (line.amount > 0)
         items.push({
           step: 5,
+          auto: AUTO_WALL_ADD_ON.test(line.option.name),
           name: `Wall ${line.wallId} — ${line.option.name}`,
           amount: line.amount,
           detail: `${line.quantity} ${line.option.unit_type.replace(/_/g, " ")}`,
@@ -3571,6 +3696,7 @@ export function useConfigureState() {
       if (cost > 0)
         items.push({
           step: 5,
+          auto: true,
           name: `Wall ${wall.id} - ${line.option.name}`,
           amount: cost,
           detail: `${line.qty} ${line.option.unit_type.replace(/_/g, " ")}`,
@@ -3595,6 +3721,7 @@ export function useConfigureState() {
     if (underbuild)
       items.push({
           step: 5,
+        auto: true,
         name: underbuild.option.name,
         amount: underbuild.amount,
         detail: `${underbuild.qty} sq ft (width x height of every wall, auto)`,
@@ -3604,6 +3731,7 @@ export function useConfigureState() {
     if (siding)
       items.push({
           step: state.roofStyle === "roof_only" ? 6 : 5,
+        auto: true,
         name: siding.option.name,
         amount: siding.amount,
         detail: `${siding.qty} sq ft (vinyl/hardieboard solid sections, auto)`,
@@ -3614,7 +3742,7 @@ export function useConfigureState() {
 
   const buildPriceBreakdown = (
     allOptions: Option[],
-  ): Array<{ name: string; amount: number; detail: string }> =>
+  ): Array<{ name: string; amount: number; detail: string; auto?: boolean }> =>
     pricedLines(allOptions)
       .sort((x, y) => x.step - y.step)
       .map(({ step: _step, ...line }) => line);
@@ -3655,6 +3783,8 @@ export function useConfigureState() {
   const generateBlockers = (
     wallCorners?: string | null,
     forPreview = false,
+    // The catalog: "is a new deck ticked" is a question about option NAMES.
+    allOptions: Option[] = [],
   ): string[] => {
     const out: string[] = [];
     // A patio cover has no walls, so it has no wall SYSTEM to choose — the
@@ -3674,6 +3804,14 @@ export function useConfigureState() {
     if (!forPreview)
       for (const f of engineeringFlags(state))
         if (!f.override) out.push(`Step ${f.step}: ${f.message}`);
+
+    // A room deck is DRAWN at this elevation, so it blocks a preview too; open
+    // decking is priced only.
+    if (
+      !(parseFloat(state.deckElevationIn) > 0) &&
+      (forPreview ? roomDeckOn : newDeckOn)(state, allOptions)
+    )
+      out.push("Step 4: enter the deck elevation");
 
     // EVERY wall needs dimensions, not just B. Checking only B let a 3-wall room
     // generate with A/C blank (their tabs were never opened), and a blank height
@@ -3824,10 +3962,10 @@ export function useConfigureState() {
     ];
   };
 
-  const canGenerate = (wallCorners?: string | null): boolean =>
-    generateBlockers(wallCorners).length === 0;
-  const canPreview = (wallCorners?: string | null): boolean =>
-    generateBlockers(wallCorners, true).length === 0;
+  const canGenerate = (wallCorners?: string | null, allOptions: Option[] = []): boolean =>
+    generateBlockers(wallCorners, false, allOptions).length === 0;
+  const canPreview = (wallCorners?: string | null, allOptions: Option[] = []): boolean =>
+    generateBlockers(wallCorners, true, allOptions).length === 0;
 
   // ─── Build generate params ─────────────────────────────────────────────────
 
@@ -3883,8 +4021,16 @@ export function useConfigureState() {
     const sm = state.sidingMatch;
     const sidingHex =
       process.env.EXPO_PUBLIC_SIDING_MATCH === "1" && sm ? sm.hex : null;
+    // The deck rides on every wall the same way (and in roofOnlyOpts).
+    const deck = deckForBackend(state, allOptions);
+    const foundation = deck ? null : foundationOf(state, allOptions);
+    const under = {
+      ...(deck ? { deck } : {}),
+      ...(foundation ? { foundation } : {}),
+    };
     const wallDataForBackend = state.walls.map((wall) => keepGapsToUnits({
       ...(sidingHex ? { sidingHex } : {}),
+      ...under,
       id: wall.id,
       widthIn: wall.widthIn,
       heightIn: wall.heightIn,
@@ -4008,6 +4154,7 @@ export function useConfigureState() {
       return {
         ...(sidingHex ? { sidingHex } : {}),
         id: wall.id,
+        ...under,
         // Exact inches for geometry, ceiled feet for pricing/prompt — see the
         // note on wallDataForBackend above.
         widthIn: wall.widthIn,
@@ -4144,6 +4291,7 @@ export function useConfigureState() {
         solidStyle: state.roofOnlySolidStyle,
         // A cover has no walls, so its matched siding rides here.
         ...(sidingHex ? { sidingHex } : {}),
+        ...(deck ? { deck } : {}),
         wingLeft: state.roofOnlySubStyle === "studio" && state.roofOnlyWingLeft,
         wingRight:
           state.roofOnlySubStyle === "studio" && state.roofOnlyWingRight,
@@ -4294,6 +4442,7 @@ export function useConfigureState() {
     setWallColor,
     toggleLineItem,
     setLineItemQuantity,
+    setDeck,
     isLineItemChecked,
     getLineItemQuantity,
     setWallType,
@@ -4407,6 +4556,7 @@ export const BLOCKER_ANCHORS = {
   panelHeights: "blocker-panel-heights",
   wallDims: "blocker-wall-dims",
   roofOnlyDims: "blocker-roof-only-dims",
+  deckElevation: "blocker-deck-elevation",
 } as const;
 
 export const blockerTarget = (reason: string): BlockerTarget | null => {
@@ -4423,7 +4573,9 @@ export const blockerTarget = (reason: string): BlockerTarget | null => {
         ? BLOCKER_ANCHORS.wallDims
         : /the roof needs/.test(reason)
           ? BLOCKER_ANCHORS.roofOnlyDims
-          : undefined;
+          : /deck elevation/.test(reason)
+            ? BLOCKER_ANCHORS.deckElevation
+            : undefined;
   return {
     step,
     ...(wall && { wallId: wall.toUpperCase() as "A" | "B" | "C" }),

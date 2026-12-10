@@ -325,6 +325,8 @@ def _parse_roof_only_opts(raw: str) -> dict:
            and len(d["sidingHex"]) == 7 and d["sidingHex"][0] == "#"
            and all(c in "0123456789abcdefABCDEF" for c in d["sidingHex"][1:])
            else {}),
+        # A cover's deck, for the same reason (server.js deckOf validates it).
+        **({"deck": d["deck"]} if isinstance(d.get("deck"), dict) else {}),
     }
 
 

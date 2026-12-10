@@ -171,6 +171,18 @@ function projectPoint(eye, Rc, fovYdeg, aspect, W, H, Xw) {
 // (e4f77f4d, 2026-10-07). Carried on the weights array so every solver path
 // gets it with no signature change.
 function pushVerticalEdges(res, eye, Rc, fovY, worldPts, imagePts, aspect, W, H, weights) {
+  // The photo's own reading of plumb (photo_plumb.js): every upright of the
+  // room leans the way an upright at that place in the photo leans.
+  if (weights && weights.plumb) {
+    const { spread, ups, k } = weights.plumb;
+    for (const [foot, top] of ups) {
+      const b = projectPoint(eye, Rc, fovY, aspect, W, H, foot);
+      const t = projectPoint(eye, Rc, fovY, aspect, W, H, top);
+      const want = spread * ((b[0] + t[0]) / 2 / W - 0.5);
+      res.push(((Math.atan2(t[0] - b[0], b[1] - t[1]) * 180) / Math.PI - want) * k);
+    }
+    return; // instead of the clicked house corners, below
+  }
   if (!weights || !weights.vertPairs) return;
   for (const [b, t] of weights.vertPairs) {
     if (!worldPts[t] || !imagePts[t]) continue;
@@ -651,6 +663,32 @@ function solveCamera(pts, dims, photoW, photoH) {
 // known-height marker at either flag would pin it; until then expect the far
 // tops to be the softest part of the solve.
 function solveCameraThreeWall(pts, dims, photoW, photoH) {
+  // dims.plumb = { roll, spread }, how uprights lean in THIS photo, or absent.
+  //
+  // THE PHOTO IS TURNED UPRIGHT FIRST, SOLVED, AND THE CAMERA TURNED BACK.
+  // Giving the fit the photo's lean as a residual alone barely helped (0.81 ->
+  // 0.67 deg) because everything in solvePose pulls towards a LEVEL camera: the
+  // roll weight, the plausibility penalty, the leveling refit. A phone really
+  // held 2 deg off is level only once the photo is turned. Over 57 real 3-wall
+  // captures (2026-11-24) the front corners' lean error went 0.80 -> 0.42
+  // (0.21 under an existing roof) AND the room landed closer to the clicks.
+  if (dims.plumb && !dims.plumb.upright) {
+    const a = (dims.plumb.roll * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a);
+    const turned = pts.map(([x, y]) => {
+      const X = (x - 0.5) * photoW, Y = (y - 0.5) * photoH;
+      return [(X * c + Y * n) / photoW + 0.5, (Y * c - X * n) / photoH + 0.5];
+    });
+    const cam = solveCameraThreeWall(
+      turned, { ...dims, plumb: { ...dims.plumb, upright: true } }, photoW, photoH,
+    );
+    const p = cam.position, t = cam.target;
+    const u = [cam.up.x, cam.up.y, cam.up.z];
+    const right = cross3(u, [p.x - t.x, p.y - t.y, p.z - t.z]);
+    const up = u.map((v, i) => v * c - right[i] * n);
+    cam.up = { x: up[0], y: up[1], z: up[2] };
+    cam.imagePts = pts.slice(0, cam.imagePts.length).map(([x, y]) => [x * photoW, y * photoH]);
+    return cam;
+  }
   const { wallW_B: D, wallW_C: Wb, wallH } = dims;
   // A JOGGING house (server.js, 3-wall dims): the shorter side's house corner
   // sits forward of z=0 by that fraction of the depth. Left = wall A.
@@ -703,6 +741,16 @@ function solveCameraThreeWall(pts, dims, photoW, photoH) {
   // at 40 (test_roof_edge_fit.js). Without the clicks it is the only thing
   // holding the verticals.
   weights.vertK = worldPts.length > 6 ? 0 : 40;
+  // With a reading from the photo, all four uprights follow it instead, under
+  // an existing roof too (it agrees with those clicks rather than fighting
+  // them). 25/15 per degree, measured: 40 is straighter by 0.05 and misses the
+  // clicks by 0.3px more.
+  if (dims.plumb)
+    weights.plumb = {
+      spread: dims.plumb.spread,
+      k: worldPts.length > 6 ? 15 : 25,
+      ups: [[0, zA], [Wb, zC], [0, D], [Wb, D]].map(([x, z]) => [[x, 0, z], [x, wallH, z]]),
+    };
 
   return solvePose({
     worldPts,
@@ -751,6 +799,14 @@ function solveCameraThreeWallAutoHeight(pts, dims, photoW, photoH) {
 // (47� fov, 6.4ft high, 2.5px) by 0.6px � and drew a drooping, warped
 // composite. Soft penalties (not hard rejects) so a genuinely zoomed/elevated
 // photo can still win if the evidence is strong.
+// How far the ground is below the clicked floor, feet. y=0 is the FLOOR (reps
+// plot the bottom points there), so on a raised deck a standing camera really
+// is below it. server.js sets this before EVERY solve, 0 without a deck.
+let DECK_FT = 0;
+function setDeckElevation(ft) {
+  DECK_FT = ft > 0 ? ft : 0;
+}
+
 function plausibilityPenalty(sol, wallH) {
   let p = 0;
   if (sol.fovY < 35) p += (35 - sol.fovY) * 1.5; // heavy telephoto
@@ -758,7 +814,8 @@ function plausibilityPenalty(sol, wallH) {
   const y = sol.eye[1];
   const maxY = 2.2 * (wallH || 8);
   if (y > maxY) p += (y - maxY) * 2; // camera in the sky
-  if (y < 1) p += (1 - y) * 4; // camera at/below grade
+  const minY = 1 - DECK_FT;
+  if (y < minY) p += (minY - y) * 4; // camera at/below grade
   const roll =
     Math.asin(Math.min(1, Math.abs(sol.Rc[1][0]))) * (180 / Math.PI);
   if (roll > 6) p += (roll - 6) * 2; // hand-held photos are near-level
@@ -1197,4 +1254,5 @@ module.exports = {
   reprojectionError,
   projectPoint,
   heightAtPlaneZ,
+  setDeckElevation,
 };

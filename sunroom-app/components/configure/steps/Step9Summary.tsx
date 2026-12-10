@@ -93,7 +93,10 @@ export default function Step9Summary({ configure, allOptions }: Props) {
         {lineItems.map((item, i) => (
           <View key={`${item.name}-${i}`} style={styles.summaryLine}>
             <View style={styles.summaryText}>
-              <Text style={styles.summaryLineName}>{item.name}</Text>
+              <Text style={styles.summaryLineName}>
+                {item.name}
+                {item.auto ? <Text style={styles.autoTag}>{"  Auto-added"}</Text> : null}
+              </Text>
               {!!item.detail && <Text style={styles.summaryDetail}>{item.detail}</Text>}
             </View>
             <Money
@@ -124,6 +127,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
+  autoTag: { fontSize: FontSize.small, fontWeight: "600", color: Colors.primary },
   fieldHint: { fontSize: FontSize.small, color: Colors.text.tertiary, marginTop: -4 },
   sectionHead: {
     fontSize: FontSize.heading,

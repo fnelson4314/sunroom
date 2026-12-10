@@ -22,7 +22,21 @@ for (const f of ["./components/configure/WallBuilder.tsx", "./components/configu
 // The flow bar: on a phone Photos and Examples live in the step menu, because
 // four controls on the right sat on top of each other.
 const nav = read("./components/FlowNav.tsx");
-assert.ok(nav.includes("const inline = width >= PHONE_MAX;"), "tabs vs menu at PHONE_MAX");
+assert.ok(nav.includes("const { tabs: inline, slimTabs } = useFlowBar();"), "tabs vs menu from the one rule");
+{
+  // Widths measured in a browser (2026-11-24) with a back arrow and a 4-digit
+  // Examples count: the bar's parts never add up to more than the screen.
+  const ts = (await import("typescript")).default;
+  const src = read("./hooks/useIsPhone.ts").replace(/\r\n/g, "\n").match(/export function flowBar[\s\S]*?\n}/)[0];
+  const flowBar = new Function(`${ts.transpile(src.replace("export ", ""))}; return flowBar;`)();
+  for (let w = 640; w <= 1400; w += 1) {
+    const b = flowBar(w);
+    if (!b.tabs) continue;
+    const need = 24 + 52 + (b.logo ? 128 : 0) + (b.slimTabs ? 277 : 309) + 8 + 8 + 162 + 8 +
+      (b.definitionsWord ? 126 : 41) + 12 + (b.photosWord ? 93 : 41) + 96;
+    assert.ok(need <= w, `flow bar needs ${need} at ${w}`);
+  }
+}
 assert.ok(nav.includes("{inline && !IS_DEMO && <ExamplesButton />}"), "Examples pill only when the tabs are inline");
 assert.ok(nav.includes('setSheet("photos")') && nav.includes('setSheet("examples")'), "menu opens Photos and Examples");
 const layout = read("./app/_layout.tsx");

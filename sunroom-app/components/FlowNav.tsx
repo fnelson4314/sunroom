@@ -7,7 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Shadow, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
-import { PHONE_MAX } from "@/hooks/useIsPhone";
+import { useFlowBar } from "@/hooks/useIsPhone";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -15,7 +15,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -122,8 +121,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   // a rep could not see where they were in the appointment, or that Quote was
   // one tap away, without opening a menu. Four short words fit a tablet bar; a
   // phone keeps the menu.
-  const { width } = useWindowDimensions();
-  const inline = width >= PHONE_MAX;
+  const { tabs: inline, slimTabs } = useFlowBar();
 
   const stateOf = (idx: number) => {
     const step = FLOW_STEPS[idx];
@@ -159,6 +157,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                   accessibilityState={{ selected: isCurrent, disabled }}
                   style={({ hovered }: any) => [
                     styles.tab,
+                    slimTabs && styles.tabSlim,
                     hovered && !disabled && styles.tabHover,
                   ]}
                 >
@@ -172,7 +171,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                   >
                     {step.label === "Photo & Points" ? "Photo" : step.label}
                   </Text>
-                  <View style={[styles.tabRule, isCurrent && styles.tabRuleOn]} />
+                  <View style={[styles.tabRule, slimTabs && styles.tabRuleSlim, isCurrent && styles.tabRuleOn]} />
                 </Pressable>
               );
             })}
@@ -308,6 +307,8 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 2,
     borderTopRightRadius: 2,
   },
+  tabSlim: { paddingHorizontal: Space.sm },
+  tabRuleSlim: { left: Space.sm, right: Space.sm },
   tabRuleOn: { backgroundColor: Colors.accent },
   trigger: {
     flexDirection: "row",

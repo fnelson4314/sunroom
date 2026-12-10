@@ -17,6 +17,7 @@ import Step1Setup from "@/components/configure/steps/Step1Setup";
 import Step5Walls from "@/components/configure/steps/Step5Walls";
 import Step6Roof from "@/components/configure/steps/Step6Roof";
 import Step9Summary from "@/components/configure/steps/Step9Summary";
+import StepDeck from "@/components/configure/steps/StepDeck";
 import StepLineItems from "@/components/configure/steps/StepLineItems";
 import BlockedNote from "@/components/ui/BlockedNote";
 import Button from "@/components/ui/Button";
@@ -1133,7 +1134,7 @@ export default function ConfigureScreen() {
   // this screen stays mounted under the editor and the quote.
   useEffect(() => {
     if (Platform.OS !== "web" || !startReady || !photoUri || !allOptions.length) return;
-    if (!navigation.isFocused() || !configure.canPreview(wallCorners)) return;
+    if (!navigation.isFocused() || !configure.canPreview(wallCorners, allOptions)) return;
     const t = setTimeout(() => {
       if (!navigation.isFocused()) return;
       const p = configure.buildGenerateParams(
@@ -1150,7 +1151,7 @@ export default function ConfigureScreen() {
   }, [configure.state, wallCorners, photoUri, boxCoords, allOptions, startReady]);
 
   const runGenerate = async (dest: "preview" | "scene" | "generate") => {
-    if (!(dest === "generate" ? configure.canGenerate : configure.canPreview)(wallCorners)) return;
+    if (!(dest === "generate" ? configure.canGenerate : configure.canPreview)(wallCorners, allOptions)) return;
 
     // Only GENERATING may create a row, and only because the render needs one
     // to hang on. The preview is a free 3D composite that touches no session
@@ -1293,9 +1294,10 @@ export default function ConfigureScreen() {
       case 1:
         return <Step1Setup configure={configure} productLines={productLines} />;
 
+      case 4:
+        return <StepDeck configure={configure} allOptions={allOptions} />;
       case 2:
       case 3:
-      case 4:
       case 7:
       case 8:
         return (
@@ -1335,7 +1337,7 @@ export default function ConfigureScreen() {
   const isFirstStep = currentVisibleIndex === 0;
   const hasRender = !!lastRender && lastRender.renderUrls.length > 0;
   const nextLabel = STEP_LABELS_MAP[visibleSteps[currentVisibleIndex + 1]];
-  const blockers = configure.generateBlockers(wallCorners);
+  const blockers = configure.generateBlockers(wallCorners, false, allOptions);
 
   // ── What each step holds, for the step list ────────────────────────────────
   // Read-only and derived on every render from the same state the steps edit,
@@ -1503,7 +1505,7 @@ export default function ConfigureScreen() {
                 size="lg"
                 onPress={() => handleGenerate("generate")}
                 loading={isGenerating}
-                disabled={!configure.canGenerate(wallCorners)}
+                disabled={!configure.canGenerate(wallCorners, allOptions)}
                 style={[styles.nextButton, compact && styles.nextButtonCompact]}
               />
             )}
@@ -1529,7 +1531,7 @@ export default function ConfigureScreen() {
                 variant="tinted"
                 fill={compact}
                 onPress={() => handleGenerate("preview")}
-                disabled={!configure.canPreview(wallCorners) || isGenerating}
+                disabled={!configure.canPreview(wallCorners, allOptions) || isGenerating}
               />
                 <Button
                   label="See in 3D"
@@ -1537,13 +1539,13 @@ export default function ConfigureScreen() {
                   variant="tinted"
                   fill={compact}
                   onPress={() => handleGenerate("scene")}
-                  disabled={!configure.canPreview(wallCorners) || isGenerating}
+                  disabled={!configure.canPreview(wallCorners, allOptions) || isGenerating}
                 />
             </View>
           </View>
         )}
 
-        {(!roomy || (configure.canPreview(wallCorners) && !isLastStep)) && (
+        {(!roomy || (configure.canPreview(wallCorners, allOptions) && !isLastStep)) && (
         <View style={styles.minorRow}>
           {!roomy && (
             <Button
@@ -1554,7 +1556,7 @@ export default function ConfigureScreen() {
               onPress={() => setShowSaveModal(true)}
             />
           )}
-          {configure.canPreview(wallCorners) && !isLastStep && (
+          {configure.canPreview(wallCorners, allOptions) && !isLastStep && (
             <View style={styles.freeMinor} {...WATCH_ALLOW}>
               <Button
                 label="See it on the photo now"

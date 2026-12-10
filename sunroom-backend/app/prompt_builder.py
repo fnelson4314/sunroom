@@ -924,16 +924,32 @@ def _door_floor_contrast(wall_data: str, visible_walls: list | None = None) -> s
     if not bays:
         return ""
     doors = [b for b in bays if "door" in b["type"]]
-    standing = [b for b in bays if b["solid_kneewall"]]
-    if not doors or not standing:
+    if not doors:
         return ""
-    if len(doors) + len(standing) != len(bays):
-        return ""  # something else also reaches the floor; the claim would be false
     subject = (
         "the door is the only bay whose glass"
         if len(doors) == 1
         else f"the {len(doors)} doors are the only bays whose glass"
     )
+    # GLASS kneewalls, but ONLY where the one-pane window sentence fired
+    # (dc5d8977, 2026-11-17): three door_t sliders beside one oper_tk. That
+    # sentence describes "each window" as two sliding halves with a transom
+    # over them, which is a sliding door_t exactly, so the model gave two of
+    # the three doors a low panel. Nothing said the doors reach the floor.
+    # Same fact as the solid case, with the windows' real material. Scoped to
+    # that sentence so every other prompt stays byte-identical.
+    if _all_kneewalls_glass(wall_data, visible_walls) and _kneewall_one_piece(
+        wall_data, visible_walls
+    ):
+        return (
+            f"Each window stands on its low glass panel, so {subject} "
+            f"runs all the way down to the floor. "
+        )
+    standing = [b for b in bays if b["solid_kneewall"]]
+    if not standing:
+        return ""
+    if len(doors) + len(standing) != len(bays):
+        return ""  # something else also reaches the floor; the claim would be false
     return (
         f"Every other bay stands on a solid kneewall panel, so {subject} "
         f"runs all the way down to the floor. "
@@ -1216,6 +1232,7 @@ def _visible_bays(wall_data: str, visible_walls: list | None = None) -> list:
             bays.append(
                 {
                     "type": pt,
+                    "wall": wid,
                     # Does this bay have a kneewall SECTION at all, whatever it
                     # is made of. A door bay has none, which is the whole basis
                     # of the floor-contrast sentence.
@@ -1472,6 +1489,72 @@ def _solid_kneewall_phrase(wall_data: str, visible_walls: list | None = None) ->
     return f"They are {_solid_style_phrase(style)}. "
 
 
+def _mixed_kneewall_phrase(
+    wall_data: str, visible_walls: list | None = None, door_spots: list | None = None
+) -> str:
+    """Which windows stand on the solid band and which on glass, when BOTH are
+    in view (6520cec8, 2026-12-01).
+
+    Wall B's two operables had GLASS kneewalls and wall C's one operable a
+    SOLID hardieboard one. The kneewall clause said "keep the solid kneewall
+    sections ... They are hardieboard lap siding" and named no bay, so the
+    model put siding under all three windows. Every config before this was
+    all-solid or all-glass in view, where "the solid sections" has only one
+    reading.
+
+    Located by the OUTSIDE CORNER, the same feature the bay-grid sentence
+    uses, never by wall name: when every visible wall is one material and the
+    door spots say which side of the corner a wall is on. Otherwise counts
+    only. Silent unless both materials are on screen, so every other prompt is
+    byte-identical.
+    """
+    bays = [b for b in _visible_bays(wall_data, visible_walls) if b["kneewall"]]
+    solid = [b for b in bays if b["solid_kneewall"]]
+    glass = [b for b in bays if not b["solid_kneewall"]]
+    if not solid or not glass:
+        return ""
+
+    def win(n):
+        return "window" if n == 1 else f"{n} windows"
+
+    # Which side of the corner each visible wall is on, from a door spot's
+    # 1-based picture index against the corner split.
+    side = {}
+    for s in door_spots or []:
+        if not isinstance(s, dict):
+            continue
+        runs, idx = s.get("runs"), s.get("index")
+        if isinstance(runs, list) and len(runs) == 2 and isinstance(idx, int):
+            side[s.get("wall")] = "left" if idx <= runs[0] else "right"
+    walls = {b["wall"] for b in bays}
+    if len(walls) == 2 and len(set(side.values())) == 1 and len(side) == 1:
+        known, where = next(iter(side.items()))
+        other = (walls - {known}).pop()
+        side[other] = "right" if where == "left" else "left"
+    solid_sides = {side.get(b["wall"]) for b in solid}
+    glass_sides = {side.get(b["wall"]) for b in glass}
+    if (
+        len(solid_sides) == 1
+        and len(glass_sides) == 1
+        and None not in solid_sides | glass_sides
+        and solid_sides != glass_sides
+    ):
+        s_side, g_side = solid_sides.pop(), glass_sides.pop()
+        s_n, g_n = len(solid), len(glass)
+        return (
+            f"The solid kneewall is only under the {'window' if s_n == 1 else 'windows'} "
+            f"{s_side} of the outside corner; "
+            f"{'the window' if g_n == 1 else 'each window'} {g_side} of it "
+            f"has a glass low panel, like the glass above it. "
+        )
+    return (
+        f"Only {len(solid)} of the {len(bays)} windows "
+        f"{'stands' if len(solid) == 1 else 'stand'} on a solid kneewall. "
+        f"The low panel under the other {win(len(glass))} is glass, the same "
+        f"as the glass above it. "
+    )
+
+
 # Which walls carry a gable/wing accent, by roof style. A GABLE puts the
 # triangle on the front wall (B); a STUDIO's shed slope leaves it on the SIDE
 # walls (A and C). Mirrors scene.html's own gating — buildWall takes `isGable`
@@ -1712,6 +1795,56 @@ def _name_siding(wall_data: str, instruction: str) -> str:
     return out
 
 
+def _under_phrase(wall_data, roof_only_opts: dict, roof_style: str, noun: str) -> str:
+    """What the room stands on (user, 2026-11-24): the new deck the composite
+    drew, or, for a new build with none, a base that meets the ground. Rooms came
+    back hovering because nothing in the picture or the words said what is
+    underneath. Known values only: the deck, or the rep's own concrete/existing
+    deck rows, ride on the walls (useConfigureState deckForBackend).
+    """
+    try:
+        walls = json.loads(wall_data) if isinstance(wall_data, str) else (wall_data or [])
+    except ValueError:
+        walls = []
+    walls = [w for w in walls if isinstance(w, dict)] if isinstance(walls, list) else []
+    deck = (roof_only_opts or {}).get("deck") or next(
+        (w["deck"] for w in walls if w.get("deck")), None
+    )
+    if isinstance(deck, dict):
+        out = (
+            f"The {noun} stands on a new wood deck frame drawn below its floor, "
+            "reaching all the way down to the ground"
+        )
+        if deck.get("lattice"):
+            mat = "white vinyl" if deck["lattice"] == "vinyl" else "natural wood"
+            out += f", closed in with {mat} diagonal lattice skirting. "
+        elif deck.get("skirting") in ("horizontal", "vertical"):
+            out += f", closed in with {deck['skirting']} vinyl siding. "
+        else:
+            out += ", on square pressure-treated wood posts"
+            if deck.get("brace"):
+                out += ", and the front posts have Y-shaped wood braces at the top"
+            out += ". "
+        if deck.get("skirtBoard"):
+            out += "A smooth one foot trim board runs around the deck right under the walls. "
+        return out
+    # An under-existing room, a cover and a one-wall nook (its porch is already
+    # there) stand on what the photo already shows.
+    if roof_style not in ("studio", "gable") or len(walls) == 1:
+        return ""
+    kind = next((w["foundation"] for w in walls if w.get("foundation")), None)
+    if kind == "existing_deck":
+        return (
+            f"The base of the {noun} rests flush on the existing deck floor all "
+            "the way along, with a soft contact shadow where they touch. "
+        )
+    return (
+        f"The base of the {noun} rests on a {'new concrete slab' if kind == 'slab' else 'thin concrete foundation'} "
+        "set flush into the ground all the way along, with a soft contact shadow "
+        "where they meet. "
+    )
+
+
 def build_gpt_instruction(
     wall_system: str = "",
     wall_color: str = "white",
@@ -1851,6 +1984,7 @@ def build_gpt_instruction(
         "Pay very close attention to where there is kneewall: keep the solid kneewall "
         "sections exactly the height and position they are drawn in the "
         "composite. " + _solid_kneewall_phrase(wall_data, visible_walls)
+        + _mixed_kneewall_phrase(wall_data, visible_walls, door_spots)
         if _has_solid_kneewall(wall_data, visible_walls)
         # AFFIRMATIVE, and no shape or material the composite does not draw:
         # it names the region by position and gives it the one known value.
@@ -2194,7 +2328,23 @@ def build_gpt_instruction(
     # answer needs no camera to know.
     no_roof_drawn = roof_style == "under_existing"
     shingle_clause = (
-        ""
+        # A HIDDEN ROOF STILL HAS AN EDGE (user, 2026-11-16, 0c065d7a: a studio
+        # shot from 3.6 ft, below the roof; the roof sentence was dropped and
+        # with it the overhang, so the eave came back flush on both side walls).
+        # Only the EDGE is named, never a surface or shingles: a roof surface
+        # named with no pixels is what invented a hipped roof on 819de3bc.
+        # NOT "as drawn in the composite": that line was copied pixel for
+        # pixel, flat band and all (two paid renders). Older jobs looked real
+        # because the shingle sentence made the model REPAINT the roof, edge
+        # included; this gives the edge the same push without a surface.
+        # "deep" fascia + soffit came back as a thick, boxy slab (user,
+        # 2026-11-16): the product's roof is a slim aluminium panel.
+        f" Make the top edge a real, finished roof eave: the slim {colour} "
+        f"edge of an aluminum roof panel, only a few inches thick, "
+        f"with the dark edge of the roof shingles just showing along its "
+        f"top, overhanging the walls a little, with a soft shadow under it."
+        if roof_visible is False and not no_roof_drawn and not is_roof_only
+        else ""
         if roof_visible is False or no_roof_drawn
         else (
             f"Make sure that the {'patio cover' if is_roof_only else 'sunroom'} "
@@ -2209,6 +2359,9 @@ def build_gpt_instruction(
                " Its edges overhang past the walls below, as drawn in the composite.")
         )
     )
+
+    under_clause = _under_phrase(wall_data, roof_only_opts, roof_style, noun)
+    deck_too = " and the deck under it" if "new wood deck frame" in under_clause else ""
 
     return _name_siding(wall_data, (
         # The opening names WALL DESIGN and PANEL LAYOUT. On an open cover both
@@ -2236,7 +2389,8 @@ def build_gpt_instruction(
         f"{transom_clause}"
         f"{kneewall_clause}"
         f"{door_clause}"
-        f"Change ONLY the drawn {noun} itself — the house, "
+        f"{under_clause}"
+        f"Change ONLY the drawn {noun} itself{deck_too} — the house, "
         f"yard, patio, plants and sky stay exactly as they are in the photo. "
         # Left as "sunroom" for every walled style, deliberately: that wording
         # is what the measured A/B shipped with, and a screened porch reading

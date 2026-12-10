@@ -8,10 +8,12 @@ import { Colors } from "@/constants/Colors";
 import { DEFINITIONS, searchDefinitions } from "@/constants/definitions";
 import { Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
+import { useFlowBar } from "@/hooks/useIsPhone";
 import { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 export function DefinitionsButton() {
+  const { definitionsWord } = useFlowBar();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -23,7 +25,7 @@ export function DefinitionsButton() {
         hitSlop={6}
       >
         <Icon name="book-open" size="sm" color={Colors.text.onPrimary} />
-        <Text style={styles.headerBtnText}>Definitions</Text>
+        {definitionsWord && <Text style={styles.headerBtnText}>Definitions</Text>}
       </Pressable>
       {open && <DefinitionsSheet onClose={() => setOpen(false)} />}
     </>

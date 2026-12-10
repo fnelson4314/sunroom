@@ -48,7 +48,8 @@ const payload = (frontTypes) => ({
     const door = await flatFor(["screen", "screen_door_t", "screen", "screen"]);
     assert.strictEqual(door, 0, `door transom raised the wing: flat ${door}in`);
     const room = await flatFor(["screen_t", "screen_door_t", "screen_t", "screen_t"]);
-    assert.strictEqual(room, 12, `room transom must still raise the wing: flat ${room}in`);
+    // 12in of transom hanging under the 4.2in header
+    assert.strictEqual(+room.toFixed(1), 16.2, `room transom must still raise the wing: flat ${room}in`);
   } finally {
     await browser.close();
   }

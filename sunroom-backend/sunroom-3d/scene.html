@@ -1450,8 +1450,8 @@
             midY = botY + glH * 0.5; // mid rail across the middle of the leaf
           // The leaf hangs on a pivot at the hinge stile, like the glass
           // hinged doors (markSwing): identity transforms, so the composite is
-          // the same pixels, and a tap in the viewer swings it IN (user,
-          // 2026-10-28: screen doors had no animation). The screen moves with it.
+          // the same pixels, and a tap in the viewer swings it OUT (user,
+          // 2026-11-24; it was IN). The screen moves with it.
           const pivot = new THREE.Group();
           pivot.position.set(x0, 0, 0);
           const leaf = new THREE.Group();
@@ -1480,9 +1480,9 @@
               outwardZ * 0.09,
             ),
           );
-          // Swings IN: the free (latch) edge, +x of the hinge, goes to
-          // z = -sin(angle) * d, and in is -outwardZ. Same rule as an entry door.
-          markSwing(g, pivot, outwardZ * 1.45);
+          // Swings OUT, like a storm door: the free (latch) edge, +x of the
+          // hinge, goes to z = -sin(angle) * d, and out is outwardZ.
+          markSwing(g, pivot, -outwardZ * 1.45);
         }
         if (!isScreen && isDoor && unit.door_style === "sliding") {
           // Center meeting stile, mode-split: canny needed a BOLD 1.7× stile so
@@ -2058,6 +2058,14 @@
         return out;
       }
 
+      // THE HEADER: solid frame between the glass and a NEW roof, feet, on top of
+      // the rail that was already there (user, 2026-11-25: the eave and its
+      // fascia hid that rail, so the roof looked like it sat on the glass). 0
+      // under an existing roof (its own head beam), on a nook and on a cover;
+      // renderScene sets it. A wall with a gable/wing flat base has none: that
+      // base is already between its glass and the roof.
+      let HEAD_FT = 0;
+
       function buildWall(
         wall,
         fc,
@@ -2189,6 +2197,13 @@
           (hasWing || (isGable && roofStyle === "gable")) &&
           !!wall.gable_glass &&
           wall.gable_glass.glassType !== "solid";
+        const head = flatH > 0 || openTop ? 0 : Math.min(HEAD_FT, unitH * 0.08);
+        const panelH = unitH - fw * 2 - head;
+        // A WING wall gives the header's band to the wing panel: it starts that
+        // much lower and only the ordinary rail stays above the glass. The
+        // eave's own fascia hides about as much off the top, and with both a
+        // low-rise wing was a sliver (user, 2026-11-25, 4d1b8e26).
+        const wingDrop = hasWing && wall.gable_glass ? head : 0;
         // See unitLayoutFt: units start at the wall's own x = 0 and any frame
         // the rep typed sits in the gaps.
         const layout = unitLayoutFt(wall);
@@ -2237,7 +2252,7 @@
           const panel = buildPanel(
             unit,
             uw,
-            unitH - fw * 2,
+            panelH,
             fw,
             fc,
             mirrored,
@@ -2263,7 +2278,7 @@
           const kH =
             unit.kneewall_h_in > 0
               ? unit.kneewall_h_in / 12
-              : (unitH - fw * 2) * 0.22;
+              : panelH * 0.22;
           // Wall-coord top of the kneewall: panel offset (fw) + fill (kH) + cap (fw).
           kneeInfo.push({
             solid: hasKnee && unit.kneewall_mat === "solid",
@@ -2334,7 +2349,7 @@
           // meet it, so the two read as one member from kneewall to peak. It
           // used to stop under the rail, and the rail crossed the king post
           // where it met the gable (user, 2026-10-21).
-          const top = aboveMx.includes(dx0) || openTop ? unitH : unitH - fw;
+          const top = aboveMx.includes(dx0) || openTop ? unitH - wingDrop : unitH - fw - head;
           const ph = top - bottom;
           const [pd, pz] = postDZ(outwardZ);
           if (ph > 0.05)
@@ -2490,7 +2505,7 @@
         // Wall outer frame — split so the "2in sliver" applies to the BOTTOM
         // perimeter rail (thin fw) while the unit↔gable TOP rail and the two corner
         // mullions keep their structural width (structFw), per the user's keeps.
-        const topRailW = roofStyle === "under_existing" ? fw : structFw;
+        const topRailW = (roofStyle === "under_existing" ? fw : structFw) + head - wingDrop;
         // Both rails stop at an EXISTING bay: a sill or a header drawn across
         // a stone column stands in front of the thing the rep asked to keep.
         // No existing bay -> one segment spanning the wall, exactly as before.
@@ -2506,10 +2521,10 @@
             box(
               b - a,
               topRailW,
-              openTop ? 0.07 : 0.12,
+              openTop ? 0.07 : wingDrop > 0 ? 0.24 : 0.12,
               openTop ? screenMat() : fmat,
               (a + b) / 2,
-              unitH - topRailW / 2,
+              unitH - wingDrop - topRailW / 2,
               0,
             ),
           ); // top rail
@@ -2809,6 +2824,7 @@
                     // runs it to wallH when there is a flat base.
                     y0: flatH > 0 ? wallH : cornerH,
                   },
+              wingDrop,
             ),
           );
 
@@ -3215,6 +3231,9 @@
         // The wall's own HOUSE-END post ({w, y0}: its width, and where it
         // stops), continued up to the roof. null draws none.
         endPost = null,
+        // Sit the whole panel this far lower, SAME triangle, with a frame strip
+        // of this height between it and the roof (wingDrop in buildWall).
+        drop = 0,
       ) {
         // Studio shed-roof WING: right-triangle fill between the SIDE wall's top
         // and the sloping roof — rise = wallW*0.08 (matching buildRoof's slope,
@@ -3258,7 +3277,11 @@
         // Same deal as buildGable: flatH drops the base below the eave (that
         // height came off the wall's units), so the right triangle becomes a
         // right trapezoid instead of growing the structure taller.
-        const baseY = wallH - flatH;
+        const baseY = wallH - flatH - drop;
+        // Top of the PANEL at the low (front) end: the base itself, so a wing
+        // with no flat base comes to a point and stays a triangle.
+        const lowY = drop > 0 ? wallH - drop : wallH + lift;
+        const highY = drop > 0 ? lowY + rise : wallH + rise + lift;
         const glassType = gableGlass && gableGlass.glassType;
         const isGlass = !!gableGlass && glassType !== "solid";
 
@@ -3268,11 +3291,11 @@
         shape.moveTo(0, baseY);
         shape.lineTo(wallW, baseY);
         if (!houseHigh) {
-          shape.lineTo(wallW, wallH + rise + lift); // high (house) end
-          shape.lineTo(0, wallH + lift); // low (front eave) end
+          shape.lineTo(wallW, highY); // high (house) end
+          shape.lineTo(0, lowY); // low (front eave) end
         } else {
-          shape.lineTo(wallW, wallH + lift); // low (front eave) end
-          shape.lineTo(0, wallH + rise + lift); // high (house) end
+          shape.lineTo(wallW, lowY); // low (front eave) end
+          shape.lineTo(0, highY); // high (house) end
         }
         shape.closePath();
         const faceMat = isGlass
@@ -3303,14 +3326,14 @@
             ? [
                 [0, baseY],
                 [wallW, baseY],
-                [wallW, wallH + lift],
-                [0, wallH + rise + lift],
+                [wallW, lowY],
+                [0, highY],
               ]
             : [
                 [0, baseY],
                 [wallW, baseY],
-                [wallW, wallH + rise + lift],
-                [0, wallH + lift],
+                [wallW, highY],
+                [0, lowY],
               ];
           g.add(
             lapBoards(
@@ -3324,13 +3347,13 @@
           const style = gableGlass.solidStyle || "panel";
           const sm = seamMat(style);
           console.log(
-            `[scene] wing solid: style=${style} courses=${lapCourseYs(style, baseY, wallH + rise).length}`,
+            `[scene] wing solid: style=${style} courses=${lapCourseYs(style, baseY, highY).length}`,
           );
-          for (const y of lapCourseYs(style, baseY, wallH + rise)) {
+          for (const y of lapCourseYs(style, baseY, highY)) {
             let x0 = 0,
               x1 = wallW;
-            if (y > wallH) {
-              const k = (y - wallH) / rise; // 0 at eave → 1 at the high (house) end
+            if (y > lowY) {
+              const k = Math.min(1, (y - lowY) / rise); // 0 at eave → 1 at the high (house) end
               // Clip each course to the triangle. Follows the HOUSE end, not the
               // handedness — same reason as hiX above. (The z-flip further down
               // really is about handedness and stays on `mirrored`.)
@@ -3363,6 +3386,27 @@
         }
 
         const fmat = frameMat(fc);
+        // The strip between the panel and the roof, parallel to the slope. Most of
+        // it is behind the eave's fascia; it exists so that what the fascia
+        // covers is frame and not the wing.
+        if (drop > 0) {
+          const strip = new THREE.Shape();
+          const l = houseHigh ? [highY, wallH + rise + lift] : [lowY, wallH + lift];
+          const r = houseHigh ? [lowY, wallH + lift] : [highY, wallH + rise + lift];
+          strip.moveTo(0, l[0]);
+          strip.lineTo(wallW, r[0]);
+          strip.lineTo(wallW, r[1]);
+          strip.lineTo(0, l[1]);
+          strip.closePath();
+          const bar = new THREE.Mesh(
+            new THREE.ExtrudeGeometry(strip, { depth: 0.24, bevelEnabled: false }),
+            fmat,
+          );
+          bar.position.z = -0.12; // proud of the panel, or a white wing vanishes
+          bar.userData.isWingStrip = true;
+          bar.castShadow = bar.receiveShadow = true;
+          g.add(bar);
+        }
         // Wing verticals: 1 pane → none (one continuous wing); otherwise they run
         // continuously up from the unit dividers below (see gablePaneDividers).
         const slopeY = (x) =>
@@ -3447,6 +3491,9 @@
       // out right. 1.0 keeps the near-edge-on case (which renders the same
       // two-pixel line) on the drawn side.
       const ROOF_GRAZING_FT = 1.0;
+      // A walled studio's overhang past the SIDE walls, in feet (user,
+      // 2026-11-16). The front eave keeps buildRoof's OH.
+      const STUDIO_SIDE_OH = 0.6; // 1.0 read as a blocky slab (2026-11-16)
 
       // ── Roof THICKNESS ────────────────────────────────────────────────────
       //
@@ -3844,6 +3891,12 @@
           const slope = ROOF_RISE > 0 ? ROOF_RISE : depth * 0.08,
             pAng = Math.atan2(slope, depth);
           const pLen = Math.sqrt(depth ** 2 + slope ** 2) + OH;
+          // SIDE overhang, past walls A and C (user, 2026-11-16, 0c065d7a: the
+          // side eaves came back flush and "cartoony"; two prompt sentences
+          // could not move them, the model copies this drawing). A walled
+          // studio only: the cover keeps its own frame (buildCover). The FRONT
+          // stays OH, which is the 2026-07-13 "sticking out" decision.
+          const SOH = roofOnly ? OH : STUDIO_SIDE_OH;
           const sg = new THREE.Group();
           // THE ROOF LANDS ON THE WALL'S OUTER FACE, NOT ITS CENTRE PLANE.
           // A shed crosses y=wallH at z=depth, which is where the wall's
@@ -3868,8 +3921,8 @@
           // from the unlifted plane.
           sg.position.y = roofOnly ? 0 : CORNER_D * Math.tan(pAng);
           const rm = new THREE.Mesh(
-            new THREE.PlaneGeometry(width + OH * 2, pLen),
-            shingleMat(shHex, shingleTiles(width + OH * 2), shingleTiles(pLen)),
+            new THREE.PlaneGeometry(width + SOH * 2, pLen),
+            shingleMat(shHex, shingleTiles(width + SOH * 2), shingleTiles(pLen)),
           );
           rm.rotation.x = -(Math.PI / 2 - pAng);
           // Center shifted OH/2 down-slope so the top edge is FLUSH at the house
@@ -3900,8 +3953,8 @@
             const em = roofEdgeMat();
             const eZ = depth + OH * Math.cos(pAng);
             const eY = wallH - OH * Math.sin(pAng);
-            const xL = -OH,
-              xR = width + OH;
+            const xL = -SOH,
+              xR = width + SOH;
             sg.add(
               edgeBar([xL, eY, eZ], [xR, eY, eZ], em, ROOF_T, [
                 xL,
@@ -3970,38 +4023,78 @@
             // alongX rotation carries them exactly like the roof plane itself.
             const eaveZ = depth + OH * Math.cos(pAng);
             const eaveY = wallH - OH * Math.sin(pAng);
-            const FASCIA_H = 0.4; // the gable branch's board, same product
+            // ~4in: the product's slim aluminium roof panel edge.
+            const FASCIA_H = 0.35; // 0.5 read as a blocky slab (2026-11-16)
+            // Down the sides it hangs over the WING, so a low roof gets a slim one.
+            const SIDE_FASCIA = Math.max(0.2, Math.min(FASCIA_H, slope * 0.15));
+            const FT = 0.12; // board thickness
             // VERTICAL, which is the whole point: a grazing view compresses the
             // roof's depth to nothing and leaves height alone, so this is the
             // one face that survives the angle that caused the bug.
             sg.add(
               box(
-                width + OH * 2,
+                width + SOH * 2,
                 FASCIA_H,
-                0.12,
+                FT,
                 fmat,
                 width / 2,
                 eaveY - FASCIA_H / 2,
                 eaveZ,
               ),
             );
-            // The soffit behind it. Under the plane you are looking straight at
-            // the overhang's underside, and shingleMat is DoubleSide, so
-            // without this the "ceiling" of the eave is dark asphalt. A real
-            // boxed eave is a light panel, and it is what turns the roof from a
-            // plane into something with thickness.
+            // The soffit is SHADED, unlit and darker than the frames. Under
+            // the roof you see the overhang's underside, which in daylight is
+            // in its own shadow; drawn in the frames' lit material it was the
+            // same flat white as everything else and the eave read as a
+            // painted band (0c065d7a). The darker strip is the depth cue.
+            const sofMat = new THREE.MeshBasicMaterial({
+              color: new THREE.Color(fc).multiplyScalar(0.6),
+            });
             const sofD = Math.max(0.05, eaveZ - depth);
             sg.add(
               box(
-                width + OH * 2,
+                width + SOH * 2,
                 0.06,
                 sofD,
-                fmat,
+                sofMat,
                 width / 2,
                 eaveY - FASCIA_H + 0.03,
                 depth + sofD / 2,
               ),
             );
+            // The same board and soffit down BOTH side eaves, along the slope
+            // from the house to the front. Rotated about x by the pitch, so
+            // the box's z runs down the slope edge; its top face lies in the
+            // roof plane and it hangs FASCIA_H under it.
+            const sLen = Math.hypot(eaveZ, wallH + slope - eaveY);
+            const down = new THREE.Vector3(0, -Math.cos(pAng), -Math.sin(pAng));
+            const mid = (x) =>
+              new THREE.Vector3(x, (wallH + slope + eaveY) / 2, eaveZ / 2);
+            for (const [xe, inward] of [[-SOH, 1], [width + SOH, -1]]) {
+              const fb = new THREE.Mesh(
+                new THREE.BoxGeometry(FT, SIDE_FASCIA, sLen),
+                fmat,
+              );
+              fb.rotation.x = pAng;
+              fb.position
+                .copy(mid(xe + (inward * FT) / 2))
+                .addScaledVector(down, SIDE_FASCIA / 2);
+              fb.castShadow = fb.receiveShadow = true;
+              sg.add(fb);
+              // Soffit from the board back to the wall's outer face.
+              const sw = SOH - FT;
+              if (sw > 0.02) {
+                const sf = new THREE.Mesh(
+                  new THREE.BoxGeometry(sw, 0.06, sLen),
+                  sofMat,
+                );
+                sf.rotation.x = pAng;
+                sf.position
+                  .copy(mid(xe + inward * (FT + sw / 2)))
+                  .addScaledVector(down, SIDE_FASCIA - 0.03);
+                sg.add(sf);
+              }
+            }
           }
         }
         if (roofStyle === "gable" && !roofOnly) {
@@ -4528,6 +4621,236 @@
           }
         }
 
+        return g;
+      }
+
+      // ── THE DECK UNDER THE ROOM (user, 2026-11-24) ────────────────────────
+      //
+      // y=0 is the room's FLOOR, so a new deck hangs below it, `E` feet down to
+      // the ground. Posts stand under wall B at its corners and under every
+      // frame between its units (never over 8 real feet apart), the same row
+      // again against the house, and a gable adds one under A and one under C.
+      // Every side is built in its own frame: local +x along the side, +z OUT,
+      // no mirroring, so nothing here can land on the wrong face.
+      const DECK_WOOD = 0x332213;
+      const DECK_RIM = 0.85; // ft, the rim joist
+      const DECK_POST = 0.46; // a 6x6
+
+      function latticeMat(hex, len, h) {
+        const S = 128;
+        const c = document.createElement("canvas");
+        c.width = c.height = S;
+        const x = c.getContext("2d");
+        x.fillStyle = "#14120f"; // the dark under the deck
+        x.fillRect(0, 0, S, S);
+        x.lineWidth = 30;
+        const draw = (col, dir) => {
+          x.strokeStyle = "#" + col.toString(16).padStart(6, "0");
+          for (const o of [-S, 0, S]) {
+            x.beginPath();
+            x.moveTo(o - S, dir > 0 ? -S : 2 * S);
+            x.lineTo(o + 2 * S, dir > 0 ? 2 * S : -S);
+            x.stroke();
+          }
+        };
+        draw(darken(hex, hex === DECK_WOOD ? 6 : 34), 1); // the strips behind
+        draw(hex, -1);
+        const t = new THREE.CanvasTexture(c);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(Math.max(1, Math.round(len / 0.6)), Math.max(0.5, h / 0.6));
+        t.anisotropy = 8;
+        const m = solidMat(0xffffff);
+        m.map = t;
+        return m;
+      }
+
+      // One closed-in side, x 0..len, from y0 down to -E, its face at z.
+      function deckSkirt(deck, len, y0, E, z, vinylHex) {
+        const g = new THREE.Group();
+        const h = y0 + E;
+        if (h < 0.1 || len < 0.2) return g;
+        const mid = y0 - h / 2;
+        if (deck.lattice) {
+          const hex = deck.lattice === "wood" ? DECK_WOOD : 0xe2e2e2;
+          const panel = new THREE.Mesh(
+            new THREE.PlaneGeometry(len, h),
+            latticeMat(hex, len, h),
+          );
+          panel.position.set(len / 2, mid, z);
+          panel.receiveShadow = true;
+          panel.userData.isLattice = true;
+          g.add(panel);
+          const trim = solidMat(hex);
+          const t = Math.min(0.28, h * 0.25);
+          g.add(box(len, t, 0.08, trim, len / 2, y0 - t / 2, z + 0.02));
+          g.add(box(len, t, 0.08, trim, len / 2, -E + t / 2, z + 0.02));
+          const n = Math.max(1, Math.round(len / 6));
+          for (let i = 0; i <= n; i++)
+            g.add(
+              box(0.28, h, 0.08, trim, 0.14 + ((len - 0.28) * i) / n, mid, z + 0.02),
+            );
+          return g;
+        }
+        // Vinyl siding: real boards over a dark back, so the courses are edges
+        // and not a texture that washes flat at a grazing angle.
+        const mat = solidMat(vinylHex);
+        g.add(box(len, h, 0.04, solidMat(darken(vinylHex, 120)), len / 2, mid, z - 0.04));
+        const vertical = deck.skirting === "vertical";
+        const run = vertical ? len : h;
+        const n = Math.max(1, Math.round(run / (vertical ? 0.5 : 0.36)));
+        const s = run / n;
+        for (let i = 0; i < n; i++) {
+          const at = (i + 0.5) * s;
+          const b = vertical
+            ? box(s - 0.08, h, 0.06, mat, at, mid, z)
+            : box(len, s - 0.055, 0.05, mat, len / 2, y0 - at, z);
+          if (!vertical) b.rotation.x = -0.12; // the butt stands out over the next
+          b.userData.isSkirtBoard = true;
+          g.add(b);
+        }
+        return g;
+      }
+
+      /**
+       * The whole deck, E feet from floor to ground. `specs` is the wall spec on
+       * each drawn side (left / front / right); a side with no wall is house.
+       */
+      function buildDeck({ W, D, E, deck, fc, specs, jogL, jogR, single }) {
+        const g = new THREE.Group();
+        const wood = solidMat(DECK_WOOD);
+        const woodDark = solidMat(darken(DECK_WOOD, 14));
+        // White or tan, off the frame (bronze is sold paired with tan).
+        const trimHex = fc === 0x3e2810 ? FRAME_TAN : fc;
+        const rim = Math.min(DECK_RIM, E);
+        const P = DECK_POST,
+          H = P / 2,
+          OUT = CORNER_HALF; // flush with the walls' outer faces
+        const depth = single ? 0 : D;
+        const closed = !!(deck.lattice || deck.skirting);
+        const concrete = solidMat(0x35332f);
+
+        // floor, joists
+        if (!single) {
+          // Two halves, each starting at its own side's house line: a shorter
+          // side wall means the house juts out there (jogFt).
+          const half = (x0, jog) =>
+            g.add(box(W / 2, 0.1, D - jog, woodDark, x0 + W / 4, -0.06, (D + jog) / 2));
+          half(0, jogL);
+          half(W / 2, jogR);
+          for (let x = 1.33; x < W - 0.5; x += 1.33) {
+            const jog = x < W / 2 ? jogL : jogR;
+            g.add(box(0.13, Math.max(0.05, rim - 0.12), D - jog - 0.2, woodDark, x, -0.11 - (rim - 0.12) / 2, (D + jog) / 2));
+          }
+        }
+
+        const place = (x, z, ry) => {
+          const side = new THREE.Group();
+          side.position.set(x, 0, z);
+          side.rotation.y = ry;
+          g.add(side);
+          return side;
+        };
+        const sides = [];
+        if (specs.front)
+          sides.push({ spec: specs.front, len: W, at: place(0, depth, 0), wx: (u) => [u, depth - H] });
+        if (specs.left)
+          sides.push({
+            spec: specs.left, len: D - jogL, at: place(0, jogL, -Math.PI / 2), wx: (u) => [H, jogL + u],
+          });
+        if (specs.right)
+          sides.push({
+            spec: specs.right, len: D - jogR, at: place(W, D, Math.PI / 2), flip: true, wx: (u) => [W - H, jogR + u],
+          });
+
+        const post = (x, z) => {
+          if (E - rim > 0.05) {
+            const p = box(P, E - rim, P, wood, x, -rim - (E - rim) / 2, z);
+            p.userData.isDeckPost = true;
+            g.add(p);
+          }
+          // the pier it stands on, just showing at grade
+          if (E > rim + 0.3 && !closed)
+            g.add(box(0.9, 0.12, 0.9, concrete, x, -E + 0.06, z));
+        };
+        const clampEnds = (u, len) => Math.max(H, Math.min(len - H, u));
+        const dividers = (spec) => {
+          const sp = unitLayoutFt(spec);
+          return sp.slice(1).map((s, i) => (sp[i].x1 + s.x0) / 2);
+        };
+
+        for (const s of sides) {
+          const len = s.len;
+          const isFront = s.spec === specs.front;
+          // local x of this side's two ends, run out to the outer faces at the
+          // corners it shares with another drawn side (the house end stays put)
+          const from =
+            (isFront && specs.left) || s.flip ? -OUT : 0;
+          const reach =
+            len -
+            from +
+            ((isFront && specs.right) || s.spec === specs.left ? OUT : 0);
+          const mid = from + reach / 2;
+          // rim joist, then the composite skirt board over it
+          s.at.add(box(reach, rim, 0.14, wood, mid, -rim / 2 - 0.005, OUT - 0.07));
+          let top = -rim;
+          if (deck.skirtBoard) {
+            const bh = Math.min(1, E);
+            const b = box(reach + (isFront ? 0.12 : 0), bh, 0.06, solidMat(trimHex), mid, -bh / 2 - 0.005, OUT + 0.03);
+            b.userData.isDeckBoard = true;
+            s.at.add(b);
+            top = -bh;
+          }
+          if (closed) {
+            // Each side reaches the neighbour's outer face, so no corner post
+            // shows through the seam.
+            const k = deckSkirt(deck, reach, top, E, OUT - 0.02, trimHex);
+            k.position.x = from;
+            s.at.add(k);
+          }
+
+          if (s.spec.wall_id === "B") {
+            const real = deck.bWidthIn > 0 ? deck.bWidthIn / 12 / len : 1;
+            const marks = [0, ...dividers(s.spec), len];
+            const row = [0];
+            for (let i = 1; i < marks.length; i++) {
+              const seg = marks[i] - marks[i - 1];
+              const n = Math.max(1, Math.ceil((seg * real) / 8 - 0.01));
+              for (let k = 1; k <= n; k++) row.push(marks[i - 1] + (seg * k) / n);
+            }
+            const us = row.map((u) => clampEnds(u, len));
+            us.forEach((u, i) => {
+              post(...s.wx(u));
+              if (deck.brace && E - rim > 1) {
+                const d = Math.min(
+                  2,
+                  (E - rim) * 0.45,
+                  0.45 * Math.min(...us.slice(1).map((v, k) => v - us[k])),
+                );
+                for (const dir of [-1, 1]) {
+                  if ((dir < 0 && i === 0) || (dir > 0 && i === us.length - 1)) continue;
+                  const b = box(0.3, d * Math.SQRT2, 0.3, wood, u + (dir * d) / 2, -rim - d / 2, OUT - H - 0.1);
+                  b.rotation.z = (-dir * Math.PI) / 4;
+                  b.userData.isDeckBrace = true;
+                  s.at.add(b);
+                }
+              }
+            });
+            // The same row up against the house. B runs along the front, or
+            // (the B+C pair) along the left side, with the house opposite.
+            if (!single)
+              us.forEach((u) => {
+                if (s.spec === specs.left) post(W - H, jogL + u);
+                else
+                  post(u, (u < W / 2 ? jogL : jogR) + H);
+              });
+          } else if (deck.sidePosts) {
+            const ds = dividers(s.spec);
+            const u = ds.length
+              ? ds.reduce((a, b) => (Math.abs(b - len / 2) < Math.abs(a - len / 2) ? b : a))
+              : len / 2;
+            post(...s.wx(u));
+          }
+        }
         return g;
       }
 
@@ -5791,7 +6114,11 @@
           }),
         );
         ground.rotation.x = -Math.PI / 2;
-        ground.position.set(dims.wallW_C / 2, -0.02, dims.wallW_B / 2);
+        ground.position.set(
+          dims.wallW_C / 2,
+          -0.02 - (dims.deckE || 0),
+          dims.wallW_B / 2,
+        );
         ground.receiveShadow = true;
         ground.userData.isGround = true; // the tests hide it to measure the room
         // THE GROUND DRAWS BEFORE ANY GLASS (user, 2026-10-26: panes "go fully
@@ -5913,7 +6240,7 @@
         // the structure rather than swinging it off screen.
         const target = new THREE.Vector3(
           dims.wallW_C / 2,
-          dims.wallH * 0.5,
+          (dims.wallH - (dims.deckE || 0)) * 0.5,
           dims.wallW_B / 2,
         );
 
@@ -6892,6 +7219,10 @@
         // Screen rooms: structure-wide kneewall / chairrail / handrail. Null for
         // every other product line, in which case buildWall draws none of them.
         const screenOpts = payload.screenOptions || null;
+        HEAD_FT =
+          !singleWall && !roofOnly && (roofStyle === "studio" || roofStyle === "gable")
+            ? 0.35
+            : 0;
         // Screen rails (kneewall/chairrail/handrail) are absolute inches drawn
         // against the FITTED wall, so scale them by the fit factor like every other
         // vertical dim (buildWall reads this). Structure-wide → carried on the
@@ -6967,7 +7298,7 @@
               // 2026-08-20). Same thin/structural split that broke the branch-B
               // offset — this fallback was the half I missed then.
               return (
-                (wallH - thinFw((wall.frame_width_in || 0) / 12) * 2) * 0.18
+                (wallH - thinFw((wall.frame_width_in || 0) / 12) * 2 - HEAD_FT) * 0.18
               );
             };
             // Rule (user-confirmed):
@@ -7001,7 +7332,7 @@
                   (u) => !(u.panel_type || "").startsWith("screen_door"),
                 ),
               });
-              flatFt = refT > 0 ? refT : 0;
+              flatFt = refT > 0 ? refT + HEAD_FT : 0; // its transom hangs under the header
               why =
                 refT > 0
                   ? "screen: reference-wall transom → pentagon (flat = transom h)"
@@ -7042,7 +7373,7 @@
                 // negative, so a pentagon can never collapse into a triangle here.
                 const structFwFt = (straight.frame_width_in || 0) / 12;
                 const fwFt = thinFw(structFwFt);
-                flatFt = otherT + 1.5 * fwFt - structFwFt / 2;
+                flatFt = otherT + 1.5 * fwFt - structFwFt / 2 + HEAD_FT;
                 why =
                   "no gable transom → pentagon on straight-wall transom " +
                   `(flat = transom + ${((1.5 * fwFt - structFwFt / 2) * 12).toFixed(1)}in rail offset)`;
@@ -7231,7 +7562,32 @@
           roofGroup.traverse((o) => (o.userData.isRoof = true));
           sunroom.add(roofGroup);
         }
-        sunroom.add(buildShadow(wallW_B, wallW_C));
+        // The deck, when one is sold. Elevation takes the fit factor like every
+        // other vertical dimension, or it drifts out of proportion to the room.
+        const deck = payload.deck || null;
+        const deckE = deck
+          ? (deck.elevIn / 12) *
+            (roofOnly ? 1 : Math.max(0.7, Math.min(1.4, hScale)))
+          : 0;
+        if (deck)
+          sunroom.add(
+            buildDeck({
+              W: wallW_C,
+              D: wallW_B,
+              E: deckE,
+              deck,
+              fc,
+              single: singleWall,
+              jogL: singleWall ? 0 : jogFt(bSpec),
+              jogR: dSpec ? jogFt(dSpec) : 0,
+              specs: singleWall
+                ? { front: bSpec }
+                : { left: bSpec, front: cSpec, right: dSpec },
+            }),
+          );
+        const shadow = buildShadow(wallW_B, wallW_C);
+        shadow.position.y -= deckE;
+        sunroom.add(shadow);
 
         // ── Opaque dark INTERIOR occluder ──────────────────────────────────────
         // Sits just inside the glass walls so the see-through glass reveals a
@@ -7304,6 +7660,7 @@
             wallW_B,
             wallW_C,
             wallH,
+            deckE,
             // For the under-existing head member, which the composite draws in
             // 2D and the viewer has to draw for real. Same section as the slim
             // eave beam buildWall already puts at the header (fw * 0.6), off
