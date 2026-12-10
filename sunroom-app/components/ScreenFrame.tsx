@@ -50,6 +50,16 @@ export const useScreenBottom = () => useContext(ScreenBottom);
 
 /** The last numbers a home-screen frame read on the device (menu readout). */
 export let frameReadout = "";
+/** TEMPORARY: named boxes (x@y h) measured on the device, for the readout. */
+export const readouts: Record<string, string> = {};
+export function readBox(key: string, v: View | null) {
+  if (Platform.OS === "web" || !v) return;
+  requestAnimationFrame(() =>
+    v.measureInWindow((_x, y, _w, h) => {
+      readouts[key] = `${Math.round(h)}@${Math.round(y)}`;
+    }),
+  );
+}
 
 type Props = { name: string; bleed?: boolean; children: React.ReactNode };
 
@@ -80,6 +90,8 @@ function Body({
   const cap = native && headerH > 0 ? windowH - headerH : undefined;
 
   const ref = useRef<View>(null);
+  const innerRef = useRef<View>(null);
+  const pageRef = useRef<View>(null);
   const [overhang, setOverhang] = useState(0);
   const onLayout = useCallback(
     () => {
@@ -119,8 +131,14 @@ function Body({
   }
   return (
     <View ref={ref} onLayout={onLayout} style={[frameStyle, { backgroundColor: page }]}>
-      <View style={[styles.fill, { marginBottom: bottom, marginLeft: left, marginRight: right }]}>
-        <ScreenBottom.Provider value={0}>{children}</ScreenBottom.Provider>
+      <View
+        ref={innerRef}
+        onLayout={() => name === "index" && readBox("inner", innerRef.current)}
+        style={[styles.fill, { marginBottom: bottom, marginLeft: left, marginRight: right }]}
+      >
+        <View ref={pageRef} onLayout={() => name === "index" && readBox("page", pageRef.current)} style={styles.fill}>
+          <ScreenBottom.Provider value={0}>{children}</ScreenBottom.Provider>
+        </View>
       </View>
       {bottom > 0 ? (
         <View

@@ -1,5 +1,7 @@
 import { Colors } from "@/constants/Colors";
 import { Hairline, Layout as L, Space } from "@/constants/Theme";
+import { readBox } from "@/components/ScreenFrame";
+import { useRef } from "react";
 import { StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
 /**
@@ -38,8 +40,9 @@ export function StickyFooter({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
+  const ref = useRef<View>(null);
   return (
-    <View style={[styles.footer, style]}>
+    <View ref={ref} onLayout={() => readBox("footer", ref.current)} style={[styles.footer, style]}>
       <Column style={styles.footerInner}>{children}</Column>
     </View>
   );
