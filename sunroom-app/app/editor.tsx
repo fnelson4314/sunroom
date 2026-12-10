@@ -734,6 +734,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   filmstrip: {
+    flexShrink: 0,
     backgroundColor: STAGE_DEEP,
     borderTopWidth: Hairline.thin,
     borderTopColor: "rgba(255,255,255,0.1)",

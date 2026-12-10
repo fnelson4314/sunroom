@@ -254,7 +254,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   message: { gap: Space.lg, alignItems: "center", padding: Space.lg },
-  footer: { padding: Space.lg, gap: Space.md },
+  footer: { flexShrink: 0, padding: Space.lg, gap: Space.md },
   controls: {
     flexDirection: "row",
     flexWrap: "wrap",

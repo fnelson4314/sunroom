@@ -324,6 +324,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   foot: {
+    flexShrink: 0,
     flexDirection: "row",
     justifyContent: "flex-end",
     gap: Space.sm,

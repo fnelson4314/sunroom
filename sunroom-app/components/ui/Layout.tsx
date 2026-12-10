@@ -1,7 +1,5 @@
 import { Colors } from "@/constants/Colors";
 import { Hairline, Layout as L, Space } from "@/constants/Theme";
-import { readBox } from "@/components/ScreenFrame";
-import { useRef } from "react";
 import { StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
 /**
@@ -40,9 +38,8 @@ export function StickyFooter({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const ref = useRef<View>(null);
   return (
-    <View ref={ref} onLayout={() => readBox("footer", ref.current)} style={[styles.footer, style]}>
+    <View style={[styles.footer, style]}>
       <Column style={styles.footerInner}>{children}</Column>
     </View>
   );
@@ -64,6 +61,11 @@ const styles = StyleSheet.create({
     alignSelf: "center",
   },
   footer: {
+    // NEVER squeezed (2026-12-10). On an iPhone the long list above took the
+    // room first and pressed this bar to 37pt of its 91, so its button spilled
+    // out the bottom under the home-bar strip, cut in half. Browsers left it
+    // alone, so no screenshot showed it; a readout on the device did.
+    flexShrink: 0,
     backgroundColor: Colors.surface,
     borderTopWidth: Hairline.base,
     borderTopColor: Colors.border,
