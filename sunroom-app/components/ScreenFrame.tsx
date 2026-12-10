@@ -1,7 +1,8 @@
 import { Colors } from "@/constants/Colors";
 import { useIsPhone } from "@/hooks/useIsPhone";
-import { createContext, useContext } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { HeaderHeightContext } from "@react-navigation/elements";
+import { createContext, useCallback, useContext, useRef, useState } from "react";
+import { Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
   SafeAreaProvider,
   useSafeAreaFrame,
@@ -27,6 +28,15 @@ import {
  * iOS counts everything below the safe bottom edge, the part off the display
  * included. Padding by that keeps the bar on screen whatever the cause.
  *
+ * THREE GUARDS, because which one is right can only be seen on a device:
+ * 1. the screen's own safe area from iOS (above);
+ * 2. measureInWindow: how far the frame's bottom is past the window;
+ * 3. a cap: the frame is never taller than the window below the header.
+ *    The 57pt matches the header's bar (119pt) minus the status bar (62pt),
+ *    as if the screen were sized without the custom header in it.
+ * What each one read is kept in `frameReadout` and shown in the home menu,
+ * so a screenshot from the device says which was needed.
+ *
  * `bleed`: the screen draws edge to edge itself (the AR camera) and only
  * wants to know how much room to leave at the bottom: useScreenBottom().
  */
@@ -37,6 +47,9 @@ const WHITE_BAR = new Set(["index", "configure", "quote", "session/[id]", "watch
 const ScreenBottom = createContext(0);
 /** Room to leave at the bottom of a `bleed` screen: home bar plus any overhang. */
 export const useScreenBottom = () => useContext(ScreenBottom);
+
+/** The last numbers a home-screen frame read on the device (menu readout). */
+export let frameReadout = "";
 
 type Props = { name: string; bleed?: boolean; children: React.ReactNode };
 
@@ -61,7 +74,30 @@ function Body({
   // This screen's own insets (see above); never less than the window's.
   const own = useSafeAreaInsets();
   const phone = useIsPhone();
-  const bottom = Math.max(own.bottom, outer.bottom);
+  const native = Platform.OS !== "web";
+  const { height: windowH } = useWindowDimensions();
+  const headerH = useContext(HeaderHeightContext) ?? 0;
+  const cap = native && headerH > 0 ? windowH - headerH : undefined;
+
+  const ref = useRef<View>(null);
+  const [overhang, setOverhang] = useState(0);
+  const onLayout = useCallback(
+    () => {
+      if (!native) return;
+      requestAnimationFrame(() =>
+        ref.current?.measureInWindow((_x, y, _w, h) => {
+          if (!h) return;
+          const over = Math.round(y + h - windowH);
+          const next = over > 1 && over < 200 ? over : 0;
+          setOverhang((cur) => (Math.abs(cur - next) > 1 ? next : cur));
+          if (name === "index" || name === "session/[id]")
+            frameReadout = `win ${Math.round(windowH)} · head ${Math.round(headerH)} · frame ${Math.round(h)}@${Math.round(y)} · ins ${Math.round(outer.bottom)}/${Math.round(own.bottom)} · over ${over}`;
+        }),
+      );
+    },
+    [native, windowH, headerH, name, outer.bottom, own.bottom],
+  );
+  const bottom = Math.max(own.bottom, outer.bottom + overhang);
   const left = Math.max(own.left, outer.left);
   const right = Math.max(own.right, outer.right);
 
@@ -73,20 +109,24 @@ function Body({
         ? Colors.surface
         : page;
 
+  const frameStyle = [styles.fill, cap ? { maxHeight: cap } : null];
   if (bleed) {
     return (
-      <View style={styles.fill}>
+      <View ref={ref} onLayout={onLayout} style={frameStyle}>
         <ScreenBottom.Provider value={bottom}>{children}</ScreenBottom.Provider>
       </View>
     );
   }
   return (
-    <View style={[styles.fill, { backgroundColor: page }]}>
+    <View ref={ref} onLayout={onLayout} style={[frameStyle, { backgroundColor: page }]}>
       <View style={[styles.fill, { marginBottom: bottom, marginLeft: left, marginRight: right }]}>
         <ScreenBottom.Provider value={0}>{children}</ScreenBottom.Provider>
       </View>
       {bottom > 0 ? (
-        <View pointerEvents="none" style={[styles.strip, { height: bottom, backgroundColor: bar }]} />
+        <View
+          pointerEvents="none"
+          style={[styles.strip, { bottom: Math.max(0, bottom - Math.max(own.bottom, outer.bottom)), height: Math.max(own.bottom, outer.bottom), backgroundColor: bar }]}
+        />
       ) : null}
     </View>
   );

@@ -45,6 +45,7 @@ import { onLivePing } from "@/services/livePing";
 import { promptDemoToggle } from "@/utils/demoMode";
 import { router, useFocusEffect, useNavigation } from "expo-router";
 import * as Updates from "expo-updates";
+import { frameReadout } from "@/components/ScreenFrame";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -1021,6 +1022,9 @@ function AccountMenu({
               {/* Which update this phone is running: the one way to tell from
                   the device that `npm run update` landed. */}
               {appVersion ? <Text style={styles.menuVersion} numberOfLines={1}>{appVersion}</Text> : null}
+              {/* TEMPORARY (2026-12-10): what the screen frame read on this
+                  device, to settle the cut-off bottom bar. Remove once fixed. */}
+              {frameReadout ? <Text style={styles.menuVersion} numberOfLines={2}>{frameReadout}</Text> : null}
             </Pressable>
             {rows.map((r) => (
               <Pressable
