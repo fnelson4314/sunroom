@@ -44,12 +44,14 @@ import { isDiscarded, isLiveNow } from "@/services/livePresence";
 import { onLivePing } from "@/services/livePing";
 import { promptDemoToggle } from "@/utils/demoMode";
 import { router, useFocusEffect, useNavigation } from "expo-router";
+import * as Updates from "expo-updates";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -1016,6 +1018,9 @@ function AccountMenu({
               delayLongPress={1500}
             >
               <Text style={styles.menuEmail} numberOfLines={1}>{email ?? (signOut ? "Signed in" : "Not signed in")}</Text>
+              {/* Which update this phone is running: the one way to tell from
+                  the device that `npm run update` landed. */}
+              {appVersion ? <Text style={styles.menuVersion} numberOfLines={1}>{appVersion}</Text> : null}
             </Pressable>
             {rows.map((r) => (
               <Pressable
@@ -1034,6 +1039,22 @@ function AccountMenu({
     </>
   );
 }
+
+
+// "Update Dec 10, 4:12 PM" when running a published update, "Built-in
+// version" when running what came with the build; nothing on a browser.
+const appVersion = (() => {
+  if (Platform.OS === "web") return "";
+  try {
+    if (Updates.isEmbeddedLaunch || !Updates.createdAt) return "Built-in version";
+    const d = Updates.createdAt;
+    const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return `Update ${date}, ${time}`;
+  } catch {
+    return "";
+  }
+})();
 
 const styles = StyleSheet.create({
   menuBackdrop: {
@@ -1058,6 +1079,7 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.border,
   },
   menuEmail: { fontSize: FontSize.small, color: Colors.text.secondary },
+  menuVersion: { fontSize: FontSize.small, color: Colors.text.tertiary, marginTop: 2 },
   menuItem: {
     flexDirection: "row",
     alignItems: "center",
