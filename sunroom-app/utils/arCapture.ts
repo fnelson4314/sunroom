@@ -186,6 +186,50 @@ export function withCornerAt(r: ArRoom, p: V3): ArRoom {
   return { ...r, D: c * Math.cos(th), W: c * Math.sin(th) };
 }
 
+/**
+ * Where a corner room's near corner goes, from the house's own INSIDE corner
+ * `h` (where its two walls meet the ground): straight across from it. The
+ * room is then a rectangle with the house on two sides, so each new wall runs
+ * parallel to a house wall. This is the default target because the house
+ * corner is something the rep can see; the spot where the new walls will meet
+ * is bare grass (user, 2026-12-10: "where the corners come together is not
+ * correct at all").
+ */
+export function cornerFromHouse(r: ArRoom, h: V3): V3 {
+  const [L, R] = r.ends;
+  return [L[0] + R[0] - h[0], L[1], L[2] + R[2] - h[2]];
+}
+
+/**
+ * A flat room with its front wall moved to stand over `p`, a point on the
+ * ground the rep aimed at: the depth is how far `p` is out from the house.
+ */
+export function withFrontAt(r: ArRoom, p: V3): ArRoom {
+  const [L] = r.ends;
+  const D = dot(flat(minus(p, L)), r.out) / FT;
+  return { ...r, D: roundFeet(Math.max(3, Math.min(40, D))) };
+}
+
+/**
+ * The guides while aiming a room's last point: a ring where the circle is,
+ * and, when aiming at the house's inside corner, the two house walls (dashed,
+ * from the corner to each end) the room's walls will run parallel to.
+ */
+export function guideShapes(r: ArRoom, aim: V3 | null, houseCorner: boolean): ArShape[] {
+  if (!aim) return [];
+  const ring: V3[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    ring.push([aim[0] + 0.12 * Math.cos(a), aim[1] + 0.005, aim[2] + 0.12 * Math.sin(a)]);
+  }
+  const shapes: ArShape[] = [{ kind: "line", points: ring, color: OUTLINE, width: 0.02 }];
+  if (houseCorner) {
+    const [L, R] = r.ends;
+    shapes.push({ kind: "line", points: [L, aim, R], color: "#f2c94c", width: 0.015, dashed: true });
+  }
+  return shapes;
+}
+
 /** The room's frame: origin on the ground at the left end, x along, y up, z out. */
 function frame(r: ArRoom) {
   const [L, R] = r.ends;

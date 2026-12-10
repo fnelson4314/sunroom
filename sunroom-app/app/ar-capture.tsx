@@ -5,7 +5,9 @@
 //   1. picks the room's shape,
 //   2. points at the ground until ARKit finds it (a grid appears),
 //   3. aims the centre circle at the two ends where the room meets the house
-//      and sets each,
+//      and sets each, then at the room's last point with the room drawn live
+//      as the circle moves: the front wall (3 walls, patio cover) or, for 2
+//      walls, the house's inside corner (or where the new walls meet),
 //   4. sees the room drawn full size in the yard and adjusts it (slide it,
 //      change its width, depth and height),
 //   5. steps back until the whole room is in view, holds still and takes the
@@ -56,8 +58,11 @@ import {
   feetLabel,
   outlineShapes,
   rayToGround,
+  cornerFromHouse,
+  guideShapes,
   withCornerAt,
   withCornerDepth,
+  withFrontAt,
   type ArKind,
   type ArRoom,
   type ArShape,
@@ -71,9 +76,15 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useScreenBottom } from "@/components/ScreenFrame";
 
 type ShapeKey = "flat" | "corner" | "nook" | "roof";
-// "corner": a two-wall room, after its two house corners: the rep aims at
-// where the two new walls meet and the room follows the aim.
-type Phase = "shape" | "ground" | "ends" | "corner" | "adjust" | "top" | "shoot";
+// After the two ends, the room's LAST point is aimed at too, with the room
+// drawn live as the circle moves (user, 2026-12-10: the rough size typed on
+// the first step placed it, and there was no good way to fix it):
+//   "corner": a two-wall room, at the house's inside corner (default: it can
+//             be seen) or at the spot where the two new walls will meet;
+//   "front":  a three-wall room or patio cover, at where the front wall (or
+//             the front posts) will stand.
+type Phase = "shape" | "ground" | "ends" | "corner" | "front" | "adjust" | "top" | "shoot";
+type CornerTarget = "house" | "meet";
 
 const SHAPES: {
   key: ShapeKey;
@@ -288,12 +299,21 @@ export default function ArCaptureScreen() {
     setRoom(design ? designRoom(r, design) : r);
     setTaps([]);
     setTopWall(0);
-    setPhase(needsTop && r.kind === "nook" ? "top" : r.kind === "corner" && !live ? "corner" : "adjust");
+    setPhase(
+      needsTop && r.kind === "nook" ? "top" : live || r.kind === "nook" ? "adjust" : r.kind === "corner" ? "corner" : "front",
+    );
   };
 
-  // The corner where the two new walls meet: wherever the rep aims, held to
-  // the square-corner circle between the two house corners.
-  const setCorner = async () => {
+  // The room's last point (see Phase): the room as it would be with the
+  // circle at `p`. A corner stays on the square-corner circle between the ends.
+  const [cornerTarget, setCornerTarget] = useState<CornerTarget>("house");
+  const placeAt = (r: ArRoom, p: V3): ArRoom =>
+    r.kind === "corner"
+      ? withCornerAt(r, cornerTarget === "house" ? cornerFromHouse(r, p) : p)
+      : r.kind === "flat"
+        ? withFrontAt(r, p)
+        : r;
+  const setLast = async () => {
     if (!room || !firstEnd) return;
     let p = aimPoint;
     try {
@@ -303,10 +323,10 @@ export default function ArCaptureScreen() {
       // keep the status's aim
     }
     if (!p) {
-      notice("Aim the circle at the ground where the two walls meet.");
+      notice("Aim the circle at the ground first.");
       return;
     }
-    setRoom(withCornerAt(room, p));
+    setRoom(placeAt(room, p));
     setPhase("adjust");
   };
 
@@ -344,12 +364,18 @@ export default function ArCaptureScreen() {
     }
     return aimShapes(spec.kind, firstEnd, aimPoint, out, size.D);
   }, [phase, firstEnd, aimPoint, status?.position, spec.kind, size.D]);
-  const cornerLayer: ArShape[] = useMemo(
-    () => (phase === "corner" && room ? outlineShapes(aimPoint ? withCornerAt(room, aimPoint) : room) : []),
-    [phase, room, aimPoint],
+  const placing = phase === "corner" || phase === "front";
+  const preview: ArRoom | null = placing && room ? (aimPoint ? placeAt(room, aimPoint) : room) : null;
+  const lastLayer: ArShape[] = useMemo(
+    () =>
+      preview && room
+        ? [...outlineShapes(preview), ...guideShapes(room, aimPoint, phase === "corner" && cornerTarget === "house")]
+        : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [phase, room, aimPoint, cornerTarget],
   );
   const shapes =
-    phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : phase === "corner" ? cornerLayer : aimLayer;
+    phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : placing ? lastLayer : aimLayer;
 
   // ─── Adjust ────────────────────────────────────────────────────────────────
   const nudge = (field: "W" | "D" | "H" | "slide", by: number) => {
@@ -492,10 +518,16 @@ export default function ArCaptureScreen() {
             : "Aim the circle at the bottom of one side of the opening, where the house wall meets the ground.";
         if (spec.kind === "corner")
           return firstEnd
-            ? "Now aim at the bottom of the other house corner."
-            : "Aim the circle at the bottom of one house corner the room tucks into.";
+            ? "Now aim at the other house wall, at the ground where the room's other new wall will meet it."
+            : "Aim the circle at one house wall, at the ground where one of the room's new walls will meet it.";
       case "corner":
-        return "Now aim at the spot on the ground where the two new walls will meet. The room follows the circle.";
+        return cornerTarget === "house"
+          ? "Now aim at the house's inside corner, where its two walls meet the ground. The room follows the circle."
+          : "Now aim at the spot on the ground where the two new walls will meet. The room follows the circle.";
+      case "front":
+        return shape === "roof"
+          ? "Now aim at the ground where the front posts will stand. The cover follows the circle."
+          : "Now aim at the ground where the front wall will stand. The room follows the circle.";
         return firstEnd
           ? "Now aim at the other end, where the room meets the house."
           : "Aim the circle at one end of the room, on the ground where it meets the house.";
@@ -590,13 +622,41 @@ export default function ArCaptureScreen() {
         </>
       )}
 
-      {phase === "corner" && room && (
+      {placing && room && preview && (
         <>
+          {phase === "corner" && (
+            <View style={styles.choiceRow}>
+              {(
+                [
+                  ["house", "House corner"],
+                  ["meet", "Where the walls meet"],
+                ] as const
+              ).map(([key, label]) => (
+                <Pressable
+                  key={key}
+                  onPress={() => setCornerTarget(key)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: cornerTarget === key }}
+                  style={[styles.chip, cornerTarget === key && styles.chipOn]}
+                >
+                  <Text style={[styles.chipText, cornerTarget === key && styles.chipTextOn]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <Text style={styles.note}>
-            Left wall {feetLabel((aimPoint ? withCornerAt(room, aimPoint) : room).D)}, right wall{" "}
-            {feetLabel((aimPoint ? withCornerAt(room, aimPoint) : room).W)}. They meet square.
+            {phase === "corner"
+              ? `Left wall ${feetLabel(preview.D)}, right wall ${feetLabel(preview.W)}. They meet square.`
+              : `${feetLabel(preview.W)} along the house, ${feetLabel(preview.D)} out from it.`}
           </Text>
-          <Button label="Set the corner" icon="map-pin" size="lg" fill disabled={!aimPoint} onPress={setCorner} />
+          <Button
+            label={phase === "corner" ? "Set the corner" : shape === "roof" ? "Set the front posts" : "Set the front wall"}
+            icon="map-pin"
+            size="lg"
+            fill
+            disabled={!aimPoint}
+            onPress={setLast}
+          />
           <Button label="Set the ends again" variant="secondary" icon="rotate-ccw" onPress={redoEnds} />
         </>
       )}
@@ -627,6 +687,12 @@ export default function ArCaptureScreen() {
                 <>
                   <Stepper label="Along the house" value={feetLabel(room.W)} onMinus={() => nudge("W", -STEP)} onPlus={() => nudge("W", STEP)} />
                   <Stepper label="Out from the house" value={feetLabel(room.D)} onMinus={() => nudge("D", -STEP)} onPlus={() => nudge("D", STEP)} />
+                  <Button
+                    label={shape === "roof" ? "Move the front posts" : "Move the front wall"}
+                    variant="secondary"
+                    icon="move"
+                    onPress={() => setPhase("front")}
+                  />
                   {!underExisting && (
                     <Stepper
                       label={shape === "roof" ? "Height at the house" : "Wall height"}
@@ -641,7 +707,7 @@ export default function ArCaptureScreen() {
                 <>
                   <Stepper label="Left wall" value={feetLabel(room.D)} onMinus={() => nudge("D", -STEP)} onPlus={() => nudge("D", STEP)} />
                   <Text style={styles.note}>
-                    Right wall {feetLabel(room.W)}: the two walls meet square between the house corners ({feetLabel(cornerSpan(room))} apart).
+                    Right wall {feetLabel(room.W)}. The new walls meet square; where they meet the house is {feetLabel(cornerSpan(room))} apart.
                   </Text>
                   <Button label="Move the corner" variant="secondary" icon="move" onPress={() => setPhase("corner")} />
                   {!underExisting && (
@@ -745,7 +811,7 @@ export default function ArCaptureScreen() {
           ref={arRef}
           style={StyleSheet.absoluteFill}
           active={focused && phase !== "shape"}
-          showPlanes={phase === "ground" || phase === "ends" || phase === "corner"}
+          showPlanes={phase === "ground" || phase === "ends" || placing}
           shapes={shapes}
           onStatus={setStatus}
           onError={(e) => {
@@ -759,7 +825,7 @@ export default function ArCaptureScreen() {
             <Text style={styles.stageText}>Measure the room in the yard with the camera.</Text>
           </View>
         )}
-        {(phase === "ends" || phase === "corner" || phase === "top") && (
+        {(phase === "ends" || placing || phase === "top") && (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centered]}>
             <View style={[styles.reticle, (phase === "top" ? topAim : aimPoint) ? styles.reticleOn : null]}>
               <View style={styles.reticleDot} />
@@ -828,6 +894,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: Space.sm },
   label: { fontSize: FontSize.body, color: Colors.text.primary },
   note: { fontSize: FontSize.small, color: Colors.text.tertiary },
+  choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
   chip: {
     paddingHorizontal: Space.md,
     paddingVertical: Space.sm,

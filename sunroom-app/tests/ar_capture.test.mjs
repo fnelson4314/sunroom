@@ -104,6 +104,11 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.ok(room0, "two ends make a room");
   assert.ok(Math.abs(room0.W - W) < 1 / 48, `the ends measure the width (${room0.W})`);
   assert.ok(Math.hypot(...sub(room0.ends[0], L)) < 1e-9, "the left end is the left one, whichever was tapped first");
+  // Aiming at where the front wall will stand sets the depth (rounded to
+  // half an inch), from a rough depth that was wrong.
+  const front = A.withFrontAt({ ...room0, D: 6 }, house(3 * FT, 10.25 * FT));
+  assert.ok(Math.abs(front.D - 10.25) < 1e-9, `aiming at the front wall sets the depth (${front.D})`);
+  assert.equal(A.withFrontAt(room0, house(3 * FT, -5 * FT)).D, 3, "an aim behind the house keeps a 3 ft room");
   const room = { ...room0, W, H };
   const truth = [[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0], [W, 0, D], [0, 0, D]]
     .map(([x, y, z]) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; });
@@ -152,6 +157,12 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.ok(Math.abs(Math.hypot(wide.W, wide.D) - A.cornerSpan(room0)) < 1e-9 && wide.D > D, "an aim off the circle still meets square (turned toward the right end: a longer left wall)");
   const behind = A.withCornerAt(room0, P(3, 0, -5));
   assert.ok(behind.W > 0.9 && behind.D > 0.9, "an aim behind the house still leaves two real walls");
+  // Aiming at the HOUSE's inside corner (where its two walls meet, across the
+  // room from the new corner) puts the room square to the house, from any
+  // rough size.
+  const fromHouse = A.withCornerAt(room0, A.cornerFromHouse(room0, P(W, 0, 0)));
+  assert.ok(Math.abs(fromHouse.W - W) < 1e-9 && Math.abs(fromHouse.D - D) < 1e-9, "aiming at the house corner sets both walls");
+  assert.ok(A.guideShapes(room0, P(W, 0, 0), true).length === 2 && A.guideShapes(room0, null, true).length === 0, "house-corner guides: a ring and the two house walls");
   const truth = [P(0, H, 0), P(W, H, D), P(W, 0, D), P(0, 0, 0), P(0, 0, D)];
   A.roomCornersFt(room).forEach((c, i) => {
     assert.ok(Math.hypot(...sub(A.roomToWorld(room, c), truth[i])) < 1e-9, `corner-room corner ${i}`);
