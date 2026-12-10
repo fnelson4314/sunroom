@@ -42,6 +42,8 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     sceneView.automaticallyUpdatesLighting = true
     sceneView.autoenablesDefaultLighting = true
     sceneView.rendersContinuously = true
+    // The design's thin frame members shimmer and stair-step without it.
+    sceneView.antialiasingMode = .multisampling4X
     sceneView.scene.rootNode.addChildNode(shapesNode)
     addSubview(sceneView)
   }
@@ -215,7 +217,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       all.append(contentsOf: points)
       let color = SightlineArView.color(shape.color)
       if shape.kind == "fill" {
-        if let node = fillNode(points, color: color, opacity: shape.opacity) {
+        if let node = fillNode(points, color: color, opacity: shape.opacity, solid: shape.solid) {
           shapesNode.addChildNode(node)
         }
       } else {
@@ -228,7 +230,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     shapePoints = all
   }
 
-  private func fillNode(_ points: [SIMD3<Float>], color: UIColor, opacity: Double) -> SCNNode? {
+  private func fillNode(_ points: [SIMD3<Float>], color: UIColor, opacity: Double, solid: Bool) -> SCNNode? {
     guard points.count >= 3 else { return nil }
     let vertices = points.map { SCNVector3($0.x, $0.y, $0.z) }
     var indices: [Int32] = []
@@ -243,11 +245,20 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     material.diffuse.contents = color
     material.lightingModel = .constant
     material.isDoubleSided = true
-    material.transparency = CGFloat(max(0, min(1, opacity)))
-    material.writesToDepthBuffer = false
-    geometry.materials = [material]
     let node = SCNNode(geometry: geometry)
-    node.renderingOrder = 10
+    if solid {
+      // Drawn first and into the depth buffer, so the frame members and glass
+      // behind a panel or the roof are hidden by it, as they are in the 3D view.
+      material.transparency = 1
+      material.writesToDepthBuffer = true
+      node.renderingOrder = 5
+    } else {
+      // Glass and the guides: see-through, and never hiding anything.
+      material.transparency = CGFloat(max(0, min(1, opacity)))
+      material.writesToDepthBuffer = false
+      node.renderingOrder = 10
+    }
+    geometry.materials = [material]
     return node
   }
 

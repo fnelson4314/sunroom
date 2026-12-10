@@ -366,7 +366,14 @@ export function roomWallsFt(r: ArRoom): V3[][] {
  * fill: a flat convex polygon. line: a polyline (dashed = broken into dashes).
  */
 export type ArShape =
-  | { kind: "fill"; points: V3[]; color: string; opacity: number }
+  | {
+      kind: "fill";
+      points: V3[];
+      color: string;
+      opacity: number;
+      /** Opaque (a panel, the roof): the native view lets it hide what is behind it. */
+      solid?: boolean;
+    }
   | { kind: "line"; points: V3[]; color: string; width: number; dashed?: boolean };
 
 const OUTLINE = "#ffffff";
@@ -797,12 +804,27 @@ export function feetLabel(ft: number): string {
 
 // ─── See it in the yard (the finished design) ────────────────────────────────
 
-/** One wall of the design, as the AR view draws it. Feet. */
-export type ArDesignWall = {
-  id: "A" | "B" | "C";
-  /** Each unit's width in feet, left to right as seen from the yard. */
-  units: { widthFt: number; door: boolean; kneewallFt: number; solidKneewall: boolean }[];
+/** What fills a unit's main opening. */
+export type ArUnitKind = "glass" | "oper" | "door" | "solid" | "existing" | "screen" | "screen_door";
+
+/** One unit of a wall, as the AR view draws it. Feet. */
+export type ArDesignUnit = {
+  widthFt: number;
+  kind: ArUnitKind;
+  /** The band across the top of the unit; 0 = none. */
+  transomFt: number;
+  transomSolid: boolean;
+  /** The band across the bottom; 0 = none. */
+  kneewallFt: number;
+  solidKneewall: boolean;
+  /** An operable window's sliding half, a sliding door's moving leaf, a swing door's handle side. */
+  slide: "left" | "right";
+  /** A swing door (entry, storm, french) rather than a slider. */
+  hinged: boolean;
 };
+
+/** One wall of the design, its units left to right as seen from the yard. */
+export type ArDesignWall = { id: "A" | "B" | "C"; units: ArDesignUnit[] };
 
 /**
  * What the AR view needs of a configured design. W, D, H as on ArRoom (the
@@ -819,6 +841,40 @@ export type ArDesign = {
   roof: "studio" | "gable" | "none";
   roofOnly: boolean;
   walls: ArDesignWall[];
+  /** The roof's height at the house (studio) or at its ridge (gable), from
+   *  Configure's mount height; 0 = a standard pitch. */
+  peakFt: number;
+  /** Which pair a two-wall room is: it decides which way its roof runs, the
+   *  same as the 3D view (scene.html, gableOnFront and the studio flip). */
+  combo: "AB" | "BC" | null;
+  /** What closes the gable end or the studio's wings; none = a cover's open gable. */
+  gableFill: "glass" | "solid" | "screen" | "none";
+  /** How many panes the gable or the wings are split into (Configure's gableGlass.count). */
+  gablePanes?: number;
+  /** A screen room: mesh where a sunroom has glass. */
+  screen: boolean;
+  /** A new room deck: the room stands on it, this high. */
+  deckFt: number;
+  /** A patio cover's posts across the front, corners included. */
+  posts: number;
+  /** A gable cover's posts down each side, the front corner not counted; 0 = a studio's ledger. */
+  postsSide?: number;
+};
+
+type SourceWall = {
+  id: "A" | "B" | "C";
+  widthIn: string;
+  heightIn: string;
+  units: number;
+  panelTypes: string[];
+  unitWidths?: string[];
+  unitKneewallHeights?: string[];
+  unitTransomHeights?: string[];
+  unitMaterials?: { kneewall?: "glass" | "solid"; transom?: "glass" | "solid" }[];
+  unitDoorStyles?: string[];
+  unitSlideDirs?: string[];
+  unitHandleSides?: string[];
+  gableGlass?: { glassType: string; count?: number } | null;
 };
 
 /** The part of Configure's state the design is read from (hooks/useConfigureState). */
@@ -829,43 +885,81 @@ export type ArDesignSource = {
   wallCombo: "AB" | "BC" | null;
   wallColor: "white" | "tan" | "bronze" | null;
   defaultKneewallHeightIn: string;
+  defaultTransomHeightIn?: string;
+  mountHeight?: string;
   roofOnlyWidthIn: string;
   roofOnlyDepthIn: string;
   roofOnlyWallHeightIn: string;
-  walls: {
-    id: "A" | "B" | "C";
-    widthIn: string;
-    heightIn: string;
-    units: number;
-    panelTypes: string[];
-    unitWidths?: string[];
-    unitKneewallHeights?: string[];
-    unitMaterials?: { kneewall: "glass" | "solid" }[];
-  }[];
+  roofOnlyFrontPosts?: string;
+  roofOnlySidePosts?: string;
+  roofOnlyGableSolid?: boolean;
+  selectedProductLine?: { wall_system?: string } | null;
+  walls: SourceWall[];
+  screenRoom?: {
+    walls: { id: string; widthIn: string; heightIn: string; unitWidths: string[]; unitTypes: string[]; gableGlass?: { glassType: string; count?: number } | null }[];
+    kneewall: { enabled: boolean; heightIn: string; walls?: string[] };
+    transom: { enabled: boolean; heightIn: string };
+  };
 };
 
 const FRAME_HEX = { white: "#f2f2ee", tan: "#c9b48e", bronze: "#4b3a2b" } as const;
+const DOOR_FT = 6 + 8 / 12;
+
+/** Configure's panel types (PANEL_TYPE_FEATURE_MAP): what each one draws. */
+function unitFrom(pt: string): { kind: ArUnitKind; transom: boolean; kneewall: boolean } {
+  switch (pt) {
+    case "fixed_transom": return { kind: "glass", transom: true, kneewall: false };
+    case "fixed_kneewall": return { kind: "glass", transom: false, kneewall: true };
+    case "fixed_tk": return { kind: "glass", transom: true, kneewall: true };
+    case "oper_kneewall": return { kind: "oper", transom: false, kneewall: true };
+    case "oper_tk": return { kind: "oper", transom: true, kneewall: true };
+    case "door": return { kind: "door", transom: false, kneewall: false };
+    case "door_t": return { kind: "door", transom: true, kneewall: false };
+    case "solid_panel": return { kind: "solid", transom: false, kneewall: false };
+    case "existing": return { kind: "existing", transom: false, kneewall: false };
+    default: return { kind: "glass", transom: false, kneewall: false };
+  }
+}
 
 /**
  * The design to draw, or a reason it can't be. Under an existing roof the
  * walls are drawn without a roof: the house's own is already there.
+ * `deckFt`: a new room deck's height (deckForBackend), which the room stands on.
  */
-export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
+export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue: string } {
   const num = (v: string | undefined, fallback: number) => {
     const n = parseFloat(v ?? "");
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
   const frame = FRAME_HEX[s.wallColor ?? "white"];
+  const mount = num(s.mountHeight, 0) / 12;
+  const base = { frame, combo: s.wallCombo, deckFt: Math.max(0, deckFt), posts: 2, postsSide: 0, screen: false };
   if (s.roofStyle === "roof_only") {
+    const H = num(s.roofOnlyWallHeightIn, 108) / 12;
+    const W = num(s.roofOnlyWidthIn, 192) / 12;
+    const D = num(s.roofOnlyDepthIn, 144) / 12;
+    // The posts Configure prices (useConfigureState roofOnlyPostLayout): a
+    // studio's across the front by its width, a gable's three (always odd, one
+    // under the peak) and more down each side by its depth.
+    const gable = s.roofOnlySubStyle === "gable";
+    const typed = (v?: string) => Math.max(0, Math.floor(parseFloat(v ?? "") || 0));
+    const fo = typed(s.roofOnlyFrontPosts);
+    const front = gable ? (fo ? Math.max(3, fo % 2 ? fo : fo + 1) : 3) : fo ? Math.max(2, fo) : Math.max(2, Math.ceil(W / 8) + 1);
+    const side = gable ? typed(s.roofOnlySidePosts) || Math.max(1, Math.ceil(D / 8)) : 0;
     return {
+      ...base,
       kind: "flat",
-      W: num(s.roofOnlyWidthIn, 192) / 12,
-      D: num(s.roofOnlyDepthIn, 144) / 12,
-      H: num(s.roofOnlyWallHeightIn, 108) / 12,
-      frame,
+      W,
+      D,
+      H,
       roof: s.roofOnlySubStyle === "gable" ? "gable" : "studio",
       roofOnly: true,
       walls: [],
+      peakFt: mount > H + 0.25 ? mount : 0,
+      combo: null,
+      gableFill: s.roofOnlyGableSolid ? "solid" : "none",
+      posts: front,
+      postsSide: side,
     };
   }
   if (s.numberOfWalls !== 1 && s.numberOfWalls !== 2 && s.numberOfWalls !== 3)
@@ -873,38 +967,86 @@ export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
   const existing = s.roofStyle === "under_existing";
   const ids: ("A" | "B" | "C")[] =
     s.numberOfWalls === 1 ? ["B"] : s.numberOfWalls === 3 ? ["A", "B", "C"] : s.wallCombo === "AB" ? ["A", "B"] : ["B", "C"];
-  const kneeDefault = num(s.defaultKneewallHeightIn, 0);
+  const screen = s.selectedProductLine?.wall_system === "2_inch" && !!s.screenRoom?.walls?.length;
+  const kneeDefault = num(s.defaultKneewallHeightIn, 0) / 12;
+  const transomDefault = num(s.defaultTransomHeightIn, 0) / 12;
+  // Units sharing what the typed widths leave, as the configurator lays them out.
+  const widths = (widthFt: number, n: number, typedIn: string[]) => {
+    const typed = typedIn.slice(0, n).map((v) => parseFloat(v));
+    const fixed = typed.filter((v) => Number.isFinite(v) && v > 0);
+    const left = Math.max(0, widthFt - fixed.reduce((a, b) => a + b, 0) / 12);
+    const share = left / Math.max(1, n - fixed.length);
+    return Array.from({ length: n }, (_, i) => (Number.isFinite(typed[i]) && typed[i] > 0 ? typed[i] / 12 : share));
+  };
+  const sizeOf = (id: "A" | "B" | "C") => {
+    const w = screen ? s.screenRoom!.walls.find((x) => x.id === id) : s.walls.find((x) => x.id === id);
+    return { W: num(w?.widthIn, 144) / 12, H: num(w?.heightIn, 96) / 12 };
+  };
+  const H = sizeOf(ids[0]).H;
   const walls: ArDesignWall[] = ids.map((id) => {
-    const w = s.walls.find((x) => x.id === id);
-    const widthFt = num(w?.widthIn, 144) / 12;
-    const n = Math.max(1, w?.units ?? 1);
-    const typed = (w?.unitWidths ?? []).map((v) => parseFloat(v));
-    const free = typed.slice(0, n).filter((v) => Number.isFinite(v) && v > 0);
-    const left = Math.max(0, widthFt - free.reduce((a, b) => a + b, 0) / 12);
-    const share = left / Math.max(1, n - free.length);
-    const units = Array.from({ length: n }, (_, i) => {
-      const t = typed[i];
-      const door = w?.panelTypes[i] === "door" || w?.panelTypes[i] === "door_t";
+    if (screen) {
+      const sr = s.screenRoom!;
+      const w = sr.walls.find((x) => x.id === id);
+      const n = Math.max(1, w?.unitTypes?.length || w?.unitWidths?.length || 1);
+      const knee = sr.kneewall.enabled && (!sr.kneewall.walls || sr.kneewall.walls.includes(id)) ? num(sr.kneewall.heightIn, 36) / 12 : 0;
+      const transom = sr.transom.enabled ? num(sr.transom.heightIn, 12) / 12 : 0;
+      const ws = widths(sizeOf(id).W, n, w?.unitWidths ?? []);
       return {
-        widthFt: Number.isFinite(t) && t > 0 ? t / 12 : share,
-        door,
-        kneewallFt: door ? 0 : num(w?.unitKneewallHeights?.[i], kneeDefault) / 12,
-        solidKneewall: w?.unitMaterials?.[i]?.kneewall === "solid",
+        id,
+        units: ws.map((widthFt, i) => {
+          const type = w?.unitTypes?.[i] ?? "";
+          // A storm door is a glass door in a screen wall (user, 2026-11-09).
+          const storm = type === "storm";
+          const door = storm || /door/.test(type);
+          return {
+            widthFt,
+            kind: storm ? "door" : door ? "screen_door" : "screen",
+            transomFt: transom,
+            transomSolid: false,
+            kneewallFt: door ? 0 : knee,
+            solidKneewall: true,
+            slide: "right",
+            hinged: true,
+          } as ArDesignUnit;
+        }),
       };
-    });
-    return { id, units };
-  });
-  const byId = (id: "A" | "B" | "C") => num(s.walls.find((x) => x.id === id)?.widthIn, 144) / 12;
-  const H = num(s.walls.find((x) => x.id === ids[0])?.heightIn, 96) / 12;
-  // Which size is which: the same pairs as wallSizesFromAr, the other way.
-  if (s.numberOfWalls === 1) return { kind: "nook", W: byId("B"), D: 0, H, frame, roof: "none", roofOnly: false, walls };
-  if (s.numberOfWalls === 3)
+    }
+    const w = s.walls.find((x) => x.id === id);
+    const n = Math.max(1, w?.units ?? 1);
+    const ws = widths(sizeOf(id).W, n, w?.unitWidths ?? []);
     return {
-      kind: "flat", W: byId("B"), D: byId("A"), H, frame,
-      roof: existing ? "none" : s.roofStyle === "gable" ? "gable" : "studio",
-      roofOnly: false, walls,
+      id,
+      units: ws.map((widthFt, i) => {
+        const f = unitFrom(w?.panelTypes[i] ?? "fixed_glass");
+        const door = f.kind === "door";
+        const style = w?.unitDoorStyles?.[i] ?? "sliding";
+        const side = (door && style !== "sliding" ? w?.unitHandleSides?.[i] : w?.unitSlideDirs?.[i]) === "left" ? "left" : "right";
+        return {
+          widthFt,
+          kind: f.kind,
+          // The renderer's defaults when a height was never typed (buildPanel).
+          transomFt: f.transom ? num(w?.unitTransomHeights?.[i], 0) / 12 || transomDefault || H * 0.18 : 0,
+          transomSolid: w?.unitMaterials?.[i]?.transom === "solid",
+          kneewallFt: f.kneewall ? num(w?.unitKneewallHeights?.[i], 0) / 12 || kneeDefault || H * 0.22 : 0,
+          solidKneewall: w?.unitMaterials?.[i]?.kneewall !== "glass",
+          slide: side,
+          hinged: door && style !== "sliding",
+        };
+      }),
     };
-  return { kind: "corner", W: byId(ids[1]), D: byId(ids[0]), H, frame, roof: existing ? "none" : "studio", roofOnly: false, walls };
+  });
+  // What closes the gable or the wings: the gable/wing wall's own setting.
+  const gableWall = (s.roofStyle === "gable" ? ["B"] : ["A", "C"])
+    .map((id) => (screen ? s.screenRoom!.walls.find((x) => x.id === id) : s.walls.find((x) => x.id === id)))
+    .find((w) => w?.gableGlass);
+  const gableFill: ArDesign["gableFill"] = gableWall?.gableGlass?.glassType === "solid" ? "solid" : screen ? "screen" : gableWall ? "glass" : "solid";
+  const gablePanes = Math.max(1, Math.floor(gableWall?.gableGlass?.count ?? 1) || 1);
+  const common = { ...base, H, screen, gableFill, gablePanes, peakFt: mount > H + 0.25 ? mount : 0, roofOnly: false, walls };
+  // Which size is which: the same pairs as wallSizesFromAr, the other way.
+  if (s.numberOfWalls === 1) return { ...common, kind: "nook", W: sizeOf("B").W, D: 0, roof: "none", deckFt: 0 };
+  const roof: ArDesign["roof"] = existing ? "none" : s.roofStyle === "gable" ? "gable" : "studio";
+  if (s.numberOfWalls === 3) return { ...common, kind: "flat", W: sizeOf("B").W, D: sizeOf("A").W, roof };
+  return { ...common, kind: "corner", W: sizeOf(ids[1]).W, D: sizeOf(ids[0]).W, roof };
 }
 
 /** The design's room on the ends the rep set (same ends, out and slide; the design's sizes). */
@@ -926,105 +1068,398 @@ export function designRoom(r: ArRoom, d: ArDesign): ArRoom {
   return { ...r, kind: d.kind, W: d.W, D: d.D, H: d.H, slide };
 }
 
-const GLASS = "#9cc9e6";
-const ROOF = "#e9e9e6";
+// ─── How the design looks: the 3D view's colours, drawn unlit ───────────────
+//
+// The values are what the 3D view (scene.html) shows on screen, read off its
+// renders: a grey shingle roof with a dark edge and a white fascia board under
+// it, white frames and panels, pale blue glass, a floor inside the room and a
+// soft shadow round it on the ground (2026-12-10: the drawing had a white roof
+// and no floor or shadow, and read as "a studio, terrible and crappy").
+//
+// The AR view draws every fill flat, with no lights, so the light is baked in
+// here instead: each face's colour is shaded by how squarely it faces a sun
+// high over the yard and a little to the left, in the room's own frame. That
+// is what turns three white walls and a roof into a box with sides.
+const GLASS = "#b7d2df";
+const SHEEN = "#ffffff";
+const PANEL = "#f0f0ee"; // the system's insulated panel: white whatever the frame (scene.html kneewallHex)
+const MESH = "#2b3036";
+const SHINGLE = "#9d9a90";
+const ROOF_EDGE = "#4d4942";
+const CEILING = "#efefec";
+const FLOOR = "#8c877f";
+const DECK_TOP = "#76604a";
+const DECK_SIDE = "#5c4836";
+const EXISTING = "#a39f97";
+const HARDWARE = "#26292d";
+const SHADOW = "#000000";
+
+// Mostly from the front, as the 3D view lights it: the walls the rep looks at
+// stay white, the far side and the soffit go a shade down.
+const SUN: V3 = unit([-0.4, 0.7, 0.6]);
+
+/** A colour as lit by SUN on a face with normal n; strength 0 = unshaded. */
+export function shadeHex(hex: string, n: V3, strength: number): string {
+  const k = 1 - strength + strength * Math.max(0, dot(unit(n), SUN));
+  const v = parseInt(hex.slice(1), 16);
+  return (
+    "#" +
+    [(v >> 16) & 255, (v >> 8) & 255, v & 255]
+      .map((c) => Math.round(c * k).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+/** A flat polygon's normal, turned to face `toward`. */
+function faceNormal(pts: V3[], toward: V3): V3 {
+  let n: V3 = [0, 0, 0];
+  for (let i = 1; i + 1 < pts.length; i++) {
+    n = plus(n, cross(minus(pts[i], pts[0]), minus(pts[i + 1], pts[0])));
+  }
+  n = unit(n);
+  return dot(n, toward) < 0 ? scale(n, -1) : n;
+}
+
+// The 3D view's roof members, feet (scene.html buildRoof).
+const OH = 0.45; // eave and gable-rake overhang: the product's near-flush aluminium roof
+const SIDE_OH = 0.6; // a walled studio's overhang past the side walls (STUDIO_SIDE_OH)
+const ROOF_T = 0.16; // roof panel thickness: the dark edge
+const FASCIA_H = 0.35; // the white board under the eave
 
 /**
- * The finished design, full size, in ARKit world metres: kneewalls (solid in
- * the frame colour, or glass), glass above, doors to the ground, the frame
- * between units, and the roof. A studio roof falls 2.5 in 12 away from the
- * house; a gable rises 6 in 12 to a ridge running out from the house.
+ * The finished design, full size, in ARKit world metres, as the 3D view
+ * builds it (scene.html): each unit's kneewall, transom and main opening
+ * (glass, an operable slider with its sash, a door with its leaves and
+ * handle, a solid panel, screen), the frame round every wall, the gable end
+ * or the studio's wings, the roof with its edge and fascia, a patio cover's
+ * posts and beams, a deck, the floor, and a soft shadow on the ground.
  */
 export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
   const room = designRoom(r, d);
-  const w = (p: V3) => roomToWorld(room, p);
+  const E = d.deckFt;
+  const w = (p: V3) => roomToWorld(room, [p[0], p[1] + E, p[2]]);
+  const onGround = (p: V3) => roomToWorld(room, p);
   const shapes: ArShape[] = [];
   const { W, D, H } = room;
-  const frameLine = (a: V3, b: V3, width = 0.05) =>
-    shapes.push({ kind: "line", points: [w(a), w(b)], color: d.frame, width });
-
-  // Walls: each quad from roomWallsFt is [top-a, top-b, bottom-b, bottom-a].
-  const quads = roomWallsFt(room);
-  const lerp = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  if (!d.roofOnly) {
-    quads.forEach((q, qi) => {
-      const wall = d.walls[qi];
-      const run = Math.hypot(q[1][0] - q[0][0], q[1][2] - q[0][2]) || 1;
-      const units = wall?.units.length ? wall.units : [{ widthFt: run, door: false, kneewallFt: 0, solidKneewall: false }];
-      const total = units.reduce((a, u) => a + u.widthFt, 0) || run;
-      let at = 0;
-      for (const u of units) {
-        const t0 = at / total;
-        const t1 = (at + u.widthFt) / total;
-        at += u.widthFt;
-        const b0 = lerp(q[3], q[2], t0);
-        const b1 = lerp(q[3], q[2], t1);
-        const up = (p: V3, y: number): V3 => [p[0], y, p[2]];
-        const k = Math.min(u.kneewallFt, H - 1);
-        if (k > 0) {
-          shapes.push({
-            kind: "fill",
-            points: [up(b0, k), up(b1, k), b1, b0].map(w),
-            color: u.solidKneewall ? d.frame : GLASS,
-            opacity: u.solidKneewall ? 0.92 : 0.3,
-          });
-          frameLine(up(b0, k), up(b1, k), 0.035);
-        }
-        shapes.push({ kind: "fill", points: [up(b0, H), up(b1, H), up(b1, k), up(b0, k)].map(w), color: GLASS, opacity: 0.28 });
-        if (u.door) {
-          // A door reads by its frame: a second line just inside the unit.
-          const inset = (a: V3, b: V3, s: number) => lerp(a, b, s);
-          const l = inset(b0, b1, 0.06);
-          const rr = inset(b0, b1, 0.94);
-          shapes.push({ kind: "line", points: [l, up(l, Math.min(6.7, H - 0.2)), up(rr, Math.min(6.7, H - 0.2)), rr].map(w), color: d.frame, width: 0.03 });
-        }
-        frameLine(b1, up(b1, H));
-      }
-      frameLine(q[3], q[0]);
-      frameLine(q[0], q[1]);
-      frameLine(q[3], q[2], 0.06);
+  const corner = room.kind === "corner";
+  const nook = room.kind === "nook";
+  /** A fill; `toward` (room frame) shades it as a face looking that way. */
+  // A fill at 0.95 or more is a solid thing (a panel, the roof, the deck):
+  // marked so a build that knows lets it hide the members behind it.
+  const fill = (pts: V3[], color: string, opacity: number, toward?: V3, strength = 0.14) =>
+    shapes.push({
+      kind: "fill",
+      points: pts.map(w),
+      color: toward ? shadeHex(color, faceNormal(pts, toward), strength) : color,
+      opacity,
+      ...(opacity >= 0.95 ? { solid: true } : null),
     });
-  } else {
-    // Patio cover: a post at each front corner and every ~8 ft between.
-    const posts = Math.max(2, Math.round(W / 8) + 1);
-    for (let i = 0; i < posts; i++) {
-      const x = (W * i) / (posts - 1);
-      frameLine([x, 0, D], [x, H, D], 0.1);
-    }
-    frameLine([0, H, D], [W, H, D], 0.12);
-    frameLine([0, H, 0], [0, H, D], 0.08);
-    frameLine([W, H, 0], [W, H, D], 0.08);
+  const bar = (a: V3, b: V3, width: number, color = d.frame) =>
+    shapes.push({ kind: "line", points: [w(a), w(b)], color, width });
+  const ring = (pts: V3[], width: number, color = d.frame) =>
+    shapes.push({ kind: "line", points: [...pts, pts[0]].map(w), color, width });
+  const lerp = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const at = (p: V3, y: number): V3 => [p[0], y, p[2]];
+  const UPWARD: V3 = [0, 1, 0];
+  const DOWNWARD: V3 = [0, -1, 0];
+  // Member sizes, metres: the 3D view's 3" frames, a little heavier at the
+  // corners and the header, as they read from the yard.
+  const POST = 0.12;
+  const HEAD = 0.11;
+  const SILL = 0.09;
+  const MULL = 0.085;
+  const RAIL = 0.07;
+  const SASH = 0.04;
+
+  // ── On the ground: a soft shadow, then the floor or the deck ──
+  // Without them the room hovers over the lawn instead of standing on it.
+  const deck = E > 0 && !nook;
+  const dx0 = deck ? -0.5 : 0;
+  const dx1 = deck && !corner ? W + 0.5 : W;
+  const dz1 = deck ? D + 0.5 : D;
+  const footprint = (grow: number): V3[] => {
+    if (nook) return [[-grow * 0.25, 0, 0], [W + grow * 0.25, 0, 0], [W + grow * 0.25, 0, grow], [-grow * 0.25, 0, grow]];
+    // A corner room's shadow stops at the house walls (x = W, z = 0).
+    const x1 = corner ? dx1 : dx1 + grow;
+    return [[dx0 - grow, 0, 0], [x1, 0, 0], [x1, 0, dz1 + grow], [dx0 - grow, 0, dz1 + grow]];
+  };
+  for (const [grow, a] of [[1.6, 0.05], [0.8, 0.08], [0.3, 0.14]] as const) {
+    shapes.push({ kind: "fill", points: footprint(grow).map((p) => onGround([p[0], 0.02, p[2]])), color: SHADOW, opacity: a });
+  }
+  if (deck) {
+    // The room stands on it: the top at the room's floor, skirts down to the ground.
+    fill([[dx0, 0, 0], [dx1, 0, 0], [dx1, 0, dz1], [dx0, 0, dz1]], DECK_TOP, 0.95, UPWARD, 0.15);
+    const skirt = (a: V3, b: V3, out: V3) => fill([a, b, [b[0], -E, b[2]], [a[0], -E, a[2]]], DECK_SIDE, 0.95, out);
+    skirt([dx0, 0, dz1], [dx1, 0, dz1], [0, 0, 1]);
+    skirt([dx0, 0, 0], [dx0, 0, dz1], [-1, 0, 0]);
+    if (!corner) skirt([dx1, 0, 0], [dx1, 0, dz1], [1, 0, 0]);
+    bar([dx0, 0, dz1], [dx1, 0, dz1], 0.03, DECK_SIDE);
+  } else if (!nook) {
+    fill([[0, 0.03, 0], [W, 0.03, 0], [W, 0.03, D], [0, 0.03, D]], FLOOR, 0.8);
   }
 
-  // Roof, with a foot of overhang past the walls.
-  if (d.roof === "none") return shapes;
-  const o = 1;
-  const roof = (pts: V3[]) => {
-    shapes.push({ kind: "fill", points: pts.map(w), color: ROOF, opacity: 0.85 });
-    shapes.push({ kind: "line", points: [...pts, pts[0]].map(w), color: d.frame, width: 0.03 });
+  // ── Walls ──
+  // Each quad from roomWallsFt is [top-a, top-b, bottom-b, bottom-a], a to b
+  // left to right as seen from the yard, the order Configure lists units in.
+  const quads = d.roofOnly ? [] : roomWallsFt(room);
+  /** Where each wall's units meet, for the dividers in a gable or wing above it. */
+  const joints: { a: V3; b: V3; ts: number[] }[] = [];
+  const pane = (a: V3, b: V3, y0: number, y1: number, what: "glass" | "screen" | "solid", out: V3) => {
+    if (y1 - y0 < 0.05) return;
+    const q: V3[] = [at(a, y1), at(b, y1), at(b, y0), at(a, y0)];
+    if (what === "solid") return fill(q, PANEL, 0.96, out);
+    if (what === "screen") return fill(q, MESH, 0.5, out, 0.1);
+    fill(q, GLASS, 0.45, out, 0.12);
+    // The sky in the glass: brighter across the top.
+    const s0 = y1 - (y1 - y0) * 0.35;
+    fill([at(a, y1), at(b, y1), at(b, s0), at(a, s0)], SHEEN, 0.14);
   };
-  if (room.kind === "corner") {
-    // Over the rectangle between the house walls and the two room walls,
-    // highest at the house's inside corner (W, 0), falling toward the near corner.
-    const a = 2.5 / 12;
-    const y = (x: number, z: number) => H + (a * (x + (D - z))) / 2;
-    roof([
-      [-o, y(-o, 0), 0],
-      [W, y(W, 0), 0],
-      [W, y(W, D + o), D + o],
-      [-o, y(-o, D + o), D + o],
-    ]);
-  } else if (d.roof === "gable") {
-    const rise = (W / 2 + o) * 0.5;
-    const ridge = H + rise - o * 0.5;
-    const eave = H - o * 0.5;
-    roof([[-o, eave, 0], [W / 2, ridge, 0], [W / 2, ridge, D + o], [-o, eave, D + o]]);
-    roof([[W / 2, ridge, 0], [W + o, eave, 0], [W + o, eave, D + o], [W / 2, ridge, D + o]]);
-    // The gable end above the front wall.
-    shapes.push({ kind: "fill", points: ([[0, H, D], [W / 2, H + (W / 2) * 0.5, D], [W, H, D]] as V3[]).map(w), color: d.roofOnly ? ROOF : GLASS, opacity: d.roofOnly ? 0.6 : 0.3 });
+  const glassOr = (): "glass" | "screen" => (d.screen ? "screen" : "glass");
+  quads.forEach((q, qi) => {
+    const wall = d.walls[qi];
+    const A0 = q[3];
+    const B0 = q[2];
+    const out = unit(cross(minus(B0, A0), UP));
+    const run = Math.hypot(B0[0] - A0[0], B0[2] - A0[2]) || 1;
+    const units: ArDesignUnit[] = wall?.units.length
+      ? wall.units
+      : [{ widthFt: run, kind: d.screen ? "screen" : "glass", transomFt: 0, transomSolid: false, kneewallFt: 0, solidKneewall: true, slide: "right", hinged: false }];
+    const total = units.reduce((a, u) => a + u.widthFt, 0) || run;
+    const ts: number[] = [];
+    let s = 0;
+    units.forEach((u, ui) => {
+      const t0 = s / total;
+      const t1 = (s + u.widthFt) / total;
+      s += u.widthFt;
+      const a = lerp(A0, B0, t0);
+      const b = lerp(A0, B0, t1);
+      const isDoor = u.kind === "door" || u.kind === "screen_door";
+      const K = isDoor ? 0 : Math.min(u.kneewallFt, H * 0.6);
+      const T = Math.min(u.transomFt, H * 0.4);
+      const top = H - T;
+      if (u.kind === "existing") {
+        fill([at(a, H), at(b, H), b, a], EXISTING, 0.6, out);
+      } else {
+        if (K > 0) {
+          pane(a, b, 0, K, u.solidKneewall ? "solid" : glassOr(), out);
+          bar(at(a, K), at(b, K), RAIL);
+        }
+        if (T > 0) {
+          pane(a, b, top, H, u.transomSolid ? "solid" : glassOr(), out);
+          bar(at(a, top), at(b, top), RAIL);
+        }
+        if (u.kind === "solid") pane(a, b, K, top, "solid", out);
+        else if (u.kind === "glass" || u.kind === "screen") pane(a, b, K, top, glassOr(), out);
+        else if (u.kind === "oper") {
+          // A slider: two panes split by a meeting stile; the sliding half
+          // carries its own sash and a pull (buildPanel's isOper).
+          const m = lerp(a, b, 0.5);
+          pane(a, b, K, top, "glass", out);
+          bar(at(m, K), at(m, top), MULL * 0.7);
+          const [s0, s1] = u.slide === "left" ? [a, m] : [m, b];
+          const inset = 0.04 / FT;
+          const L0 = lerp(s0, s1, inset / (u.widthFt / 2));
+          const L1 = lerp(s1, s0, inset / (u.widthFt / 2));
+          ring([at(L0, top - inset), at(L1, top - inset), at(L1, K + inset), at(L0, K + inset)], SASH);
+          const pull = lerp(m, u.slide === "left" ? a : b, 0.12);
+          const py = K + (top - K) * 0.5;
+          bar(at(pull, py - 0.3), at(pull, py + 0.3), 0.022, HARDWARE);
+        } else if (isDoor) {
+          const doorTop = Math.min(DOOR_FT, top);
+          if (top - doorTop > 0.3) {
+            pane(a, b, doorTop, top, glassOr(), out);
+            bar(at(a, doorTop), at(b, doorTop), RAIL);
+          }
+          const leaf = u.kind === "screen_door" ? "screen" : "glass";
+          if (u.hinged || u.kind === "screen_door") {
+            // A swing door: one leaf inside the opening, its handle on the latch side.
+            const inset = 0.12 / u.widthFt;
+            const l0 = lerp(a, b, inset);
+            const l1 = lerp(b, a, inset);
+            pane(l0, l1, 0.15, doorTop - 0.12, leaf, out);
+            ring([at(l0, doorTop - 0.12), at(l1, doorTop - 0.12), at(l1, 0.15), at(l0, 0.15)], SASH * 1.4);
+            const h = lerp(u.slide === "left" ? l0 : l1, u.slide === "left" ? l1 : l0, 0.08);
+            bar(at(h, 3.0), at(h, 3.6), 0.028, HARDWARE);
+          } else {
+            // A slider: a fixed leaf and a moving one, meeting in the middle.
+            const m = lerp(a, b, 0.5);
+            pane(a, b, 0, doorTop, "glass", out);
+            bar(at(m, 0), at(m, doorTop), MULL * 0.8);
+            const [s0, s1] = u.slide === "left" ? [a, m] : [m, b];
+            const i0 = lerp(s0, s1, 0.04);
+            const i1 = lerp(s1, s0, 0.04);
+            ring([at(i0, doorTop - 0.1), at(i1, doorTop - 0.1), at(i1, 0.1), at(i0, 0.1)], SASH * 1.2);
+            const h = lerp(m, u.slide === "left" ? a : b, 0.06);
+            bar(at(h, 3.0), at(h, 3.8), 0.028, HARDWARE);
+          }
+          bar(a, b, 0.05, HARDWARE); // the dark threshold
+        }
+      }
+      if (ui < units.length - 1) {
+        bar(b, at(b, H), MULL);
+        ts.push(t1);
+      }
+    });
+    joints.push({ a: A0, b: B0, ts });
+    // The wall's own frame: posts at both ends, the header and the sill, each
+    // inside the wall's height. A header centred ON the top poked half its
+    // depth up through the roof, and a build that cannot hide a member behind
+    // the roof drew it there as a white line across the shingles.
+    const hr = HEAD / 2 / FT;
+    const sr = SILL / 2 / FT;
+    bar(A0, at(A0, H), POST);
+    bar(B0, at(B0, H), POST);
+    bar(at(A0, H - hr), at(B0, H - hr), HEAD);
+    bar(at(A0, sr), at(B0, sr), SILL);
+  });
+
+  // ── Patio cover: posts and beams (scene.html buildCover) ──
+  const gableRoof = d.roof === "gable";
+  if (d.roofOnly) {
+    const post = 0.11;
+    const front = Math.max(gableRoof ? 3 : 2, d.posts);
+    for (let i = 0; i < front; i++) bar([(W * i) / (front - 1), 0, D], [(W * i) / (front - 1), H, D], post);
+    bar([0, H, D], [W, H, D], 0.15); // the front beam
+    if (gableRoof) {
+      // No ledger: the eave is level all round, on posts down both sides too.
+      const side = Math.max(1, d.postsSide || Math.ceil(D / 8));
+      for (let k = 1; k <= side; k++) {
+        const z = D - (D * k) / side;
+        bar([0, 0, z], [0, H, z], post);
+        bar([W, 0, z], [W, H, z], post);
+      }
+      bar([0, H, 0], [0, H, D], 0.15);
+      bar([W, H, 0], [W, H, D], 0.15);
+    }
+  }
+  if (d.roof === "none") return shapes;
+
+  // ── Roof ──
+  /**
+   * A roof panel: `p` is its underside, in order; the top is ROOF_T above.
+   * `open` lists the edges (i → i+1) that are free: they get the dark edge
+   * and, `fascia[i]` feet deep, the white board under it.
+   */
+  const roofPanel = (p: V3[], open: number[], fascia: Record<number, number>) => {
+    const lift = (v: V3): V3 => [v[0], v[1] + ROOF_T, v[2]];
+    const mid: V3 = scale(p.reduce((a, v) => plus(a, v), [0, 0, 0] as V3), 1 / p.length);
+    fill(p, CEILING, 0.96, DOWNWARD, 0.18);
+    fill(p.map(lift), SHINGLE, 0.98, UPWARD, 0.3);
+    for (const i of open) {
+      const a = p[i];
+      const b = p[(i + 1) % p.length];
+      const away = minus([(a[0] + b[0]) / 2, 0, (a[2] + b[2]) / 2], [mid[0], 0, mid[2]]);
+      fill([lift(a), lift(b), b, a], ROOF_EDGE, 0.98);
+      const h = fascia[i] ?? 0;
+      if (h > 0) {
+        fill([a, b, [b[0], b[1] - h, b[2]], [a[0], a[1] - h, a[2]]], d.frame, 0.97, away, 0.18);
+        bar([a[0], a[1] - h, a[2]], [b[0], b[1] - h, b[2]], 0.02);
+      }
+    }
+  };
+  /** The triangle (or pentagon) closing the roof over a wall: glass, solid, mesh or open. */
+  const closer = (pts: V3[], out: V3) => {
+    if (d.gableFill === "none") return;
+    if (d.gableFill === "solid") fill(pts, PANEL, 0.96, out);
+    else if (d.gableFill === "screen") fill(pts, MESH, 0.5, out, 0.1);
+    else fill(pts, GLASS, 0.45, out, 0.12);
+    ring(pts, RAIL);
+  };
+  /**
+   * The panes' dividers up through a gable or wing (scene.html
+   * gablePaneDividers): on the units' mullions when there are as many panes as
+   * units, else evenly across the wall. A gable's centre one is its king post.
+   */
+  const dividers = (wallIndex: number, roofY: (p: V3) => number, skipMiddle = false) => {
+    const j = joints[wallIndex];
+    if (!j || d.gableFill === "none") return;
+    const n = Math.max(1, Math.floor(d.gablePanes ?? 1));
+    const ts = n - 1 === j.ts.length ? j.ts : Array.from({ length: n - 1 }, (_, i) => (i + 1) / n);
+    for (const t of ts) {
+      if (skipMiddle && Math.abs(t - 0.5) < 0.01) continue;
+      const p = lerp(j.a, j.b, t);
+      const y = roofY(p);
+      if (y - H > 0.4) bar(at(p, H), at(p, y), MULL * 0.8);
+    }
+  };
+  const sideOh = d.roofOnly ? OH : SIDE_OH;
+  const bc = corner && d.combo !== "AB";
+  const fasciaSide = (rise: number) => Math.max(0.2, Math.min(FASCIA_H, rise * 0.15));
+  if (d.roof === "studio" && !bc) {
+    // High at the house (z = 0), down to the eave at the front wall, past it by OH.
+    const rise = d.peakFt > H ? d.peakFt - H : Math.max(0.5, D * 0.08);
+    const y = (z: number) => H + rise * (1 - z / Math.max(0.5, D));
+    const xL = -sideOh;
+    const xR = corner ? W : W + sideOh;
+    const zF = D + OH;
+    roofPanel(
+      [[xL, y(0), 0], [xR, y(0), 0], [xR, y(zF), zF], [xL, y(zF), zF]],
+      corner ? [2, 3] : [1, 2, 3],
+      { 1: fasciaSide(rise), 2: FASCIA_H, 3: fasciaSide(rise) },
+    );
+    if (d.roofOnly) bar([0, y(0) - 0.25, 0], [W, y(0) - 0.25, 0], 0.15); // the ledger on the house
+    else {
+      const roofY = (p: V3) => y(p[2]);
+      closer([[0, H, 0], [0, y(0), 0], [0, H, D]], [-1, 0, 0]);
+      dividers(0, roofY);
+      if (!corner) {
+        closer([[W, H, D], [W, y(0), 0], [W, H, 0]], [1, 0, 0]);
+        dividers(2, roofY);
+      }
+    }
+  } else if (d.roof === "studio") {
+    // A B+C corner room: the slope runs along x, high at the house (x = W),
+    // with its wing on the front wall (scene.html builds the shed turned).
+    const rise = d.peakFt > H ? d.peakFt - H : Math.max(0.5, W * 0.08);
+    const y = (x: number) => H + rise * (x / Math.max(0.5, W));
+    const xE = -OH;
+    const zF = D + sideOh;
+    roofPanel(
+      [[xE, y(xE), 0], [W, y(W), 0], [W, y(W), zF], [xE, y(xE), zF]],
+      [2, 3],
+      { 2: fasciaSide(rise), 3: FASCIA_H },
+    );
+    closer([[0, H, D], [W, H, D], [W, y(W), D]], [0, 0, 1]);
+    dividers(1, (p) => y(p[0]));
+  } else if (!bc) {
+    // A gable with its end over the front wall, the ridge running out from
+    // the house. The eaves taper from OH at the front to flush at the house.
+    const rise = d.peakFt > H ? d.peakFt - H : H * 0.42;
+    const P = H + rise;
+    const z1 = D + OH;
+    const xL0 = d.roofOnly ? -OH : 0;
+    const xR0 = d.roofOnly ? W + OH : W;
+    const rA: V3 = [W / 2, P, 0];
+    const rB: V3 = [W / 2, P, z1];
+    roofPanel([rA, rB, [-OH, H, z1], [xL0, H, 0]], [1, 2], { 1: 0.3, 2: FASCIA_H });
+    roofPanel([rA, rB, [W + OH, H, z1], [xR0, H, 0]], [1, 2], { 1: 0.3, 2: FASCIA_H });
+    // The roof's underside where it crosses the front wall's plane.
+    const eaveX = (x0: number, x1: number) => x0 + ((x1 - x0) * D) / z1;
+    const under = (x: number) => {
+      const left = x <= W / 2;
+      const e = left ? eaveX(xL0, -OH) : eaveX(xR0, W + OH);
+      return H + (rise * (x - e)) / (W / 2 - e);
+    };
+    const gable: V3[] = [[0, H, D], [0, under(0), D], [W / 2, P, D], [W, under(W), D], [W, H, D]];
+    closer(gable, [0, 0, 1]);
+    if (d.gableFill !== "none" || d.roofOnly) bar([W / 2, H, D], [W / 2, P, D], d.roofOnly ? 0.11 : MULL * 1.2); // the king post
+    if (!d.roofOnly) dividers(1, (p) => under(p[0]), true);
   } else {
-    const fall = (2.5 / 12) * (D + o);
-    roof([[-o, H + fall, 0], [W + o, H + fall, 0], [W + o, H, D + o], [-o, H, D + o]]);
+    // B+C: the gable end over wall B (the left side), the ridge along x at
+    // half the depth; the house-side slope dies into the house wall at z = 0.
+    const rise = d.peakFt > H ? d.peakFt - H : H * 0.42;
+    const P = H + rise;
+    const zr = D / 2;
+    const s = rise / Math.max(0.5, zr);
+    const zF = D + OH;
+    const yF = H - s * OH;
+    const xL = -OH;
+    roofPanel([[xL, P, zr], [W, P, zr], [W, H, 0], [xL, H, 0]], [3], { 3: 0.3 });
+    roofPanel([[xL, P, zr], [W, P, zr], [W, yF, zF], [xL, yF, zF]], [2, 3], { 2: FASCIA_H, 3: 0.3 });
+    const under = (z: number) => P - s * Math.abs(z - zr);
+    closer([[0, H, 0], [0, P, zr], [0, H, D]], [-1, 0, 0]);
+    if (d.gableFill !== "none") bar([0, H, zr], [0, P, zr], MULL * 1.2);
+    dividers(0, (p) => under(p[2]), true);
   }
   return shapes;
 }

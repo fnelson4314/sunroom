@@ -38,7 +38,7 @@ import {
   setLeaveSaver,
   setSaveDraftOpener,
 } from "@/utils/leaveSaver";
-import { engineeringFlags, type Option } from "@/hooks/useConfigureState";
+import { deckForBackend, engineeringFlags, type Option } from "@/hooks/useConfigureState";
 import {
   blockerTarget,
   hasKeepRegions,
@@ -264,7 +264,9 @@ export default function ConfigureScreen() {
     if (draftId) void autoSaveRef.current();
   }, [wallCorners]);
   const openArLive = () => {
-    const d = arDesignFrom(configure.state);
+    // A new room deck lifts the room: the rep marks the ground, the room stands on the deck.
+    const deckIn = deckForBackend(configure.state, allOptions)?.elevIn ?? 0;
+    const d = arDesignFrom(configure.state, deckIn / 12);
     if ("issue" in d) {
       notice(d.issue);
       return;

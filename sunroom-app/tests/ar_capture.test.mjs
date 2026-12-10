@@ -242,7 +242,7 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
     defaultKneewallHeightIn: "30", roofOnlyWidthIn: "", roofOnlyDepthIn: "", roofOnlyWallHeightIn: "",
     walls: [
       { id: "A", widthIn: "144", heightIn: "96", units: 3, panelTypes: ["fixed_glass", "fixed_glass", "fixed_glass"] },
-      { id: "B", widthIn: "192", heightIn: "96", units: 4, panelTypes: ["fixed_glass", "door", "fixed_glass", "fixed_glass"], unitWidths: ["", "36", "", ""], unitMaterials: [{ kneewall: "solid" }, { kneewall: "solid" }, { kneewall: "solid" }, { kneewall: "solid" }] },
+      { id: "B", widthIn: "192", heightIn: "96", units: 4, panelTypes: ["fixed_kneewall", "door", "fixed_kneewall", "fixed_kneewall"], unitWidths: ["", "36", "", ""], unitMaterials: [{ kneewall: "solid" }, { kneewall: "solid" }, { kneewall: "solid" }, { kneewall: "solid" }] },
       { id: "C", widthIn: "144", heightIn: "96", units: 3, panelTypes: ["fixed_glass", "fixed_glass", "fixed_glass"] },
     ],
   };
@@ -250,7 +250,7 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.ok(!("issue" in d));
   assert.deepEqual([d.kind, d.W, d.D, d.H, d.frame], ["flat", 16, 12, 8, "#4b3a2b"]);
   const front = d.walls[1].units;
-  assert.equal(front[1].door, true);
+  assert.equal(front[1].kind, "door");
   assert.equal(front[1].kneewallFt, 0);
   assert.equal(front[1].widthFt, 3);
   assert.ok(Math.abs(front[0].widthFt - 13 / 3) < 1e-9, "untyped units share what the typed one leaves");
@@ -260,9 +260,19 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const shapes = A.designShapes(room, d);
   const pts = A.shapePoints(shapes);
   assert.ok(shapes.length > 20 && pts.every((p) => p.every(Number.isFinite)));
-  // Sized by the design, not the capture: the front wall is 16 ft wide.
-  const xs = pts.map((p) => p[0]);
-  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 18 * FT) < 1e-6, "16 ft plus a foot of overhang each side");
+  // Sized by the design, not the capture: the front wall is 16 ft wide, and
+  // the roof over it overhangs the side walls by the 3D view's 0.6 ft.
+  const xs = pts.filter((p) => p[1] > 7.9 * FT).map((p) => p[0]);
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 17.2 * FT) < 1e-6, "16 ft plus 0.6 ft of overhang each side");
+  // It looks like the 3D view: a grey shingle roof (not a white one), a white
+  // fascia under its eave, the floor, a shadow on the ground, and panels and
+  // roof marked solid so a build that knows can hide what is behind them.
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const fills = shapes.filter((x) => x.kind === "fill");
+  assert.ok(fills.some((x) => x.solid && Math.max(...rgb(x.color)) < 0xb0 && Math.max(...rgb(x.color)) - Math.min(...rgb(x.color)) < 0x14), "a grey shingle roof");
+  assert.ok(fills.some((x) => x.color === "#000000" && x.points.every((p) => Math.abs(p[1] - 0.02 * FT) < 1e-9)), "a shadow on the ground");
+  assert.ok(fills.filter((x) => x.solid).every((x) => x.opacity >= 0.95), "only opaque fills are solid");
+  assert.ok(fills.filter((x) => x.opacity < 0.95).every((x) => !x.solid), "glass stays see-through");
   // The studio roof is highest at the house.
   const roofTop = Math.max(...pts.map((p) => p[1]));
   assert.ok(roofTop > 8 * FT && roofTop < 12 * FT);
@@ -288,6 +298,104 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const nook = A.arDesignFrom({ ...src, numberOfWalls: 1 });
   assert.deepEqual([nook.kind, nook.W, nook.H, nook.roof, nook.walls.map((w) => w.id).join("")], ["nook", 16, 8, "none", "B"]);
   assert.equal(A.designShapes(room, nook).filter((x) => x.kind === "fill" && x.opacity < 0.5).length > 0, true);
+  // User, 2026-12-10: "2 units of operational windows with transom and knee
+  // wall, and it only did the knee wall". Each unit carries all three, and
+  // draws them: the transom band and rail, the kneewall, the slider's sash.
+  const oper = A.arDesignFrom({
+    ...src, numberOfWalls: 1, defaultKneewallHeightIn: "",
+    walls: [{ id: "B", widthIn: "120", heightIn: "96", units: 2, panelTypes: ["oper_tk", "oper_tk"],
+      unitTransomHeights: ["14", ""], unitKneewallHeights: ["", ""], unitMaterials: [{ kneewall: "solid", transom: "glass" }, { kneewall: "solid", transom: "solid" }], unitSlideDirs: ["left", "right"] }],
+  });
+  const ou = oper.walls[0].units;
+  assert.deepEqual(ou.map((u) => [u.kind, u.slide, u.transomSolid]), [["oper", "left", false], ["oper", "right", true]]);
+  assert.ok(Math.abs(ou[0].transomFt - 14 / 12) < 1e-9 && Math.abs(ou[1].transomFt - 8 * 0.18) < 1e-9, "typed transom, else the renderer's default");
+  assert.ok(ou.every((u) => Math.abs(u.kneewallFt - 8 * 0.22) < 1e-9), "an untyped kneewall gets the renderer's default");
+  const nroom = A.arRoomFromEnds("nook", [0, 0, 0], [10 * FT, 0, 0], [2, 1.5, 6], { W: 10, D: 0, H: 8 });
+  const os = A.designShapes(nroom, oper);
+  const heights = (pred) => os.filter(pred).flatMap((x) => x.points.map((p) => +(p[1] / FT).toFixed(3)));
+  const lines = os.filter((x) => x.kind === "line");
+  assert.ok(lines.some((x) => x.points.every((p) => Math.abs(p[1] / FT - (8 - 14 / 12)) < 1e-6)), "unit 1's transom rail at its typed height");
+  assert.ok(lines.some((x) => x.points.every((p) => Math.abs(p[1] / FT - 8 * 0.22) < 1e-6)), "the kneewall rail");
+  assert.ok(lines.filter((x) => x.points.length === 5).length >= 2, "each slider draws its sash");
+  const isGlass = (x) => x.kind === "fill" && !x.solid && (([r, , b]) => b > r + 0x10)([1, 3, 5].map((i) => parseInt(x.color.slice(i, i + 2), 16)));
+  assert.ok(heights(isGlass).length > 0, "glass is drawn, not only the kneewall");
+  assert.ok(os.filter(isGlass).every((x) => x.opacity >= 0.4), "glass shows over a camera picture");
+
+  // User, 2026-12-10: "I did a gable and it showed like a studio". Two walls
+  // keep their gable, its end where the 3D view puts it: over the front wall
+  // for A+B (ridge out from the house), over wall B for B+C (ridge along it).
+  const top = (sh) => {
+    const ps = A.shapePoints(sh);
+    const m = Math.max(...ps.map((p) => p[1]));
+    return ps.filter((p) => Math.abs(p[1] - m) < 1e-9);
+  };
+  const ab = A.arDesignFrom({ ...src, numberOfWalls: 2, wallCombo: "AB", roofStyle: "gable", mountHeight: "150" });
+  const bcd = A.arDesignFrom({ ...src, numberOfWalls: 2, wallCombo: "BC", roofStyle: "gable", mountHeight: "150" });
+  assert.deepEqual([ab.roof, bcd.roof, ab.peakFt, ab.combo, bcd.combo], ["gable", "gable", 12.5, "AB", "BC"]);
+  const plain = A.arRoomFromEnds("corner", [0, 0, 0], [20 * FT, 0, 0], [3, 1.5, 6], { W: 16, D: 12, H: 8 });
+  const abTop = top(A.designShapes(plain, ab));
+  assert.ok(Math.abs(abTop[0][1] / FT - (12.5 + 0.16)) < 1e-6, "the ridge at the mount height (plus the roof panel)");
+  // Measured against the room's own x axis (along the house, in the frame
+  // the 3D view uses): A+B's ridge runs across it, B+C's along it.
+  const xAxis = (d) => {
+    const rr = A.designRoom(plain, d);
+    const o = A.roomToWorld(rr, [0, 0, 0]), x = A.roomToWorld(rr, [1, 0, 0]);
+    return [x[0] - o[0], x[2] - o[2]];
+  };
+  const ridgeVec = (sh) => {
+    let best = [0, 0], bl = 0;
+    for (const a of top(sh)) for (const b of top(sh)) {
+      const l = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (l > bl) { bl = l; best = [b[0] - a[0], b[2] - a[2]]; }
+    }
+    return best;
+  };
+  const cosTo = (v, ax) => Math.abs(v[0] * ax[0] + v[1] * ax[1]) / (Math.hypot(...v) * Math.hypot(...ax));
+  assert.ok(cosTo(ridgeVec(A.designShapes(plain, ab)), xAxis(ab)) < 1e-6, "A+B: the ridge runs out from the house");
+  assert.ok(cosTo(ridgeVec(A.designShapes(plain, bcd)), xAxis(bcd)) > 1 - 1e-6, "B+C: the ridge runs along the house");
+  // A studio's peak follows the mount height too.
+  const st = A.arDesignFrom({ ...src, mountHeight: "132" });
+  assert.ok(Math.abs(Math.max(...A.shapePoints(A.designShapes(room, st)).map((p) => p[1])) / FT - (11 + 0.16)) < 1e-6);
+  // No mount height: the 3D view's own pitches (gable 0.42 of the wall, studio
+  // 8% of the depth), so the two never disagree about how tall the room is.
+  const gTop = Math.max(...A.shapePoints(A.designShapes(room, A.arDesignFrom({ ...src, roofStyle: "gable" }))).map((p) => p[1])) / FT;
+  assert.ok(Math.abs(gTop - (8 + 8 * 0.42 + 0.16)) < 1e-6, "default gable rise");
+  assert.ok(Math.abs(roofTop / FT - (8 + 12 * 0.08 + 0.16)) < 1e-6, "default studio rise");
+  // The gable's panes: Configure's count, on the units' mullions when they match.
+  const panes = (n) => {
+    const g = A.arDesignFrom({ ...src, roofStyle: "gable", walls: src.walls.map((w) => (w.id === "B" ? { ...w, unitWidths: [], gableGlass: { glassType: "uninsulated", count: n } } : w)) });
+    return A.designShapes(room, g).filter((x) => x.kind === "line" && x.points.length === 2 && x.points.some((p) => p[1] > 8.5 * FT) && Math.abs(x.points[0][0] - x.points[1][0]) < 1e-9 && Math.abs(x.points[0][2] - x.points[1][2]) < 1e-9).length;
+  };
+  assert.equal(panes(2), 1, "two panes: the king post alone");
+  assert.equal(panes(4), 3, "four panes on four units: the king post and two more");
+  // A gable patio cover stands on posts all round (Configure's post layout):
+  // three across the front by default, and down each side by its depth.
+  const gc = A.arDesignFrom({ ...src, roofStyle: "roof_only", roofOnlySubStyle: "gable", roofOnlyWidthIn: "240", roofOnlyDepthIn: "144", roofOnlyWallHeightIn: "108" });
+  assert.deepEqual([gc.posts, gc.postsSide], [3, 2]);
+  const sc = A.arDesignFrom({ ...src, roofStyle: "roof_only", roofOnlySubStyle: "studio", roofOnlyWidthIn: "240", roofOnlyDepthIn: "144", roofOnlyWallHeightIn: "108" });
+  assert.deepEqual([sc.posts, sc.postsSide], [4, 0], "a 20 ft studio cover: a post every 8 ft");
+  const uprights = (sh) => sh.filter((x) => x.kind === "line" && x.width > 0.1 && Math.abs(x.points[0][1]) < 1e-9 && x.points[1][1] > 8 * FT).length;
+  assert.equal(uprights(A.designShapes(room, gc)), 3 + 2 * 2);
+  assert.equal(uprights(A.designShapes(room, sc)), 4);
+  // A screen room draws mesh, its kneewall where the rep put one.
+  const scr = A.arDesignFrom({
+    ...src, selectedProductLine: { wall_system: "2_inch" },
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: "144", heightIn: "96", unitWidths: ["48", "48", "48"], unitTypes: ["screen", id === "B" ? "door" : "screen", "screen"] })),
+      kneewall: { enabled: true, heightIn: "24", walls: ["B"] }, transom: { enabled: false, heightIn: "" },
+    },
+  });
+  assert.equal(scr.screen, true);
+  assert.deepEqual(scr.walls[1].units.map((u) => [u.kind, u.kneewallFt]), [["screen", 2], ["screen_door", 0], ["screen", 2]]);
+  assert.equal(scr.walls[0].units[0].kneewallFt, 0, "no kneewall on a wall the rail is not on");
+  assert.ok(A.designShapes(room, scr).some((x) => x.kind === "fill" && x.opacity === 0.5 && Math.max(...[1, 3, 5].map((i) => parseInt(x.color.slice(i, i + 2), 16))) < 0x40), "mesh");
+  // A storm door in a screen wall is a glass door.
+  const storm = A.arDesignFrom({ ...src, selectedProductLine: { wall_system: "2_inch" }, screenRoom: { ...scr.__src, walls: [{ id: "B", widthIn: "144", heightIn: "96", unitWidths: [], unitTypes: ["screen", "storm"] }], kneewall: { enabled: false, heightIn: "" }, transom: { enabled: false, heightIn: "" } }, numberOfWalls: 1 });
+  assert.deepEqual(storm.walls[0].units.map((u) => [u.kind, u.hinged]), [["screen", true], ["door", true]]);
+  // A new deck lifts the room onto it.
+  const decked = A.arDesignFrom({ ...src, roofStyle: "under_existing" }, 3);
+  const dTop = Math.max(...A.shapePoints(A.designShapes(room, decked)).map((p) => p[1]));
+  assert.ok(Math.abs(dTop - 11 * FT) < 1e-9, "walls stand on a 3 ft deck");
 }
 
 // ── A one-wall nook: the opening's four corners, key "B" ─────────────────────

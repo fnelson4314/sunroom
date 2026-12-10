@@ -9,6 +9,9 @@ struct ArShapeRecord: Record {
   @Field var opacity: Double = 1
   @Field var width: Double = 0.02
   @Field var dashed: Bool = false
+  /// An opaque fill (a panel, the roof): it hides what is behind it. Older
+  /// JS that never sends it keeps every fill see-through.
+  @Field var solid: Bool = false
 }
 
 public class SightlineArModule: Module {
