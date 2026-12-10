@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "Sunroom",
-    "slug": "sunroom-app",
+    "slug": "sightline-design",
+    "owner": "sightline-design-llc",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
@@ -61,6 +62,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f9dba2b5-5e31-4728-84fb-1bebbf6d83d3"
+      }
     }
   }
 }
