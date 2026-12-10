@@ -58,9 +58,9 @@ import {
   feetLabel,
   outlineShapes,
   rayToGround,
-  cornerFromHouse,
+  aimIsHouseCorner,
   guideShapes,
-  withCornerAt,
+  withCornerAimed,
   withCornerDepth,
   withFrontAt,
   type ArKind,
@@ -79,12 +79,12 @@ type ShapeKey = "flat" | "corner" | "nook" | "roof";
 // After the two ends, the room's LAST point is aimed at too, with the room
 // drawn live as the circle moves (user, 2026-12-10: the rough size typed on
 // the first step placed it, and there was no good way to fix it):
-//   "corner": a two-wall room, at the house's inside corner (default: it can
-//             be seen) or at the spot where the two new walls will meet;
+//   "corner": a two-wall room, at the spot where the two new walls will meet
+//             or at the house's inside corner across from it: which one is
+//             read off the side of the ends' line the aim is on;
 //   "front":  a three-wall room or patio cover, at where the front wall (or
 //             the front posts) will stand.
 type Phase = "shape" | "ground" | "ends" | "corner" | "front" | "adjust" | "top" | "shoot";
-type CornerTarget = "house" | "meet";
 
 const SHAPES: {
   key: ShapeKey;
@@ -306,10 +306,9 @@ export default function ArCaptureScreen() {
 
   // The room's last point (see Phase): the room as it would be with the
   // circle at `p`. A corner stays on the square-corner circle between the ends.
-  const [cornerTarget, setCornerTarget] = useState<CornerTarget>("house");
   const placeAt = (r: ArRoom, p: V3): ArRoom =>
     r.kind === "corner"
-      ? withCornerAt(r, cornerTarget === "house" ? cornerFromHouse(r, p) : p)
+      ? withCornerAimed(r, p)
       : r.kind === "flat"
         ? withFrontAt(r, p)
         : r;
@@ -369,10 +368,13 @@ export default function ArCaptureScreen() {
   const lastLayer: ArShape[] = useMemo(
     () =>
       preview && room
-        ? [...outlineShapes(preview), ...guideShapes(room, aimPoint, phase === "corner" && cornerTarget === "house")]
+        ? [
+            ...outlineShapes(preview),
+            ...guideShapes(room, aimPoint, phase === "corner" && !!aimPoint && aimIsHouseCorner(room, aimPoint)),
+          ]
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [phase, room, aimPoint, cornerTarget],
+    [phase, room, aimPoint],
   );
   const shapes =
     phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : placing ? lastLayer : aimLayer;
@@ -521,9 +523,7 @@ export default function ArCaptureScreen() {
             ? "Now aim at the other house wall, at the ground where the room's other new wall will meet it."
             : "Aim the circle at one house wall, at the ground where one of the room's new walls will meet it.";
       case "corner":
-        return cornerTarget === "house"
-          ? "Now aim at the house's inside corner, where its two walls meet the ground. The room follows the circle."
-          : "Now aim at the spot on the ground where the two new walls will meet. The room follows the circle.";
+        return "Now aim at the ground where the two new walls will meet. The room follows the circle. (The house's own inside corner works too.)";
       case "front":
         return shape === "roof"
           ? "Now aim at the ground where the front posts will stand. The cover follows the circle."
@@ -624,26 +624,6 @@ export default function ArCaptureScreen() {
 
       {placing && room && preview && (
         <>
-          {phase === "corner" && (
-            <View style={styles.choiceRow}>
-              {(
-                [
-                  ["house", "House corner"],
-                  ["meet", "Where the walls meet"],
-                ] as const
-              ).map(([key, label]) => (
-                <Pressable
-                  key={key}
-                  onPress={() => setCornerTarget(key)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: cornerTarget === key }}
-                  style={[styles.chip, cornerTarget === key && styles.chipOn]}
-                >
-                  <Text style={[styles.chipText, cornerTarget === key && styles.chipTextOn]}>{label}</Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
           <Text style={styles.note}>
             {phase === "corner"
               ? `Left wall ${feetLabel(preview.D)}, right wall ${feetLabel(preview.W)}. They meet square.`
@@ -894,7 +874,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: Space.sm },
   label: { fontSize: FontSize.body, color: Colors.text.primary },
   note: { fontSize: FontSize.small, color: Colors.text.tertiary },
-  choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
   chip: {
     paddingHorizontal: Space.md,
     paddingVertical: Space.sm,

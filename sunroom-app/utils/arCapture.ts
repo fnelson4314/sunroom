@@ -201,6 +201,24 @@ export function cornerFromHouse(r: ArRoom, h: V3): V3 {
 }
 
 /**
+ * A corner room's near corner from wherever the rep aimed, without asking
+ * which corner they meant: the corner where the new walls meet is always out
+ * in the yard from the line between the two ends, and the house's inside
+ * corner always back toward the house. So an aim on the yard side IS the
+ * corner, and one on the house side is the house corner it sits across from.
+ * (2026-12-10: with a "house corner" switch on by default, a rep who aimed at
+ * the room's corner, the natural thing to do, got its mirror behind the line
+ * and the room collapsed into one flat wall.)
+ */
+export function withCornerAimed(r: ArRoom, p: V3): ArRoom {
+  const yardSide = dot(flat(minus(p, r.ends[0])), r.out) >= 0;
+  return withCornerAt(r, yardSide ? p : cornerFromHouse(r, p));
+}
+
+/** True when an aim is on the house side of a corner room's two ends. */
+export const aimIsHouseCorner = (r: ArRoom, p: V3) => dot(flat(minus(p, r.ends[0])), r.out) < 0;
+
+/**
  * A flat room with its front wall moved to stand over `p`, a point on the
  * ground the rep aimed at: the depth is how far `p` is out from the house.
  */

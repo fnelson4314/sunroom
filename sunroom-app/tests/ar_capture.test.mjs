@@ -162,6 +162,13 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   // rough size.
   const fromHouse = A.withCornerAt(room0, A.cornerFromHouse(room0, P(W, 0, 0)));
   assert.ok(Math.abs(fromHouse.W - W) < 1e-9 && Math.abs(fromHouse.D - D) < 1e-9, "aiming at the house corner sets both walls");
+  // Whichever corner the rep aims at, the room comes out the same: the
+  // room's own corner out in the yard, or the house's corner behind it.
+  for (const [what, p] of [["the room's corner", P(0, 0, D)], ["the house's inside corner", P(W, 0, 0)]]) {
+    const r = A.withCornerAimed(room0, p);
+    assert.ok(Math.abs(r.W - W) < 1e-9 && Math.abs(r.D - D) < 1e-9, `aiming at ${what} sets both walls (${r.W}, ${r.D})`);
+  }
+  assert.ok(!A.aimIsHouseCorner(room0, P(0, 0, D)) && A.aimIsHouseCorner(room0, P(W, 0, 0)), "which side the aim is on");
   assert.ok(A.guideShapes(room0, P(W, 0, 0), true).length === 2 && A.guideShapes(room0, null, true).length === 0, "house-corner guides: a ring and the two house walls");
   const truth = [P(0, H, 0), P(W, H, D), P(W, 0, D), P(0, 0, 0), P(0, 0, D)];
   A.roomCornersFt(room).forEach((c, i) => {
