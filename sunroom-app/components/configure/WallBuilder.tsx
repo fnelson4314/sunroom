@@ -63,6 +63,7 @@ import {
 } from "react-native";
 import * as look from "./canvasLook";
 import { GableMullion, RakeFrame } from "./RakeFrame";
+import { PolygonClip } from "./PolygonClip";
 import { SidingColor, SolidFill, SolidStylePicker } from "./solids";
 
 export type PanelSection =
@@ -322,6 +323,9 @@ function gableDividerXs(
   );
 }
 
+/** The units stepper's buttons are 34 wide; this makes each a 44pt target. */
+const UNITS_HIT_SLOP = { top: 2, bottom: 2, left: 5, right: 5 };
+
 /** The gable/wing box's height, shared by the shape and the wall under it so
  *  the glass gradient can run from the peak to the floor as one surface. */
 function gableHeightsPx(
@@ -434,18 +438,19 @@ function GableGlassShape({
         backgroundColor: "transparent",
       }}
     >
-      <View
-        style={[
-          {
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            overflow: "hidden",
-          },
-          { clipPath } as any,
-        ]}
+      <PolygonClip
+        clipPath={clipPath}
+        px={px}
+        width={innerWidth}
+        height={shapeHeight}
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          overflow: "hidden",
+        }}
       >
         {/* Background — must come BEFORE dividers so dividers render on top */}
         {isSolid ? (
@@ -506,7 +511,7 @@ function GableGlassShape({
             />
           ));
         })()}
-      </View>
+      </PolygonClip>
       <RakeFrame {...rake} />
     </View>
   );
@@ -2357,6 +2362,7 @@ export default function WallBuilder({
                   the limit is visible instead of the button just not working. */}
               <View style={styles.unitsRow}>
                 <TouchableOpacity
+                  hitSlop={UNITS_HIT_SLOP}
                   style={[
                     styles.unitsBtn,
                     activeWall.units <= unitsMin && styles.unitsBtnOff,
@@ -2370,6 +2376,7 @@ export default function WallBuilder({
                 </TouchableOpacity>
                 <Text style={styles.unitsCount}>{activeWall.units}</Text>
                 <TouchableOpacity
+                  hitSlop={UNITS_HIT_SLOP}
                   style={[
                     styles.unitsBtn,
                     activeWall.units >= 12 && styles.unitsBtnOff,
@@ -3477,7 +3484,9 @@ const styles = StyleSheet.create({
   },
   unitsBtnOff: { opacity: 0.35 },
   unitsBtn: {
-    width: 38,
+    // 34 + a 22 count + 34 + the border = 92, which still fits beside Width
+    // and Height on a Pro Max (two 122 fields, two 20 gaps, 376 across).
+    width: 34,
     height: 42,
     alignItems: "center",
     justifyContent: "center",
@@ -3493,7 +3502,13 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   unitsCount: {
-    flex: 1,
+    // NOT flex: 1 (user, 2026-12-10, on an iPhone: the stepper showed no
+    // number). flex: 1 is a basis of 0, and this row is only as wide as its
+    // contents, so on iOS the count got no width at all; a browser sizes it to
+    // its text, so it only showed on the device (the cut-off buttons' bug,
+    // Button.tsx). A floor that holds "12" and grow from there.
+    flexGrow: 1,
+    minWidth: 22,
     textAlign: "center",
     fontSize: FontSize.label,
     fontWeight: "700",

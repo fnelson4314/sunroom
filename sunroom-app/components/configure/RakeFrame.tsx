@@ -2,6 +2,7 @@ import React from "react";
 import { View } from "react-native";
 import Svg, { G, Polygon, Polyline } from "react-native-svg";
 import { eaveBands, shade } from "./canvasLook";
+import { PolygonClip } from "./PolygonClip";
 
 /**
  * The frame along a gable or wing's sloped and vertical edges, at the SAME
@@ -85,9 +86,12 @@ export function RakeFrame({
     .map(([x, y]) => `${x <= 0 ? x - 8 : x >= width ? x + 8 : x}px ${y >= height ? y + 1 : y}px`)
     .join(", ")})`;
   const sides = (
-    <View
-      pointerEvents="none"
-      style={[{ position: "absolute", left: 0, top: 0, width, height }, { clipPath: sideClip } as any]}
+    <PolygonClip
+      clipPath={sideClip}
+      px={px}
+      width={width}
+      height={height}
+      style={{ position: "absolute", left: 0, top: 0, width, height }}
     >
       {layer === "frame" &&
         verticals.map((v, i) => {
@@ -132,7 +136,7 @@ export function RakeFrame({
             </React.Fragment>
           );
         })}
-    </View>
+    </PolygonClip>
   );
   if (layer === "edge") return sides;
 

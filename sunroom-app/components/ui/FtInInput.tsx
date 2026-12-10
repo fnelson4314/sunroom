@@ -10,6 +10,7 @@ import {
   TextInput,
   TextStyle,
   View,
+  ViewStyle,
 } from "react-native";
 
 /**
@@ -75,6 +76,10 @@ type Props = {
   value: string;
   onChangeText: (inches: string) => void;
   style?: StyleProp<TextStyle>;
+  /** The outer row of the two boxes. Pass `{ flexBasis: 0 }` where the input
+   *  sits in a ROW beside other things and should share the width from 0, as
+   *  `flex: 1` used to make it everywhere (see styles.row). */
+  containerStyle?: StyleProp<ViewStyle>;
   /** Shown in the FEET box only, while it is empty. */
   placeholder?: string;
   placeholderTextColor?: string;
@@ -84,6 +89,7 @@ export default function FtInInput({
   value,
   onChangeText,
   style,
+  containerStyle,
   placeholder,
   placeholderTextColor,
 }: Props) {
@@ -121,7 +127,7 @@ export default function FtInInput({
   const zeroInch = !inch && !!ft.trim() && !inchFocused;
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, containerStyle]}>
       <View style={[styles.box, box, ftFocused && styles.boxFocused]}>
         <TextInput
           style={[text, styles.num]}
@@ -164,8 +170,14 @@ export default function FtInInput({
 }
 
 const styles = StyleSheet.create({
-  // Fills whatever column it is given.
-  row: { flexDirection: "row", gap: 6, flex: 1 },
+  // Fills whatever column it is given. NOT flex: 1 (user, 2026-12-10): that
+  // is a basis of 0, and in a column that is only as tall as its contents
+  // (Mount Height, a wall's Width and Height once Units wraps under them) iOS
+  // gave the row no height at all, so the boxes hung over whatever came next.
+  // A browser sizes it to its contents either way, so this only ever showed
+  // on the device. Grow from the content instead; callers that put it in a
+  // row beside other things pass containerStyle { flexBasis: 0 }.
+  row: { flexDirection: "row", gap: 6, flexGrow: 1, flexShrink: 1 },
   box: {
     flex: 1,
     minWidth: 58,

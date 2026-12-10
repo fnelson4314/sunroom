@@ -11,7 +11,63 @@ const mod = { exports: {} };
 new Function("module", "exports", ts.transpileModule(read("./components/configure/wallCanvasMath.ts"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText)(mod, mod.exports);
-const { kingPostPx, fillPx } = mod.exports;
+const { kingPostPx, fillPx, slopeLayers } = mod.exports;
+
+// iOS has no clip-path, so PolygonClip clips each slope with a turned box
+// (user, 2026-12-10: the gable drew as a rectangle over the panels). Walk the
+// transforms the way React Native applies them (rotation about each box's
+// centre): content must land where it was drawn, and a point must be hidden
+// exactly when it is above a slope.
+{
+  const rot = (a, [x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  const inside = (pts, [x, y]) => {
+    // Convex, either winding: same side of every edge.
+    let sgn = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+      const c = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+      if (Math.abs(c) < 1e-6) continue;
+      if (sgn && Math.sign(c) !== sgn) return false;
+      sgn = Math.sign(c);
+    }
+    return true;
+  };
+  const W = 400, H = 90;
+  const shapes = {
+    gableTriangle: [[50, 0], [100, 100], [0, 100]],
+    gablePentagon: [[50, 0], [100, 60], [100, 100], [0, 100], [0, 60]],
+    wingTallLeft: [[100, 40], [100, 100], [0, 100], [0, 0]],
+    wingTallRight: [[100, 0], [100, 100], [0, 100], [0, 40]],
+    wingTriangle: [[100, 0], [100, 100], [0, 100]],
+  };
+  for (const [name, pct] of Object.entries(shapes)) {
+    const px = pct.map(([x, y]) => [(x / 100) * W, (y / 100) * H]);
+    const layers = slopeLayers(px, W, H);
+    assert.equal(layers.length, name.startsWith("gable") ? 2 : 1, `${name}: one box per slope`);
+    for (let k = 0; k < 400; k++) {
+      const p = [((k * 37) % 101) / 100 * W, ((k * 53) % 97) / 96 * H];
+      // Content point p, drawn innermost, out to the page through each layer.
+      let q = p, shown = true;
+      for (const l of [...layers].reverse()) {
+        const S = l.outer.size;
+        const innerC = [l.inner.left + W / 2, l.inner.top + H / 2];
+        const r = rot(-l.angle, [q[0] - W / 2, q[1] - H / 2]);
+        const local = [innerC[0] + r[0], innerC[1] + r[1]];
+        if (local[0] < 0 || local[0] > S || local[1] < 0 || local[1] > S) shown = false;
+        const o = rot(l.angle, [local[0] - S / 2, local[1] - S / 2]);
+        q = [l.outer.left + S / 2 + o[0], l.outer.top + S / 2 + o[1]];
+      }
+      assert.ok(Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-6, `${name}: content stays where drawn`);
+      const want = inside(px, p);
+      const nearEdge = px.some((a, i) => {
+        const b = px[(i + 1) % px.length];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        return Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / len < 1e-3;
+      });
+      if (!nearEdge) assert.equal(shown, want, `${name}: (${p.map((v) => v.toFixed(1))}) shown ${shown}`);
+    }
+  }
+}
 
 for (const fw of [4, 7, 11]) {
   const k = kingPostPx(fw);
@@ -211,7 +267,7 @@ assert.ok(!/width=\{\(unitWidthPx \?\? 80\) \/ 2\}/.test(wbs), "no solid half si
 // outline (user, 2026-10-20: the line stopped short on the right side).
 {
   const rake = read("./components/configure/RakeFrame.tsx");
-  assert.ok(/x <= 0 \? x - 8 : x >= width \? x \+ 8 : x/.test(rake) && /clipPath: sideClip/.test(rake), "gable sides use the widened clip");
+  assert.ok(/x <= 0 \? x - 8 : x >= width \? x \+ 8 : x/.test(rake) && /clipPath=\{sideClip\}/.test(rake), "gable sides use the widened clip");
   assert.ok(/const w = member \+ \(isLeft \? ends\[0\] : ends\[1\]\);/.test(rake) && /width: w,/.test(rake), "gable sides widen with a typed end frame");
   // The FOOT (2026-10-28): the shape ends on a half pixel inside the wall's
   // top row, and there the panel's bottom edge under a side bled through the

@@ -60,6 +60,7 @@ export default function StepDeck({
           <Text style={styles.note}>Deck floor to ground, highest point</Text>
         </View>
         <FtInInput
+          containerStyle={{ flexBasis: 0 }}
           style={[stepStyles.textInput, styles.elevInput, !st.deckElevationIn && styles.required]}
           value={st.deckElevationIn}
           onChangeText={(deckElevationIn) => configure.setDeck({ deckElevationIn })}

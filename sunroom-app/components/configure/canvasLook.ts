@@ -45,17 +45,25 @@ function glassTone(t: number): string {
   return `#${((1 << 24) | (mix(1) << 16) | (mix(3) << 8) | mix(5)).toString(16).slice(1)}`;
 }
 
+/** On an iPhone or iPad, not in a browser. React Native sets this; no
+ *  import, so the tests' bare load of this file still works. */
+const NATIVE =
+  (globalThis as { navigator?: { product?: string } }).navigator?.product === "ReactNative";
+
 /** The slice of the wall's one gradient between t0 (pane top) and t1 (pane
  *  bottom), outlined. Exact colours, no background-position, so it rasterizes
- *  the same in html-to-image (the contract's page 5). */
+ *  the same in html-to-image (the contract's page 5). On a device the same
+ *  gradient goes to React Native's own key (it has no backgroundImage, so the
+ *  glass drew flat there); its parser reads this exact string. */
 export function glassSlice(t0: number, t1: number) {
   const span = t1 - t0;
   const inner = GLASS_STOPS.filter(([t]) => t > t0 && t < t1).map(
     ([t, c]) => `${c} ${(((t - t0) / span) * 100).toFixed(1)}%`,
   );
+  const gradient = `linear-gradient(180deg, ${[`${glassTone(t0)} 0%`, ...inner, `${glassTone(t1)} 100%`].join(", ")})`;
   return {
     backgroundColor: glassTone((t0 + t1) / 2),
-    backgroundImage: `linear-gradient(180deg, ${[`${glassTone(t0)} 0%`, ...inner, `${glassTone(t1)} 100%`].join(", ")})`,
+    ...(NATIVE ? { experimental_backgroundImage: gradient } : { backgroundImage: gradient }),
     borderWidth: 1,
     borderColor: EDGE,
   };

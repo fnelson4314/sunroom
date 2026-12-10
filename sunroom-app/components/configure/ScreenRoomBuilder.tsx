@@ -48,6 +48,7 @@ import {
 } from "react-native";
 import * as look from "./canvasLook";
 import { RakeFrame } from "./RakeFrame";
+import { PolygonClip } from "./PolygonClip";
 import { SolidFill, SolidStylePicker } from "./solids";
 import Segmented from "@/components/ui/Segmented";
 
@@ -286,18 +287,19 @@ function ScreenGableShape({
         backgroundColor: "transparent",
       }}
     >
-      <View
-        style={[
-          {
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            overflow: "hidden",
-          },
-          { clipPath } as any,
-        ]}
+      <PolygonClip
+        clipPath={clipPath}
+        px={px}
+        width={innerWidth}
+        height={shapeHeight}
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          overflow: "hidden",
+        }}
       >
         {isSolid ? (
           <View style={{ width: innerWidth, height: shapeHeight }}>
@@ -323,7 +325,7 @@ function ScreenGableShape({
             {paneRow}
           </View>
         )}
-      </View>
+      </PolygonClip>
       <RakeFrame {...rake} />
     </View>
   );

@@ -110,6 +110,7 @@ export default function LineItemRow({
           {isSqFt && (
             <>
               <FtInInput
+                containerStyle={ROW_SHARE}
                 style={styles.quantityInput}
                 value={sqW}
                 onChangeText={(v) => handleSqChange(v, sqL)}
@@ -117,6 +118,7 @@ export default function LineItemRow({
               />
               <Text style={styles.unitLabel}>×</Text>
               <FtInInput
+                containerStyle={ROW_SHARE}
                 style={styles.quantityInput}
                 value={sqL}
                 onChangeText={(v) => handleSqChange(sqW, v)}
@@ -131,18 +133,21 @@ export default function LineItemRow({
           {isLinFt && (
             <>
               <FtInInput
+                containerStyle={ROW_SHARE}
                 style={styles.quantityInput}
                 value={linA}
                 onChangeText={(v) => handleLinChange(v, linB, linC)}
               />
               <Text style={styles.unitLabel}>+</Text>
               <FtInInput
+                containerStyle={ROW_SHARE}
                 style={styles.quantityInput}
                 value={linB}
                 onChangeText={(v) => handleLinChange(linA, v, linC)}
               />
               <Text style={styles.unitLabel}>+</Text>
               <FtInInput
+                containerStyle={ROW_SHARE}
                 style={styles.quantityInput}
                 value={linC}
                 onChangeText={(v) => handleLinChange(linA, linB, v)}
@@ -174,6 +179,9 @@ export default function LineItemRow({
     </View>
   );
 }
+
+/** The W x L and A + B + C inputs share the row's width from 0 (FtInInput). */
+const ROW_SHARE = { flexBasis: 0 } as const;
 
 const styles = StyleSheet.create({
   container: { backgroundColor: Colors.surface },
