@@ -44,6 +44,12 @@ export type ArStatus = {
   forward: V3;
   /** Where the centre circle meets the ground, if it does. */
   aim?: V3;
+  /**
+   * Where the centre circle meets the plane found right THERE (not one found
+   * elsewhere, stretched to infinity), or with LiDAR the surface itself.
+   * Native builds from 2026-12-10 on.
+   */
+  localAim?: V3;
   rayOrigin?: V3;
   rayDirection?: V3;
   /** Every drawn point is on screen and in front of the camera. */
@@ -52,7 +58,7 @@ export type ArStatus = {
   steady: boolean;
 };
 
-export type ArAim = { origin?: V3; direction?: V3; hit?: V3; estimated?: boolean };
+export type ArAim = { origin?: V3; direction?: V3; hit?: V3; localHit?: V3; estimated?: boolean };
 
 /** The photo (upright, nothing drawn on it) and the camera it was taken with. */
 export type ArPhoto = ArCameraInfo & { uri: string };

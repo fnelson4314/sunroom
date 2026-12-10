@@ -109,6 +109,20 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const front = A.withFrontAt({ ...room0, D: 6 }, house(3 * FT, 10.25 * FT));
   assert.ok(Math.abs(front.D - 10.25) < 1e-9, `aiming at the front wall sets the depth (${front.D})`);
   assert.equal(A.withFrontAt(room0, house(3 * FT, -5 * FT)).D, 3, "an aim behind the house keeps a 3 ft room");
+  // An end set again: the width follows, the side and depth stay.
+  const wider = A.withEndAt({ ...room0, D }, 1, house((W + 2) * FT, 0));
+  assert.ok(Math.abs(wider.W - (W + 2)) < 1 / 48 && wider.D === D && wider.out.every((v, i) => Math.abs(v - room0.out[i]) < 1e-9), "an end set again widens the room on the same side");
+  assert.equal(A.withEndAt(room0, 1, house(-3 * FT, 0)), null, "an end moved past the other is no room");
+  // The ground point: the plane found right there first; else the main
+  // ground's level, NOT the first plane stretched to infinity (a table top).
+  const eye = house(4 * FT, 30 * FT); eye[1] = G + 1.5;
+  const target = house(4 * FT, 0);
+  const dir = sub(target, eye); const n = Math.hypot(...dir); const d1 = dir.map((v) => v / n);
+  const onGround = A.groundPoint({ origin: eye, direction: d1, hit: [0, G + 0.7, 0] }, G);
+  assert.ok(Math.hypot(...sub(onGround, target)) < 1e-9, "the ray meets the main ground, not a table top's plane");
+  assert.deepEqual(A.groundPoint({ origin: eye, direction: d1, localHit: [1, 2, 3] }, G), [1, 2, 3], "a hit on the plane found there wins");
+  const reach = A.aimReach(eye, target);
+  assert.ok(Math.abs(reach.feet - 30) < 1e-6 && reach.steep > 0 && reach.steep < 15, "30 ft away, looking down shallowly");
   const room = { ...room0, W, H };
   const truth = [[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0], [W, 0, D], [0, 0, D]]
     .map(([x, y, z]) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; });
@@ -147,29 +161,36 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const room0 = A.arRoomFromEnds("corner", Lc, Rc, yard, { W: 12, D: 12, H });
   const room = A.withCornerDepth(room0, D);
   assert.ok(Math.abs(room.W - W) < 1e-9 && Math.abs(room.D - D) < 1e-9, "the left wall sets the right one, meeting square");
-  // Aiming at where the walls meet puts the corner there, whatever rough size
-  // was typed; a sloppy aim (off the circle) lands on the nearest square one.
-  const aimed = A.withCornerAt(room0, P(0, 0, D));
-  assert.ok(Math.abs(aimed.W - W) < 1e-9 && Math.abs(aimed.D - D) < 1e-9, "aiming at the corner sets both walls");
-  const sloppy = A.withCornerAt(room0, P(0, 0, D * 1.3));
-  assert.ok(Math.abs(sloppy.W - W) < 1e-9 && Math.abs(sloppy.D - D) < 1e-9, "an aim past the corner, in line with the left wall, gives the same square corner");
-  const wide = A.withCornerAt(room0, P(3, 0, D));
-  assert.ok(Math.abs(Math.hypot(wide.W, wide.D) - A.cornerSpan(room0)) < 1e-9 && wide.D > D, "an aim off the circle still meets square (turned toward the right end: a longer left wall)");
-  const behind = A.withCornerAt(room0, P(3, 0, -5));
-  assert.ok(behind.W > 0.9 && behind.D > 0.9, "an aim behind the house still leaves two real walls");
-  // Aiming at the HOUSE's inside corner (where its two walls meet, across the
-  // room from the new corner) puts the room square to the house, from any
-  // rough size.
-  const fromHouse = A.withCornerAt(room0, A.cornerFromHouse(room0, P(W, 0, 0)));
-  assert.ok(Math.abs(fromHouse.W - W) < 1e-9 && Math.abs(fromHouse.D - D) < 1e-9, "aiming at the house corner sets both walls");
-  // Whichever corner the rep aims at, the room comes out the same: the
-  // room's own corner out in the yard, or the house's corner behind it.
-  for (const [what, p] of [["the room's corner", P(0, 0, D)], ["the house's inside corner", P(W, 0, 0)]]) {
-    const r = A.withCornerAimed(room0, p);
-    assert.ok(Math.abs(r.W - W) < 1e-9 && Math.abs(r.D - D) < 1e-9, `aiming at ${what} sets both walls (${r.W}, ${r.D})`);
-  }
-  assert.ok(!A.aimIsHouseCorner(room0, P(0, 0, D)) && A.aimIsHouseCorner(room0, P(W, 0, 0)), "which side the aim is on");
-  assert.ok(A.guideShapes(room0, P(W, 0, 0), true).length === 2 && A.guideShapes(room0, null, true).length === 0, "house-corner guides: a ring and the two house walls");
+  // The corner goes EXACTLY where it is aimed, whatever rough size was typed.
+  const near = (p, q, tol = 1e-9) => Math.hypot(p[0] - q[0], p[2] - q[2]) < tol;
+  const squareAt = (r) => {
+    const c = A.cornerWorld(r);
+    const a = sub(r.ends[0], c), b = sub(r.ends[1], c);
+    return Math.abs(a[0] * b[0] + a[2] * b[2]) < 1e-9;
+  };
+  const exact = A.cornerRoomThrough(room0, P(0, 0, D));
+  assert.ok(Math.abs(exact.W - W) < 1e-9 && Math.abs(exact.D - D) < 1e-9, "aiming at the corner sets both walls");
+  assert.ok(near(exact.ends[0], Lc) && near(exact.ends[1], Rc) && near(A.cornerWorld(exact), P(0, 0, D)), "true ends and corner are kept as they are");
+  // The user's case (2026-12-10): ends a little off, so the true corner is
+  // OFF the circle through them. It still goes exactly where aimed, the walls
+  // still meet square, and the ends move only a little.
+  const offEnds = A.arRoomFromEnds("corner", P(0.6, 0, -0.4), P(W - 0.5, 0, D + 0.7), yard, { W: 12, D: 12, H });
+  const offCorner = P(0, 0, D);
+  assert.ok(Math.abs(A.groundFeet(offEnds.ends[0], offCorner) ** 2 + A.groundFeet(offEnds.ends[1], offCorner) ** 2 - A.cornerSpan(offEnds) ** 2) > 1, "(the corner really is off the old circle)");
+  const fixed = A.cornerRoomThrough(offEnds, offCorner);
+  assert.ok(near(A.cornerWorld(fixed), offCorner), "the corner is exactly where it was aimed");
+  assert.ok(squareAt(fixed), "the walls meet square at it");
+  assert.ok(A.groundFeet(fixed.ends[0], offEnds.ends[0]) < 1 && A.groundFeet(fixed.ends[1], offEnds.ends[1]) < 1, "each end moves under a foot");
+  // Which side is the yard comes from the corner, not from where the rep
+  // stood: standing inside the room (out pointing at the house) changes nothing.
+  const flipped = { ...room0, ends: [room0.ends[1], room0.ends[0]], out: room0.out.map((v) => -v) };
+  const same = A.cornerRoomThrough(flipped, P(0, 0, D));
+  assert.ok(near(same.ends[0], Lc) && near(same.ends[1], Rc) && near(A.cornerWorld(same), P(0, 0, D)), "the room doesn't flip when the rep stood inside it");
+  assert.equal(A.cornerRoomThrough(room0, P(0.1, 0, 0.1)), null, "a corner on top of an end is no room");
+  // Setting an end again keeps the corner.
+  const moved = A.withEndAt(exact, 1, P(W + 1, 0, D));
+  assert.ok(near(A.cornerWorld(moved), P(0, 0, D)) && Math.abs(moved.W - (W + 1)) < 1e-9 && squareAt(moved), "a corner room's end set again keeps its corner");
+  assert.deepEqual(A.roomPins(exact).length, 3, "a corner room shows three pins");
   const truth = [P(0, H, 0), P(W, H, D), P(W, 0, D), P(0, 0, 0), P(0, 0, D)];
   A.roomCornersFt(room).forEach((c, i) => {
     assert.ok(Math.hypot(...sub(A.roomToWorld(room, c), truth[i])) < 1e-9, `corner-room corner ${i}`);

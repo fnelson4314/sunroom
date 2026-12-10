@@ -165,58 +165,91 @@ export function withCornerDepth(r: ArRoom, D: number): ArRoom {
 }
 
 /**
- * A corner room with its near corner (where the two new walls meet) put as
- * close as it can be to `p`, a point on the ground the rep aimed at. The walls
- * still meet square, so the corner can only be on the half circle between the
- * two house corners: this takes the point on it in the aimed direction from
- * the left house corner. Without this the corner sat where the ROUGH size
- * typed on the first step put it, and the only control (left wall) slid it
- * along the circle with nothing to say so (user, 2026-12-10).
+ * A corner room whose two new walls meet EXACTLY at `c`, the spot the rep
+ * aimed at, and run to (as near as they can) the two ends on the house.
+ *
+ * Before (2026-12-10) the corner was held on the circle through the two ends
+ * (the walls meet square only there), so when the ends were a little off the
+ * corner could not reach the spot the rep knew was right: "it won't let me
+ * reach out that far". Now the corner is where they put it. The walls still
+ * meet square (the renderer draws square rooms), so their directions are the
+ * least-squares fit: each end moves round the corner as little as it can,
+ * the end of the shorter wall more. Which side is the yard comes from the
+ * corner too (it is always on the yard side of the ends), not from where the
+ * rep stood, which flipped the room when they stood inside it.
  */
-export function withCornerAt(r: ArRoom, p: V3): ArRoom {
-  const [L, R] = r.ends;
-  const along = unit(flat(minus(R, L)));
-  const v = flat(minus(p, L));
-  const a = dot(v, along);
-  const o = Math.max(0, dot(v, r.out));
-  // Kept off the two ends of the circle: a wall under a foot long is no room.
-  const c = cornerSpan(r);
-  const lo = Math.asin(Math.min(0.99, 1 / Math.max(c, 1)));
-  const th = Math.max(lo, Math.min(Math.PI / 2 - lo, Math.atan2(o, a)));
-  return { ...r, D: c * Math.cos(th), W: c * Math.sin(th) };
+export function cornerRoomThrough(r: ArRoom, c: V3): ArRoom | null {
+  const y = (r.ends[0][1] + r.ends[1][1]) / 2;
+  let [L, R] = r.ends;
+  const C: V3 = [c[0], y, c[2]];
+  // Ends ordered so that out (= along x up) points at the corner.
+  if (dot(flat(minus(C, L)), cross(flat(minus(R, L)), UP)) < 0) [L, R] = [R, L];
+  const a = flat(minus(L, C));
+  const b = flat(minus(R, C));
+  const la = len(a);
+  const lb = len(b);
+  if (la < FT || lb < FT) return null; // a wall under a foot long is no room
+  const alpha = Math.atan2(a[2], a[0]);
+  const beta = Math.atan2(b[2], b[0]);
+  const s = a[0] * b[2] - a[2] * b[0] >= 0 ? 1 : -1;
+  let e = beta - alpha - (s * Math.PI) / 2;
+  e = Math.atan2(Math.sin(e), Math.cos(e));
+  const t = (e * lb * lb) / (la * la + lb * lb);
+  const a2 = alpha + t;
+  const b2 = a2 + (s * Math.PI) / 2;
+  const L2: V3 = [C[0] + la * Math.cos(a2), y, C[2] + la * Math.sin(a2)];
+  const R2: V3 = [C[0] + lb * Math.cos(b2), y, C[2] + lb * Math.sin(b2)];
+  const out = unit(cross(flat(minus(R2, L2)), UP));
+  return { ...r, kind: "corner", ends: [L2, R2], out, D: la / FT, W: lb / FT, slide: 0 };
 }
 
 /**
- * Where a corner room's near corner goes, from the house's own INSIDE corner
- * `h` (where its two walls meet the ground): straight across from it. The
- * room is then a rectangle with the house on two sides, so each new wall runs
- * parallel to a house wall. This is the default target because the house
- * corner is something the rep can see; the spot where the new walls will meet
- * is bare grass (user, 2026-12-10: "where the corners come together is not
- * correct at all").
+ * The room with one of its points set again (0: left end, 1: right end) at
+ * `p`, the rest kept: a flat room or nook keeps its depth and side, a corner
+ * room keeps its corner.
  */
-export function cornerFromHouse(r: ArRoom, h: V3): V3 {
-  const [L, R] = r.ends;
-  return [L[0] + R[0] - h[0], L[1], L[2] + R[2] - h[2]];
+export function withEndAt(r: ArRoom, which: 0 | 1, p: V3): ArRoom | null {
+  const ends: [V3, V3] = which === 0 ? [p, r.ends[1]] : [r.ends[0], p];
+  if (r.kind === "corner") return cornerRoomThrough({ ...r, ends }, cornerWorld(r));
+  const y = (ends[0][1] + ends[1][1]) / 2;
+  const L: V3 = [ends[0][0], y, ends[0][2]];
+  const R: V3 = [ends[1][0], y, ends[1][2]];
+  const along = flat(minus(R, L));
+  if (len(along) < 0.3) return null;
+  const out = unit(cross(along, UP));
+  // The yard stays on the side it was on: an end moved past the other is no room.
+  if (dot(out, r.out) < 0) return null;
+  return { ...r, ends: [L, R], out, W: roundFeet(groundFeet(L, R)), slide: 0 };
 }
 
 /**
- * A corner room's near corner from wherever the rep aimed, without asking
- * which corner they meant: the corner where the new walls meet is always out
- * in the yard from the line between the two ends, and the house's inside
- * corner always back toward the house. So an aim on the yard side IS the
- * corner, and one on the house side is the house corner it sits across from.
- * (2026-12-10: with a "house corner" switch on by default, a rep who aimed at
- * the room's corner, the natural thing to do, got its mirror behind the line
- * and the room collapsed into one flat wall.)
+ * Where an aim meets the ground. A hit on the plane found right there (a
+ * native build from 2026-12-10 on reports it) is the best; otherwise the ray
+ * meets the level of the main ground. NOT ARKit's first hit on any found
+ * plane stretched to infinity: a table top or a step found anywhere in the
+ * yard is "hit" first, and from across the yard 10 cm of height error moves
+ * the point half a metre (user: "it doesn't put the building where those
+ * are").
  */
-export function withCornerAimed(r: ArRoom, p: V3): ArRoom {
-  const yardSide = dot(flat(minus(p, r.ends[0])), r.out) >= 0;
-  return withCornerAt(r, yardSide ? p : cornerFromHouse(r, p));
+export function groundPoint(
+  a: { origin?: V3; direction?: V3; hit?: V3; localHit?: V3 } | null | undefined,
+  groundY: number | null | undefined,
+): V3 | null {
+  if (!a) return null;
+  if (a.localHit) return a.localHit;
+  if (a.origin && a.direction && groundY != null) return rayToGround(a.origin, a.direction, groundY);
+  return a.hit ?? null;
 }
 
-/** True when an aim is on the house side of a corner room's two ends. */
-export const aimIsHouseCorner = (r: ArRoom, p: V3) => dot(flat(minus(p, r.ends[0])), r.out) < 0;
+/**
+ * How far away an aimed point is (feet, level) and how steeply the device
+ * looks down at it (degrees). A shallow look, far off, puts the point a long
+ * way out for a little height error, so the rep is told to walk closer.
+ */
+export function aimReach(from: V3, p: V3): { feet: number; steep: number } {
+  const d = Math.hypot(p[0] - from[0], p[2] - from[2]);
+  return { feet: d / FT, steep: (Math.atan2(from[1] - p[1], d) * 180) / Math.PI };
+}
 
 /**
  * A flat room with its front wall moved to stand over `p`, a point on the
@@ -228,24 +261,40 @@ export function withFrontAt(r: ArRoom, p: V3): ArRoom {
   return { ...r, D: roundFeet(Math.max(3, Math.min(40, D))) };
 }
 
-/**
- * The guides while aiming a room's last point: a ring where the circle is,
- * and, when aiming at the house's inside corner, the two house walls (dashed,
- * from the corner to each end) the room's walls will run parallel to.
- */
-export function guideShapes(r: ArRoom, aim: V3 | null, houseCorner: boolean): ArShape[] {
+/** A ring on the ground where the centre circle is aiming. */
+export function guideShapes(aim: V3 | null): ArShape[] {
   if (!aim) return [];
   const ring: V3[] = [];
   for (let i = 0; i <= 24; i++) {
     const a = (i / 24) * Math.PI * 2;
     ring.push([aim[0] + 0.12 * Math.cos(a), aim[1] + 0.005, aim[2] + 0.12 * Math.sin(a)]);
   }
-  const shapes: ArShape[] = [{ kind: "line", points: ring, color: OUTLINE, width: 0.02 }];
-  if (houseCorner) {
-    const [L, R] = r.ends;
-    shapes.push({ kind: "line", points: [L, aim, R], color: "#f2c94c", width: 0.015, dashed: true });
-  }
-  return shapes;
+  return [{ kind: "line", points: ring, color: OUTLINE, width: 0.02 }];
+}
+
+/**
+ * Pins where the rep set the room's points (green), kept on show while it is
+ * adjusted, so a room that doesn't start where they aimed is plain to see.
+ */
+export function pinShapes(points: V3[]): ArShape[] {
+  return points.map((p) => {
+    const ring: V3[] = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      ring.push([p[0] + 0.09 * Math.cos(a), p[1] + 0.006, p[2] + 0.09 * Math.sin(a)]);
+    }
+    return { kind: "line", points: ring, color: "#27ae60", width: 0.02 } as ArShape;
+  });
+}
+
+/** The ground points a room was set by: its two ends, and a corner room's corner. */
+export function roomPins(r: ArRoom): V3[] {
+  return r.kind === "corner" ? [r.ends[0], cornerWorld(r), r.ends[1]] : [...r.ends];
+}
+
+/** A corner room's near corner (where its two new walls meet), in world metres. */
+export function cornerWorld(r: ArRoom): V3 {
+  return roomToWorld(r, [0, 0, r.D]);
 }
 
 /** The room's frame: origin on the ground at the left end, x along, y up, z out. */
@@ -860,9 +909,21 @@ export function arDesignFrom(s: ArDesignSource): ArDesign | { issue: string } {
 
 /** The design's room on the ends the rep set (same ends, out and slide; the design's sizes). */
 export function designRoom(r: ArRoom, d: ArDesign): ArRoom {
-  if (r.kind === "corner" && d.kind === "corner") return withCornerDepth({ ...r, H: d.H }, d.D);
-  if (d.kind === "nook") return { ...r, kind: "nook", W: d.W, D: 0, H: d.H, slide: 0 };
-  return { ...r, kind: d.kind, W: d.W, D: d.D, H: d.H };
+  // The design keeps its own sizes, CENTRED between the ends the rep set
+  // (before, it started at the left end and ran past the right one when the
+  // two differed).
+  const span = groundFeet(r.ends[0], r.ends[1]);
+  if (r.kind === "corner" && d.kind === "corner") {
+    const [L, R] = r.ends;
+    const x = unit(flat(minus(R, L)));
+    const mid = scale(plus(L, R), 0.5);
+    const half = (Math.hypot(d.W, d.D) * FT) / 2;
+    const ends: [V3, V3] = [plus(mid, scale(x, -half)), plus(mid, scale(x, half))];
+    return { ...r, ends, W: d.W, D: d.D, H: d.H, slide: 0 };
+  }
+  const slide = (span - d.W) / 2;
+  if (d.kind === "nook") return { ...r, kind: "nook", W: d.W, D: 0, H: d.H, slide };
+  return { ...r, kind: d.kind, W: d.W, D: d.D, H: d.H, slide };
 }
 
 const GLASS = "#9cc9e6";

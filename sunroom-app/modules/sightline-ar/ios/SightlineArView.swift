@@ -303,9 +303,13 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
 
   // MARK: Aim
 
+  /// LiDAR (iPhone Pro, iPad Pro): an estimated plane is then measured depth.
+  private static let lidar = ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh)
+
   /// Where the centre of the screen meets the ground: a hit on a found plane
-  /// if there is one, else ARKit's estimate. The ray comes back too, so JS can
-  /// hold every later point on the first end's ground height.
+  /// if there is one, else ARKit's estimate, and (localHit) a hit on the plane
+  /// found right there. The ray comes back too, so JS can meet the main
+  /// ground's level when there is no local hit.
   func aim() -> [String: Any] {
     var result: [String: Any] = [:]
     let center = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -315,6 +319,20 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       if let hit = sceneView.session.raycast(query).first {
         result["hit"] = SightlineArView.array(hit.worldTransform.columns.3)
       }
+    }
+    // The plane found right where the circle is, not one found elsewhere and
+    // stretched to infinity: a table top or a step anywhere in the yard is hit
+    // first by the infinite query above, and from across the yard a little
+    // height error moves the point a long way (2026-12-10).
+    if let query = sceneView.raycastQuery(from: center, allowing: .existingPlaneGeometry, alignment: .horizontal),
+      let hit = sceneView.session.raycast(query).first {
+      result["localHit"] = SightlineArView.array(hit.worldTransform.columns.3)
+    } else if SightlineArView.lidar,
+      let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal),
+      let hit = sceneView.session.raycast(query).first {
+      // With LiDAR an estimated plane comes from measured depth: the surface
+      // itself, where it is.
+      result["localHit"] = SightlineArView.array(hit.worldTransform.columns.3)
     }
     if result["hit"] == nil,
       let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal) {
@@ -382,6 +400,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
 
     let aimed = aim()
     if let hit = aimed["hit"] { status["aim"] = hit }
+    if let local = aimed["localHit"] { status["localAim"] = local }
     if let o = aimed["origin"], let d = aimed["direction"] {
       status["rayOrigin"] = o
       status["rayDirection"] = d
