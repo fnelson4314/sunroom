@@ -287,6 +287,14 @@ const styles = StyleSheet.create({
   // Colour is never removed on a disabled control, only faded, so the control
   // keeps its identity and the layout does not shift.
   disabled: { opacity: 0.4 },
-  fill: { flex: 1 },
+  // GROW, never flex: 1 (2026-12-10). flex: 1 sizes from zero, and on iOS a
+  // flex: 1 button alone in a footer (a column that sizes to its content) got
+  // zero height: the footer shrank to its 37pt of padding and the button hung
+  // out under it, cut in half behind the home-bar strip, on every screen with
+  // a full-width bottom button. A browser sizes it to its content instead, so
+  // no browser screenshot ever showed it; Yoga (iOS's layout engine) run on
+  // the same tree reproduced the 37 exactly. Growing from the button's own
+  // size keeps it whole alone or in a row.
+  fill: { flexGrow: 1, flexShrink: 1 },
   iconButton: { alignItems: "center", justifyContent: "center" },
 });
