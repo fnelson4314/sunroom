@@ -32,6 +32,15 @@ import { useUsableWidth } from "@/hooks/useIsPhone";
  */
 // The screens that carry ExitToHome (app/_layout.tsx): their logo has to warn too.
 const FLOW_SCREENS = new Set(["camera", "configure", "preview", "generate", "editor", "quote"]);
+/**
+ * The flow screen a route is, for the bar. The AR measure screen is the photo
+ * step: it carries the step tabs and the photo step's tools (app/_layout.tsx
+ * flowTools("camera")). Counted as anything else it showed the wordmark from
+ * 760 wide as well as the tabs, and on an iPad in portrait (820) the Photos
+ * pill ran over the Definitions button (2026-12-10).
+ */
+const flowScreenOf = (name?: string): FlowScreen | null =>
+  name === "ar-capture" ? "camera" : name && FLOW_SCREENS.has(name) ? (name as FlowScreen) : null;
 
 export default function AppHeader({
   options,
@@ -49,9 +58,8 @@ export default function AppHeader({
   // Home asks for the wordmark at every width (`headerBrand`): it is the one
   // screen with nothing else in the bar to say whose app this is.
   const flow = useFlowBar();
-  const showMark =
-    !!options.headerBrand ||
-    (route && FLOW_SCREENS.has(route.name) ? flow.logo : width >= 760);
+  const flowScreen = flowScreenOf(route?.name);
+  const showMark = !!options.headerBrand || (flowScreen ? flow.logo : width >= 760);
 
   // An explicit `headerLeft` wins, including one that returns null (configure
   // and editor hide back on purpose). Only an UNSET one gets the default back.
@@ -84,8 +92,8 @@ export default function AppHeader({
       <View style={styles.row}>
         {left ? <View style={styles.left}>{left}</View> : null}
         {showMark ? (
-          route && FLOW_SCREENS.has(route.name) ? (
-            <FlowBrandMark screen={route.name as FlowScreen} divider={!!title} />
+          flowScreen ? (
+            <FlowBrandMark screen={flowScreen} divider={!!title} />
           ) : (
             // Home is already home; everywhere else the logo goes there, the
             // way it does on most sites (user, 2026-10-17).

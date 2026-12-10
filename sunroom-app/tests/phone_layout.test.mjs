@@ -52,7 +52,10 @@ assert.ok(/disabled=\{!isAdmin\}\s*onPress=\{\(\) => setRepPickerOpen\(true\)\}/
 
 // The logo goes home; on a flow screen through the SAME leave warning as Home.
 const header = read("./components/AppHeader.tsx");
-assert.ok(header.includes("useLeaveHome(screen)") && header.includes("FLOW_SCREENS.has(route.name)"), "flow logo warns before leaving");
+assert.ok(header.includes("useLeaveHome(screen)") && header.includes("<FlowBrandMark screen={flowScreen}"), "flow logo warns before leaving");
+// The AR measure screen is the photo step: the flow's logo width (not 760, or
+// on an iPad in portrait the Photos pill ran over Definitions) and its warning.
+assert.ok(/name === "ar-capture" \? "camera"/.test(header) && header.includes("flowScreen ? flow.logo"), "AR screen's bar is the photo step's");
 assert.ok(read("./components/ExitToHome.tsx").includes("const leave = useLeaveHome(screen);"), "Home button and logo share one leave");
 
 // Footers keep short labels on a phone instead of truncating.
