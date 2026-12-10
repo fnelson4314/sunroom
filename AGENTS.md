@@ -218,9 +218,13 @@ version is a fingerprint of the native project, the AR module's Swift
 included, so `npm run update` after a Swift change publishes to a runtime no
 installed build has. To get JS to an older build, publish with that build's
 Swift: `git checkout <build commit> -- modules/sightline-ar/ios`, `npm run
-update`, `git checkout HEAD -- modules/sightline-ar/ios` (check with
-`npx @expo/fingerprint fingerprint:generate --platform ios`). The JS must
-then only read what the old native side has (optional fields, as `localAim`).
+update`, `git checkout HEAD -- modules/sightline-ar/ios`. Check first that
+`npx @expo/fingerprint fingerprint:generate --platform ios` gives the same
+hash with the old Swift as it does at the build commit itself, computed the
+same way in the same checkout: the hash depends on the machine's node_modules
+(a worktree with node_modules symlinked gives another number), so compare,
+don't trust a number written down. The JS must then only read what the old
+native side has (optional fields, as `localAim`).
 
 ### QA PASS 2026-10-29: 17 bugs fixed, and the rules they leave behind
 
