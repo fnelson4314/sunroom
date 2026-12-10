@@ -80,7 +80,7 @@ assert.ok(!fire("click", body).stopped, "stopped watching: nothing blocked");
 
 // ── The wiring ────────────────────────────────────────────────────────────
 const layout = read("./app/_layout.tsx");
-assert.ok(/screenLayout=\{\(\{ children \}\) => \(\s*<View\s+style=\{\{ flex: 1 \}\}\s+\{\.\.\.\(\{ dataSet: \{ watchGuard: "1" \} \}/.test(layout),
+assert.ok(/screenLayout=\{\(\{ children(?:, route)? \}\) => \(\s*<View\s+style=\{\{ flex: 1 \}\}\s+\{\.\.\.\(\{ dataSet: \{ watchGuard: "1" \} \}/.test(layout),
   "every screen BODY is marked for the guard");
 // Native has no document listeners: the same body claims touches while read-only.
 assert.ok(/onStartShouldSetResponderCapture=\{Platform\.OS === "web" \? undefined : \(\) => watchReadOnly\(\)\}/.test(layout),

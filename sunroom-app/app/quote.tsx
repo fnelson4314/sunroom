@@ -25,7 +25,7 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import type { Option } from "@/hooks/useConfigureState";
 import { useConfigureState, PANEL_TYPE_FEATURE_MAP, isScreenRoomLine } from "@/hooks/useConfigureState";
 import { useAuth } from "@/contexts/Auth";
-import { useIsPhone } from "@/hooks/useIsPhone";
+import { useIsPhone, useUsableWidth } from "@/hooks/useIsPhone";
 import {
   getFullCatalog,
   getSession,
@@ -136,6 +136,9 @@ async function toBase64DataUri(uri: string): Promise<string> {
 
 export default function QuoteScreen() {
   const phone = useIsPhone();
+  // Short button labels below this: the full ones ran off an iPad mini in
+  // portrait (744 wide).
+  const narrow = useUsableWidth() < 900;
   const { sessionId, renderUrl, totalPrice, priceBreakdown } =
     useLocalSearchParams<{
       sessionId: string;
@@ -1705,12 +1708,14 @@ ${
         <View style={[styles.footerRow, phone && styles.footerRowPhone]}>
           <View style={[styles.footerGroup, phone && styles.footerGroupPhone]}>
             <Button
+              size={phone ? "sm" : undefined}
               label="Design"
               icon="arrow-left"
               variant="ghost"
               onPress={() => router.back()}
             />
             <Button
+              size={phone ? "sm" : undefined}
               label="New"
               icon="plus"
               variant="ghost"
@@ -1727,6 +1732,7 @@ ${
             {/* Needs the render. Native mails it (services/thankYouIO). */}
             {afterUrl && beforeUrl ? (
               <Button
+              size={phone ? "sm" : undefined}
                 label="Thank you"
                 icon="heart"
                 variant="secondary"
@@ -1734,14 +1740,15 @@ ${
                 loading={thanking}
               />
             ) : null}
-            <Button label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} />
+            <Button size={phone ? "sm" : undefined} label="Print" icon="printer" variant="secondary" onPress={handlePrint} loading={printing} disabled={exporting} />
             {/* Champion's own form, filled from this design. Beside Export PDF
                 because they are the two things the rep leaves behind, and one is
                 the proposal while the other is the contract. */}
             {/* Not in demo mode: it is Champion's own form, name and all. */}
             {!IS_DEMO && (
               <Button
-                label={phone ? "Contract" : "Export contract"}
+              size={phone ? "sm" : undefined}
+                label={narrow ? "Contract" : "Export contract"}
                 icon="file-text"
                 variant="secondary"
                 onPress={handleExportContract}
@@ -1750,7 +1757,8 @@ ${
               />
             )}
             <Button
-              label={phone ? "PDF" : "Export PDF"}
+              size={phone ? "sm" : undefined}
+              label={narrow ? "PDF" : "Export PDF"}
               icon="download"
               onPress={handleExportPDF}
               loading={exporting}
@@ -1817,6 +1825,10 @@ const styles = StyleSheet.create({
 
   header: {
     flexDirection: "row",
+    // The number and date drop under the wordmark when the sheet is narrow
+    // (iPad split screen, a small phone) rather than running off the edge.
+    flexWrap: "wrap",
+    rowGap: Space.sm,
     justifyContent: "space-between",
     alignItems: "flex-end",
     backgroundColor: Colors.chrome,
@@ -1848,7 +1860,7 @@ const styles = StyleSheet.create({
     color: "rgba(255,255,255,0.8)",
     marginTop: Space.md,
   },
-  metaRight: { alignItems: "flex-end", gap: 2 },
+  metaRight: { alignItems: "flex-end", gap: 2, marginLeft: "auto" },
   quoteNumber: {
     ...Numeric,
     fontSize: FontSize.callout,

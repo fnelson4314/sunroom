@@ -25,6 +25,7 @@ import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
 import { pickMagnifierSide, type Side } from "@/utils/magnifier";
 import { isArSupported } from "@/modules/sightline-ar";
+import { useIsPhone } from "@/hooks/useIsPhone";
 import { readPlumb, type Plumb } from "@/utils/photoPlumb";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
@@ -952,6 +953,7 @@ export default function CameraScreen() {
   const watch = useWatch();
   // Asked once: whether this build has the ARKit view and the device runs it.
   const [arSupported] = useState(isArSupported);
+  const phone = useIsPhone();
   const watchRow = watch && watch.id === draftId ? watch.row : null;
   const watchKey = watchRow
     ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
@@ -1376,9 +1378,40 @@ export default function CameraScreen() {
           </View>
         </CameraPane>
 
-        {/* A patio cover has no wall count to choose. */}
-        <View style={[styles.wallCountBar, isRoofOnly && styles.hidden]}>
-          <View style={styles.track}>
+        {/* WHAT ARE WE BUILDING, both questions together at the top (2026-12
+            phone pass): the roof, then the walls. Side by side when they fit,
+            stacked on a phone in portrait. They used to be split between the
+            top and a four-row footer that covered half the view on an iPhone.
+            A patio cover has no wall count to choose. */}
+        <View style={styles.wallCountBar}>
+          <View style={styles.buildTypeRow}>
+            {(
+              [
+                ["new_roof", "New Roof"],
+                ["under_existing", "Under Existing"],
+                ["roof_only", "Roof Only"],
+              ] as const
+            ).map(([bt, label]) => (
+              <TouchableOpacity
+                key={bt}
+                style={[
+                  styles.buildTypeBtn,
+                  buildType === bt && styles.buildTypeBtnActive,
+                ]}
+                onPress={() => setBuildType(bt)}
+              >
+                <Text
+                  style={[
+                    styles.buildTypeBtnText,
+                    buildType === bt && styles.buildTypeBtnTextActive,
+                  ]}
+                >
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <View style={[styles.track, isRoofOnly && styles.hidden]}>
           <Text style={styles.wallCountLabel}>Walls</Text>
           {([1, 2, 3] as WallCount[]).map((n) => (
             <TouchableOpacity
@@ -1435,56 +1468,7 @@ export default function CameraScreen() {
         </View>
 
         <View style={styles.cameraFooter}>
-          {/* AR CAPTURE (app/ar-capture.tsx) on an ARKit iPhone or iPad: the
-              room is measured in the yard and the points placed for the rep,
-              the roof's underside traced too under an existing roof. */}
-          {arSupported && (
-            <Button
-              label="Measure with AR"
-              icon="box"
-              size="lg"
-              onPress={() =>
-                router.replace({
-                  pathname: "/ar-capture",
-                  params: {
-                    draftId,
-                    preset_wall_count: String(wallCount),
-                    preset_wall_combo: wallCombo ?? "",
-                    preset_roof_style: isRoofOnly ? "roof_only" : isUnderExisting ? "under_existing" : "",
-                  },
-                })
-              }
-              style={{ alignSelf: "center" }}
-            />
-          )}
-          <View style={styles.buildTypeRow}>
-            {(
-              [
-                ["new_roof", "New Roof"],
-                ["under_existing", "Under Existing"],
-                ["roof_only", "Roof Only"],
-              ] as const
-            ).map(([bt, label]) => (
-              <TouchableOpacity
-                key={bt}
-                style={[
-                  styles.buildTypeBtn,
-                  buildType === bt && styles.buildTypeBtnActive,
-                ]}
-                onPress={() => setBuildType(bt)}
-              >
-                <Text
-                  style={[
-                    styles.buildTypeBtnText,
-                    buildType === bt && styles.buildTypeBtnTextActive,
-                  ]}
-                >
-                  {label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <Text style={styles.hint}>
+          <Text style={styles.hint} numberOfLines={2}>
             {needsRoofTrace
               ? "Under-Existing: capture the patio, then trace the existing roof edge"
               : wallCount === 1
@@ -1506,10 +1490,34 @@ export default function CameraScreen() {
             <Pressable style={styles.captureButton} onPress={takePhoto}>
               <View style={styles.captureInner} />
             </Pressable>
-            {/* Keeps the shutter centred whether or not there is a camera to
-                flip to — the slot is the same width either way. */}
+            {/* Keeps the shutter centred whatever is in it: the slot is the
+                same width either way. AR CAPTURE (app/ar-capture.tsx) on an
+                ARKit iPhone or iPad: the room is measured in the yard and the
+                points placed for the rep, the roof's underside traced too under
+                an existing roof. Where AR is offered it takes this slot from the
+                flip button: a house is never shot on the front camera. */}
             <View style={styles.uploadButton}>
-              {cameraCount > 1 && (
+              {arSupported ? (
+                <Pressable
+                  style={({ pressed }) => [styles.uploadPill, styles.arPill, pressed && styles.arPillPressed]}
+                  onPress={() =>
+                    router.replace({
+                      pathname: "/ar-capture",
+                      params: {
+                        draftId,
+                        preset_wall_count: String(wallCount),
+                        preset_wall_combo: wallCombo ?? "",
+                        preset_roof_style: isRoofOnly ? "roof_only" : isUnderExisting ? "under_existing" : "",
+                      },
+                    })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Measure with AR"
+                >
+                  <Icon name="box" size="sm" color="#fff" />
+                  <Text style={styles.uploadButtonText}>{phone ? "AR" : "Measure with AR"}</Text>
+                </Pressable>
+              ) : cameraCount > 1 && (
                 <Pressable
                   style={({ pressed }) => [
                     styles.flipButton,
@@ -2131,11 +2139,14 @@ const styles = StyleSheet.create({
   },
   wallCountBar: {
     position: "absolute",
-    top: 20,
+    top: 12,
     left: 0,
     right: 0,
-    alignItems: "center",
-    paddingHorizontal: 16,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+    paddingHorizontal: 12,
   },
   // ONE dark glass track per question (2026-10 redesign), with the picked
   // answer as a white segment. It used to be a row of separate outlined
@@ -2189,8 +2200,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.16)",
   },
   buildTypeBtn: {
-    minHeight: 46,
-    paddingHorizontal: 18,
+    minHeight: 44,
+    paddingHorizontal: 14,
     borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
@@ -2207,15 +2218,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    paddingBottom: 40,
-    paddingTop: 20,
+    // The home bar is ScreenFrame's job now: no extra room for it here.
+    paddingBottom: 16,
+    paddingTop: 12,
     alignItems: "center",
-    gap: 16,
+    gap: 10,
     backgroundColor: "rgba(6,16,34,0.55)",
   },
   hint: {
     color: "#fff",
-    fontSize: FontSize.callout,
+    fontSize: FontSize.small,
     textAlign: "center",
     paddingHorizontal: 24,
   },
@@ -2244,7 +2256,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#fff",
   },
   uploadButton: {
-    width: 112,
+    flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2270,6 +2282,8 @@ const styles = StyleSheet.create({
     borderRadius: 23,
     backgroundColor: "rgba(255,255,255,0.18)",
   },
+  arPill: { backgroundColor: Colors.primary },
+  arPillPressed: { opacity: 0.8 },
   addPhotosPill: {
     backgroundColor: "rgba(10,18,30,0.62)",
     borderWidth: 1,

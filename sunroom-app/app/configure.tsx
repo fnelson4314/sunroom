@@ -1519,10 +1519,14 @@ export default function ConfigureScreen() {
             left, the way forward on the right. It used to be three stacked
             full-width rows (TOTAL, Next, Save & exit), which read as a form's
             submit area rather than a running quote. */}
-        <View style={[styles.footerRow, screenW < 380 && styles.footerRowStack]}>
+        <View style={[styles.footerRow, compact && styles.footerRowCompact]}>
           <View style={styles.footerTotal}>
             <Text style={styles.footerTotalLabel}>Total</Text>
-            <Money hideKey="total" style={styles.footerTotalValue} text={`$${total.toLocaleString()}`} />
+            <Money
+              hideKey="total"
+              style={[styles.footerTotalValue, compact && styles.footerTotalValueCompact]}
+              text={`$${total.toLocaleString()}`}
+            />
           </View>
 
           <View style={styles.footerActions}>
@@ -1703,7 +1707,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: Space.lg,
   },
-  footerRowStack: { flexDirection: "column", alignItems: "stretch", gap: Space.md },
+  // A phone keeps the one row (it used to stack below 380 wide, three rows
+  // that took half an iPhone SE): a smaller total, a tighter gap.
+  footerRowCompact: { gap: Space.md },
+  footerTotalValueCompact: { fontSize: FontSize.heading, letterSpacing: -0.2 },
   footerTotal: { gap: 0 },
   footerTotalLabel: {
     fontSize: FontSize.caption,

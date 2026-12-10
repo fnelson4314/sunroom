@@ -1,4 +1,5 @@
 import AppHeader from "@/components/AppHeader";
+import ScreenFrame from "@/components/ScreenFrame";
 import { Stack } from "expo-router";
 
 // This group has a single screen (the home session list), so a Tabs navigator
@@ -7,6 +8,8 @@ import { Stack } from "expo-router";
 export default function TabLayout() {
   return (
     <Stack
+      // Home clears the home bar and the notch side like every other screen.
+      screenLayout={({ children, route }) => <ScreenFrame name={route.name}>{children}</ScreenFrame>}
       screenOptions={{
         header: (props) => <AppHeader {...props} />,
       }}

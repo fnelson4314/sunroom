@@ -65,7 +65,7 @@ assert.ok(/l\.includes\("insulated"\)/.test(hook), "insulated wall types would l
 
 // Things that must not appear in demo mode at all.
 const quote = read("app/quote.tsx");
-assert.ok(/\{!IS_DEMO && \(\s*<Button\s+label=\{phone \? "Contract" : "Export contract"\}/.test(quote), "contract button not gated");
+assert.ok(/\{!IS_DEMO && \(\s*<Button\s+(?:size=\{[^}]*\}\s+)?label=\{\w+ \? "Contract" : "Export contract"\}/.test(quote), "contract button not gated");
 assert.ok(/if \(IS_DEMO\) return;[\s\S]{0,160}?if \(!\(rebuiltTotal > 0\)\) return;/.test(quote),
   "quote would write a placeholder total onto a real row");
 const nav = read("components/FlowNav.tsx");

@@ -62,8 +62,11 @@ export default function EditorScreen() {
     useDesignSession();
   // Landscape iPad and up: the picture keeps the whole height and the actions
   // sit in a column beside it, instead of a panel eating the bottom half.
-  const { width: screenW } = useWindowDimensions();
-  const wide = screenW >= 1000;
+  const { width: screenW, height: screenH } = useWindowDimensions();
+  // Picture beside the panel only on a wide screen held sideways: an iPad Pro
+  // 13" in portrait is 1032 wide, and side by side there squeezed the render
+  // into a tall dark column.
+  const wide = screenW >= 1000 && screenW > screenH;
 
   useLayoutEffect(() => {
     navigation.setOptions({ headerTitle: () => <FlowNav current={3} /> });

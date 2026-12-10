@@ -4,6 +4,7 @@ import ExitToHome, { type FlowScreen } from "@/components/ExitToHome";
 import LivePresence from "@/components/LivePresence";
 import NotificationBell from "@/components/NotificationBell";
 import WatchBar from "@/components/WatchBar";
+import ScreenFrame from "@/components/ScreenFrame";
 import { PhotosButton } from "@/components/PhotosSheet";
 import { Colors } from "@/constants/Colors";
 import { AuthProvider, useAuth, useSignedIn } from "@/contexts/Auth";
@@ -15,7 +16,9 @@ import { installWebStyles } from "@/utils/webStyles";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
 import { useIsPhone } from "@/hooks/useIsPhone";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { fakeInsets } from "@/utils/devInsets";
 import { ActivityIndicator, AppState, Platform, View } from "react-native";
 import { watchReadOnly } from "@/services/watchMode";
 
@@ -74,7 +77,9 @@ function FlowTools({ screen }: { screen: FlowScreen }) {
 const flowTools = (screen: FlowScreen) => () => <FlowTools screen={screen} />;
 
 export default function RootLayout() {
-  return (
+  // Web layout checks only (utils/devInsets): null everywhere else.
+  const [fake] = useState(fakeInsets);
+  const app = (
     <AuthProvider>
       <AuthGate>
         <RootNavigator />
@@ -83,6 +88,11 @@ export default function RootLayout() {
           screen that opened it, since confirming is usually what navigates. */}
       <DialogHost />
     </AuthProvider>
+  );
+  return fake ? (
+    <SafeAreaInsetsContext.Provider value={fake}>{app}</SafeAreaInsetsContext.Provider>
+  ) : (
+    app
   );
 }
 
@@ -121,7 +131,7 @@ function RootNavigator() {
         // Every screen BODY is marked, so watch mode's read-only guard
         // (services/watchMode) can swallow presses there and nowhere else:
         // headers, dialogs and the chat stay usable.
-        screenLayout={({ children }) => (
+        screenLayout={({ children, route }) => (
           <View
             style={{ flex: 1 }}
             {...({ dataSet: { watchGuard: "1" } } as any)}
@@ -129,7 +139,11 @@ function RootNavigator() {
             // child while read-only. Start only, so native scrolling still works.
             onStartShouldSetResponderCapture={Platform.OS === "web" ? undefined : () => watchReadOnly()}
           >
-            {children}
+            {route.name === "(tabs)" || route.name === "ar-capture" || route.name === "login" ? (
+              children
+            ) : (
+              <ScreenFrame name={route.name}>{children}</ScreenFrame>
+            )}
           </View>
         )}
         screenOptions={{

@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Column } from "@/components/ui/Layout";
@@ -32,12 +33,14 @@ import {
 export default function LoginScreen() {
   const { signIn } = useAuth();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const wide = width >= 820;
   // The wordmark is sized to the panel it sits in: at 56px "CHAMPION" is
   // wider than the 44% panel on a portrait tablet and broke onto two lines.
   // About 5.6 ems of italic capitals, inside the panel's own padding.
-  const panelW = Math.min(560, width * 0.44) - Space.xxxl * 2;
-  const markSize = wide ? Math.max(32, Math.min(56, Math.floor(panelW / 5.6))) : undefined;
+  // An iPhone held sideways also gives up its notch side (insets.left).
+  const panelW = Math.min(560, width * 0.44) - Space.xxxl * 2 - insets.left;
+  const markSize = wide ? Math.max(24, Math.min(56, Math.floor(panelW / 5.6))) : undefined;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,7 +75,14 @@ export default function LoginScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <View style={[styles.split, wide && styles.splitWide]}>
-        <View style={[styles.brandPanel, wide && styles.brandPanelWide]}>
+        <View
+          style={[
+            styles.brandPanel,
+            wide && styles.brandPanelWide,
+            // Clear the status bar (and the notch side, held sideways).
+            { paddingTop: Space.xxxl + insets.top, paddingLeft: (wide ? Space.xxxl : Space.xl) + insets.left },
+          ]}
+        >
           {/* Press and hold: the hidden demo switch (utils/demoMode). */}
           <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
             <Text
@@ -97,7 +107,11 @@ export default function LoginScreen() {
 
         <ScrollView
           style={styles.formScroll}
-          contentContainerStyle={[styles.scroll, wide && styles.scrollWide]}
+          contentContainerStyle={[
+            styles.scroll,
+            wide && styles.scrollWide,
+            { paddingBottom: Space.xl + insets.bottom, paddingRight: insets.right },
+          ]}
           keyboardShouldPersistTaps="handled"
         >
           <Column style={styles.card}>

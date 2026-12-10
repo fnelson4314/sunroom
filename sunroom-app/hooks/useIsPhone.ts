@@ -1,4 +1,14 @@
 import { useWindowDimensions } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+/** The width the app can actually use: an iPhone held sideways loses its
+ *  notch side (and the same on the other side) to ScreenFrame, so a layout
+ *  chosen from the full window width overran what was left. */
+export function useUsableWidth() {
+  const { width } = useWindowDimensions();
+  const { left, right } = useSafeAreaInsets();
+  return width - left - right;
+}
 
 /** Below this width the app lays out for a PHONE (user, 2026-10-15: reps
  *  rarely use one, but it has to fit). The same 640 the flow tabs already
@@ -7,7 +17,7 @@ import { useWindowDimensions } from "react-native";
 export const PHONE_MAX = 640;
 
 export function useIsPhone() {
-  return useWindowDimensions().width < PHONE_MAX;
+  return useUsableWidth() < PHONE_MAX;
 }
 
 /** What fits in a FLOW screen's app bar (tabs, Examples, Definitions, Photos,
@@ -27,7 +37,7 @@ export function flowBar(width: number) {
   };
 }
 export function useFlowBar() {
-  return flowBar(useWindowDimensions().width);
+  return flowBar(useUsableWidth());
 }
 
 /** The 2D wall drawing's box on a phone, or undefined (the builders' own
@@ -36,6 +46,6 @@ export function useFlowBar() {
  *  680 wide on a phone, so it ran off both edges and dragged the width boxes
  *  and the hint text out of the card with it. */
 export function usePhoneCanvasBox(): { maxWidth?: number; maxHeight?: number } {
-  const { width } = useWindowDimensions();
+  const width = useUsableWidth();
   return width < PHONE_MAX ? { maxWidth: Math.max(200, width - 62), maxHeight: 360 } : {};
 }
