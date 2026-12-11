@@ -7,7 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Shadow, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
-import { useFlowBar } from "@/hooks/useIsPhone";
+import { useFlowBar, useTextWidth } from "@/hooks/useIsPhone";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -129,6 +129,9 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   // one tap away, without opening a menu. Four short words fit a tablet bar; a
   // phone keeps the menu.
   const { tabs: inline, slimTabs } = useFlowBar();
+  // A 320 phone at a larger text size: the ≡ goes (the ▾ already says menu)
+  // so "Photo & Points" fits beside the bell instead of ending in "…".
+  const bareTrigger = useTextWidth() < 300;
 
   const stateOf = (idx: number) => {
     const step = FLOW_STEPS[idx];
@@ -185,14 +188,14 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
           </View>
         ) : (
           <Pressable
-            style={({ pressed }) => [styles.trigger, pressed && styles.triggerPressed]}
+            style={({ pressed }) => [styles.trigger, bareTrigger && styles.triggerBare, pressed && styles.triggerPressed]}
             onPress={() => setOpen(true)}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel={`${currentLabel}. Go to another step`}
           >
-            <Icon name="menu" size="md" color={Colors.white} />
-            <Text style={styles.triggerText} numberOfLines={1}>
+            {!bareTrigger && <Icon name="menu" size="md" color={Colors.white} />}
+            <Text style={styles.triggerText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
               {currentLabel}
             </Text>
             <Icon name="chevron-down" size="sm" color={Colors.white} />
@@ -322,6 +325,10 @@ const styles = StyleSheet.create({
   trigger: {
     flexDirection: "row",
     alignItems: "center",
+    // Shrinks (the label ellipsizes) before it runs into the bell on a 320
+    // phone at a larger text size.
+    flexShrink: 1,
+    minWidth: 0,
     gap: Space.xs,
     paddingHorizontal: Space.sm,
     paddingVertical: Space.sm,
@@ -329,7 +336,9 @@ const styles = StyleSheet.create({
     maxWidth: 220,
   },
   triggerPressed: { backgroundColor: "rgba(255,255,255,0.10)" },
+  triggerBare: { paddingHorizontal: Space.xs },
   triggerText: {
+    flexShrink: 1,
     fontSize: FontSize.label,
     fontWeight: "600",
     color: Colors.white,

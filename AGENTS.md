@@ -8595,6 +8595,22 @@ screenshots each screen with the phone's edges painted red.
   (Delete went off the edge), the counter reads "0 of 6" under 300 text-width,
   and the segmented switch shrinks a word slightly before cutting it (iOS
   `adjustsFontSizeToFit`).
+- **Final pass fixes**: on a 320 phone at a larger size the configure total
+  wraps under Save & exit with the ghost buttons' own left padding (it sat on
+  the screen edge); home's search reads "Search designs" under 300
+  text-width; an archived card's Restore/Delete row is held to the card
+  (`cardActions` flexShrink + maxWidth 100%); the units stepper's − and + do not
+  scale (they clipped inside the 42-tall button on an iPad at the largest
+  size); the step menu's title shrinks with an ellipsis instead of running into
+  the bell, and under 300 text-width drops its ≡ (the ▾ says menu) and half its
+  padding, so "Photo & Points" still fits.
+- **A phone on its side, Photo & Points** (`app/camera.tsx` `short`, window
+  under 500 tall): the instruction card, the photo and the buttons stacked as
+  on a portrait screen left the photo about 110 pt tall on an iPhone 15 on its
+  side. Short screens get a slim card (no sketch, `InstructionBanner`
+  `compact`), a slim button bar (8 above and below) and a photo area from 66
+  to 74 from the edges: about 170 pt, the whole photo. The sweep does not flag
+  a small photo (nothing is cut off), so look at the landscape shots.
 - **The CHAMPION wordmark is a logo, not text** (`allowFontScaling={false}` in
   the app bar, on login and on the quote): at a larger size it read "CHAMP…".
 - **There is no global cap on text size.** React Native 0.81's Text is a

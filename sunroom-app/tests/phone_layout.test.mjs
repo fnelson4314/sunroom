@@ -97,5 +97,15 @@ assert.ok(/export function useFlowBar\(\) \{[\s\S]*?return flowBar\(useTextWidth
 assert.ok(read("./components/ui/OptionChip.tsx").includes('regular: { minWidth: "47%", maxWidth: "100%", flexGrow: 1 }'), "an option card is never wider than its row");
 for (const [f, re] of [["./components/AppHeader.tsx", /markText\} allowFontScaling=\{false\}/], ["./app/login.tsx", /allowFontScaling=\{false\}/], ["./app/quote.tsx", /styles\.company\} allowFontScaling=\{false\}/]])
   assert.ok(re.test(read(f)), `${f}: the wordmark is a logo, not text`);
+// The final pass: a phone on its side keeps the photo, the step title gives
+// way before the bell, an archived card's buttons stay on the card.
+const cam = read("./app/camera.tsx");
+assert.ok(cam.includes("const short = useWindowDimensions().height < 500;") && cam.includes("short && styles.photoAreaShort") && cam.includes("compact={short}") && cam.includes("reviewFooterShort: { paddingTop: Space.sm, paddingBottom: Space.sm }"), "photo step on a phone on its side: slim card and bar, taller photo");
+assert.ok(read("./components/camera/InstructionBanner.tsx").includes("if (compact) {"), "instruction card has a slim form");
+const flowNav = read("./components/FlowNav.tsx");
+assert.ok(flowNav.includes("const bareTrigger = useTextWidth() < 300;") && /trigger: \{[\s\S]*?flexShrink: 1,\s*minWidth: 0,/.test(flowNav), "step menu title shrinks before the bell");
+assert.ok(home.includes('cardActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2, flexShrink: 1, maxWidth: "100%" }'), "card buttons wrap inside the card");
+assert.ok(cfg.includes("gap: Space.sm, paddingLeft: Space.md }"), "wrapped total clears the screen edge");
+assert.ok((read("./components/configure/WallBuilder.tsx").match(/unitsBtnText\} allowFontScaling=\{false\}/g) ?? []).length === 4, "units stepper glyphs keep their size");
 
 console.log("phone layout: one breakpoint, drawing fits, menus carry what the bar cannot, iPhone edges clear");

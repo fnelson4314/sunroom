@@ -115,7 +115,7 @@ const layout = read("./app/_layout.tsx");
 assert.ok(/<LivePresence \/>/.test(layout) && /<NotificationBell \/>/.test(layout) && /<PhotosButton \/>/.test(layout));
 
 // ── Print all uses a SCREENSHOT of the camera screen (user, 2026-10-15) ────
-assert.ok(/ref=\{photoAreaRef\} style=\{styles\.photoArea\}/.test(camera),
+assert.ok(/ref=\{photoAreaRef\} style=\{\[?styles\.photoArea\b/.test(camera),
   "the screenshot is of the photo AND its overlay together");
 assert.ok(/shotOfCapture\(photoAreaRef\.current/.test(camera) && /queueCaptureShot\(shot/.test(camera));
 // Confirm must not WAIT for the screenshot (user, 2026-10-30: it read as a

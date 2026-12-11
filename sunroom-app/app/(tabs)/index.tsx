@@ -833,7 +833,7 @@ export default function HomeScreen() {
                 style={styles.searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder={wideList ? "Search by customer or draft name" : "Search customers or drafts"}
+                placeholder={wideList ? "Search by customer or draft name" : textW < 300 ? "Search designs" : "Search customers or drafts"}
                 placeholderTextColor={Colors.text.tertiary}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -1279,7 +1279,9 @@ const styles = StyleSheet.create({
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.status.complete },
   liveText: { fontSize: FontSize.caption, fontWeight: "700", color: Colors.status.complete },
   // Wraps rather than pushing Delete off a small phone at a larger text size.
-  cardActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2 },
+  // flexShrink + maxWidth: on its own line (a 320 phone at a larger text
+  // size) the row is held to the card, so Delete wraps under Restore.
+  cardActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2, flexShrink: 1, maxWidth: "100%" },
   quietBtn: { opacity: 0.85 },
   // Destructive, but secondary: it reads as an accent only once pressed, which
   // keeps the Reserved Red rule intact on a screen full of rows.

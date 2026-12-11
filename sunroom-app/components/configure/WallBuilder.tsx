@@ -2372,7 +2372,7 @@ export default function WallBuilder({
                     onWallUnitsChange(activeWall.id, activeWall.units - 1)
                   }
                 >
-                  <Text style={styles.unitsBtnText}>−</Text>
+                  <Text style={styles.unitsBtnText} allowFontScaling={false}>−</Text>
                 </TouchableOpacity>
                 <Text style={styles.unitsCount}>{activeWall.units}</Text>
                 <TouchableOpacity
@@ -2386,7 +2386,7 @@ export default function WallBuilder({
                     onWallUnitsChange(activeWall.id, activeWall.units + 1)
                   }
                 >
-                  <Text style={styles.unitsBtnText}>+</Text>
+                  <Text style={styles.unitsBtnText} allowFontScaling={false}>+</Text>
                 </TouchableOpacity>
               </View>
               {activeWall.units >= 12 && (
@@ -2618,7 +2618,7 @@ export default function WallBuilder({
                             })
                           }
                         >
-                          <Text style={styles.unitsBtnText}>−</Text>
+                          <Text style={styles.unitsBtnText} allowFontScaling={false}>−</Text>
                         </TouchableOpacity>
                         <Text style={styles.unitsCount}>
                           {effectiveGableConfig.count}
@@ -2633,7 +2633,7 @@ export default function WallBuilder({
                             })
                           }
                         >
-                          <Text style={styles.unitsBtnText}>+</Text>
+                          <Text style={styles.unitsBtnText} allowFontScaling={false}>+</Text>
                         </TouchableOpacity>
                       </>
                     );

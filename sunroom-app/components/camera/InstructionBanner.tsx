@@ -73,6 +73,9 @@ type Props = {
   // Required points are all placed and the optional corner-top slot is still
   // free — camera.tsx owns that decision (it reads the capture flag).
   cornerTopOpen: boolean;
+  /** A short screen (a phone on its side): one slim card, no sketch, so the
+   *  photo keeps the height. */
+  compact?: boolean;
   /** A small sketch of the capture with the next (or dragged) point marked.
    *  Omitted while tracing a roofline or a keep region. */
   sketch?: SketchState | null;
@@ -143,6 +146,7 @@ export default function InstructionBanner({
   wallCombo,
   cornerTopOpen,
   sketch,
+  compact,
 }: Props) {
   const { side, front } = wallLetters(wallCombo);
   const ends = cornerNames(wallCount, wallCombo);
@@ -184,6 +188,20 @@ export default function InstructionBanner({
     subLine = "Drag any point to adjust it";
   }
 
+  if (compact) {
+    return (
+      <View style={[styles.banner, styles.bannerCompact]} pointerEvents="none" accessibilityLiveRegion="polite">
+        <Text style={styles.mainText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+          {mainLine}
+        </Text>
+        {subLine && (
+          <Text style={[styles.subText, styles.subCompact]} numberOfLines={2} maxFontSizeMultiplier={1.3}>
+            {subLine}
+          </Text>
+        )}
+      </View>
+    );
+  }
   if (!sketch) {
     return (
       <View style={styles.banner} pointerEvents="none" accessibilityLiveRegion="polite">
@@ -217,6 +235,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
+  // Short screen: hugging the top, tighter padding (camera.tsx's photo area
+  // starts under it: photoAreaShort).
+  bannerCompact: { top: 6, paddingVertical: 6, paddingHorizontal: 12, gap: 2 },
+  subCompact: { fontSize: FontSize.small },
   // With the sketch: sketch on the left, the words beside it.
   bannerRow: { flexDirection: "row", gap: 14, paddingVertical: 8, paddingHorizontal: 14 },
   textCol: { flex: 1, gap: 2 },

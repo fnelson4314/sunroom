@@ -39,6 +39,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
@@ -978,6 +979,10 @@ export default function CameraScreen() {
   // "0 of 6 points" did not fit beside Retake on a 320 phone at a larger text
   // size; the instruction card above already says "Point 1 of 6".
   const shortCount = useTextWidth() < 300;
+  // A phone on its side (375-440 tall): the card, the photo and the buttons
+  // stacked as on a portrait screen left the photo about 110 pt tall. Short
+  // screens get a slim card and a slim button bar instead.
+  const short = useWindowDimensions().height < 500;
   const watchRow = watch && watch.id === draftId ? watch.row : null;
   const watchKey = watchRow
     ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
@@ -1636,7 +1641,7 @@ export default function CameraScreen() {
           (top) and footer (bottom). Previously both filled the whole screen and
           the footer covered the bottom of the photo, so the ground couldn't be
           tapped — points landed high and the structure floated. */}
-      <View ref={photoAreaRef} style={styles.photoArea}>
+      <View ref={photoAreaRef} style={[styles.photoArea, short && styles.photoAreaShort]}>
         <Image
           source={{ uri: photoUri! }}
           style={styles.photo}
@@ -1886,7 +1891,7 @@ export default function CameraScreen() {
       </View>
 
       {CAPTURE_ASSIST && (
-        <View style={styles.assistBar}>
+        <View style={[styles.assistBar, short && styles.assistBarShort]}>
           {outline?.issue ? (
             <View style={[styles.keepChip, styles.assistIssue]}>
               <Icon name="alert-triangle" size="sm" color="#ffd24a" />
@@ -1918,6 +1923,7 @@ export default function CameraScreen() {
         wallCount={wallCount}
         wallCombo={wallCombo}
         cornerTopOpen={allPlaced && points.length < maxPoints}
+        compact={short}
         sketch={
           !inTracePhase && !inKeepPhase
             ? { shape: wallCount, placed: points.length, total: maxPoints, active: dragIndex }
@@ -1928,7 +1934,7 @@ export default function CameraScreen() {
       {((canKeep && !inKeepPhase) || (readyToConfirm && !inKeepPhase)) && (
         // box-none: the bar spans the full width over the bottom of the
         // photo; only its pills take touches, so bottom points stay draggable.
-        <View style={styles.keepBar} pointerEvents="box-none">
+        <View style={[styles.keepBar, short && styles.keepBarShort]} pointerEvents="box-none">
           {readyToConfirm ? (
             // Optional extra photos once the main one is plotted (user,
             // 2026-10-15). A floating pill like Upload, NOT one of the footer
@@ -1971,7 +1977,7 @@ export default function CameraScreen() {
         </View>
       )}
 
-      <View style={styles.reviewFooter}>
+      <View style={[styles.reviewFooter, short && styles.reviewFooterShort]}>
         {inKeepPhase ? (
           <>
             <Pressable
@@ -2130,6 +2136,9 @@ const styles = StyleSheet.create({
   // bottom — is tappable. The photo + overlay fill this box; normalization keys
   // off the overlay's measured size, so the inset never distorts the mapping.
   photoArea: { position: "absolute", top: 92, left: 0, right: 0, bottom: 132 },
+  // Short screens (a phone on its side): under the slim card (top 6, two
+  // lines) and over the slim footer (8 + 54 + 8).
+  photoAreaShort: { top: 66, bottom: 74 },
   photo: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   // NOTHING IN THE OVERLAY IS SELECTABLE (user, 2026-09-18: the point numbers
   // highlighting on the iPad). Plotting a point is a long-press drag over text,
@@ -2362,6 +2371,7 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: "rgba(6,16,34,0.6)",
   },
+  reviewFooterShort: { paddingTop: Space.sm, paddingBottom: Space.sm },
   button: { flex: 1 },
   // Sits just above the footer, over the bottom of the photo: the keep chips
   // are only there once the capture is finished, so nothing is left to tap
@@ -2377,6 +2387,7 @@ const styles = StyleSheet.create({
     gap: Space.sm,
     paddingHorizontal: Space.lg,
   },
+  keepBarShort: { bottom: 80 },
   keepChip: {
     ...overCamera.chip,
     borderColor: KEEP_COLOR,
@@ -2398,6 +2409,7 @@ const styles = StyleSheet.create({
     gap: Space.sm,
     alignItems: "flex-start",
   },
+  assistBarShort: { bottom: 128 },
   // The outline on/off, as a switch: a dark chip like the rest of the controls
   // over the photo, the brand blue only when it is on.
   assistSwitch: {
