@@ -213,6 +213,43 @@ units' top and no header at the eave (`ArDesignWall.flatFt`).
 them in useConfigureState and here together (user, 2026-12-10, a thin band
 under the regular one over a door).
 
+**Tap to open, in the yard (2026-12-11).** `designParts` returns the
+drawing plus `motions`: each door leaf and operable sash is drawn as a `part`
+(fixed half and moving half apart, as scene.html cuts the fixed pane), and
+its motion is scene.html's: a slider's leaf slides 0.92 of its half (0.46 of
+the door), a window's sash 0.86 of its half, toward the fixed half; a swing
+door turns 1.45 rad on its hinge, entry and French in, storm and screen doors
+out, a French door's two leaves together (`ArDesignUnit.swing` / `pair`). The
+native view groups each part under a node it turns or slides in 0.52 s
+(`toggle`), and reports a tap as a ray (`onTap`); `pickMotion` finds the unit
+it lands on, through glass. `ar-design-preview.mjs --open` draws every unit
+opened. "Spin it" in AR is the rep walking round it.
+
+**AR progress is kept (2026-12-11, `services/arProgress.ts`).** The steps and
+points per design (local id and draft id) in AsyncStorage, and the place
+ARKit mapped as an ARWorldMap file in the native view (`saveWorldMap` /
+`loadWorldMap`, Application Support, out of backups, 3 weeks). Points only
+mean something in the world they were set in: each session has a frame id,
+new when it starts fresh, the saved one when `status.map` reports "found",
+and only points set in the saved map's frame are given back. The photo step
+offers "Pick up where I left off"; See it in the yard finds the place by
+itself and puts the design where the room was measured (`resumeYardRoom`).
+Never save the map while looking for one (`relocate`): it would save the
+half-found session over the good map.
+
+**Native features are asked for, not assumed.** Over-the-air JS reaches
+builds made before a native feature, so the module answers `features()`
+(`parts`, `tap`, `worldMap`) and `arHas()` gates every use; the wrapper
+leaves off props an older view doesn't have. A new native feature adds its
+name there.
+
+**Measured with AR, on the photo step.** A capture with `wall_corners._ar`
+opens with its points held: "Measured with AR. To change the room's size or
+height, change it on Configure." Moving one needs "Adjust points" first, and
+once moved the `_ar` block is dropped (the pose no longer matches the points).
+The points set how the drawing sits on the photo; the room's size comes from
+Configure (`ar_dims`), so moving them never resized anything.
+
 **AR corner (2-wall) placement holds the two ends.** While the rep aims the
 corner, `cornerRoomAimed` keeps the corner on the half circle through the two
 tapped ends (where the new walls meet square; drawn dashed,

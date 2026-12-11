@@ -17,6 +17,16 @@
 // (utils/arCapture.ts), so Configure, the backend and the renderer are
 // unchanged. The measured sizes go to Configure as ar_dims.
 //
+// Progress is kept as the rep goes (services/arProgress): the steps and points
+// here, and the place ARKit has mapped in the native view. Coming back to this
+// screen for the same design offers to pick up where they left off; "See it
+// in the yard" finds the place on its own and puts the design where the room
+// was measured, without setting the ends again. Builds made before
+// 2026-12-11 can't save a place, so they start fresh as before (arHas).
+//
+// In the yard, a tap on a door or an operable window opens it, as in the 3D
+// view (utils/arCapture designParts / pickMotion; the native view animates).
+//
 // Under an existing roof, after the room is placed the rep traces the roof's
 // underside wall by wall (each aim meets that wall's plane, extended upward),
 // which becomes the capture's _roofline. A one-wall nook is the opening's two
@@ -33,19 +43,35 @@ import { useDesignSession } from "@/contexts/DesignSession";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import {
   SightlineArView,
+  arHas,
+  deleteArWorldMap,
+  hasArWorldMap,
   hasLidar,
   isArSupported,
+  type ArRay,
   type SightlineArHandle,
   type ArStatus,
 } from "@/modules/sightline-ar";
 import { deleteSession } from "@/services/api";
+import {
+  clearArProgress,
+  loadArProgress,
+  newArFrame,
+  saveArProgress,
+  savedCapture,
+  savedYardRoom,
+  type ArSaved,
+} from "@/services/arProgress";
 import { startLiveSession } from "@/services/livePresence";
 import { reportError } from "@/services/observability";
 import { useWatch } from "@/services/watchMode";
 import {
   aimShapes,
+  designParts,
   designRoom,
-  designShapes,
+  pickMotion,
+  resumePhase,
+  resumeYardRoom,
   topLineWorld,
   topShapes,
   topTap,
@@ -72,6 +98,7 @@ import {
   withFrontAt,
   type ArKind,
   type ArRoom,
+  type ArMotion,
   type ArShape,
   type V3,
 } from "@/utils/arCapture";
@@ -79,7 +106,7 @@ import { notice } from "@/utils/confirm";
 import { useIsFocused } from "@react-navigation/native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useScreenBottom } from "@/components/ScreenFrame";
 
 type ShapeKey = "flat" | "corner" | "nook" | "roof";
@@ -92,7 +119,8 @@ type ShapeKey = "flat" | "corner" | "nook" | "roof";
 //             the front posts) will stand.
 // "end": one end set again from the adjust step (which: `reaim`), the rest of
 // the room kept.
-type Phase = "shape" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "shoot";
+// "relocate": a saved place loaded, waiting for ARKit to recognise it.
+type Phase = "shape" | "relocate" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "shoot";
 
 const SHAPES: {
   key: ShapeKey;
@@ -366,6 +394,7 @@ export default function ArCaptureScreen() {
   };
 
   const redoEnds = () => {
+    setPlacedFromSaved(false);
     setFirstEnd(null);
     setRoom(null);
     setTaps([]);
@@ -377,14 +406,16 @@ export default function ArCaptureScreen() {
   // The room (or design) only changes when the rep changes it: kept apart from
   // the aim, which moves with every status, so the native view isn't handed a
   // fresh copy of the whole design eight times a second.
+  // In the yard: the design, with what opens on a tap (its doors and sashes).
+  const yardParts = useMemo(() => (capRoom && design ? designParts(capRoom, design) : null), [capRoom, design]);
   const roomShapes = useMemo(() => {
     if (!capRoom) return [];
-    if (design) return designShapes(capRoom, design);
+    if (yardParts) return yardParts.shapes;
     // Green pins where the rep set the room's points stay on show.
     const outline = [...outlineShapes(capRoom), ...pinShapes(roomPins(capRoom))];
     // The traced roof line stays on show once it is there.
     return needsTop && !levelTop && taps.length ? [...outline, ...topShapes(capRoom, taps, -1, null)] : outline;
-  }, [capRoom, design, needsTop, levelTop, taps]);
+  }, [capRoom, yardParts, needsTop, levelTop, taps]);
   const topLayer: ArShape[] =
     phase === "top" && room ? [...outlineShapes(room), ...topShapes(room, taps, topWall, topAim)] : [];
   const aimLayer: ArShape[] = useMemo(() => {
@@ -458,6 +489,177 @@ export default function ArCaptureScreen() {
     });
   };
 
+  // ─── Progress (services/arProgress) ────────────────────────────────────────
+  const canSave = useMemo(() => supported && !watch && arHas("worldMap"), [supported, watch]);
+  const idsRef = useRef({ localId, draftId });
+  idsRef.current = { localId, draftId };
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const firstEndRef = useRef(firstEnd);
+  firstEndRef.current = firstEnd;
+  /** This session's world (see services/arProgress). */
+  const frame = useRef(newArFrame());
+  /** What was saved for this design when the screen opened. */
+  const [saved, setSaved] = useState<ArSaved | null>(null);
+  /** The photo step's "pick up where you left off" card. */
+  const [offer, setOffer] = useState(false);
+  const [searchSince, setSearchSince] = useState(0);
+  /** The yard view put the design where it was measured, by itself. */
+  const [placedFromSaved, setPlacedFromSaved] = useState(false);
+
+  const progressPatch = (): Partial<ArSaved> | null => {
+    const at = Date.now();
+    if (live) return room ? { yard: { frame: frame.current, at, room } } : null;
+    if (!firstEnd && !room) return null;
+    return { capture: { frame: frame.current, at, shape, existingRoof, combo, phase, firstEnd, room, taps, topWall } };
+  };
+  const saveProgress = () => {
+    const patch = progressPatch();
+    if (!canSave || !patch) return Promise.resolve(null);
+    return saveArProgress(idsRef.current, () => patch);
+  };
+  useEffect(() => {
+    if (!canSave || phase === "shape" || phase === "relocate" || phase === "ground") return;
+    const t = setTimeout(() => void saveProgress(), 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSave, phase, firstEnd, room, taps, topWall]);
+
+  // The place ARKit has mapped, saved at each step and when the app goes to
+  // the background. Never while looking for a saved place: that would save
+  // the half-found one over it.
+  const lastMapSave = useRef(0);
+  const saveMap = async (force = false) => {
+    if (!canSave || !arRef.current || phaseRef.current === "relocate" || phaseRef.current === "shape") return;
+    if (!force && Date.now() - lastMapSave.current < 4000) return;
+    lastMapSave.current = Date.now();
+    const f = frame.current;
+    try {
+      const rec = await saveProgress();
+      const key = rec?.map ?? (await saveArProgress(idsRef.current, () => ({})))?.map;
+      if (!key) return;
+      await arRef.current?.saveWorldMap(key);
+      await saveArProgress(idsRef.current, () => ({ mapFrame: f, mapAt: Date.now() }));
+    } catch {
+      // Nothing mapped yet: the next step tries again.
+    }
+  };
+  // The listener below outlives renders: it calls the latest saveMap, not
+  // the one from when it was added (that one saved the steps as they were
+  // then, over the ones set since).
+  const saveMapNow = useRef(saveMap);
+  saveMapNow.current = saveMap;
+  /** Before leaving: a moment for the map, then go regardless. */
+  const saveMapBriefly = () => Promise.race([saveMap(true), new Promise((r) => setTimeout(r, 1500))]);
+  useEffect(() => {
+    if ((firstEnd && phase === "ends") || (room && ["corner", "front", "adjust", "top", "shoot"].includes(phase))) {
+      void saveMap();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, !!firstEnd]);
+  const hasPoints = !!firstEnd || !!room;
+  useEffect(() => {
+    if (!canSave || !hasPoints) return;
+    const sub = AppState.addEventListener("change", (st) => {
+      if (st !== "active") void saveMapNow.current(true);
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canSave, hasPoints]);
+
+  /** Load the saved place and wait for ARKit to recognise it. */
+  const relocate = (s: ArSaved) => {
+    setPhase("relocate");
+    setSearchSince(Date.now());
+    arRef.current
+      ?.loadWorldMap(s.map)
+      .then((ok) => {
+        if (!ok) {
+          notice("The saved spot couldn't be opened. Set the points again.");
+          startFresh();
+        }
+      })
+      .catch(() => startFresh());
+  };
+  /** A new world: the saved place is let go of (it stays saved until this one is). */
+  const startFresh = () => {
+    frame.current = newArFrame();
+    void arRef.current?.reset().catch(() => {});
+    setFirstEnd(null);
+    setRoom(null);
+    setTaps([]);
+    setTopWall(0);
+    setPlacedFromSaved(false);
+    setPhase("ground");
+  };
+  useEffect(() => {
+    if (!canSave) return;
+    let gone = false;
+    void loadArProgress(idsRef.current).then((s) => {
+      if (gone || !s || !hasArWorldMap(s.map)) return;
+      setSaved(s);
+      if (live) {
+        // Straight to finding the place, unless the rep has started setting
+        // the ends meanwhile.
+        const untouched = (phaseRef.current === "ground" || phaseRef.current === "ends") && !firstEndRef.current;
+        if (untouched && design && resumeYardRoom(savedYardRoom(s), design)) relocate(s);
+      } else if (savedCapture(s)) {
+        setOffer(true);
+      }
+    });
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Found: the saved points are back where they were set.
+  useEffect(() => {
+    if (phase !== "relocate" || status?.map !== "found" || !saved) return;
+    frame.current = saved.mapFrame ?? frame.current;
+    if (live) {
+      const r = design ? resumeYardRoom(savedYardRoom(saved), design) : null;
+      if (!r) return startFresh();
+      setRoom(r);
+      setPlacedFromSaved(true);
+      setPhase("adjust");
+      return;
+    }
+    const c = savedCapture(saved);
+    if (!c) return startFresh();
+    setFirstEnd(c.firstEnd);
+    setRoom(c.room);
+    setTaps(c.taps ?? []);
+    setTopWall(c.topWall ?? 0);
+    side.current = 1;
+    setPhase(resumePhase(c.phase, !!c.room, !!c.firstEnd) as Phase);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, status?.map]);
+  const pickUp = () => {
+    const c = savedCapture(saved);
+    if (!c || !saved) return;
+    setShape(c.shape as ShapeKey);
+    setExistingRoof(c.existingRoof);
+    setCombo(c.combo);
+    setOffer(false);
+    relocate(saved);
+  };
+  const startNew = () => {
+    setOffer(false);
+    if (saved) deleteArWorldMap(saved.map);
+    setSaved(null);
+    void clearArProgress(idsRef.current);
+  };
+  const searchingLong = phase === "relocate" && searchSince > 0 && Date.now() - searchSince > 20000;
+
+  // ─── Doors and windows open on a tap (the yard) ────────────────────────────
+  const canOpen =
+    !!yardParts?.motions.length && arHas("tap") && (phase === "adjust" || phase === "shoot");
+  const openAt = (ray: ArRay) => {
+    if (!yardParts) return;
+    const unit = pickMotion(yardParts.motions, ray.origin, ray.direction);
+    if (unit) void arRef.current?.toggle(unit).catch(() => {});
+  };
+
   // ─── Shutter ───────────────────────────────────────────────────────────────
   const takePhoto = async () => {
     if (!room || !arRef.current || saving) return;
@@ -483,6 +685,7 @@ export default function ArCaptureScreen() {
         buildType: isRoofOnly ? "roof_only" : underExisting ? "under_existing" : "new_roof",
       });
       ensureLiveRow(photo.uri);
+      await saveMapBriefly();
       const configureParams = {
         box_x1: String(result.box.box_x1),
         box_y1: String(result.box.box_y1),
@@ -553,6 +756,8 @@ export default function ArCaptureScreen() {
     switch (phase) {
       case "shape":
         return "What are you building?";
+      case "relocate":
+        return live ? "Finding where you measured the room" : "Finding where you left off";
       case "ground":
         return groundFound
           ? "Ground found"
@@ -568,6 +773,9 @@ export default function ArCaptureScreen() {
           return firstEnd
             ? "Now aim at the other house wall, at the ground where the room's other new wall will meet it."
             : "Aim the circle at one house wall, at the ground where one of the room's new walls will meet it.";
+        return firstEnd
+          ? "Now aim at the other end, where the room meets the house."
+          : "Aim the circle at one end of the room, on the ground where it meets the house.";
       case "corner":
         return "Now aim at the ground where the two new walls will meet. The corner goes right where the circle is.";
       case "end":
@@ -578,9 +786,6 @@ export default function ArCaptureScreen() {
         return shape === "roof"
           ? "Now aim at the ground where the front posts will stand. The cover follows the circle."
           : "Now aim at the ground where the front wall will stand. The room follows the circle.";
-        return firstEnd
-          ? "Now aim at the other end, where the room meets the house."
-          : "Aim the circle at one end of the room, on the ground where it meets the house.";
       case "adjust":
         return live
           ? "This is the design, full size, where it will stand."
@@ -602,9 +807,43 @@ export default function ArCaptureScreen() {
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.instruction}>{instruction}</Text>
-      {hint && phase !== "shape" && <Text style={styles.warn}>{hint}</Text>}
+      {hint && phase !== "shape" && phase !== "relocate" && <Text style={styles.warn}>{hint}</Text>}
 
-      {phase === "shape" && (
+      {phase === "shape" && offer && saved && savedCapture(saved) && (
+        <View style={styles.resume}>
+          <Text style={styles.cardTitle}>Pick up where you left off?</Text>
+          <Text style={styles.cardSub}>{resumeLine(savedCapture(saved)!)}</Text>
+          <Button label="Pick up where I left off" icon="rotate-cw" size="lg" fill onPress={pickUp} />
+          <Button label="Start new" variant="secondary" onPress={startNew} />
+        </View>
+      )}
+
+      {phase === "relocate" && (
+        <>
+          <View style={styles.row}>
+            <Icon name="loader" size="md" color={Colors.text.tertiary} />
+            <Text style={styles.label}>Looking for the spot…</Text>
+          </View>
+          <Text style={styles.note}>
+            {live
+              ? "Stand where you measured the room and point at the same part of the house and yard, moving slowly. The design appears where the room was measured."
+              : "Stand where you were and point at the same part of the house and yard, moving slowly. Your points come back where you set them."}
+          </Text>
+          {searchingLong && (
+            <Text style={styles.warn}>
+              Still looking. It's harder when the light has changed a lot since (sun to shade, day to dusk). You can set the points again instead.
+            </Text>
+          )}
+          <Button
+            label={live ? "Set the ends instead" : "Set the points again"}
+            variant="secondary"
+            icon="rotate-ccw"
+            onPress={startFresh}
+          />
+        </>
+      )}
+
+      {phase === "shape" && !offer && (
         <>
           {SHAPES.map((s) => (
             <Pressable
@@ -729,10 +968,24 @@ export default function ArCaptureScreen() {
               {room.kind === "flat" && (
                 <Stepper label="Slide along the house" value={feetLabel(Math.abs(room.slide)) + (room.slide < 0 ? " left" : room.slide > 0 ? " right" : "")} onMinus={() => nudge("slide", -STEP)} onPlus={() => nudge("slide", STEP)} minusIcon="chevron-left" plusIcon="chevron-right" />
               )}
+              {placedFromSaved && (
+                <Text style={styles.note}>Put where you measured the room. To put it somewhere else, set the ends again.</Text>
+              )}
+              {canOpen && (
+                <Text style={styles.note}>Tap a door or window to open it. Walk around the room to see it from every side.</Text>
+              )}
               <Text style={styles.note}>
                 Sizes, colour, doors and roof come from Configure. To change them, go back and change them there.
               </Text>
-              <Button label="Done" icon="check" size="lg" fill onPress={() => router.back()} />
+              <Button
+                label="Done"
+                icon="check"
+                size="lg"
+                fill
+                onPress={() => {
+                  void saveMapBriefly().then(() => router.back());
+                }}
+              />
               <Button label="Retake the photo here" variant="secondary" icon="camera" onPress={() => setPhase("shoot")} />
               <Button label="Set the ends again" variant="secondary" icon="rotate-ccw" onPress={redoEnds} />
             </>
@@ -878,6 +1131,8 @@ export default function ArCaptureScreen() {
           active={focused && phase !== "shape"}
           showPlanes={phase === "ground" || phase === "ends" || placing}
           shapes={shapes}
+          motions={phase === "adjust" || phase === "shoot" ? yardParts?.motions ?? NO_MOTIONS : NO_MOTIONS}
+          onTap={canOpen ? openAt : undefined}
           onStatus={setStatus}
           onError={(e) => {
             if (e.code !== "unsupported") reportError(new Error(e.message), "ar-capture.session");
@@ -901,6 +1156,23 @@ export default function ArCaptureScreen() {
       {panel}
     </View>
   );
+}
+
+const NO_MOTIONS: ArMotion[] = [];
+
+/** "3 walls, room placed, saved 2 hours ago." */
+function resumeLine(c: { shape: string; room: unknown; at: number }): string {
+  const title = SHAPES.find((s) => s.key === c.shape)?.title ?? "The room";
+  const mins = Math.max(0, Math.round((Date.now() - c.at) / 60000));
+  const ago =
+    mins < 2
+      ? "just now"
+      : mins < 90
+        ? `${mins} minutes ago`
+        : mins < 36 * 60
+          ? `${Math.round(mins / 60)} hours ago`
+          : `${Math.round(mins / 1440)} days ago`;
+  return `${title}, ${c.room ? "room placed" : "first point set"}, saved ${ago}. Stand where you were and the points come back where you set them.`;
 }
 
 function Stepper(props: {
@@ -954,6 +1226,14 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   cardOn: { borderColor: Colors.primary, backgroundColor: Colors.primaryWash },
+  resume: {
+    gap: Space.sm,
+    padding: Space.md,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    backgroundColor: Colors.primaryWash,
+  },
   cardTitle: { fontSize: FontSize.body, fontWeight: "600", color: Colors.text.primary },
   cardSub: { fontSize: FontSize.small, color: Colors.text.secondary },
   row: { flexDirection: "row", alignItems: "center", gap: Space.sm },

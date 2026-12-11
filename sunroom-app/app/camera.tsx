@@ -257,6 +257,13 @@ function keepFromWallCorners(
   return Array.isArray(k) ? (k as number[][][]) : [];
 }
 
+// The `_ar` block an AR capture writes beside its points (utils/arCapture.ts
+// arCapture): what AR measured, kept on the capture while its points are.
+function arFromWallCorners(wc: Record<string, unknown> | null | undefined): unknown {
+  const a = wc?._ar;
+  return a && typeof a === "object" ? a : null;
+}
+
 function wallCountFromWallCorners(
   wc: Record<string, number[][]> | null | undefined,
 ): WallCount | null {
@@ -702,7 +709,18 @@ export default function CameraScreen() {
     pts: number[][];
     roofline: number[][];
     keep: number[][][];
+    /** The capture's `_ar` block when AR measured it (utils/arCapture). */
+    ar?: unknown;
   } | null>(null);
+  // MEASURED WITH AR (user, 2026-12-11): the points AR placed are the room's
+  // real corners projected through the camera that took the photo. They are
+  // shown as measured and stay put until the rep taps "Adjust points": the
+  // owner dragged the top points to make the room taller, which only skewed
+  // the drawing on the photo, because every size (height included) comes
+  // from Configure. Moving a point after that drops the `_ar` block.
+  const [arMeta, setArMeta] = useState<unknown>(null);
+  const [arUnlocked, setArUnlocked] = useState(false);
+  const arEdited = useRef(false);
 
   const params = useLocalSearchParams<{ draftId?: string }>();
   const {
@@ -759,6 +777,7 @@ export default function CameraScreen() {
   }, [navigation]);
 
   const resetCapture = () => {
+    setArMeta(null);
     setPoints([]);
     setRoofTrace([]);
     setTraceComplete(false);
@@ -826,6 +845,7 @@ export default function CameraScreen() {
             pts,
             roofline: rooflineForTrace(wc),
             keep: keepFromWallCorners(wc),
+            ar: arFromWallCorners(wc),
           });
       } catch (e) {
         console.warn("Could not read in-session points:", e);
@@ -861,6 +881,7 @@ export default function CameraScreen() {
             pts,
             roofline: rooflineForTrace(wc),
             keep: keepFromWallCorners(wc),
+            ar: arFromWallCorners(wc),
           });
             // The capture itself outranks the stored preset — they are two
             // records of the same fact and only one of them can be wrong.
@@ -993,7 +1014,7 @@ export default function CameraScreen() {
         seenCamOverride.current = meta.overrideAt ?? mark ?? null;
         const wc = meta.wall_corners ? (JSON.parse(meta.wall_corners) as Record<string, number[][]>) : null;
         const pts = pointsFromWallCorners(wc);
-        if (pts.length) setSavedCapture({ pts, roofline: rooflineForTrace(wc), keep: keepFromWallCorners(wc) });
+        if (pts.length) setSavedCapture({ pts, roofline: rooflineForTrace(wc), keep: keepFromWallCorners(wc), ar: arFromWallCorners(wc) });
         if (meta.wall_corners)
           setSessionCapture({ wallCorners: meta.wall_corners, wallCount, wallCombo, buildType });
       } catch {
@@ -1042,6 +1063,9 @@ export default function CameraScreen() {
       setTraceComplete(true);
     }
     setKeepRegions(savedCapture.keep.map((poly) => poly.map(place)));
+    setArMeta(savedCapture.ar ?? null);
+    setArUnlocked(false);
+    arEdited.current = false;
     setSavedCapture(null);
   }, [savedCapture, overlaySize, photoSize]);
 
@@ -1104,7 +1128,12 @@ export default function CameraScreen() {
   // standing there.
   const canKeep = isUnderExisting && readyToConfirm;
   const inKeepPhase = canKeep && keepDraft !== null;
-  const instructionMainLine = inKeepPhase
+  const arLocked = !!arMeta && !arUnlocked && !watch;
+  const instructionMainLine = arLocked && readyToConfirm && !inKeepPhase
+    ? "Measured with AR. To change the room's size or height, change it on Configure."
+    : arMeta && readyToConfirm && !inKeepPhase && !inTracePhase
+    ? "Moving a point changes how the drawing sits on the photo, not the room's size."
+    : inKeepPhase
     ? `Tap around the object to keep. ${keepDraft!.length} point${keepDraft!.length === 1 ? "" : "s"} added`
     : inTracePhase
     ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
@@ -1254,9 +1283,12 @@ export default function CameraScreen() {
             ]),
           )
       : [];
-    const cornersJson = JSON.stringify(
-      keepNorm.length ? { ...normalizedCorners, _keep: keepNorm } : normalizedCorners,
-    );
+    // AR's own record of the room stays while its points are untouched.
+    const cornersJson = JSON.stringify({
+      ...normalizedCorners,
+      ...(keepNorm.length ? { _keep: keepNorm } : {}),
+      ...(arMeta && !arEdited.current ? { _ar: arMeta } : {}),
+    });
 
     const nxs = allNormPts.map(([x]) => x);
     const nys = allNormPts.map(([, y]) => y);
@@ -1657,6 +1689,15 @@ export default function CameraScreen() {
                 }
               }
             }
+            // Measured with AR: the points hold until "Adjust points".
+            if (arLocked) {
+              if (points.some(near)) {
+                notice(
+                  "These points were measured with AR. To change the room's size or height, change it on Configure. To move them anyway, tap Adjust points.",
+                );
+              }
+              return;
+            }
             // A touch that lands ON a placed marker adjusts it, whatever phase
             // we are in. Checked FIRST so it always beats placing/tracing.
             if (!traceComplete) {
@@ -1729,10 +1770,12 @@ export default function CameraScreen() {
               return;
             }
             if (dragTrace !== null) {
+              arEdited.current = true;
               setRoofTrace((prev) => prev.map((p, i) => (i === dragTrace ? at : p)));
               return;
             }
             if (dragIndex === null) return;
+            arEdited.current = true;
             setPoints((prev) =>
               prev.map((p, i) => (i === dragIndex ? at : p)),
             );
@@ -1957,6 +2000,16 @@ export default function CameraScreen() {
           </>
         ) : (
         <>
+        {arLocked && readyToConfirm ? (
+          <Pressable
+            style={styles.secondaryButton}
+            onPress={() => setArUnlocked(true)}
+            accessibilityRole="button"
+            accessibilityHint="Lets you move the points AR placed"
+          >
+            <Text style={styles.secondaryButtonText}>Adjust points</Text>
+          </Pressable>
+        ) : (
         <Pressable
           style={styles.secondaryButton}
           onPress={() => {
@@ -1983,6 +2036,7 @@ export default function CameraScreen() {
                   : "Retake"}
           </Text>
         </Pressable>
+        )}
         {inTracePhase ? (
           <Button
             label={

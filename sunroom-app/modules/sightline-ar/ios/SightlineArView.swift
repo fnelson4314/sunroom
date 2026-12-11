@@ -8,11 +8,14 @@ import UIKit
 /// The live AR camera. Deliberately thin: it finds the ground, draws whatever
 /// shapes JS hands it (in ARKit world metres), answers "where is the centre of
 /// the screen aiming on the ground", and takes the photo with the exact camera
-/// pose and lens. Every decision about the room lives in utils/arCapture.ts,
-/// where it is tested without a device.
+/// pose and lens. It also opens the doors and windows JS says open, reports
+/// where a tap points, and saves and reloads the place it has mapped (an
+/// ARWorldMap) so a rep can pick up where they left off. Every decision about
+/// the room lives in utils/arCapture.ts, where it is tested without a device.
 class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   let onStatus = EventDispatcher()
   let onError = EventDispatcher()
+  let onTap = EventDispatcher()
 
   private let sceneView = ARSCNView(frame: .zero)
   private let shapesNode = SCNNode()
@@ -32,6 +35,28 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   private var lastStatusAt: TimeInterval = 0
   /// Recent camera poses, for "held steady".
   private var poses: [(t: TimeInterval, m: simd_float4x4)] = []
+
+  /// The moving parts (a door leaf, a window sash): `holder` turns or slides,
+  /// `inner` holds the part's shapes at their world places, offset so the
+  /// holder turns about the hinge.
+  private var partNodes: [String: (holder: SCNNode, inner: SCNNode)] = [:]
+  private var motions: [String: ArMotionRecord] = [:]
+  /// How open each unit is meant to be (0 shut, 1 open), kept when the shapes
+  /// are drawn again (the slide stepper) so an open door stays open.
+  private var openAmount: [String: Float] = [:]
+  /// Units on the move: a tap then is ignored, as in the 3D view.
+  private var moving: Set<String> = []
+  private lazy var tapRecognizer: UITapGestureRecognizer = {
+    let tap = UITapGestureRecognizer(target: self, action: #selector(SightlineArView.handleTap(_:)))
+    tap.cancelsTouchesInView = false
+    return tap
+  }()
+
+  /// "none", or after loadWorldMap "searching" until ARKit has recognised
+  /// the place, then "found": the world's coordinates are the saved ones.
+  private var mapState = "none"
+  private var sawRelocalizing = false
+  private var normalSinceLoad = 0
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -113,8 +138,86 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     planeNodes.removeAll()
     planeLock.unlock()
     poses.removeAll()
+    mapState = "none"
     sceneView.session.run(makeConfiguration(), options: [.resetTracking, .removeExistingAnchors])
     running = true
+  }
+
+  // MARK: Saved places (ARWorldMap)
+
+  /// Saves what ARKit has mapped of the place so far under `key`. Resolves
+  /// with the file's size and how well mapped it was.
+  func saveWorldMap(_ key: String, promise: Promise) {
+    guard running else {
+      promise.reject("E_NOT_RUNNING", "The camera isn't running")
+      return
+    }
+    let mapping = SightlineArView.mappingName(sceneView.session.currentFrame?.worldMappingStatus)
+    sceneView.session.getCurrentWorldMap { map, error in
+      guard let map else {
+        promise.reject("E_NO_MAP", error?.localizedDescription ?? "Nothing mapped yet")
+        return
+      }
+      DispatchQueue.global(qos: .utility).async {
+        do {
+          let data = try NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true)
+          guard let url = SightlineArMaps.url(key) else {
+            promise.reject("E_KEY", "No key to save the map under")
+            return
+          }
+          try data.write(to: url, options: .atomic)
+          SightlineArMaps.prune(keeping: url)
+          promise.resolve(["bytes": data.count, "mapping": mapping])
+        } catch {
+          promise.reject("E_SAVE", error.localizedDescription)
+        }
+      }
+    }
+  }
+
+  /// Runs the session on the map saved under `key`. ARKit then reports
+  /// relocalizing until the camera sees enough of the place it knows; from
+  /// then on the world's coordinates are the ones the saved points use.
+  func loadWorldMap(_ key: String, promise: Promise) {
+    guard ARWorldTrackingConfiguration.isSupported, let url = SightlineArMaps.url(key) else {
+      promise.resolve(false)
+      return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let data = try? Data(contentsOf: url),
+        let map = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: data)
+      else {
+        promise.resolve(false)
+        return
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else {
+          promise.resolve(false)
+          return
+        }
+        self.planeLock.lock()
+        self.planeNodes.removeAll()
+        self.planeLock.unlock()
+        self.poses.removeAll()
+        let config = self.makeConfiguration()
+        config.initialWorldMap = map
+        self.mapState = "searching"
+        self.sawRelocalizing = false
+        self.normalSinceLoad = 0
+        self.sceneView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
+        self.running = true
+        promise.resolve(true)
+      }
+    }
+  }
+
+  private static func mappingName(_ status: ARFrame.WorldMappingStatus?) -> String {
+    switch status {
+    case .some(.limited): return "limited"
+    case .some(.extending): return "extending"
+    case .some(.mapped): return "mapped"
+    default: return "notAvailable"
+    }
   }
 
   // MARK: Planes (the "grid on the lawn")
@@ -211,6 +314,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     for child in shapesNode.childNodes {
       child.removeFromParentNode()
     }
+    partNodes.removeAll()
     var all: [SIMD3<Float>] = []
     for shape in shapes {
       let points = shape.points.compactMap { p -> SIMD3<Float>? in
@@ -218,19 +322,118 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       }
       guard points.count >= 2 else { continue }
       all.append(contentsOf: points)
+      let parent = shape.part.isEmpty ? shapesNode : partNode(shape.part)
       let color = SightlineArView.color(shape.color)
       if shape.kind == "fill" {
         if let node = fillNode(points, color: color, opacity: shape.opacity, solid: shape.solid) {
-          shapesNode.addChildNode(node)
+          parent.addChildNode(node)
         }
       } else {
         for node in lineNodes(points, color: color, width: Float(shape.width), dashed: shape.dashed) {
-          shapesNode.addChildNode(node)
+          parent.addChildNode(node)
         }
       }
     }
+    // Drawn again with a door open: it stays open.
+    for part in partNodes.keys {
+      pose(part)
+    }
     SCNTransaction.commit()
     shapePoints = all
+  }
+
+  // MARK: Opening doors and windows (the 3D view's markSwing / markSlider)
+
+  private func partNode(_ part: String) -> SCNNode {
+    if let existing = partNodes[part] { return existing.inner }
+    let holder = SCNNode()
+    let inner = SCNNode()
+    holder.addChildNode(inner)
+    shapesNode.addChildNode(holder)
+    partNodes[part] = (holder, inner)
+    return inner
+  }
+
+  func setMotions(_ list: [ArMotionRecord]) {
+    var next: [String: ArMotionRecord] = [:]
+    for m in list where !m.part.isEmpty {
+      next[m.part] = m
+    }
+    motions = next
+    let units = Set(list.map { $0.unit })
+    openAmount = openAmount.filter { units.contains($0.key) }
+    SCNTransaction.begin()
+    SCNTransaction.disableActions = true
+    for part in partNodes.keys {
+      pose(part)
+    }
+    SCNTransaction.commit()
+  }
+
+  /// Places a part as open as its unit is meant to be: turned about world up
+  /// through its hinge, or slid. Inside an animating transaction this is the
+  /// animation's end.
+  private func pose(_ part: String) {
+    guard let nodes = partNodes[part] else { return }
+    guard let m = motions[part] else {
+      nodes.holder.simdTransform = matrix_identity_float4x4
+      nodes.inner.simdTransform = matrix_identity_float4x4
+      return
+    }
+    let k = openAmount[m.unit] ?? 0
+    let pivot = SightlineArView.vector(m.pivot)
+    let travel = SightlineArView.vector(m.travel)
+    nodes.inner.simdPosition = -pivot
+    nodes.holder.simdPosition = pivot + travel * k
+    nodes.holder.simdOrientation = simd_quatf(angle: Float(m.angle) * k, axis: SIMD3<Float>(0, 1, 0))
+  }
+
+  func toggle(_ unit: String) -> Bool {
+    guard !moving.contains(unit) else { return false }
+    let parts = motions.values.filter { $0.unit == unit }.map { $0.part }.filter { partNodes[$0] != nil }
+    guard !parts.isEmpty else { return false }
+    openAmount[unit] = (openAmount[unit] ?? 0) > 0.5 ? 0 : 1
+    moving.insert(unit)
+    SCNTransaction.begin()
+    // scene.html: SLIDE_MS 520, easeInOutQuad.
+    SCNTransaction.animationDuration = 0.52
+    SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    SCNTransaction.completionBlock = { [weak self] in
+      DispatchQueue.main.async { self?.moving.remove(unit) }
+    }
+    for part in parts {
+      pose(part)
+    }
+    SCNTransaction.commit()
+    return true
+  }
+
+  func setTappable(_ on: Bool) {
+    if on {
+      if tapRecognizer.view == nil { sceneView.addGestureRecognizer(tapRecognizer) }
+    } else if tapRecognizer.view != nil {
+      sceneView.removeGestureRecognizer(tapRecognizer)
+    }
+  }
+
+  /// Where a tap points: a ray from the camera through the tapped spot, in
+  /// world metres. JS finds what it lands on (utils/arCapture pickMotion).
+  @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+    guard gesture.state == .ended else { return }
+    let at = gesture.location(in: sceneView)
+    let near = sceneView.unprojectPoint(SCNVector3(Float(at.x), Float(at.y), 0))
+    let far = sceneView.unprojectPoint(SCNVector3(Float(at.x), Float(at.y), 1))
+    let origin = SIMD3<Float>(near.x, near.y, near.z)
+    let span = SIMD3<Float>(far.x, far.y, far.z) - origin
+    guard simd_length(span) > 0 else { return }
+    onTap([
+      "origin": SightlineArView.array(origin),
+      "direction": SightlineArView.array(simd_normalize(span)),
+    ])
+  }
+
+  private static func vector(_ v: [Double]) -> SIMD3<Float> {
+    return v.count >= 3 ? SIMD3<Float>(Float(v[0]), Float(v[1]), Float(v[2])) : SIMD3<Float>(0, 0, 0)
   }
 
   private func fillNode(_ points: [SIMD3<Float>], color: UIColor, opacity: Double, solid: Bool) -> SCNNode? {
@@ -368,6 +571,20 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     let now = frame.timestamp
     poses.append((now, frame.camera.transform))
     poses.removeAll { now - $0.t > 0.6 }
+    // Every frame, so a quick relocalize is not missed between statuses.
+    if mapState == "searching" {
+      switch frame.camera.trackingState {
+      case .limited(.relocalizing):
+        sawRelocalizing = true
+      case .normal:
+        normalSinceLoad += 1
+        // ARKit reports relocalizing until it knows the place; tracking that
+        // is normal after it (or for a good second straight) is on the map.
+        if sawRelocalizing || normalSinceLoad > 90 { mapState = "found" }
+      default:
+        break
+      }
+    }
     guard now - lastStatusAt > 0.12 else { return }
     lastStatusAt = now
 
@@ -422,6 +639,8 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
 
     status["inView"] = shapesInView(frame)
     status["steady"] = isSteady()
+    status["mapping"] = SightlineArView.mappingName(frame.worldMappingStatus)
+    status["map"] = mapState
     onStatus(status)
   }
 
@@ -597,5 +816,69 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
 
   private static func array(_ v: SIMD4<Float>) -> [Double] {
     return [Double(v.x), Double(v.y), Double(v.z)]
+  }
+}
+
+/// Saved places, one file per design: Application Support/sightline-ar/maps/
+/// <key>.arworldmap, kept out of backups (a map can run to tens of MB and is
+/// only good in that yard), and dropped after three weeks.
+enum SightlineArMaps {
+  private static let maxAge: TimeInterval = 21 * 24 * 3600
+  private static let maxCount = 24
+
+  private static func directory() -> URL? {
+    let fm = FileManager.default
+    guard let base = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    else { return nil }
+    var dir = base.appendingPathComponent("sightline-ar/maps", isDirectory: true)
+    do {
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try? dir.setResourceValues(values)
+    } catch {
+      return nil
+    }
+    return dir
+  }
+
+  /// The key as a file name: letters, digits, - and _ only.
+  static func url(_ key: String) -> URL? {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+    var name = ""
+    for scalar in key.unicodeScalars where allowed.contains(scalar) {
+      name.unicodeScalars.append(scalar)
+    }
+    name = String(name.prefix(96))
+    guard !name.isEmpty, let dir = directory() else { return nil }
+    return dir.appendingPathComponent(name + ".arworldmap")
+  }
+
+  static func exists(_ key: String) -> Bool {
+    guard let url = url(key) else { return false }
+    return FileManager.default.fileExists(atPath: url.path)
+  }
+
+  static func delete(_ key: String) {
+    guard let url = url(key) else { return }
+    try? FileManager.default.removeItem(at: url)
+  }
+
+  /// Drops maps older than three weeks, and the oldest past the last 24.
+  static func prune(keeping current: URL) {
+    let fm = FileManager.default
+    guard let dir = directory(),
+      let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
+    else { return }
+    let dated = files.map { url -> (URL, Date) in
+      let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+      return (url, date)
+    }.sorted { $0.1 > $1.1 }
+    let now = Date()
+    for (i, (url, date)) in dated.enumerated() where url != current {
+      if now.timeIntervalSince(date) > maxAge || i >= maxCount {
+        try? fm.removeItem(at: url)
+      }
+    }
   }
 }

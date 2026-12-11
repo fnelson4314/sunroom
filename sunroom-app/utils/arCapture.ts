@@ -510,7 +510,7 @@ export function roomWallsFt(r: ArRoom): V3[][] {
  * One thing for the native view to draw, in ARKit world metres.
  * fill: a flat convex polygon. line: a polyline (dashed = broken into dashes).
  */
-export type ArShape =
+export type ArShape = (
   | {
       kind: "fill";
       points: V3[];
@@ -519,7 +519,36 @@ export type ArShape =
       /** Opaque (a panel, the roof): the native view lets it hide what is behind it. */
       solid?: boolean;
     }
-  | { kind: "line"; points: V3[]; color: string; width: number; dashed?: boolean };
+  | { kind: "line"; points: V3[]; color: string; width: number; dashed?: boolean }
+) & {
+  /** Moves with this part when it opens (ArMotion.part). */
+  part?: string;
+};
+
+/**
+ * Something in the design that opens on a tap, as in the 3D view (scene.html
+ * markSwing / markSlider): a door leaf swings on its hinge, a sliding door's
+ * leaf or a window's sash slides over the fixed half. World metres.
+ */
+export type ArMotion = {
+  /** The shapes that move carry this as their `part`. */
+  part: string;
+  /** A tap anywhere on the unit opens all of its parts (a French door's two leaves). */
+  unit: string;
+  kind: "swing" | "slide";
+  /** swing: a point on the hinge's upright axis. */
+  pivot: V3;
+  /** swing: radians about world up (right-handed, as SceneKit turns), fully open. */
+  angle: number;
+  /** slide: the move when fully open. */
+  travel: V3;
+  /** The unit's opening, for finding what a tap landed on. */
+  hit: V3[];
+};
+
+/** 3D view: SLIDE_MS, and the 1.45 rad a hinged door swings (markSwing). */
+export const OPEN_MS = 520;
+export const SWING_RAD = 1.45;
 
 const OUTLINE = "#ffffff";
 const ACCENT = "#2f80ed";
@@ -966,6 +995,10 @@ export type ArDesignUnit = {
   slide: "left" | "right";
   /** A swing door (entry, storm, french) rather than a slider. */
   hinged: boolean;
+  /** Which way a swing door opens: entry and French in, storm and screen doors out (scene.html). */
+  swing?: "in" | "out";
+  /** A French door: two leaves hinged at the jambs, meeting in the middle. */
+  pair?: boolean;
 };
 
 /** One wall of the design, its units left to right as seen from the yard. */
@@ -1175,6 +1208,7 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
             solidKneewall: true,
             slide: "right",
             hinged: true,
+            swing: "out",
           } as ArDesignUnit;
         }),
       };
@@ -1199,7 +1233,8 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
           solidKneewall: w?.unitMaterials?.[i]?.kneewall !== "glass",
           slide: side,
           hinged: door && style !== "sliding",
-        };
+          ...(door && style !== "sliding" ? { swing: style === "storm" ? "out" : "in", pair: style === "french" } : null),
+        } as ArDesignUnit;
       }),
     };
   });
@@ -1234,6 +1269,27 @@ export function designRoom(r: ArRoom, d: ArDesign): ArRoom {
   const slide = (span - d.W) / 2;
   if (d.kind === "nook") return { ...r, kind: "nook", W: d.W, D: 0, H: d.H, slide };
   return { ...r, kind: d.kind, W: d.W, D: d.D, H: d.H, slide };
+}
+
+/**
+ * The design put back where a saved room stood (services/arProgress): centred
+ * where that room was along the house, so a measured room the rep slid or
+ * resized, or a design put in the yard before Configure changed its width,
+ * stays where it was. Null when the saved room is another kind of room (the
+ * design changed from three walls to two since).
+ */
+export function resumeYardRoom(r: ArRoom | null, d: ArDesign): ArRoom | null {
+  if (!r || r.kind !== d.kind) return null;
+  const dr = designRoom(r, d);
+  if (dr.kind === "corner") return dr;
+  return { ...dr, slide: r.slide + (r.W - d.W) / 2 };
+}
+
+/** The step to pick up at: one point being set again goes back to adjusting. */
+export function resumePhase(phase: string, hasRoom: boolean, hasFirstEnd: boolean): string {
+  if (!hasRoom) return hasFirstEnd ? "ends" : "ground";
+  if (phase === "end" || phase === "ends" || phase === "ground") return "adjust";
+  return ["corner", "front", "adjust", "top", "shoot"].includes(phase) ? phase : "adjust";
 }
 
 // ─── How the design looks: the 3D view's colours, drawn unlit ───────────────
@@ -1303,6 +1359,76 @@ const FASCIA_H = 0.35; // the white board under the eave
  * posts and beams, a deck, the floor, and a soft shadow on the ground.
  */
 export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
+  return designParts(r, d).shapes;
+}
+
+/** designShapes, and what opens on a tap (the doors and the windows' sashes). */
+export function designParts(r: ArRoom, d: ArDesign): { shapes: ArShape[]; motions: ArMotion[] } {
+  const motions: ArMotion[] = [];
+  const shapes = drawDesign(r, d, motions);
+  return { shapes, motions };
+}
+
+/**
+ * The unit a tap's ray lands on first (it passes through glass, as the 3D
+ * view's tap does), or null. World metres.
+ */
+export function pickMotion(motions: ArMotion[], origin: V3, dir: V3): string | null {
+  let best: { unit: string; t: number } | null = null;
+  const seen = new Set<string>();
+  for (const m of motions) {
+    if (seen.has(m.part)) continue;
+    seen.add(m.part);
+    const q = m.hit;
+    if (q.length < 3) continue;
+    const n = unit(cross(minus(q[1], q[0]), minus(q[3] ?? q[2], q[0])));
+    const den = dot(n, dir);
+    if (Math.abs(den) < 1e-6) continue;
+    const t = dot(n, minus(q[0], origin)) / den;
+    if (!(t > 0) || (best && t >= best.t)) continue;
+    const p: V3 = [origin[0] + dir[0] * t, origin[1] + dir[1] * t, origin[2] + dir[2] * t];
+    // Inside the quad: on the inner side of each edge.
+    let inside = true;
+    for (let i = 0; i < q.length && inside; i++) {
+      const a = q[i];
+      const b = q[(i + 1) % q.length];
+      const s = dot(cross(minus(b, a), minus(p, a)), n);
+      if (s < -1e-6) inside = false;
+    }
+    if (inside) best = { unit: m.unit, t };
+  }
+  return best?.unit ?? null;
+}
+
+/** Where a point on a part sits with its unit opened by `k` (0 shut, 1 open). */
+export function movePoint(m: ArMotion, k: number, p: V3): V3 {
+  if (m.kind === "slide") return [p[0] + m.travel[0] * k, p[1] + m.travel[1] * k, p[2] + m.travel[2] * k];
+  const a = m.angle * k;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const x = p[0] - m.pivot[0];
+  const z = p[2] - m.pivot[2];
+  return [m.pivot[0] + x * c + z * s, p[1], m.pivot[2] - x * s + z * c];
+}
+
+/** The 3D view's easing for a door or sash on the move (easeInOutQuad). */
+export function openEase(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+}
+
+/** The shapes with each unit in `open` opened by its amount (for tests, previews and the web stand-in). */
+export function openShapes(shapes: ArShape[], motions: ArMotion[], open: Record<string, number>): ArShape[] {
+  const byPart = new Map(motions.map((m) => [m.part, m]));
+  return shapes.map((sh) => {
+    const m = sh.part ? byPart.get(sh.part) : undefined;
+    const k = m ? open[m.unit] ?? 0 : 0;
+    if (!m || !k) return sh;
+    return { ...sh, points: sh.points.map((p) => movePoint(m, k, p)) };
+  });
+}
+
+function drawDesign(r: ArRoom, d: ArDesign, motions: ArMotion[]): ArShape[] {
   const room = designRoom(r, d);
   const E = d.deckFt;
   const w = (p: V3) => roomToWorld(room, [p[0], p[1] + E, p[2]]);
@@ -1314,6 +1440,9 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
   /** A fill; `toward` (room frame) shades it as a face looking that way. */
   // A fill at 0.95 or more is a solid thing (a panel, the roof, the deck):
   // marked so a build that knows lets it hide the members behind it.
+  /** The part being drawn: whatever is drawn meanwhile moves with it. */
+  let partNow: string | undefined;
+  const tag = () => (partNow ? { part: partNow } : null);
   const fill = (pts: V3[], color: string, opacity: number, toward?: V3, strength = 0.14) =>
     shapes.push({
       kind: "fill",
@@ -1321,11 +1450,26 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       color: toward ? shadeHex(color, faceNormal(pts, toward), strength) : color,
       opacity,
       ...(opacity >= 0.95 ? { solid: true } : null),
+      ...tag(),
     });
   const bar = (a: V3, b: V3, width: number, color = d.frame) =>
-    shapes.push({ kind: "line", points: [w(a), w(b)], color, width });
+    shapes.push({ kind: "line", points: [w(a), w(b)], color, width, ...tag() });
   const ring = (pts: V3[], width: number, color = d.frame) =>
-    shapes.push({ kind: "line", points: [...pts, pts[0]].map(w), color, width });
+    shapes.push({ kind: "line", points: [...pts, pts[0]].map(w), color, width, ...tag() });
+  /** Draw `draw` as one moving part. */
+  const asPart = (id: string, draw: () => void) => {
+    partNow = id;
+    try {
+      draw();
+    } finally {
+      partNow = undefined;
+    }
+  };
+  const minusW = (p: V3, q: V3): V3 => {
+    const a = w(p);
+    const b = w(q);
+    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  };
   const lerp = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const at = (p: V3, y: number): V3 => [p[0], y, p[2]];
   const UPWARD: V3 = [0, 1, 0];
@@ -1429,52 +1573,99 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
         else if (u.kind === "oper") {
           // A slider: two panes split by a meeting stile; the sliding half
           // carries its own sash and a pull (buildPanel's isOper).
+          // A tap slides the sash over the fixed half (markSlider: 0.86 of
+          // the sash), so each half has its own glass.
           const m = lerp(a, b, 0.5);
-          pane(a, b, K, top, "glass", out);
-          bar(at(m, K), at(m, top), MULL * 0.7);
           const [s0, s1] = u.slide === "left" ? [a, m] : [m, b];
-          const inset = 0.04 / FT;
-          const L0 = lerp(s0, s1, inset / (u.widthFt / 2));
-          const L1 = lerp(s1, s0, inset / (u.widthFt / 2));
-          ring([at(L0, top - inset), at(L1, top - inset), at(L1, K + inset), at(L0, K + inset)], SASH);
-          const pull = lerp(m, u.slide === "left" ? a : b, 0.12);
-          const py = K + (top - K) * 0.5;
-          bar(at(pull, py - 0.3), at(pull, py + 0.3), 0.022, HARDWARE);
+          const [f0, f1] = u.slide === "left" ? [m, b] : [a, m];
+          pane(f0, f1, K, top, "glass", out);
+          bar(at(m, K), at(m, top), MULL * 0.7);
+          const id = `${qi}.${ui}`;
+          asPart(id, () => {
+            pane(s0, s1, K, top, "glass", out);
+            const inset = 0.04 / FT;
+            const L0 = lerp(s0, s1, inset / (u.widthFt / 2));
+            const L1 = lerp(s1, s0, inset / (u.widthFt / 2));
+            ring([at(L0, top - inset), at(L1, top - inset), at(L1, K + inset), at(L0, K + inset)], SASH);
+            const pull = lerp(m, u.slide === "left" ? a : b, 0.12);
+            const py = K + (top - K) * 0.5;
+            bar(at(pull, py - 0.3), at(pull, py + 0.3), 0.022, HARDWARE);
+          });
+          motions.push({
+            part: id,
+            unit: id,
+            kind: "slide",
+            pivot: [0, 0, 0],
+            angle: 0,
+            travel: minusW(lerp(s0, f0, 0.86), s0),
+            hit: [at(a, top), at(b, top), at(b, K), at(a, K)].map(w),
+          });
         } else if (isDoor) {
           // The door fills the opening up to its transom, as in the 3D view:
           // no 6'8" cap with a band of its own under the transom.
           const doorTop = top;
           const leaf = u.kind === "screen_door" ? "screen" : "glass";
+          const id = `${qi}.${ui}`;
+          const hit = [at(a, doorTop), at(b, doorTop), b, a].map(w);
           if (u.hinged || u.kind === "screen_door") {
-            // A swing door: one leaf inside the opening, its handle on the latch side.
+            // A swing door: a leaf inside the opening (a French door, two
+            // meeting in the middle), its handle on the latch side. A tap
+            // swings it on its hinge, in or out as the 3D view does.
             const inset = 0.12 / u.widthFt;
             const l0 = lerp(a, b, inset);
             const l1 = lerp(b, a, inset);
-            pane(l0, l1, 0.15, doorTop - 0.12, leaf, out);
-            ring([at(l0, doorTop - 0.12), at(l1, doorTop - 0.12), at(l1, 0.15), at(l0, 0.15)], SASH * 1.4);
-            const h = lerp(u.slide === "left" ? l0 : l1, u.slide === "left" ? l1 : l0, 0.08);
-            if (u.kind === "screen_door") {
-              // A full-view screen door's one rail across the middle, the
-              // lever just above it (scene.html).
-              const mid = 0.15 + (doorTop - 0.27) * 0.5;
-              bar(at(l0, mid), at(l1, mid), SASH * 1.4);
-              const hy = mid + doorTop * 0.06;
-              bar(at(h, hy - 0.25), at(h, hy + 0.25), 0.028, HARDWARE);
-            } else {
-              const hy = doorTop * 0.48;
-              bar(at(h, hy - 0.3), at(h, hy + 0.3), 0.028, HARDWARE);
-            }
+            const swingOut = u.kind === "screen_door" || u.swing === "out";
+            const leaves: [V3, V3, boolean][] = u.pair
+              ? [
+                  [l0, lerp(l0, l1, 0.497), true],
+                  [lerp(l0, l1, 0.503), l1, false],
+                ]
+              : [[l0, l1, u.slide !== "left"]];
+            leaves.forEach(([x0, x1, hingeAtX0], k) => {
+              const part = u.pair ? `${id}.${k}` : id;
+              const hinge = hingeAtX0 ? x0 : x1;
+              const latch = hingeAtX0 ? x1 : x0;
+              asPart(part, () => {
+                pane(x0, x1, 0.15, doorTop - 0.12, leaf, out);
+                ring([at(x0, doorTop - 0.12), at(x1, doorTop - 0.12), at(x1, 0.15), at(x0, 0.15)], SASH * 1.4);
+                const h = lerp(latch, hinge, u.pair ? 0.12 : 0.08);
+                if (u.kind === "screen_door") {
+                  // A full-view screen door's one rail across the middle, the
+                  // lever just above it (scene.html).
+                  const mid = 0.15 + (doorTop - 0.27) * 0.5;
+                  bar(at(x0, mid), at(x1, mid), SASH * 1.4);
+                  const hy = mid + doorTop * 0.06;
+                  bar(at(h, hy - 0.25), at(h, hy + 0.25), 0.028, HARDWARE);
+                } else {
+                  const hy = doorTop * 0.48;
+                  bar(at(h, hy - 0.3), at(h, hy + 0.3), 0.028, HARDWARE);
+                }
+              });
+              // Turning about world up by +a moves the free edge along
+              // up x (latch - hinge); the sign sends it out or in.
+              const e = minusW(latch, hinge);
+              const want = minusW([hinge[0] + out[0] * (swingOut ? 1 : -1), hinge[1], hinge[2] + out[2] * (swingOut ? 1 : -1)], hinge);
+              const sign = e[2] * want[0] - e[0] * want[2] >= 0 ? 1 : -1;
+              motions.push({ part, unit: id, kind: "swing", pivot: w(at(hinge, 0)), angle: sign * SWING_RAD, travel: [0, 0, 0], hit });
+            });
           } else {
             // A slider: a fixed leaf and a moving one, meeting in the middle.
+            // A tap slides the moving leaf over the fixed one (markSlider:
+            // 0.46 of the opening), so each has its own glass.
             const m = lerp(a, b, 0.5);
-            pane(a, b, 0, doorTop, "glass", out);
-            bar(at(m, 0), at(m, doorTop), MULL * 0.8);
             const [s0, s1] = u.slide === "left" ? [a, m] : [m, b];
-            const i0 = lerp(s0, s1, 0.04);
-            const i1 = lerp(s1, s0, 0.04);
-            ring([at(i0, doorTop - 0.1), at(i1, doorTop - 0.1), at(i1, 0.1), at(i0, 0.1)], SASH * 1.2);
-            const h = lerp(m, u.slide === "left" ? a : b, 0.06);
-            bar(at(h, 3.0), at(h, 3.8), 0.028, HARDWARE);
+            const [f0, f1] = u.slide === "left" ? [m, b] : [a, m];
+            pane(f0, f1, 0, doorTop, "glass", out);
+            bar(at(m, 0), at(m, doorTop), MULL * 0.8);
+            asPart(id, () => {
+              pane(s0, s1, 0, doorTop, "glass", out);
+              const i0 = lerp(s0, s1, 0.04);
+              const i1 = lerp(s1, s0, 0.04);
+              ring([at(i0, doorTop - 0.1), at(i1, doorTop - 0.1), at(i1, 0.1), at(i0, 0.1)], SASH * 1.2);
+              const h = lerp(m, u.slide === "left" ? a : b, 0.06);
+              bar(at(h, 3.0), at(h, 3.8), 0.028, HARDWARE);
+            });
+            motions.push({ part: id, unit: id, kind: "slide", pivot: [0, 0, 0], angle: 0, travel: minusW(lerp(s0, f0, 0.92), s0), hit });
           }
           bar(a, b, 0.05, HARDWARE); // the dark threshold
         }

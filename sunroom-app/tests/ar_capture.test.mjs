@@ -502,6 +502,98 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
     const ss = A.designShapes(room, screenOf(h, t));
     assert.equal(railsIn(ss, 5.0, 6.95), 0, `${h}"/${t}": no rail between the screen door's mid rail and its 7 ft top`);
   }
+
+  // User, 2026-12-11: tap a door or an operable window in the yard and it
+  // opens, as in the 3D view (scene.html markSwing / markSlider).
+  {
+    const fr = A.arRoomFromEnds("nook", [0, 0, 0], [16 * FT, 0, 0], [8 * FT, 1.5, 30 * FT], { W: 16, D: 0, H: 8 });
+    const one = (types, extra = {}) => A.arDesignFrom({
+      ...src, numberOfWalls: 1, defaultKneewallHeightIn: "",
+      walls: [{ id: "B", widthIn: "192", heightIn: "96", units: types.length, panelTypes: types, ...extra }],
+    });
+    // Out to the yard, in world terms, for this room.
+    const outW = nrm(sub(A.roomToWorld(fr, [8, 0, 1]), A.roomToWorld(fr, [8, 0, 0])));
+    const center = (pts) => pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length, a[2] + p[2] / pts.length], [0, 0, 0]);
+    const partPts = (shapes, part) => shapes.filter((x) => x.part === part).flatMap((x) => x.points);
+    const opened = (d, unitId) => {
+      const { shapes, motions } = A.designParts(fr, d);
+      const ms = motions.filter((m) => m.unit === unitId);
+      const shut = Object.fromEntries(ms.map((m) => [m.part, center(partPts(shapes, m.part))]));
+      const open = A.openShapes(shapes, motions, { [unitId]: 1 });
+      return { shapes, motions, ms, shut, now: Object.fromEntries(ms.map((m) => [m.part, center(partPts(open, m.part))])) };
+    };
+    // Hinged doors: entry and French swing in, storm and screen doors out.
+    const swingOf = (style, types = ["fixed_glass", "door", "fixed_glass"]) =>
+      one(types, { unitWidths: ["", "36", ""], unitDoorStyles: types.map(() => style), unitHandleSides: types.map(() => "left") });
+    for (const [style, way] of [["entry", -1], ["storm", 1]]) {
+      const { ms, shut, now } = opened(swingOf(style), "0.1");
+      assert.equal(ms.length, 1, `${style}: one leaf`);
+      assert.equal(ms[0].kind, "swing");
+      assert.ok(Math.abs(Math.abs(ms[0].angle) - A.SWING_RAD) < 1e-9);
+      const moved = sub(now["0.1"], shut["0.1"]);
+      assert.ok(way * dot(moved, outW) > 0.3 * FT, `${style} swings ${way > 0 ? "out" : "in"}`);
+      assert.ok(Math.abs(moved[1]) < 1e-9, "on an upright hinge");
+    }
+    const french = opened(swingOf("french"), "0.1");
+    assert.equal(french.ms.length, 2, "a French door: two leaves, one tap");
+    for (const m of french.ms) assert.ok(dot(sub(french.now[m.part], french.shut[m.part]), outW) < -0.2 * FT, "both leaves swing in");
+    const gap = (o) => Math.abs(dot(sub(o.now["0.1.0"], o.now["0.1.1"]), nrm(sub(A.roomToWorld(fr, [1, 0, 0]), A.roomToWorld(fr, [0, 0, 0])))));
+    assert.ok(gap(french) > 2.2 * FT, "the leaves part to the jambs");
+    // The hinge stays put: the leaf's hinge-side corners do not move.
+    const { shapes: es, motions: em } = A.designParts(fr, swingOf("entry"));
+    const piv = em[0].pivot;
+    const leafPts = partPts(es, "0.1");
+    const nearHinge = leafPts.filter((p) => Math.hypot(p[0] - piv[0], p[2] - piv[2]) < 0.02);
+    assert.ok(nearHinge.length > 0 && A.openShapes(es, em, { "0.1": 1 }).filter((x) => x.part === "0.1").flatMap((x) => x.points)
+      .filter((p) => Math.hypot(p[0] - piv[0], p[2] - piv[2]) < 0.02).length === nearHinge.length, "the hinge edge stays on the hinge");
+    // A slider's leaf and an operable window's sash slide over the fixed half,
+    // toward it; the fixed half does not move.
+    const sl = opened(swingOf("sliding"), "0.1");
+    assert.equal(sl.ms[0].kind, "slide");
+    const alongW = (v) => dot(v, nrm(sub(A.roomToWorld(fr, [1, 0, 0]), A.roomToWorld(fr, [0, 0, 0]))));
+    assert.ok(Math.abs(-alongW(sub(sl.now["0.1"], sl.shut["0.1"])) / FT - 0.92 * 1.5) < 0.05, "a right-hand leaf slides left, most of a half");
+    const op = A.arDesignFrom({ ...src, numberOfWalls: 1, defaultKneewallHeightIn: "", walls: [{ id: "B", widthIn: "120", heightIn: "96", units: 2, panelTypes: ["oper_tk", "oper_tk"], unitSlideDirs: ["left", "right"] }] });
+    const { shapes: os2, motions: om } = A.designParts(fr, op);
+    assert.deepEqual(om.map((m) => [m.unit, m.kind]), [["0.0", "slide"], ["0.1", "slide"]]);
+    const sash = (u) => center(partPts(os2, u));
+    const sashOpen = (u) => center(partPts(A.openShapes(os2, om, { [u]: 1 }), u));
+    // "left": the sash is the left half and slides right, over the fixed one.
+    assert.ok(alongW(sub(sashOpen("0.0"), sash("0.0"))) > 0.8 * 2.5 * FT, "a left sash slides right");
+    assert.ok(alongW(sub(sashOpen("0.1"), sash("0.1"))) < -0.8 * 2.5 * FT, "a right sash slides left");
+    const fixedPts = os2.filter((x) => !x.part).flatMap((x) => x.points);
+    assert.deepEqual(A.openShapes(os2, om, { "0.0": 1, "0.1": 1 }).filter((x) => !x.part).flatMap((x) => x.points), fixedPts, "nothing else moves");
+    // Picture windows and walls do not open.
+    assert.equal(A.designParts(fr, one(["fixed_glass", "fixed_glass"])).motions.length, 0);
+    // A screen room's doors swing out.
+    const sc = A.designParts(fr, screenOf("96", 0));
+    const scDoors = sc.motions.filter((m) => m.unit.startsWith("1."));
+    assert.equal(scDoors.length, 2, "the screen door and the storm door");
+    const scShut = Object.fromEntries(scDoors.map((m) => [m.part, center(partPts(sc.shapes, m.part))]));
+    // Each screen-room wall's frame: B's out is its own normal.
+    for (const m of scDoors) {
+      const o = A.openShapes(sc.shapes, sc.motions, { [m.unit]: 1 });
+      const mv = sub(center(partPts(o, m.part)), scShut[m.part]);
+      const hit = m.hit;
+      const n = nrm(crs(sub(hit[1], hit[0]), sub(hit[3], hit[0])));
+      const outN = dot(n, sub(A.roomToWorld(fr, [8, 4, 30]), hit[0])) > 0 ? n : neg(n);
+      assert.ok(dot(mv, outN) > 0.3 * FT, `screen room door ${m.unit} swings out`);
+    }
+    // A tap's ray finds the unit it lands on, through glass, and nothing past the ends.
+    const eye = A.roomToWorld(fr, [8, 5, 20]);
+    const toward = (p) => nrm(sub(A.roomToWorld(fr, p), eye));
+    const unitsDesign = one(["oper_tk", "door", "fixed_glass"], { unitWidths: ["60", "36", ""], unitDoorStyles: ["sliding", "entry", "sliding"] });
+    const um = A.designParts(fr, unitsDesign).motions;
+    assert.equal(A.pickMotion(um, eye, toward([2.5, 4, 0])), "0.0", "the window");
+    assert.equal(A.pickMotion(um, eye, toward([6.5, 3, 0])), "0.1", "the door");
+    assert.equal(A.pickMotion(um, eye, toward([12, 4, 0])), null, "a picture window");
+    assert.equal(A.pickMotion(um, eye, toward([8, 12, 0])), null, "the sky");
+    assert.equal(A.pickMotion(um, eye, neg(toward([6.5, 3, 0]))), null, "behind the rep");
+    // easeInOutQuad, as scene.html.
+    assert.deepEqual([0, 0.25, 0.5, 1].map((t) => +A.openEase(t).toFixed(4)), [0, 0.125, 0.5, 1]);
+    // Every opening is drawn the same shut as before parts existed: a part is
+    // only a tag (the count of fills and lines on a plain door wall).
+    assert.ok(A.designShapes(fr, swingOf("entry")).filter((x) => x.part === "0.1").length >= 3, "the leaf, its frame and its handle move together");
+  }
 }
 
 // ── A one-wall nook: the opening's four corners, key "B" ─────────────────────

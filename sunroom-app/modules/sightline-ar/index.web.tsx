@@ -1,9 +1,9 @@
 // The web build has no ARKit: the app keeps the manual camera screen.
-import { forwardRef, useEffect, useImperativeHandle } from "react";
-import type { ArStatus, SightlineArHandle, SightlineArViewProps } from "./index";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type { ArFeature, ArStatus, SightlineArHandle, SightlineArViewProps } from "./index";
 import type { V3 } from "@/utils/arCapture";
 
-export type { ArAim, ArError, ArPhoto, ArStatus, SightlineArHandle, SightlineArViewProps } from "./index";
+export type { ArAim, ArError, ArFeature, ArPhoto, ArRay, ArStatus, SightlineArHandle, SightlineArViewProps } from "./index";
 
 // EXPO_PUBLIC_FAKE_AR=1 is for layout screenshots and walking the AR steps in
 // a browser only. Never set in a real build. It stands in a camera 1.5 m up,
@@ -12,6 +12,22 @@ export type { ArAim, ArError, ArPhoto, ArStatus, SightlineArHandle, SightlineArV
 const FAKE = process.env.EXPO_PUBLIC_FAKE_AR === "1";
 export const isArSupported = () => FAKE;
 export const hasLidar = () => false;
+export const arFeatures = (): ArFeature[] => (FAKE ? ["parts", "tap", "worldMap"] : []);
+export const arHas = (f: ArFeature) => arFeatures().includes(f);
+// Saved places: the key alone, in this tab's storage, so a resume can be
+// walked in a browser. A "found" comes 1.5 s after a load.
+const MAPS = "sightline.fakeArMaps";
+const savedMaps = (): string[] => {
+  try {
+    return JSON.parse(globalThis.localStorage?.getItem(MAPS) ?? "[]");
+  } catch {
+    return [];
+  }
+};
+export const hasArWorldMap = (key: string) => FAKE && savedMaps().includes(key);
+export const deleteArWorldMap = (key: string) => {
+  if (FAKE) globalThis.localStorage?.setItem(MAPS, JSON.stringify(savedMaps().filter((k) => k !== key)));
+};
 
 const EYE: V3 = [2, 1.5, 8];
 const aimNow = (): V3 => ((globalThis as any).__fakeAim as V3) ?? [2, 0, 3];
@@ -25,12 +41,25 @@ export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProp
   { active, onStatus },
   ref,
 ) {
+  const map = useRef<{ state: "none" | "searching" | "found"; at: number }>({ state: "none", at: 0 });
   useImperativeHandle(
     ref,
     () => ({
       aim: async () => ({ ...ray(aimNow()), hit: aimNow() }),
       capture: () => Promise.reject(new Error("No camera in a browser.")),
-      reset: async () => {},
+      reset: async () => {
+        map.current = { state: "none", at: 0 };
+      },
+      toggle: async () => true,
+      saveWorldMap: async (key: string) => {
+        if (!savedMaps().includes(key)) globalThis.localStorage?.setItem(MAPS, JSON.stringify([...savedMaps(), key]));
+        return { bytes: 1, mapping: "mapped" };
+      },
+      loadWorldMap: async (key: string) => {
+        if (!hasArWorldMap(key)) return false;
+        map.current = { state: "searching", at: Date.now() };
+        return true;
+      },
     }),
     [],
   );
@@ -51,7 +80,10 @@ export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProp
         rayDirection: r.direction,
         inView: true,
         steady: true,
+        mapping: "mapped",
+        map: map.current.state === "searching" && Date.now() - map.current.at > 1500 ? "found" : map.current.state,
       };
+      if (s.map === "found") map.current.state = "found";
       onStatus(s);
     }, 150);
     return () => clearInterval(t);

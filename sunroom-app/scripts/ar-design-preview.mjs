@@ -1,6 +1,6 @@
 // SEE THE AR "SEE IT IN THE YARD" DRAWING WITHOUT A DEVICE.
 //
-//   node scripts/ar-design-preview.mjs <outdir> [case,case] [--ref] [--fov 34]
+//   node scripts/ar-design-preview.mjs <outdir> [case,case] [--ref] [--open] [--fov 34]
 //
 // The browser stand-in for the AR view (EXPO_PUBLIC_FAKE_AR) draws nothing, so
 // this renders utils/arCapture.ts designShapes() the way
@@ -13,6 +13,9 @@
 // --ref also renders the 3D view (sunroom-backend/sunroom-3d/scene.html in
 // viewer mode, r128 from vendor-three.min.js) from the same two spots, in
 // <outdir>/<case>.ref.png, so the AR drawing can be matched to it.
+//
+// --open also draws every door and operable window opened, as a tap in the
+// yard opens it (designParts motions), in <outdir>/<case>.open.png.
 //
 // Needs Playwright's Chromium (preinstalled in cloud sessions).
 import { readFileSync, mkdirSync } from "node:fs";
@@ -32,7 +35,7 @@ const opt = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
 const positional = args.filter((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1] === "--fov"));
 const out = positional[0];
 if (!out) {
-  console.error("usage: node scripts/ar-design-preview.mjs <outdir> [case,case] [--ref] [--fov 34]");
+  console.error("usage: node scripts/ar-design-preview.mjs <outdir> [case,case] [--ref] [--open] [--fov 34]");
   process.exit(1);
 }
 const only = positional[1]?.split(",");
@@ -115,6 +118,12 @@ const CASES = {
       walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "108", unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm", "screen"] : ["screen", "door", "screen"], gableGlass: id === "B" ? null : { glassType: "screen" } })),
       kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: true, heightIn: "12" },
     } },
+  // Every kind of swing door, for --open: French (two leaves in), entry (in),
+  // storm (out) and a slider.
+  "swing-doors": { ...base, roofStyle: "studio", numberOfWalls: 3, mountHeight: "126",
+    walls: [wall("A", 144, ["oper_kneewall", "oper_kneewall"]),
+      wall("B", 240, ["door", "door", "door", "door"], { unitWidths: ["72", "36", "36", "72"], unitDoorStyles: ["french", "entry", "storm", "sliding"], unitHandleSides: ["right", "left", "right", "left"] }),
+      wall("C", 144, ["oper_kneewall", "oper_kneewall"])] },
   "deck-studio": { ...base, roofStyle: "studio", numberOfWalls: 3, mountHeight: "126", __deckFt: 3,
     walls: [wall("A", 144, OPER3, GG()), wall("B", 192, ["oper_tk", "door_t", "fixed_tk", "oper_tk"]), wall("C", 144, OPER3, GG())] },
 };
@@ -264,6 +273,13 @@ for (const [name, s] of Object.entries(CASES)) {
   await page.evaluate(([j, v, f]) => window.draw(j, v, f), [job, views, FOV]);
   await page.screenshot({ path: path.join(out, `${name}.png`) });
   console.log("drew", name, job.shapes.length, "shapes");
+  if (flag("--open")) {
+    const { shapes, motions } = A.designParts(room, d);
+    const all = Object.fromEntries(motions.map((m) => [m.unit, 1]));
+    await page.evaluate(([j, v, f]) => window.draw(j, v, f), [{ ...job, shapes: A.openShapes(shapes, motions, all) }, views, FOV]);
+    await page.screenshot({ path: path.join(out, `${name}.open.png`) });
+    console.log("opened", name, Object.keys(all).length, "units");
+  }
   if (!refPage) continue;
   const shots = [];
   for (const v of views) {
