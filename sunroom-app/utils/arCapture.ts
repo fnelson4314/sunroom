@@ -969,7 +969,16 @@ export type ArDesignUnit = {
 };
 
 /** One wall of the design, its units left to right as seen from the yard. */
-export type ArDesignWall = { id: "A" | "B" | "C"; units: ArDesignUnit[] };
+export type ArDesignWall = {
+  id: "A" | "B" | "C";
+  units: ArDesignUnit[];
+  /**
+   * A screen room's gable or wing coming down below the eave by this much on
+   * the wall that carries it (the room transom, screenGableFlatIn): the units
+   * stop that much lower and the gable is five-sided. 0 or absent = none.
+   */
+  flatFt?: number;
+};
 
 /**
  * What the AR view needs of a configured design. W, D, H as on ArRoom (the
@@ -1048,7 +1057,6 @@ export type ArDesignSource = {
 };
 
 const FRAME_HEX = { white: "#f2f2ee", tan: "#c9b48e", bronze: "#4b3a2b" } as const;
-const DOOR_FT = 6 + 8 / 12;
 
 /** Configure's panel types (PANEL_TYPE_FEATURE_MAP): what each one draws. */
 function unitFrom(pt: string): { kind: ArUnitKind; transom: boolean; kneewall: boolean } {
@@ -1135,9 +1143,24 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
       const n = Math.max(1, w?.unitTypes?.length || w?.unitWidths?.length || 1);
       const knee = sr.kneewall.enabled && (!sr.kneewall.walls || sr.kneewall.walls.includes(id)) ? num(sr.kneewall.heightIn, 36) / 12 : 0;
       const transom = sr.transom.enabled ? num(sr.transom.heightIn, 12) / 12 : 0;
+      // What sits over each unit, as Configure sends it to the 3D view
+      // (useConfigureState's screen wallData). On the wall that carries the
+      // gable or a wing, the room transom is eaten off the wall's top as that
+      // shape's flat base (screenGableFlatIn, at most half the wall); every
+      // other wall has it as a band in each unit. A door is always 7 ft
+      // (DOOR_MAX_IN), whatever the transom toggle says: what is left over it
+      // is its own auto transom. The yard view gave doors the room transom
+      // and then capped them at 6'8", so a door showed a thin band under the
+      // room's band (user, 2026-12-10). Inlined: this file imports nothing.
+      const carries = (id === "B" && s.roofStyle === "gable") || (id !== "B" && s.roofStyle === "studio");
+      const ownH = num(w?.heightIn, 0) / 12;
+      const flatFt = sr.transom.enabled && w?.gableGlass && carries ? Math.max(0, ownH > 0 ? Math.min(transom, ownH / 2) : transom) : 0;
+      const bandFt = flatFt > 0 ? 0 : transom;
+      const overDoorFt = Math.max(0, H - flatFt - 7);
       const ws = widths(sizeOf(id).W, n, w?.unitWidths ?? []);
       return {
         id,
+        flatFt,
         units: ws.map((widthFt, i) => {
           const type = w?.unitTypes?.[i] ?? "";
           // A storm door is a glass door in a screen wall (user, 2026-11-09).
@@ -1146,7 +1169,7 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
           return {
             widthFt,
             kind: storm ? "door" : door ? "screen_door" : "screen",
-            transomFt: transom,
+            transomFt: door ? overDoorFt : bandFt,
             transomSolid: false,
             kneewallFt: door ? 0 : knee,
             solidKneewall: true,
@@ -1360,8 +1383,12 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
     fill([at(a, y1), at(b, y1), at(b, s0), at(a, s0)], SHEEN, 0.14);
   };
   const glassOr = (): "glass" | "screen" => (d.screen ? "screen" : "glass");
+  /** How far a wall's gable or wing comes down below the eave. */
+  const flatOf = (qi: number) => Math.max(0, Math.min(d.walls[qi]?.flatFt ?? 0, H / 2));
   quads.forEach((q, qi) => {
     const wall = d.walls[qi];
+    // The units' height: the wall's, less the gable's flat base on its wall.
+    const Hw = H - flatOf(qi);
     const A0 = q[3];
     const B0 = q[2];
     const out = unit(cross(minus(B0, A0), UP));
@@ -1379,18 +1406,22 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       const a = lerp(A0, B0, t0);
       const b = lerp(A0, B0, t1);
       const isDoor = u.kind === "door" || u.kind === "screen_door";
-      const K = isDoor ? 0 : Math.min(u.kneewallFt, H * 0.6);
-      const T = Math.min(u.transomFt, H * 0.4);
-      const top = H - T;
+      // scene.html buildPanel: a door has no kneewall and runs up to its
+      // transom (or the header); a band that would leave less than 0.7 of the
+      // wall between kneewall and transom makes both a quarter of it.
+      let K = isDoor ? 0 : Math.min(u.kneewallFt, Hw * 0.6);
+      let T = Math.min(u.transomFt, Hw * (isDoor ? 0.6 : 0.4));
+      if (K > 0 && T > 0 && K + T > Hw * 0.7) K = T = Hw * 0.25;
+      const top = Hw - T;
       if (u.kind === "existing") {
-        fill([at(a, H), at(b, H), b, a], EXISTING, 0.6, out);
+        fill([at(a, Hw), at(b, Hw), b, a], EXISTING, 0.6, out);
       } else {
         if (K > 0) {
           pane(a, b, 0, K, u.solidKneewall ? "solid" : glassOr(), out);
           bar(at(a, K), at(b, K), RAIL);
         }
         if (T > 0) {
-          pane(a, b, top, H, u.transomSolid ? "solid" : glassOr(), out);
+          pane(a, b, top, Hw, u.transomSolid ? "solid" : glassOr(), out);
           bar(at(a, top), at(b, top), RAIL);
         }
         if (u.kind === "solid") pane(a, b, K, top, "solid", out);
@@ -1410,11 +1441,9 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
           const py = K + (top - K) * 0.5;
           bar(at(pull, py - 0.3), at(pull, py + 0.3), 0.022, HARDWARE);
         } else if (isDoor) {
-          const doorTop = Math.min(DOOR_FT, top);
-          if (top - doorTop > 0.3) {
-            pane(a, b, doorTop, top, glassOr(), out);
-            bar(at(a, doorTop), at(b, doorTop), RAIL);
-          }
+          // The door fills the opening up to its transom, as in the 3D view:
+          // no 6'8" cap with a band of its own under the transom.
+          const doorTop = top;
           const leaf = u.kind === "screen_door" ? "screen" : "glass";
           if (u.hinged || u.kind === "screen_door") {
             // A swing door: one leaf inside the opening, its handle on the latch side.
@@ -1424,7 +1453,17 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
             pane(l0, l1, 0.15, doorTop - 0.12, leaf, out);
             ring([at(l0, doorTop - 0.12), at(l1, doorTop - 0.12), at(l1, 0.15), at(l0, 0.15)], SASH * 1.4);
             const h = lerp(u.slide === "left" ? l0 : l1, u.slide === "left" ? l1 : l0, 0.08);
-            bar(at(h, 3.0), at(h, 3.6), 0.028, HARDWARE);
+            if (u.kind === "screen_door") {
+              // A full-view screen door's one rail across the middle, the
+              // lever just above it (scene.html).
+              const mid = 0.15 + (doorTop - 0.27) * 0.5;
+              bar(at(l0, mid), at(l1, mid), SASH * 1.4);
+              const hy = mid + doorTop * 0.06;
+              bar(at(h, hy - 0.25), at(h, hy + 0.25), 0.028, HARDWARE);
+            } else {
+              const hy = doorTop * 0.48;
+              bar(at(h, hy - 0.3), at(h, hy + 0.3), 0.028, HARDWARE);
+            }
           } else {
             // A slider: a fixed leaf and a moving one, meeting in the middle.
             const m = lerp(a, b, 0.5);
@@ -1441,7 +1480,7 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
         }
       }
       if (ui < units.length - 1) {
-        bar(b, at(b, H), MULL);
+        bar(b, at(b, Hw), MULL);
         ts.push(t1);
       }
     });
@@ -1454,7 +1493,9 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
     const sr = SILL / 2 / FT;
     bar(A0, at(A0, H), POST);
     bar(B0, at(B0, H), POST);
-    bar(at(A0, H - hr), at(B0, H - hr), HEAD);
+    // No header under a gable that comes down past the eave: its own rail,
+    // at the units' top, is the frame there (scene.html: head 0).
+    if (Hw === H) bar(at(A0, H - hr), at(B0, H - hr), HEAD);
     bar(at(A0, sr), at(B0, sr), SILL);
   });
 
@@ -1502,9 +1543,22 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       }
     }
   };
-  /** The triangle (or pentagon) closing the roof over a wall: glass, solid, mesh or open. */
-  const closer = (pts: V3[], out: V3) => {
+  /**
+   * The triangle (or pentagon) closing the roof over a wall: glass, solid, mesh
+   * or open. `flat`: a screen room's gable or wing comes down that far below
+   * the eave on its wall (scene.html buildGable's flatH): its edge along the
+   * eave drops to the units' top, so the rail is there and none at the eave.
+   */
+  const closer = (tri: V3[], out: V3, flat = 0) => {
     if (d.gableFill === "none") return;
+    const pts: V3[] = [];
+    tri.forEach((p, i) => {
+      pts.push(p);
+      const n = tri[(i + 1) % tri.length];
+      if (flat > 0 && Math.abs(p[1] - H) < 1e-9 && Math.abs(n[1] - H) < 1e-9) {
+        pts.push([p[0], H - flat, p[2]], [n[0], H - flat, n[2]]);
+      }
+    });
     if (d.gableFill === "solid") fill(pts, PANEL, 0.96, out);
     else if (d.gableFill === "screen") fill(pts, MESH, 0.5, out, 0.1);
     else fill(pts, GLASS, 0.45, out, 0.12);
@@ -1517,6 +1571,7 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
    */
   const dividers = (wallIndex: number, roofY: (p: V3) => number, skipMiddle = false) => {
     const j = joints[wallIndex];
+    const y0 = H - flatOf(wallIndex);
     if (!j || d.gableFill === "none") return;
     const n = Math.max(1, Math.floor(d.gablePanes ?? 1));
     const ts = n - 1 === j.ts.length ? j.ts : Array.from({ length: n - 1 }, (_, i) => (i + 1) / n);
@@ -1524,7 +1579,7 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       if (skipMiddle && Math.abs(t - 0.5) < 0.01) continue;
       const p = lerp(j.a, j.b, t);
       const y = roofY(p);
-      if (y - H > 0.4) bar(at(p, H), at(p, y), MULL * 0.8);
+      if (y - H > 0.4) bar(at(p, y0), at(p, y), MULL * 0.8);
     }
   };
   const sideOh = d.roofOnly ? OH : SIDE_OH;
@@ -1545,10 +1600,10 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
     if (d.roofOnly) bar([0, y(0) - 0.25, 0], [W, y(0) - 0.25, 0], 0.15); // the ledger on the house
     else {
       const roofY = (p: V3) => y(p[2]);
-      closer([[0, H, 0], [0, y(0), 0], [0, H, D]], [-1, 0, 0]);
+      closer([[0, H, 0], [0, y(0), 0], [0, H, D]], [-1, 0, 0], flatOf(0));
       dividers(0, roofY);
       if (!corner) {
-        closer([[W, H, D], [W, y(0), 0], [W, H, 0]], [1, 0, 0]);
+        closer([[W, H, D], [W, y(0), 0], [W, H, 0]], [1, 0, 0], flatOf(2));
         dividers(2, roofY);
       }
     }
@@ -1564,7 +1619,7 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       [2, 3],
       { 2: fasciaSide(rise), 3: FASCIA_H },
     );
-    closer([[0, H, D], [W, H, D], [W, y(W), D]], [0, 0, 1]);
+    closer([[0, H, D], [W, H, D], [W, y(W), D]], [0, 0, 1], flatOf(1));
     dividers(1, (p) => y(p[0]));
   } else if (!bc) {
     // A gable with its end over the front wall, the ridge running out from
@@ -1586,8 +1641,8 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
       return H + (rise * (x - e)) / (W / 2 - e);
     };
     const gable: V3[] = [[0, H, D], [0, under(0), D], [W / 2, P, D], [W, under(W), D], [W, H, D]];
-    closer(gable, [0, 0, 1]);
-    if (d.gableFill !== "none" || d.roofOnly) bar([W / 2, H, D], [W / 2, P, D], d.roofOnly ? 0.11 : MULL * 1.2); // the king post
+    closer(gable, [0, 0, 1], flatOf(1));
+    if (d.gableFill !== "none" || d.roofOnly) bar([W / 2, H - flatOf(1), D], [W / 2, P, D], d.roofOnly ? 0.11 : MULL * 1.2); // the king post
     if (!d.roofOnly) dividers(1, (p) => under(p[0]), true);
   } else {
     // B+C: the gable end over wall B (the left side), the ridge along x at
@@ -1602,8 +1657,8 @@ export function designShapes(r: ArRoom, d: ArDesign): ArShape[] {
     roofPanel([[xL, P, zr], [W, P, zr], [W, H, 0], [xL, H, 0]], [3], { 3: 0.3 });
     roofPanel([[xL, P, zr], [W, P, zr], [W, yF, zF], [xL, yF, zF]], [2, 3], { 2: FASCIA_H, 3: 0.3 });
     const under = (z: number) => P - s * Math.abs(z - zr);
-    closer([[0, H, 0], [0, P, zr], [0, H, D]], [-1, 0, 0]);
-    if (d.gableFill !== "none") bar([0, H, zr], [0, P, zr], MULL * 1.2);
+    closer([[0, H, 0], [0, P, zr], [0, H, D]], [-1, 0, 0], flatOf(0));
+    if (d.gableFill !== "none") bar([0, H - flatOf(0), zr], [0, P, zr], MULL * 1.2);
     dividers(0, (p) => under(p[2]), true);
   }
   return shapes;

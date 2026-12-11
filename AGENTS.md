@@ -202,6 +202,16 @@ The AR view draws unlit, so the light is baked into each face's colour
 draws nothing, so to SEE it: `node scripts/ar-design-preview.mjs <outdir>
 [case,...] --ref` renders the drawing the way the native view does, and with
 `--ref` the 3D view from the same spots, for every room type.
+Doors follow scene.html too: a door runs from the floor up to its transom
+(or the header), never a 6'8" door with a band of its own under the transom.
+In a screen room a door is 7 ft (`DOOR_MAX_IN`) whatever the transom toggle
+says, the wall above it its own transom, and on the wall carrying the gable
+or a wing the room transom is that shape's flat base (`screenGableFlatIn`):
+the gable or wing comes down past the eave, five-sided, with its rail at the
+units' top and no header at the eave (`ArDesignWall.flatFt`).
+`arDesignFrom` inlines those rules because the file imports nothing: change
+them in useConfigureState and here together (user, 2026-12-10, a thin band
+under the regular one over a door).
 
 **AR corner (2-wall) placement holds the two ends.** While the rep aims the
 corner, `cornerRoomAimed` keeps the corner on the half circle through the two

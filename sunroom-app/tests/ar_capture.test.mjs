@@ -454,6 +454,54 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const decked = A.arDesignFrom({ ...src, roofStyle: "under_existing" }, 3);
   const dTop = Math.max(...A.shapePoints(A.designShapes(room, decked)).map((p) => p[1]));
   assert.ok(Math.abs(dTop - 11 * FT) < 1e-9, "walls stand on a 3 ft deck");
+
+  // Doors run up to their transom as in the 3D view: no 6'8" door with a thin
+  // band of its own under the transom (user, 2026-12-10: "a really thin
+  // transom band above the door, and then the regular one above it").
+  const railsIn = (shapes, lo, hi) => shapes.filter((x) => x.kind === "line" && x.points.length === 2 && Math.abs(x.points[0][1] - x.points[1][1]) < 1e-9 && x.points[0][1] > lo * FT && x.points[0][1] < hi * FT).length;
+  for (const style of ["sliding", "hinged"]) {
+    const tall = A.arDesignFrom({
+      ...src, numberOfWalls: 1,
+      walls: [{ id: "B", widthIn: "144", heightIn: "108", units: 3, panelTypes: ["fixed_glass", "door_t", "fixed_glass"], unitTransomHeights: ["", "12", ""], unitDoorStyles: ["sliding", style, "sliding"] }],
+    });
+    const ts = A.designShapes(room, tall);
+    assert.equal(railsIn(ts, 6.2, 7.75), 0, `${style}: nothing across the door between 6'8" and its transom`);
+    assert.equal(railsIn(ts, 7.95, 8.05), 1, `${style}: the transom's one rail, at 8 ft`);
+  }
+  // Screen rooms: a door is always 7 ft (DOOR_MAX_IN); what is over it is its
+  // own auto transom, whatever the room's transom toggle says. On the wall
+  // that carries the gable, the room transom is the gable's flat base.
+  const screenOf = (heightIn, transom, roofStyle = "studio", gableB = false) => A.arDesignFrom({
+    ...src, roofStyle, selectedProductLine: { wall_system: "2_inch" },
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: "144", heightIn, unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm"] : ["screen", "screen"], gableGlass: id === "B" && gableB ? { glassType: "screen" } : null })),
+      kneewall: { enabled: false, heightIn: "" }, transom: { enabled: transom > 0, heightIn: String(transom) },
+    },
+  });
+  const overB = (d) => d.walls[1].units.map((u) => +u.transomFt.toFixed(4));
+  assert.deepEqual(overB(screenOf("108", 0)), [0, 2, 2], "9 ft walls, transom off: 2 ft over each 7 ft door");
+  assert.deepEqual(overB(screenOf("108", 18)), [1.5, 2, 2], "transom on: the band on the screens, the doors still 7 ft");
+  assert.deepEqual(overB(screenOf("96", 12)), [1, 1, 1], "8 ft walls: the band and the door's 1 ft line up");
+  assert.deepEqual(overB(screenOf("96", 0)), [0, 1, 1]);
+  assert.deepEqual(overB(screenOf("84", 0)), [0, 0, 0], "a 7 ft wall: the door is the wall");
+  // The gable wall: the transom is the gable's flat base, off the wall's top;
+  // the units stop under it, the doors 7 ft with 1 ft of their own above.
+  const sg = screenOf("108", 12, "gable", true);
+  assert.deepEqual(overB(sg), [0, 1, 1], "gable wall: no band in the screens, the door's own 1 ft");
+  assert.deepEqual([sg.walls[0].flatFt, sg.walls[1].flatFt, sg.walls[2].flatFt], [0, 1, 0], "only the gable wall carries it");
+  // Drawn five-sided, as scene.html: its rail at the units' top (8 ft) and
+  // nothing across the front wall at the eave (9 ft).
+  // Segments (of any line, a gable's outline included) running along x.
+  const alongX = (shapes, lo, hi) => shapes.filter((x) => x.kind === "line").flatMap((x) => x.points.slice(1).map((p, i) => [x.points[i], p]))
+    .filter(([a, b]) => Math.abs(a[1] - b[1]) < 1e-9 && Math.abs(a[2] - b[2]) < 1e-9 && Math.abs(a[0] - b[0]) > 0.5 * FT && a[1] > lo * FT && a[1] < hi * FT).length;
+  const sgs = A.designShapes(room, sg);
+  assert.equal(alongX(sgs, 8.7, 9.05), 0, "no header or rail across the gable wall at the eave");
+  assert.ok(alongX(sgs, 7.95, 8.05) >= 1, "the gable's rail at the units' top");
+  assert.ok(alongX(A.designShapes(room, screenOf("108", 0, "gable", true)), 8.7, 9.05) >= 1, "transom off: the eave rail as before");
+  for (const [h, t] of [["108", 0], ["108", 18], ["96", 12]]) {
+    const ss = A.designShapes(room, screenOf(h, t));
+    assert.equal(railsIn(ss, 5.0, 6.95), 0, `${h}"/${t}": no rail between the screen door's mid rail and its 7 ft top`);
+  }
 }
 
 // ── A one-wall nook: the opening's four corners, key "B" ─────────────────────

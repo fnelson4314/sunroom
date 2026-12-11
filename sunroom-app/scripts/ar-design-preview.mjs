@@ -51,7 +51,7 @@ const FT = 0.3048;
 
 // ── The cases: Configure state (ArDesignSource) and the matching scene.html walls ──
 const wall = (id, widthIn, panelTypes, extra = {}) => ({
-  id, widthIn: String(widthIn), heightIn: "96", units: panelTypes.length, panelTypes,
+  id, widthIn: String(widthIn), heightIn: extra.heightIn ?? "96", units: panelTypes.length, panelTypes,
   unitWidths: [], unitTransomHeights: [], unitKneewallHeights: [],
   unitMaterials: panelTypes.map(() => ({ kneewall: "solid", transom: "glass" })),
   unitSlideDirs: panelTypes.map((_, i) => (i % 2 ? "right" : "left")), ...extra,
@@ -85,6 +85,36 @@ const CASES = {
       walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "96", unitWidths: [], unitTypes: id === "B" ? ["screen", "screen", "door", "screen"] : ["screen", "screen", "screen"] })),
       kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: false, heightIn: "" },
     } },
+  // 9 ft walls: a door under a transom fills up to it, as in the 3D view (a
+  // 6' 8" door left a second, thin band under the transom, 2026-12-10).
+  "tall-doors": { ...base, roofStyle: "studio", numberOfWalls: 3, mountHeight: "138",
+    walls: [wall("A", 144, OPER3, { heightIn: "108", ...GG() }),
+      wall("B", 216, ["oper_tk", "door_t", "door_t", "door", "oper_tk"], { heightIn: "108", unitTransomHeights: ["12", "12", "12", "", "12"], unitDoorStyles: ["sliding", "sliding", "hinged", "sliding", "sliding"] }),
+      wall("C", 144, OPER3, { heightIn: "108", ...GG() })] },
+  // A screen room's doors are 7 ft; the wall above is the door's own transom.
+  "tall-screen": { ...base, roofStyle: "studio", numberOfWalls: 3, selectedProductLine: { wall_system: "2_inch" }, walls: [],
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "108", unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm", "screen"] : ["screen", "screen", "screen"] })),
+      kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: false, heightIn: "" },
+    } },
+  "tall-screen-transom": { ...base, roofStyle: "studio", numberOfWalls: 3, selectedProductLine: { wall_system: "2_inch" }, walls: [],
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "108", unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm", "screen"] : ["screen", "screen", "screen"] })),
+      kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: true, heightIn: "18" },
+    } },
+  // Gable screen room, transom on: on the gable wall it is the gable's flat
+  // base, and the doors are still 7 ft under their own transom.
+  "screen-gable-transom": { ...base, roofStyle: "gable", numberOfWalls: 3, mountHeight: "156", selectedProductLine: { wall_system: "2_inch" }, walls: [],
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "108", unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm", "screen"] : ["screen", "screen", "screen"], gableGlass: id === "B" ? { glassType: "screen" } : null })),
+      kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: true, heightIn: "12" },
+    } },
+  // The same on a studio's wings (walls A and C carry them).
+  "screen-wings-transom": { ...base, roofStyle: "studio", numberOfWalls: 3, mountHeight: "138", selectedProductLine: { wall_system: "2_inch" }, walls: [],
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: "108", unitWidths: [], unitTypes: id === "B" ? ["screen", "door", "storm", "screen"] : ["screen", "door", "screen"], gableGlass: id === "B" ? null : { glassType: "screen" } })),
+      kneewall: { enabled: true, heightIn: "24" }, transom: { enabled: true, heightIn: "12" },
+    } },
   "deck-studio": { ...base, roofStyle: "studio", numberOfWalls: 3, mountHeight: "126", __deckFt: 3,
     walls: [wall("A", 144, OPER3, GG()), wall("B", 192, ["oper_tk", "door_t", "fixed_tk", "oper_tk"]), wall("C", 144, OPER3, GG())] },
 };
@@ -92,22 +122,43 @@ const CASES = {
 // The same design as scene.html's payload (tests/test_door_swing.js builds it the same way).
 function scenePayload(s, eye, at, aspect) {
   const screen = !!s.screenRoom;
+  // A screen room's units as useConfigureState sends them: doors 7 ft, the
+  // wall above them the door's own transom; the room transom on the rest.
+  const DOOR_MAX_IN = 84;
   const src = screen
-    ? s.screenRoom.walls.map((w) => ({ id: w.id, widthIn: w.widthIn, panelTypes: w.unitTypes.map((t) => (t === "door" ? "door" : "fixed_glass")) }))
+    ? s.screenRoom.walls.map((w) => {
+        const tr = s.screenRoom.transom;
+        // screenGableFlatIn: on the wall carrying the gable or a wing the
+        // transom is that shape's flat base, off the top of the wall.
+        const carries = (w.id === "B" && s.roofStyle === "gable") || (w.id !== "B" && s.roofStyle === "studio");
+        const flat = tr?.enabled && w.gableGlass && carries ? Math.min(Number(tr.heightIn) || 0, Number(w.heightIn) / 2) : 0;
+        const band = tr?.enabled && !flat ? Number(tr.heightIn) || 0 : 0;
+        const over = Math.max(0, Number(w.heightIn) - flat - DOOR_MAX_IN);
+        return {
+          id: w.id, widthIn: w.widthIn, heightIn: w.heightIn,
+          panelTypes: w.unitTypes.map((t) =>
+            t === "storm" ? (over ? "door_t" : "door") : t === "door" ? (over ? "screen_door_t" : "screen_door") : band ? "screen_t" : "screen"),
+          unitTransomHeights: w.unitTypes.map((t) => (t === "door" || t === "storm" ? over : band)),
+          unitDoorStyles: w.unitTypes.map((t) => (t === "storm" ? "storm" : "hinged")),
+          transomMat: "screen",
+          gableGlass: w.gableGlass ?? null,
+          gableFlatIn: flat,
+        };
+      })
     : s.walls;
   const cover = s.roofStyle === "roof_only";
   const walls = cover
     ? ["A", "B", "C"].map((id) => ({ wall_id: id, width_in: Number(id === "B" ? s.roofOnlyWidthIn : s.roofOnlyDepthIn), height_in: Number(s.roofOnlyWallHeightIn), frame_width_in: 3, units: [], gable_glass: null, gable_flat_in: 0 }))
     : src.map((w) => ({
-        wall_id: w.id, width_in: Number(w.widthIn), height_in: 96, frame_width_in: 3,
-        units: w.panelTypes.map((pt, i) => ({ panel_type: pt, width_in: Number(w.widthIn) / w.panelTypes.length, door_style: "sliding", transom_mat: "glass", kneewall_mat: "solid", transom_h_in: 0, kneewall_h_in: 0, slide_dir: i % 2 ? "right" : "left" })),
-        split_transom: false, split_kneewall: false, gable_flat_in: 0, gable_glass: w.gableGlass ?? null,
+        wall_id: w.id, width_in: Number(w.widthIn), height_in: Number(w.heightIn) || 96, frame_width_in: 3,
+        units: w.panelTypes.map((pt, i) => ({ panel_type: pt, width_in: Number(w.widthIn) / w.panelTypes.length, door_style: w.unitDoorStyles?.[i] || "sliding", transom_mat: w.transomMat || "glass", kneewall_mat: "solid", transom_h_in: Number(w.unitTransomHeights?.[i]) || 0, kneewall_h_in: 0, slide_dir: i % 2 ? "right" : "left" })),
+        split_transom: false, split_kneewall: false, gable_flat_in: w.gableFlatIn || 0, gable_glass: w.gableGlass ?? null,
         solid_style: "panel", kneewall_solid_style: "panel", transom_solid_style: "panel",
       }));
   const bW = walls.find((w) => w.wall_id === "B") ?? walls[0];
   const side = walls.find((w) => w.wall_id !== "B");
   const combo = s.numberOfWalls === 1 ? "B" : s.numberOfWalls === 2 ? s.wallCombo : "ABC";
-  const H = cover ? Number(s.roofOnlyWallHeightIn) / 12 : 8;
+  const H = cover ? Number(s.roofOnlyWallHeightIn) / 12 : bW.height_in / 12;
   return {
     viewer: true,
     camera: { position: { x: eye[0], y: eye[1], z: eye[2] }, target: { x: at[0], y: at[1], z: at[2] }, up: { x: 0, y: 1, z: 0 }, fovY: FOV, aspect, near: 0.1, far: 500, solvedHeight: H },
