@@ -21,3 +21,21 @@ export function fakeInsets(): EdgeInsets | null {
     return null;
   }
 }
+
+/**
+ * Web only, for layout checks: `?fontScale=1.24` stands in for the phone's
+ * text size (Settings, Display & Brightness, Text Size), which a browser does
+ * not have: React Native for web always reports 1. scripts/device-sweep.mjs
+ * passes it along with the larger text it draws. Native never reads it.
+ */
+export function fakeFontScale(): number | null {
+  if (Platform.OS !== "web" || typeof window === "undefined") return null;
+  try {
+    const q = new URLSearchParams(window.location.search).get("fontScale");
+    if (q) window.sessionStorage.setItem("fakeFontScale", q);
+    const v = Number(q ?? window.sessionStorage.getItem("fakeFontScale"));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}

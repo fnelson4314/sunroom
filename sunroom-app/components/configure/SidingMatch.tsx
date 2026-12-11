@@ -21,6 +21,7 @@ import {
   Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
   type GestureResponderEvent,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type Props = {
   photoUri: string;
@@ -130,9 +131,23 @@ function Picker({ photoUri, value, onChange, onClose }: Props & { onClose: () =>
   const lx = mark ? mark[0] * w - LOUPE / 2 : 0;
   const ly = mark ? (mark[1] * h - LOUPE - 30 < 0 ? mark[1] * h + 30 : mark[1] * h - LOUPE - 30) : 0;
 
+  // Full screen, over the app bar: it clears the status bar and the home bar itself.
+  const insets = useSafeAreaInsets();
+
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <ScrollView contentContainerStyle={styles.screen}>
+      <ScrollView
+        style={{ backgroundColor: Colors.surface }}
+        contentContainerStyle={[
+          styles.screen,
+          {
+            paddingTop: Space.md + insets.top,
+            paddingBottom: Space.md + insets.bottom,
+            paddingLeft: Space.md + insets.left,
+            paddingRight: Space.md + insets.right,
+          },
+        ]}
+      >
         <View style={styles.header}>
           <Text style={styles.title}>Match house siding</Text>
           <Button label="Done" size="sm" onPress={onClose} />

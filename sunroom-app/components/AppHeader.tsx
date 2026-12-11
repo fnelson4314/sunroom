@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUsableWidth } from "@/hooks/useIsPhone";
+import { useWatch } from "@/services/watchMode";
 
 /**
  * THE APP BAR, one for every screen (2026-10 redesign).
@@ -54,6 +55,9 @@ export default function AppHeader({
   back?: { title?: string } | undefined;
 }) {
   const insets = useSafeAreaInsets();
+  // A watching manager's WatchBar is above this bar and clears the status bar
+  // itself (components/WatchBar.tsx); padding again left a gap the island's height.
+  const top = useWatch() ? 0 : insets.top;
   const width = useUsableWidth();
   // Home asks for the wordmark at every width (`headerBrand`): it is the one
   // screen with nothing else in the bar to say whose app this is.
@@ -88,7 +92,7 @@ export default function AppHeader({
   const right = options.headerRight?.({ tintColor: Colors.white, canGoBack: !!back });
 
   return (
-    <View style={[styles.bar, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View style={[styles.bar, { paddingTop: top, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <View style={styles.row}>
         {left ? <View style={styles.left}>{left}</View> : null}
         {showMark ? (
@@ -135,7 +139,8 @@ export function BrandMark({
       accessibilityRole={onPress ? "link" : "header"}
       accessibilityLabel={onPress ? `${Brand.company}, go to the home screen` : undefined}
     >
-      <Text style={styles.markText}>{Brand.company}</Text>
+      {/* A logo, not text: it keeps its size at any text size. */}
+      <Text style={styles.markText} allowFontScaling={false}>{Brand.company}</Text>
       <View style={styles.markRule} />
     </Pressable>
   );

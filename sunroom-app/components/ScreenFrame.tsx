@@ -1,4 +1,5 @@
 import { Colors } from "@/constants/Colors";
+import { Space } from "@/constants/Theme";
 import { useIsPhone } from "@/hooks/useIsPhone";
 import { createContext, useContext } from "react";
 import { StyleSheet, View } from "react-native";
@@ -23,6 +24,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 const PAGE: Record<string, string> = { camera: Colors.stage };
 // Screens whose last row is a white bar (buttons or a total) on a phone.
 const WHITE_BAR = new Set(["index", "configure", "quote", "session/[id]", "watch/[id]"]);
+
+/** A drop-down menu's backdrop padding: under the app bar, clear of the
+ *  phone's edges. 64 where there are none (a browser), as before. */
+export function menuEdges(insets: { top: number; right: number; bottom: number; left: number }) {
+  return {
+    paddingTop: Math.max(64, insets.top + 48),
+    paddingLeft: Space.md + insets.left,
+    paddingRight: Space.md + insets.right,
+    paddingBottom: Space.md + insets.bottom,
+  };
+}
 
 const ScreenBottom = createContext(0);
 /** Room to leave at the bottom of a `bleed` screen: the home bar. */

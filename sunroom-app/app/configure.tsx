@@ -39,6 +39,7 @@ import {
   setSaveDraftOpener,
 } from "@/utils/leaveSaver";
 import { deckForBackend, engineeringFlags, type Option } from "@/hooks/useConfigureState";
+import { useTextWidth } from "@/hooks/useIsPhone";
 import {
   blockerTarget,
   hasKeepRegions,
@@ -102,6 +103,7 @@ export default function ConfigureScreen() {
   // Wide enough for the steps to sit down the side with what is chosen on each
   // (landscape iPad, a laptop). Narrower gets the tab rail along the top.
   const { width: screenW } = useWindowDimensions();
+  const textW = useTextWidth();
   const wide = screenW >= 1080;
   const [allOptions, setAllOptions] = useState<Option[]>([]);
   const [productLines, setProductLines] = useState<any[]>([]);
@@ -1493,6 +1495,24 @@ export default function ConfigureScreen() {
   // A phone: Back is an arrow and Next takes what is left of the row, or
   // "Next: Electrical" runs off the edge.
   const compact = screenW < 480;
+  // Beside the Back arrow on a small phone (or one with larger text) the step
+  // name does not fit: "Next: Concr…" on an iPhone SE (2026-12-11). The step
+  // strip above already says where Next goes.
+  const nextNamed = !!nextLabel && (isFirstStep || textW >= 400);
+  // Narrower still (320, a zoomed or first iPhone SE, or larger text): the
+  // total moves down beside Save & exit, so Back and Next/Generate get the
+  // whole row ("Rege…" otherwise). The row under them was there anyway.
+  const tight = textW < 360;
+  const totalView = (
+    <View style={[styles.footerTotal, tight && styles.footerTotalInline]}>
+      <Text style={styles.footerTotalLabel}>Total</Text>
+      <Money
+        hideKey="total"
+        style={[styles.footerTotalValue, compact && styles.footerTotalValueCompact]}
+        text={`$${total.toLocaleString()}`}
+      />
+    </View>
+  );
 
   const work = (
     <View style={styles.main}>
@@ -1522,14 +1542,7 @@ export default function ConfigureScreen() {
             full-width rows (TOTAL, Next, Save & exit), which read as a form's
             submit area rather than a running quote. */}
         <View style={[styles.footerRow, compact && styles.footerRowCompact]}>
-          <View style={styles.footerTotal}>
-            <Text style={styles.footerTotalLabel}>Total</Text>
-            <Money
-              hideKey="total"
-              style={[styles.footerTotalValue, compact && styles.footerTotalValueCompact]}
-              text={`$${total.toLocaleString()}`}
-            />
-          </View>
+          {!tight && totalView}
 
           <View style={styles.footerActions}>
             {roomy && (
@@ -1553,7 +1566,7 @@ export default function ConfigureScreen() {
             )}
             {!isLastStep ? (
               <Button
-                label={nextLabel ? `Next: ${nextLabel}` : "Next"}
+                label={nextNamed ? `Next: ${nextLabel}` : "Next"}
                 iconRight="arrow-right"
                 size="lg"
                 onPress={goNext}
@@ -1590,7 +1603,7 @@ export default function ConfigureScreen() {
             ) : null}
             <View style={[styles.freeButtons, compact && styles.freeButtonsFill]} {...WATCH_ALLOW}>
               <Button
-                label="See on photo"
+                label={tight ? "On photo" : "See on photo"}
                 icon="image"
                 variant="tinted"
                 fill={compact}
@@ -1598,7 +1611,7 @@ export default function ConfigureScreen() {
                 disabled={!configure.canPreview(wallCorners, allOptions) || isGenerating}
               />
                 <Button
-                  label="See in 3D"
+                  label={tight ? "In 3D" : "See in 3D"}
                   icon="box"
                   variant="tinted"
                   fill={compact}
@@ -1607,7 +1620,7 @@ export default function ConfigureScreen() {
                 />
                 {arOk && (
                   <Button
-                    label="See it in the yard"
+                    label={tight ? "In the yard" : "See it in the yard"}
                     icon="map-pin"
                     variant="tinted"
                     fill={compact}
@@ -1621,13 +1634,16 @@ export default function ConfigureScreen() {
         {(!roomy || (configure.canPreview(wallCorners, allOptions) && !isLastStep)) && (
         <View style={styles.minorRow}>
           {!roomy && (
-            <Button
-              label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
-              icon="bookmark"
-              variant="ghost"
-              size="sm"
-              onPress={() => setShowSaveModal(true)}
-            />
+            <View style={tight ? styles.minorLead : undefined}>
+              <Button
+                label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
+                icon="bookmark"
+                variant="ghost"
+                size="sm"
+                onPress={() => setShowSaveModal(true)}
+              />
+              {tight && totalView}
+            </View>
           )}
           {configure.canPreview(wallCorners, allOptions) && !isLastStep && (
             <View style={styles.freeMinor} {...WATCH_ALLOW}>
@@ -1714,6 +1730,11 @@ const styles = StyleSheet.create({
   footerRowCompact: { gap: Space.md },
   footerTotalValueCompact: { fontSize: FontSize.heading, letterSpacing: -0.2 },
   footerTotal: { gap: 0 },
+  // paddingLeft: the minor row is pulled left by Space.md for the ghost
+  // buttons' own padding; if the total wraps under Save & exit (larger text
+  // on a 320 phone) it would otherwise sit on the screen edge.
+  footerTotalInline: { flexDirection: "row", alignItems: "baseline", gap: Space.sm, paddingLeft: Space.md },
+  minorLead: { width: "100%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   footerTotalLabel: {
     fontSize: FontSize.caption,
     fontWeight: "600",
@@ -1739,7 +1760,9 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
   },
   freeButtons: { flexDirection: "row", gap: Space.sm },
-  freeButtonsFill: { flexGrow: 1 },
+  // A phone: they wrap, "See it in the yard" to a line of its own. In one row
+  // the third ran off the edge of every iPhone (2026-12-11).
+  freeButtonsFill: { flexGrow: 1, width: "100%", flexWrap: "wrap" },
   freeMinor: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs },
   footerHint: {
     flex: 1,

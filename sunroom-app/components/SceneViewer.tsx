@@ -7,6 +7,7 @@ import { sceneFor, viewerPage, viewerThree } from "@/services/previewWarm";
 import { reportError } from "@/services/observability";
 import SceneFrame, { type SceneFrameHandle } from "@/components/SceneFrame";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ActivityIndicator,
   Modal,
@@ -108,6 +109,10 @@ export default function SceneViewer({
         )
       : null;
 
+  // Full screen: the view runs under the status bar, the buttons stay clear
+  // of the home bar and, sideways, the notch.
+  const insets = useSafeAreaInsets();
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
@@ -126,7 +131,16 @@ export default function SceneViewer({
           </View>
         )}
 
-        <View style={styles.bar}>
+        <View
+          style={[
+            styles.bar,
+            {
+              paddingBottom: Space.md + insets.bottom,
+              paddingLeft: Space.md + insets.left,
+              paddingRight: Space.md + insets.right,
+            },
+          ]}
+        >
           <Text style={styles.hint}>
             {ready
               ? "Drag to rotate · pinch to zoom · tap a window or door to see which way it slides"

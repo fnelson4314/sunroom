@@ -1,5 +1,5 @@
 import ChatPanel from "@/components/ChatPanel";
-import Button, { IconButton } from "@/components/ui/Button";
+import Button from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Space } from "@/constants/Theme";
@@ -20,6 +20,7 @@ import { goHome } from "@/utils/goHome";
 import { router, usePathname } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const STEP_NAMES: Record<number, string> = {
   1: "Setup", 2: "Demo", 3: "Concrete", 4: "Deck", 5: "Walls",
@@ -58,6 +59,7 @@ export default function WatchBar() {
   const watch = useWatch();
   const pathname = usePathname();
   const phone = useIsPhone();
+  const insets = useSafeAreaInsets();
   const [chat, setChat] = useState<{ open: boolean; draft?: string }>({ open: false });
   const [, setTick] = useState(0);
   const etag = useRef<string | undefined>(undefined);
@@ -127,41 +129,74 @@ export default function WatchBar() {
     goHome();
   };
 
-  return (
-    <View style={[styles.bar, watch.override && styles.barOverride]}>
-      <View style={[styles.pill, on ? styles.pillOn : styles.pillOff]}>
-        <View style={[styles.dot, { backgroundColor: on ? Colors.status.complete : Colors.text.tertiary }]} />
-        <Text style={[styles.pillText, { color: on ? Colors.status.complete : Colors.text.secondary }]}>
-          {on ? "Live" : "Not live"}
-        </Text>
-      </View>
-      <Text style={styles.where} numberOfLines={1}>
-        {watch.override
-          ? "Overriding: your changes show on the rep's screen"
-          : `${row?.salesperson_name ?? "Rep"}: ${where}`}
+  const pill = (
+    <View style={[styles.pill, on ? styles.pillOn : styles.pillOff]}>
+      <View style={[styles.dot, { backgroundColor: on ? Colors.status.complete : Colors.text.tertiary }]} />
+      <Text style={[styles.pillText, { color: on ? Colors.status.complete : Colors.text.secondary }]} maxFontSizeMultiplier={1.3}>
+        {on ? "Live" : "Not live"}
       </Text>
+    </View>
+  );
+  const text = (
+    <Text style={styles.where} numberOfLines={2} maxFontSizeMultiplier={1.3}>
+      {watch.override
+        ? phone
+          ? "Overriding: the rep sees your changes"
+          : "Overriding: your changes show on the rep's screen"
+        : `${row?.salesperson_name ?? "Rep"}: ${where}`}
+    </Text>
+  );
+  const close = (
+    <Pressable onPress={stop} hitSlop={10} accessibilityRole="button" accessibilityLabel="Stop watching">
+      <Icon name="x" size="md" color={Colors.text.secondary} />
+    </Pressable>
+  );
+  const actions = (
+    <>
       {!watch.follow && !watch.override ? (
-        <Button label={phone ? "Follow" : "Follow rep"} icon="eye" size="sm" variant="secondary" onPress={() => setFollow(true)} />
+        <Button label={phone ? "Follow" : "Follow rep"} icon="eye" size="sm" variant="secondary" fill={phone} onPress={() => setFollow(true)} />
       ) : null}
       {watch.override ? (
-        <Button label="Done" icon="check" size="sm" onPress={done} />
+        <Button label="Done" icon="check" size="sm" fill={phone} onPress={done} />
       ) : (
         <Button
           label="Override"
           icon="edit-2"
           size="sm"
+          fill={phone}
           onPress={() => setOverride(true)}
           accessibilityLabel="Override: edit the rep's design"
         />
       )}
+      <Button label="Message" icon="message-circle" size="sm" variant="secondary" fill={phone} onPress={() => setChat({ open: true })} />
+    </>
+  );
+
+  // The bar is the top of the screen while watching, so it clears the status
+  // bar and the Dynamic Island itself, and the app bar below it does not
+  // (AppHeader). It sat under the island on an iPhone, the buttons cut off
+  // (user, 2026-12-11). On a phone it is two lines: who and where, then the
+  // buttons. In one line the rep's name and screen had no room left at all.
+  const edges = { paddingTop: 6 + insets.top, paddingLeft: Space.md + insets.left, paddingRight: Space.md + insets.right };
+  return (
+    <View style={[styles.bar, phone && styles.barPhone, edges, watch.override && styles.barOverride]}>
       {phone ? (
-        <IconButton name="message-circle" size="sm" tone="primary" onPress={() => setChat({ open: true })} accessibilityLabel="Message the rep" />
+        <>
+          <View style={styles.line}>
+            {pill}
+            {text}
+            {close}
+          </View>
+          <View style={styles.line}>{actions}</View>
+        </>
       ) : (
-        <Button label="Message" icon="message-circle" size="sm" variant="secondary" onPress={() => setChat({ open: true })} />
+        <>
+          {pill}
+          {text}
+          {actions}
+          {close}
+        </>
       )}
-      <Pressable onPress={stop} hitSlop={10} accessibilityRole="button" accessibilityLabel="Stop watching">
-        <Icon name="x" size="md" color={Colors.text.secondary} />
-      </Pressable>
       <ChatPanel
         visible={chat.open}
         onClose={() => setChat({ open: false })}
@@ -184,6 +219,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
     borderBottomColor: Colors.primary,
   },
+  barPhone: { flexDirection: "column", alignItems: "stretch", gap: 6 },
+  line: { flexDirection: "row", alignItems: "center", gap: Space.sm },
   barOverride: { backgroundColor: "#FFF4E5", borderBottomColor: Colors.status.generating },
   pill: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   pillOn: { backgroundColor: "#E3F4EC" },

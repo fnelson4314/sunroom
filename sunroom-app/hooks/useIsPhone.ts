@@ -1,4 +1,5 @@
 import { useWindowDimensions } from "react-native";
+import { fakeFontScale } from "@/utils/devInsets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /** The width the app can actually use: an iPhone held sideways loses its
@@ -8,6 +9,16 @@ export function useUsableWidth() {
   const { width } = useWindowDimensions();
   const { left, right } = useSafeAreaInsets();
   return width - left - right;
+}
+
+/** The usable width in DEFAULT-SIZE text: the width divided by the phone's
+ *  text size (fontScale, 1 at the default; up to 1.35 at the largest standard
+ *  setting, more with Larger Accessibility Sizes). A label that fits a 375
+ *  wide phone at the default does not fit it at 1.24, so a rule about whether
+ *  words fit side by side asks this, not the width (2026-12-11). */
+export function useTextWidth() {
+  const { fontScale } = useWindowDimensions();
+  return useUsableWidth() / (fakeFontScale() ?? fontScale ?? 1);
 }
 
 /** Below this width the app lays out for a PHONE (user, 2026-10-15: reps
@@ -37,8 +48,13 @@ export function flowBar(width: number) {
   };
 }
 export function useFlowBar() {
-  return flowBar(useUsableWidth());
+  // In default-size text: the bar is words, and at a larger text size an
+  // iPad's Photos pill ran over Examples and Definitions (2026-12-11).
+  return flowBar(useTextWidth());
 }
+
+/** The eave over a wall drawing: 40px at 680 wide (measured, 2026-12-11). */
+const ROOF_EAVE = 1.06;
 
 /** The 2D wall drawing's box on a phone, or undefined (the builders' own
  *  680-wide default) on anything bigger. 62 = the screen's 16px gutters, the
@@ -47,5 +63,12 @@ export function useFlowBar() {
  *  and the hint text out of the card with it. */
 export function usePhoneCanvasBox(): { maxWidth?: number; maxHeight?: number } {
   const width = useUsableWidth();
-  return width < PHONE_MAX ? { maxWidth: Math.max(200, width - 62), maxHeight: 360 } : {};
+  // The roof's eave is drawn ROOF_EAVE past the wall on the right, so the
+  // drawing needs that much more than its own width.
+  const room = Math.floor((width - 62) / ROOF_EAVE);
+  if (width < PHONE_MAX) return { maxWidth: Math.max(200, room), maxHeight: 360 };
+  // Tablet layouts narrower than the 680 drawing and its eave: iPad Split View
+  // (694) and an iPhone on its side (667) clipped the drawing and the width
+  // boxes on both sides; an iPad mini (744) cut 24px off the eave (2026-12-11).
+  return room < 680 ? { maxWidth: room } : {};
 }

@@ -1373,7 +1373,7 @@ ${
         <View style={styles.sheet}>
         <View style={styles.header}>
           <View>
-            <Text style={styles.company}>{Brand.company}</Text>
+            <Text style={styles.company} allowFontScaling={false}>{Brand.company}</Text>
             <View style={styles.companyRule} />
             <Text style={styles.tagline}>Sunroom proposal</Text>
           </View>

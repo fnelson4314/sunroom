@@ -15,6 +15,21 @@ window.addEventListener("message", function (e) {
 });
 true;`;
 
+// scene.html has no viewport tag (the renderer sizes its page to the photo).
+// Without one a WKWebView lays the page out 980 wide and shrinks it to fit,
+// while the viewer sizes its canvas to window.innerWidth, the phone's real
+// width: the 3D view drew in the top-left corner, about 40% of the screen,
+// and the rest stayed black (user's iPhone, 2026-12-11). An iframe on the web
+// takes its parent's scale, so this was never seen there.
+const VIEWPORT =
+  '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">';
+export function withViewport(doc: string): string {
+  if (/<meta[^>]+name=["']viewport["']/i.test(doc)) return doc;
+  return /<head[^>]*>/i.test(doc)
+    ? doc.replace(/<head[^>]*>/i, (h) => h + VIEWPORT)
+    : VIEWPORT + doc;
+}
+
 const SceneFrame = forwardRef<SceneFrameHandle, { doc: string; onReady: () => void }>(
   function SceneFrame({ doc, onReady }, ref) {
     const view = useRef<WebView>(null);
@@ -26,7 +41,7 @@ const SceneFrame = forwardRef<SceneFrameHandle, { doc: string; onReady: () => vo
       <WebView
         ref={view}
         // cdnjs (three r128 fallback) needs a real origin; the page itself is ours.
-        source={{ html: doc, baseUrl: "https://sunroom-henna.vercel.app/" }}
+        source={{ html: withViewport(doc), baseUrl: "https://sunroom-henna.vercel.app/" }}
         originWhitelist={["*"]}
         injectedJavaScriptBeforeContentLoaded={FORWARD_READY}
         onMessage={(e) => e.nativeEvent.data === "ready" && onReady()}

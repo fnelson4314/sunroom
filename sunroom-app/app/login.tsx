@@ -87,6 +87,8 @@ export default function LoginScreen() {
           <Pressable onLongPress={promptDemoToggle} delayLongPress={1500}>
             <Text
               numberOfLines={1}
+              // A logo, not text: it keeps its size at any text size.
+              allowFontScaling={false}
               style={[
                 styles.company,
                 markSize ? { fontSize: markSize } : null,

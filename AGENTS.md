@@ -8534,6 +8534,81 @@ admin views need a signed-in admin, which the mock cannot give; they were
 checked by forcing those two values in a scratch copy, then restored.
 `node tests/phone_layout.test.mjs`.
 
+### EVERY DEVICE: iPhone edges, small phones, larger text, and the sweep (2026-12-11)
+
+The user's iPhone and their dad's iPhone (user, 2026-12-11): the 3D view drew
+in the top-left corner, the watch bar sat under the Dynamic Island, and on the
+dad's phone home's All / Drafts / Complete / Archived and the sort were cut
+off. **There is no iOS simulator here (no macOS, no KVM) or on the user's
+Windows machine**, so every screen is checked in the web build at each
+device's exact size in points, with its safe areas and text size, by
+`sunroom-app/scripts/device-sweep.mjs` (how to run it is in its header). It
+covers 30 sizes: 320-wide iPhones (an SE, or any small iPhone with Display
+Zoom), every current iPhone width, iPhones on their side, every iPad in both
+orientations and in Split View, and Android, at text sizes 1, 1.24 and 1.35.
+It reports truncated or clipped text, buttons under the island / home bar /
+notch side, buttons off screen and buttons on top of each other, and
+screenshots each screen with the phone's edges painted red.
+
+- **The 3D view in the app is a WKWebView, and scene.html has no viewport
+  tag** (the renderer sizes its page to the photo; do not add one there
+  without checking the composite). Without one WebKit lays the page out 980
+  wide and the viewer sized its canvas to the phone's real width, so it drew
+  in the top-left 40%. `SceneFrame.tsx` (native only) injects one
+  (`withViewport`). The web's iframe never showed it.
+- **The watch bar is the top of the screen while watching**: it pads itself by
+  the top inset, and `AppHeader` drops its own top inset while `useWatch()` is
+  set. On a phone it is two lines (who and where, then Follow / Override /
+  Message).
+- **A full-screen Modal sits over the app bar, so it clears the edges itself**
+  with `useSafeAreaInsets()`: Definitions, Examples, Check the contract, Match
+  house siding, and the 3D view's buttons. Their titles and Done sat under the
+  island. Any new full-screen sheet has to do the same. Drop-down menus (the
+  step menu, home's account menu) take `menuEdges(insets)` from ScreenFrame
+  and scroll: on a phone on its side they ran under the notch and off the
+  bottom.
+- **Whether words fit side by side is asked in default-size text**:
+  `useTextWidth()` is the usable width over the phone's text size (fontScale).
+  A 375 phone at the second-largest text size is a 302 phone. It decides
+  configure's "Next: Concrete" (400+) or "Next", the TIGHT footer under 360
+  (the total moves down beside Save & exit so Back and Next/Generate get the
+  row, and the free looks read "On photo / In 3D / In the yard"), and the
+  session footer stacking under 370. **The flow bar too** (`useFlowBar`): at a
+  larger text size an iPad's Photos pill ran over Examples and Definitions, so
+  the bar's words and tabs are chosen from the text width, not the screen's.
+  On the web it reads `?fontScale=` (utils/devInsets.ts), because React Native
+  for web always reports 1; the sweep passes it.
+- **Home on a phone**: the filter switch runs the full width
+  (`Segmented fill`), its counts only from 380 text-width, and the sort sits
+  beside the title where a tablet has New design. Names and dates take two
+  lines in a phone's list. The search hint is shorter.
+- **Small fixes the sweep found**: the photo step's Retake takes its word's
+  width and the counter the rest ("0 of 6 poi…" at 320); the Photos sheet's
+  buttons wrap; the generate screen scrolls (Go back was under the home bar at
+  320); the AR shape picker takes 80% of a phone (Start was a scroll away even
+  on a Pro Max); and the wall drawing fits tablet layouts narrower than 680
+  plus its eave (`usePhoneCanvasBox`: iPad Split View at 694 and an iPhone on
+  its side clipped the drawing and the width boxes on both sides).
+- **Larger text on the smallest phones**: option cards are never wider than
+  their row (`OptionChip` maxWidth 100%: a long description at a larger size
+  ran a card off a 320 phone instead of wrapping), home's row buttons wrap
+  (Delete went off the edge), the counter reads "0 of 6" under 300 text-width,
+  and the segmented switch shrinks a word slightly before cutting it (iOS
+  `adjustsFontSizeToFit`).
+- **The CHAMPION wordmark is a logo, not text** (`allowFontScaling={false}` in
+  the app bar, on login and on the quote): at a larger size it read "CHAMP…".
+- **There is no global cap on text size.** React Native 0.81's Text is a
+  function component and React 19 ignores `defaultProps` on those, so
+  `maxFontSizeMultiplier` is set where a control has a fixed shape (the
+  segmented switch, the watch bar: 1.3). Everything else follows the phone's
+  setting. The sweep's emulation scales every word, so it shows these capped
+  and logo texts larger than a phone would.
+
+What the sweep cannot show: anything particular to WebKit in a WKWebView (the
+viewport bug above was found from the user's screenshot), native font metrics
+(a few pixels), and how a Modal presents on iOS. A real iPhone and iPad are
+still the last word. `node tests/phone_layout.test.mjs` pins each fix.
+
 ### A HINGED DOOR HAS TO LOOK LIKE A DOOR (2026-09-21)
 
 **SUPERSEDED IN PART 2026-10-20 (user):** a vertical pull is what a SLIDING

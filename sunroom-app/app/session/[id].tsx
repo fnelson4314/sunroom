@@ -15,7 +15,7 @@ import { createCheckpoint, getSession, updateSession } from "@/services/api";
 import { router, useLocalSearchParams } from "expo-router";
 import PhotosSheet from "@/components/PhotosSheet";
 import { useAuth } from "@/contexts/Auth";
-import { PHONE_MAX } from "@/hooks/useIsPhone";
+import { PHONE_MAX, useTextWidth } from "@/hooks/useIsPhone";
 import { isLiveNow } from "@/services/livePresence";
 import { notice } from "@/utils/confirm";
 import { openProposalWindow, setPendingPrint } from "@/utils/printWindow";
@@ -38,6 +38,7 @@ export default function SessionDetailScreen() {
 
   const [session, setSession] = useState<any>(null);
   const { width: screenW } = useWindowDimensions();
+  const textW = useTextWidth();
   const wide = screenW >= 980;
   // Two lg buttons share a phone's footer, ~170px each: the long labels cut off.
   const phone = screenW < PHONE_MAX;
@@ -252,7 +253,9 @@ export default function SessionDetailScreen() {
   );
 
   const actions = (
-    <View style={[styles.actions, wide && styles.actionsWide]}>
+    // One above the other on a 320 phone or with larger text: side by side
+    // they read "View …" and "Edit d…" (2026-12-11).
+    <View style={[styles.actions, wide ? styles.actionsWide : textW < 370 && styles.actionsStack]}>
       {/* Only show quote button if complete */}
       {session.status === "complete" && (
         <Button label="View quote" iconRight="arrow-right" size="lg" fill onPress={openQuote} />
@@ -604,6 +607,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   actions: { flexDirection: "row", gap: Space.sm },
+  actionsStack: { flexDirection: "column" },
   tools: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, marginTop: Space.sm },
   actionsWide: { flexDirection: "column", paddingTop: Space.sm, paddingBottom: Space.md },
   sessionId: {

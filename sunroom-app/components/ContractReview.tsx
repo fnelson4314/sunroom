@@ -70,6 +70,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /** The export's ink, so the screen shows the colour the paper will carry. */
 const INK = "#12268C";
@@ -359,9 +360,12 @@ export default function ContractReview({
     return rows.size + lines;
   }, [checks, shown]);
 
+  // Full screen, over the app bar: it clears the status bar and the home bar itself.
+  const insets = useSafeAreaInsets();
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.screen}>
+      <View style={[styles.screen, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
         <View style={styles.head}>
           <View style={styles.headText}>
             <Text style={styles.title}>Check the contract</Text>
@@ -537,7 +541,7 @@ export default function ContractReview({
           <View style={{ height: Space.xl }} />
         </ScrollView>
 
-        <View style={styles.foot}>
+        <View style={[styles.foot, { paddingBottom: Space.lg + insets.bottom }]}>
           <Button label="Back" variant="secondary" onPress={onClose} />
           <Button
             label="Export contract"

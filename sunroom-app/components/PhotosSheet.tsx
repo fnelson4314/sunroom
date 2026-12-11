@@ -326,6 +326,8 @@ const styles = StyleSheet.create({
   foot: {
     flexShrink: 0,
     flexDirection: "row",
+    // Two lines on a 320 wide phone rather than "Save to device" off the edge.
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     gap: Space.sm,
     padding: Space.md,

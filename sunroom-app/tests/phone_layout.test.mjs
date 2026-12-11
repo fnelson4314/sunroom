@@ -10,7 +10,7 @@ const hook = read("./hooks/useIsPhone.ts");
 const max = +hook.match(/PHONE_MAX = (\d+)/)[1];
 // An iPad in portrait is 744 at its narrowest: it must never get the phone layout.
 assert.ok(max <= 744 && max >= 430, "PHONE_MAX sits between the biggest phone and the smallest iPad");
-assert.ok(/width < PHONE_MAX \? \{ maxWidth: Math\.max\(200, width - 62\)/.test(hook), "phone canvas fits the card");
+assert.ok(/const room = Math\.floor\(\(width - 62\) \/ ROOF_EAVE\);\s*if \(width < PHONE_MAX\) return \{ maxWidth: Math\.max\(200, room\), maxHeight: 360 \};\s*[\s\S]*?return room < 680 \? \{ maxWidth: room \} : \{\};/.test(hook), "wall drawing and its eave fit the card, phone and narrow tablet");
 
 // The 2D wall drawing fits the card on a phone, in BOTH builders. It used to
 // stay 680 wide and run off both edges.
@@ -63,4 +63,39 @@ assert.ok(read("./app/quote.tsx").includes('footerGroupPhone: { display: "conten
 assert.ok(read("./app/preview.tsx").includes('phone ? "Generate" : "Looks right, generate"'), "preview footer label");
 assert.ok(read("./app/session/[id].tsx").includes('phone ? "Edit design" : "Edit configuration"'), "session footer label");
 
-console.log("phone layout: one breakpoint, drawing fits, menus carry what the bar cannot");
+// IPHONE EDGES AND SMALL PHONES (user, 2026-12-11).
+// The 3D viewer: scene.html has no viewport tag, so a WKWebView laid it out
+// 980 wide and the canvas (sized to the phone) drew in the top-left corner.
+const frame = read("./components/SceneFrame.tsx");
+assert.ok(/name="viewport" content="width=device-width, initial-scale=1/.test(frame) && frame.includes("html: withViewport(doc)"), "3D viewer page is laid out at the phone's width");
+assert.ok(read("./components/SceneViewer.tsx").includes("paddingBottom: Space.md + insets.bottom"), "3D viewer buttons clear the home bar");
+// The watch bar is the top of the screen while watching: it clears the status
+// bar and the island, and the app bar under it does not pad a second time.
+const watchBar = read("./components/WatchBar.tsx");
+assert.ok(watchBar.includes("paddingTop: 6 + insets.top") && watchBar.includes("styles.barPhone"), "watch bar clears the status bar, two lines on a phone");
+assert.ok(header.includes("const top = useWatch() ? 0 : insets.top;") && header.includes("{ paddingTop: top,"), "app bar under the watch bar does not pad again");
+// Full-screen sheets sit over the app bar, so they clear the edges themselves.
+for (const f of ["./components/DefinitionsSheet.tsx", "./components/ExamplesSheet.tsx", "./components/ContractReview.tsx", "./components/configure/SidingMatch.tsx"]) {
+  const s = read(f);
+  assert.ok(s.includes("const insets = useSafeAreaInsets();") && /insets\.top/.test(s) && /insets\.bottom/.test(s), `${f}: clears the status bar and home bar`);
+}
+// Home's filter switch runs the width of a phone, the sort beside the title;
+// side by side they ran off a small phone or one with larger text.
+assert.ok(home.includes("fill={!wideList}") && /\) : sessions\.length > 0 \? \(\s*sortButton/.test(home), "home filters fit a phone");
+assert.ok(read("./components/ui/Segmented.tsx").includes("trackFill: { alignSelf: \"stretch\", flexGrow: 1"), "segmented fills its row");
+// Configure's Next drops the step name beside Back on a small phone.
+// Whether words fit side by side is asked in DEFAULT-SIZE text (useTextWidth:
+// the width over the phone's text size), so larger text gets the small-phone
+// layout too.
+const cfg = read("./app/configure.tsx");
+assert.ok(cfg.includes("const nextNamed = !!nextLabel && (isFirstStep || textW >= 400);") && cfg.includes("const tight = textW < 360;"), "Next fits a small phone or larger text");
+assert.ok(/export function useTextWidth\(\) \{\s*const \{ fontScale \} = useWindowDimensions\(\);\s*return useUsableWidth\(\) \/ \(fakeFontScale\(\) \?\? fontScale \?\? 1\);/.test(read("./hooks/useIsPhone.ts")), "text width divides by the text size");
+assert.ok(read("./app/session/[id].tsx").includes("textW < 370 && styles.actionsStack"), "session footer stacks when the words do not fit");
+
+assert.ok(/export function useFlowBar\(\) \{[\s\S]*?return flowBar\(useTextWidth\(\)\);/.test(read("./hooks/useIsPhone.ts")), "flow bar's words chosen in default-size text");
+// Larger text on the smallest phones.
+assert.ok(read("./components/ui/OptionChip.tsx").includes('regular: { minWidth: "47%", maxWidth: "100%", flexGrow: 1 }'), "an option card is never wider than its row");
+for (const [f, re] of [["./components/AppHeader.tsx", /markText\} allowFontScaling=\{false\}/], ["./app/login.tsx", /allowFontScaling=\{false\}/], ["./app/quote.tsx", /styles\.company\} allowFontScaling=\{false\}/]])
+  assert.ok(re.test(read(f)), `${f}: the wordmark is a logo, not text`);
+
+console.log("phone layout: one breakpoint, drawing fits, menus carry what the bar cannot, iPhone edges clear");

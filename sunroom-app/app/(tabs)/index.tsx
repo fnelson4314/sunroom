@@ -54,12 +54,16 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { menuEdges } from "@/components/ScreenFrame";
+import { useTextWidth } from "@/hooks/useIsPhone";
 
 
 type Session = {
@@ -114,6 +118,7 @@ export default function HomeScreen() {
   const { required: authRequired, isAdmin, email, signOut, userId } = useAuth();
   const navigation = useNavigation();
   const { width: screenW } = useWindowDimensions();
+  const textW = useTextWidth();
   // Two columns of pictures from a portrait iPad up; a list below that.
   const grid = screenW >= 760;
   const wideList = screenW >= 560;
@@ -637,7 +642,9 @@ export default function HomeScreen() {
           {media}
           <View style={grid ? styles.cardBody : styles.rowBody}>
             <View style={styles.titleLine}>
-              <Text style={styles.customerName} numberOfLines={1}>
+              {/* Two lines in a phone's list: at 320 wide one line left
+                  "Maria Delga…" (2026-12-11). */}
+              <Text style={styles.customerName} numberOfLines={grid ? 1 : 2}>
                 {displayName}
               </Text>
               {item.total_price ? (
@@ -664,7 +671,7 @@ export default function HomeScreen() {
             {/* Time as well as date. One appointment can produce several
                 sessions minutes apart, and the clock was the only thing
                 telling them apart. */}
-            <Text style={styles.meta} numberOfLines={1}>
+            <Text style={styles.meta} numberOfLines={grid ? 1 : 2}>
               {!!item.width_ft && !!item.depth_ft ? (
                 <Text style={Numeric}>
                   {`${item.width_ft} × ${item.depth_ft} ft  ·  `}
@@ -748,6 +755,21 @@ export default function HomeScreen() {
     archived: sessions.filter((s) => !!s.archived).length,
   };
 
+  const sortButton = (
+    <Button
+      label={sort === "price" ? "Price" : "Newest"}
+      icon={sort === "price" ? "dollar-sign" : "clock"}
+      variant="ghost"
+      size="sm"
+      onPress={() => setSort((v) => (v === "price" ? "newest" : "price"))}
+      accessibilityLabel={
+        sort === "price"
+          ? "Sorted by price. Switch to newest first"
+          : "Sorted newest first. Switch to price"
+      }
+    />
+  );
+
   return (
     <View style={styles.container}>
       {error ? (
@@ -798,6 +820,8 @@ export default function HomeScreen() {
           </View>
           {wideList ? (
             <Button label="New design" icon="plus" size="lg" onPress={startNewDesign} />
+          ) : sessions.length > 0 ? (
+            sortButton
           ) : null}
         </View>
 
@@ -809,7 +833,7 @@ export default function HomeScreen() {
                 style={styles.searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search by customer or draft name"
+                placeholder={wideList ? "Search by customer or draft name" : "Search customers or drafts"}
                 placeholderTextColor={Colors.text.tertiary}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -828,26 +852,24 @@ export default function HomeScreen() {
             </View>
 
             <View style={styles.filterLine}>
-              {/* One switch with four positions, not four buttons. */}
+              {/* One switch with four positions, not four buttons. On a phone
+                  it runs the full width and the sort moves up beside the title
+                  (where New design is on a tablet): side by side they ran off
+                  a small phone or one with larger text (user, 2026-12-11). */}
               <Segmented
                 options={FILTERS.map((f) => ({ ...f, count: counts[f.key] }))}
                 value={filter}
                 onChange={setFilter}
                 accessibilityLabel="Which designs to show"
+                fill={!wideList}
+                counts={wideList || textW >= 380}
               />
-              <View style={styles.flexSpacer} />
-              <Button
-                label={sort === "price" ? "Price" : "Newest"}
-                icon={sort === "price" ? "dollar-sign" : "clock"}
-                variant="ghost"
-                size="sm"
-                onPress={() => setSort((v) => (v === "price" ? "newest" : "price"))}
-                accessibilityLabel={
-                  sort === "price"
-                    ? "Sorted by price. Switch to newest first"
-                    : "Sorted newest first. Switch to price"
-                }
-              />
+              {wideList ? (
+                <>
+                  <View style={styles.flexSpacer} />
+                  {sortButton}
+                </>
+              ) : null}
             </View>
           </View>
         ) : null}
@@ -988,6 +1010,7 @@ function AccountMenu({
   signOut?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const insets = useSafeAreaInsets();
   const pick = (fn: () => void) => () => {
     setMenuOpen(false);
     fn();
@@ -1009,8 +1032,9 @@ function AccountMenu({
         <Icon name="menu" size="md" color={Colors.white} />
       </Pressable>
       <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
-        <Pressable style={styles.menuBackdrop} onPress={() => setMenuOpen(false)}>
+        <Pressable style={[styles.menuBackdrop, menuEdges(insets)]} onPress={() => setMenuOpen(false)}>
           <View style={styles.menu}>
+            <ScrollView bounces={false}>
             {/* Press and hold the email: the hidden demo switch (utils/demoMode). */}
             <Pressable
               style={[styles.menuWho, { userSelect: "none" } as any]}
@@ -1033,6 +1057,7 @@ function AccountMenu({
                 <Text style={styles.menuItemText} numberOfLines={1}>{r.label}</Text>
               </Pressable>
             ))}
+            </ScrollView>
           </View>
         </Pressable>
       </Modal>
@@ -1070,6 +1095,7 @@ const styles = StyleSheet.create({
     paddingVertical: Space.xs,
     minWidth: 240,
     maxWidth: "100%",
+    flexShrink: 1,
     ...Shadow.lift,
   },
   menuWho: {
@@ -1252,7 +1278,8 @@ const styles = StyleSheet.create({
   unsaved: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.tertiary },
   liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: Colors.status.complete },
   liveText: { fontSize: FontSize.caption, fontWeight: "700", color: Colors.status.complete },
-  cardActions: { flexDirection: "row", alignItems: "center", gap: 2 },
+  // Wraps rather than pushing Delete off a small phone at a larger text size.
+  cardActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2 },
   quietBtn: { opacity: 0.85 },
   // Destructive, but secondary: it reads as an accent only once pressed, which
   // keeps the Reserved Red rule intact on a screen full of rows.

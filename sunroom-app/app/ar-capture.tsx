@@ -802,7 +802,14 @@ export default function ArCaptureScreen() {
 
   const panel = (
     <ScrollView
-      style={[styles.panel, isPhone ? styles.panelPhone : styles.panelTablet]}
+      // Choosing the shape there is nothing to aim at yet, so on a phone the
+      // panel can take most of the screen: at 48% Start sat under the home
+      // bar of even a Pro Max, a scroll away (2026-12-11).
+      style={[
+        styles.panel,
+        isPhone ? styles.panelPhone : styles.panelTablet,
+        isPhone && (phase === "shape" || phase === "relocate") && styles.panelPhoneTall,
+      ]}
       contentContainerStyle={[styles.panelBody, { paddingBottom: Space.lg + screenBottom }]}
       keyboardShouldPersistTaps="handled"
     >
@@ -1212,6 +1219,7 @@ const styles = StyleSheet.create({
   stageText: { color: Colors.white, fontSize: FontSize.body, textAlign: "center" },
   panel: { backgroundColor: Colors.surface, flexGrow: 0 },
   panelPhone: { maxHeight: "48%", borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg },
+  panelPhoneTall: { maxHeight: "80%" },
   panelTablet: { width: 360 },
   panelBody: { padding: Space.lg, gap: Space.md },
   instruction: { fontSize: FontSize.subhead, fontWeight: "600", color: Colors.text.primary },

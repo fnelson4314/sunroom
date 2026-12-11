@@ -33,6 +33,7 @@ import {
   BackHandler,
   Image,
   StyleSheet,
+  ScrollView,
   Text,
   View,
 } from "react-native";
@@ -629,6 +630,9 @@ export default function GenerateScreen() {
         </View>
       )}
 
+      {/* Scrolls when it has to: a failed render's message and checklist put
+          Go back under the home bar of a 320 wide iPhone (2026-12-11). */}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollBody} bounces={false}>
       <Column style={styles.content}>
         <StatusMark
           phase={
@@ -713,6 +717,7 @@ export default function GenerateScreen() {
           </View>
         )}
       </Column>
+      </ScrollView>
     </View>
   );
 }
@@ -860,6 +865,8 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: "rgba(8,20,42,0.7)",
   },
+  scroll: { flex: 1 },
+  scrollBody: { flexGrow: 1 },
   content: {
     flex: 1,
     alignItems: "center",

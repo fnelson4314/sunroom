@@ -11,6 +11,7 @@ import { FontSize } from "@/constants/Typography";
 import { useFlowBar } from "@/hooks/useIsPhone";
 import { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export function DefinitionsButton() {
   const { definitionsWord } = useFlowBar();
@@ -40,10 +41,13 @@ export function DefinitionsSheet({ onClose }: { onClose: () => void }) {
     [query, section],
   );
   const total = shown.reduce((n, s) => n + s.rows.length, 0);
+  // Full screen, over the app bar: it clears the status bar and the home bar
+  // itself. The title and Done sat under an iPhone's Dynamic Island (2026-12-11).
+  const insets = useSafeAreaInsets();
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
         <View style={styles.head}>
         <View style={styles.top}>
           <Text style={styles.title}>Definitions</Text>
@@ -86,7 +90,7 @@ export function DefinitionsSheet({ onClose }: { onClose: () => void }) {
         </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[styles.body, { paddingBottom: Space.xxl + insets.bottom }]} keyboardShouldPersistTaps="handled">
           {total === 0 && <Text style={styles.empty}>Nothing matches "{query}".</Text>}
           {shown.map((s) => (
             <View key={s.title} style={styles.section}>

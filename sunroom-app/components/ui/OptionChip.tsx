@@ -86,9 +86,12 @@ export function Radio({ on }: { on: boolean }) {
   );
 }
 
+// maxWidth: a card is never wider than its row. Its text's one-line width
+// is its starting size in the wrapping row, so with a long description at a
+// larger text size it ran off a 320 wide phone instead of wrapping (2026-12-11).
 const sizeStyles = StyleSheet.create({
-  compact: { minWidth: "31%", flexGrow: 1 },
-  regular: { minWidth: "47%", flexGrow: 1 },
+  compact: { minWidth: "31%", maxWidth: "100%", flexGrow: 1 },
+  regular: { minWidth: "47%", maxWidth: "100%", flexGrow: 1 },
   wide: { minWidth: "100%" },
 });
 

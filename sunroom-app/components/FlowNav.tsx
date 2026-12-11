@@ -13,10 +13,13 @@ import { useState } from "react";
 import {
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { menuEdges } from "@/components/ScreenFrame";
 
 // Header dropdown for jumping between the flow screens. Any step the user has
 // already reached (index <= furthestStep) stays selectable in EITHER direction
@@ -44,6 +47,10 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   const { furthestStep, draftId, lastRender, quoteDraft, photoUri } =
     useDesignSession();
   const [open, setOpen] = useState(false);
+  // The menu keeps clear of the island, an iPhone's notch side held sideways
+  // and the home bar, and scrolls when it is taller than what is left: on its
+  // side it ran under the notch and off the bottom (2026-12-11).
+  const insets = useSafeAreaInsets();
   // Phone only: the menu also carries Photos and Examples, whose pills do not
   // fit a phone's bar beside the bell and home (they sat on top of each other).
   const [sheet, setSheet] = useState<"photos" | "examples" | "definitions" | null>(null);
@@ -204,8 +211,9 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
         animationType="fade"
         onRequestClose={() => setOpen(false)}
       >
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+        <Pressable style={[styles.backdrop, menuEdges(insets)]} onPress={() => setOpen(false)}>
           <View style={styles.menu}>
+            <ScrollView bounces={false}>
             {FLOW_STEPS.map((step, idx) => {
               const { isCurrent, disabled, reached } = stateOf(idx);
               return (
@@ -249,6 +257,7 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
                 <Text style={styles.itemText}>Definitions</Text>
               </Pressable>
             )}
+            </ScrollView>
           </View>
         </Pressable>
       </Modal>
@@ -336,6 +345,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderRadius: Radius.lg,
     paddingVertical: Space.xs,
+    flexShrink: 1,
     minWidth: 260,
     ...Shadow.lift,
   },

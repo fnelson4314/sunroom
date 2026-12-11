@@ -16,14 +16,28 @@ export default function Segmented<K extends string>({
   value,
   onChange,
   accessibilityLabel,
+  fill = false,
+  counts = true,
 }: {
   options: readonly { key: K; label: string; count?: number }[];
   value: K;
   onChange: (key: K) => void;
   accessibilityLabel?: string;
+  /** Run the full width of its row, the segments sharing it (a phone). */
+  fill?: boolean;
+  /** Show the counts. Off where they do not fit beside the words. */
+  counts?: boolean;
 }) {
+  // A phone: the iOS-style full-width switch. Its content width at the
+  // default text size was 336 of a 375 phone's 343, so a larger text size or
+  // a narrower phone pushed "Archived" off the edge (user's dad's iPhone,
+  // 2026-12-11). Filled, the segments share the row and never run past it.
   return (
-    <View style={styles.track} accessibilityRole="tablist" accessibilityLabel={accessibilityLabel}>
+    <View
+      style={[styles.track, fill && styles.trackFill]}
+      accessibilityRole="tablist"
+      accessibilityLabel={accessibilityLabel}
+    >
       {options.map((o) => {
         const on = o.key === value;
         return (
@@ -32,17 +46,28 @@ export default function Segmented<K extends string>({
             onPress={() => onChange(o.key)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
+            accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label}
             style={({ hovered }: any) => [
               styles.seg,
+              fill && styles.segFill,
               hovered && !on && styles.segHover,
               on && styles.segOn,
             ]}
           >
-            <Text style={[styles.label, on && styles.labelOn]} numberOfLines={1}>
+            <Text
+              style={[styles.label, fill && styles.labelFill, on && styles.labelOn]}
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.3}
+              // iOS: shrink a little before cutting a word short.
+              adjustsFontSizeToFit={fill}
+              minimumFontScale={0.8}
+            >
               {o.label}
             </Text>
-            {o.count !== undefined && o.count > 0 ? (
-              <Text style={[styles.count, on && styles.countOn]}>{o.count}</Text>
+            {counts && o.count !== undefined && o.count > 0 ? (
+              <Text style={[styles.count, on && styles.countOn]} maxFontSizeMultiplier={1.3}>
+                {o.count}
+              </Text>
             ) : null}
           </Pressable>
         );
@@ -74,6 +99,17 @@ const styles = StyleSheet.create({
     borderRadius: Radius.sm,
     ...ease,
   },
+  // In a row (home's filter line) the width comes from growing, not stretch.
+  trackFill: { alignSelf: "stretch", flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  segFill: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "auto",
+    minWidth: 0,
+    justifyContent: "center",
+    // Tight: at 320 wide with larger text the four words need all of it.
+    paddingHorizontal: Space.xs,
+  },
   segHover: { backgroundColor: "rgba(255,255,255,0.55)" },
   segOn: {
     backgroundColor: Colors.surface,
@@ -90,6 +126,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: Colors.text.secondary,
   },
+  labelFill: { flexShrink: 1, minWidth: 0 },
   labelOn: { color: Colors.text.primary, fontWeight: "600" },
   count: {
     fontSize: FontSize.tiny,

@@ -45,6 +45,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 // ── The live design ────────────────────────────────────────────────────────
 let published: { localId: string; state: ConfigureState } | null = null;
@@ -161,6 +162,9 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
   }, [idKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [viewing, setViewing] = useState<number | null>(null);
+  // Full screen, over the app bar: it clears the status bar and the home bar
+  // itself. The title and Done sat under an iPhone's Dynamic Island (2026-12-11).
+  const insets = useSafeAreaInsets();
 
   const cols = width >= 1000 ? 4 : width >= 640 ? 3 : 2;
   const gutter = Space.lg;
@@ -168,7 +172,7 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
-      <View style={styles.sheet}>
+      <View style={[styles.sheet, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
         <View style={styles.top}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Example projects</Text>
@@ -183,7 +187,7 @@ export function ExamplesSheet({ defaults, onClose }: { defaults: Choice; onClose
           <Button label="Done" variant="secondary" onPress={onClose} />
         </View>
 
-        <ScrollView contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: Space.xxl }}>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: Space.xxl + insets.bottom }}>
           <View style={styles.chips}>
             {FILTERS.filter((f) => isShown(f, choice)).map((f) => (
               <FilterPill

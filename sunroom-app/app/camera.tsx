@@ -25,7 +25,7 @@ import RoomOutline from "@/components/camera/RoomOutline";
 import { CAPTURE_ASSIST, roomOutline, type Outline } from "@/utils/captureAssist";
 import { pickMagnifierSide, type Side } from "@/utils/magnifier";
 import { isArSupported } from "@/modules/sightline-ar";
-import { useIsPhone } from "@/hooks/useIsPhone";
+import { useIsPhone, useTextWidth } from "@/hooks/useIsPhone";
 import { readPlumb, type Plumb } from "@/utils/photoPlumb";
 import { useCameraPermissions } from "expo-camera";
 import * as ImagePicker from "expo-image-picker";
@@ -975,6 +975,9 @@ export default function CameraScreen() {
   // Asked once: whether this build has the ARKit view and the device runs it.
   const [arSupported] = useState(isArSupported);
   const phone = useIsPhone();
+  // "0 of 6 points" did not fit beside Retake on a 320 phone at a larger text
+  // size; the instruction card above already says "Point 1 of 6".
+  const shortCount = useTextWidth() < 300;
   const watchRow = watch && watch.id === draftId ? watch.row : null;
   const watchKey = watchRow
     ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
@@ -1972,7 +1975,7 @@ export default function CameraScreen() {
         {inKeepPhase ? (
           <>
             <Pressable
-              style={styles.secondaryButton}
+              style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
               onPress={() =>
                 keepDraft!.length > 0
                   ? setKeepDraft((prev) => prev!.slice(0, -1))
@@ -2002,7 +2005,7 @@ export default function CameraScreen() {
         <>
         {arLocked && readyToConfirm ? (
           <Pressable
-            style={styles.secondaryButton}
+            style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
             onPress={() => setArUnlocked(true)}
             accessibilityRole="button"
             accessibilityHint="Lets you move the points AR placed"
@@ -2011,7 +2014,7 @@ export default function CameraScreen() {
           </Pressable>
         ) : (
         <Pressable
-          style={styles.secondaryButton}
+          style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
           onPress={() => {
             // Step back one phase at a time.
             if (traceComplete) {
@@ -2065,7 +2068,7 @@ export default function CameraScreen() {
                     // points" and stayed grey, which looks broken rather than
                     // unfinished.
                     "Trace the roofline first"
-                  : `${points.length} of ${totalPoints} points`
+                  : `${points.length} of ${totalPoints}${shortCount ? "" : " points"}`
             }
             iconRight={readyToConfirm ? "arrow-right" : undefined}
             size="lg"
@@ -2449,6 +2452,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.34)",
   },
+  // A phone: Retake/Clear/Undo take only their word's width and the counter
+  // the rest. In equal halves "0 of 6 points" read "0 of 6 poi…" on a 320
+  // wide iPhone (2026-12-11).
+  secondaryButtonPhone: { flexGrow: 0, flexShrink: 0, flexBasis: "auto", paddingHorizontal: Space.xl },
   secondaryButtonText: {
     color: "#fff",
     fontSize: FontSize.label,
