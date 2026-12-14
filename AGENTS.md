@@ -340,6 +340,38 @@ each return to the front (at most every 15 min) it checks and downloads;
 the home screen then shows "An app update is ready. Restart to use it."
 Nothing reloads by itself. `tests/app_update.test.mjs`.
 
+**Builds made on the Windows PC hashed CRLF files** (found 2026-12-14,
+publishing from the Mac). With each build's Swift checked out, the Mac still
+computed another runtime; `eas fingerprint:compare --build-id <id>` named
+`.gitignore`, `eas.json`, `modules/sightline-ar/ios` and a `new directory:
+ios`. The first three were the same text with CRLF endings (sha1 of the
+CRLF form = the build's hash); `ios` was a local `expo prebuild` (gitignored,
+but the fingerprint still reads it). What reached the 69cbd78 and 0c040be
+builds: move `ios/` out of the folder, `git checkout <build> --
+modules/sightline-ar/ios`, rewrite those five files (`.gitignore`,
+`eas.json`, the podspec, both Swift files) with CRLF, check that
+`npx @expo/fingerprint fingerprint:generate --platform ios` equals the
+build's `runtime.version` from `eas build:list --json`, publish, then `git
+checkout HEAD -- .gitignore eas.json modules/sightline-ar/ios` and put `ios/`
+back. A build made from the Mac hashes LF, so this applies only to builds
+from Windows. `npm run update` now computes the fingerprint and REFUSES a
+runtime no finished build on the channel has (`--any-runtime` overrides):
+EAS publishes to any runtime without a word, and phones never see it. It
+also passes `--clear-cache` and falls back to `npx eas-cli` when there is
+no global `eas`.
+
+**Simulator builds on the Mac (Xcode 27).** `npx expo prebuild` rewrites
+package.json's `ios`/`android` scripts: revert package.json at once (its
+scripts feed the fingerprint). CocoaPods is user-level:
+`/Users/fosternelson/.local/bin/pod` (conda Ruby; the system Ruby 2.6 is
+too old). Xcode 27 rejects pod targets below iOS 15 (RNSVG, AsyncStorage,
+SDWebImage, ReachabilitySwift resource bundles), so a local build passes
+`IPHONEOS_DEPLOYMENT_TARGET=15.1` to xcodebuild (EAS builds use their own
+Xcode). A Release build bundles with `--reset-cache` already
+(react-native-xcode.sh), so EXPO_PUBLIC_* set on xcodebuild are what ship.
+On the Mac, export the web with the VS Code task's env AND `--clear`
+(the task's `verify-web.ps1` is PowerShell; verify with curl as below).
+
 ### QA PASS 2026-10-29: 17 bugs fixed, and the rules they leave behind
 
 Full write-up, with repro steps and line refs: `docs/QA_ADVERSARIAL_2026-10-29.md`.
