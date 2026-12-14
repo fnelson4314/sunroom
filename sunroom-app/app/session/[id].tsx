@@ -254,8 +254,11 @@ export default function SessionDetailScreen() {
 
   const actions = (
     // One above the other on a 320 phone or with larger text: side by side
-    // they read "View …" and "Edit d…" (2026-12-11).
-    <View style={[styles.actions, wide ? styles.actionsWide : textW < 370 && styles.actionsStack]}>
+    // they read "View …" and "Edit d…" (2026-12-11). Side by side each needs
+    // about 170 pt (Apple's "View quote" is 94 of it, the padding, icon and
+    // border the rest), so even a 375 phone at the default text size cut them
+    // short; from 384 they fit (sweep, 2026-12-14).
+    <View style={[styles.actions, wide ? styles.actionsWide : textW < 384 && styles.actionsStack]}>
       {/* Only show quote button if complete */}
       {session.status === "complete" && (
         <Button label="View quote" iconRight="arrow-right" size="lg" fill onPress={openQuote} />
@@ -385,6 +388,10 @@ export default function SessionDetailScreen() {
         <Text style={styles.label}>Deal</Text>
         <Segmented
           options={DEAL_STATUSES}
+          // A phone: the four share the card's width. Sized to their words
+          // they ran past it at a 320 width at the largest text size (iPad
+          // Slide Over, sweep 2026-12-14).
+          fill={phone}
           value={(dealStatus ?? "") as any}
           onChange={(k) => chooseDeal(k)}
           accessibilityLabel="Where the deal stands"
@@ -579,7 +586,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     letterSpacing: -0.5,
   },
-  specRow: { flexDirection: "row", gap: Space.lg },
+  // Wraps: four specs at the largest text size are wider than a 320 card
+  // ("192 sq ft" ran off it in iPad Slide Over, sweep 2026-12-14).
+  specRow: { flexDirection: "row", flexWrap: "wrap", columnGap: Space.lg, rowGap: Space.sm },
   spec: { gap: 2 },
   specValue: {
     ...Numeric,

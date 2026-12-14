@@ -37,10 +37,14 @@ export default function LoginScreen() {
   const wide = width >= 820;
   // The wordmark is sized to the panel it sits in: at 56px "CHAMPION" is
   // wider than the 44% panel on a portrait tablet and broke onto two lines.
-  // About 5.6 ems of italic capitals, inside the panel's own padding.
-  // An iPhone held sideways also gives up its notch side (insets.left).
+  // About 5.6 ems of extra-bold italic capitals in Apple's font (222.5 at
+  // 40pt), plus the 2.5 tracking after each of its 8 letters, which does not
+  // grow with the size: sized as if it did not exist, the word came out ~20
+  // wider than its panel and ended in "…" on every iPad and iPhone held
+  // sideways (sweep, 2026-12-14). Inside the panel's own padding; an iPhone
+  // held sideways also gives up its notch side (insets.left).
   const panelW = Math.min(560, width * 0.44) - Space.xxxl * 2 - insets.left;
-  const markSize = wide ? Math.max(24, Math.min(56, Math.floor(panelW / 5.6))) : undefined;
+  const markSize = wide ? Math.max(24, Math.min(56, Math.floor((panelW - 2.5 * 8) / 5.7))) : undefined;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);

@@ -7,7 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Radius, Shadow, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { FLOW_STEPS, useDesignSession } from "@/contexts/DesignSession";
-import { useFlowBar, useTextWidth } from "@/hooks/useIsPhone";
+import { useFlowBar, useTextWidth, useUsableWidth } from "@/hooks/useIsPhone";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
@@ -130,8 +130,13 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
   // phone keeps the menu.
   const { tabs: inline, slimTabs } = useFlowBar();
   // A 320 phone at a larger text size: the ≡ goes (the ▾ already says menu)
-  // so "Photo & Points" fits beside the bell instead of ending in "…".
-  const bareTrigger = useTextWidth() < 300;
+  // so "Photo & Points" fits beside the bell instead of ending in "…". On any
+  // 320-point screen too (an iPhone SE 1st gen, Display Zoom, an iPad's Slide
+  // Over): beside Configure's back arrow it left "Configure" 79 of the 83 it
+  // needs in Apple's font at the default text (sweep, 2026-12-14).
+  const textW = useTextWidth();
+  const usableW = useUsableWidth();
+  const bareTrigger = textW < 300 || usableW < 340;
 
   const stateOf = (idx: number) => {
     const step = FLOW_STEPS[idx];

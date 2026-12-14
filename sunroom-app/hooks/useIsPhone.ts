@@ -29,14 +29,35 @@ export function useFontScale() {
   return fakeFontScale() ?? fontScale ?? 1;
 }
 
+/** How wide an 18pt semibold button label is in Apple's system font, in
+ *  points at the default text size, with 2% to spare (the table runs up to
+ *  1% under what the Mac measured). Per letter, from Apple's
+ *  own SF Pro widths (scripts/device-sweep-apple-widths.json, weight 600, with
+ *  its 18pt tracking); a letter not in the table counts as the widest. A flat
+ *  9.7 a letter was too little for words with wide letters: the final sweep
+ *  (2026-12-14) cut "Next: Summary" (129.8) on a 402-point iPhone. */
+const LABEL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 :&.,-";
+const LABEL_TENTHS = [
+  123, 118, 127, 128, 105, 101, 131, 133, 49, 99, 120, 100, 156, 132, 136, 114, 136, 117, 114, 112, 131, 122, 174, 123,
+  119, 116, 99, 110, 99, 110, 101, 66, 109, 106, 44, 44, 100, 46, 159, 105, 105, 109, 109, 70, 94, 66, 105, 97, 143, 96,
+  99, 95, 115, 84, 108, 113, 116, 112, 115, 102, 116, 115, 43, 54, 127, 54, 54, 82,
+];
+export function labelWidth(text: string) {
+  let tenths = 0;
+  for (const ch of text) {
+    const i = LABEL_CHARS.indexOf(ch);
+    tenths += i < 0 ? 174 : LABEL_TENTHS[i];
+  }
+  return (tenths / 10) * 1.02;
+}
+
 /** What a phone's Configure footer row needs, in default-size text: the 16px
  *  gutters, the total and its 12px gap (null: the total sits on the row
  *  below), the Back arrow (68) and its 8px gap, then the main button: 24px
- *  padding each side, its 18px icon and 8px gap, and its label. Apple's
- *  system font, measured on the Mac (2026-12-14): the 23pt bold total is 15
- *  a digit or $ and 6.25 a comma ("$13,223" is 96); an 18pt semibold label
- *  is about 9.7 a letter ("Regenerate" is 96.7). The browser's font is
- *  narrower, so its sweep saw this only at 360 wide; an iPhone SE cut off
+ *  padding each side, its 18px icon and 8px gap, and its label (labelWidth).
+ *  Apple's system font, measured on the Mac (2026-12-14): the 23pt bold total
+ *  is 15 a digit or $ and 6.25 a comma ("$13,223" is 96). The browser's font
+ *  is narrower, so its sweep saw this only at 360 wide; an iPhone SE cut off
  *  "Regenerate" beside a five-digit total. */
 export function footerRowNeed(total: string | null, label: string, back: boolean) {
   let totalW = 0;
@@ -44,7 +65,7 @@ export function footerRowNeed(total: string | null, label: string, back: boolean
     for (const ch of total) totalW += ch === "," || ch === "." ? 6.25 : 15;
     totalW += 12;
   }
-  return 32 + totalW + (back ? 68 + 8 : 0) + 24 * 2 + 18 + 8 + label.length * 9.7;
+  return 32 + totalW + (back ? 68 + 8 : 0) + 24 * 2 + 18 + 8 + labelWidth(label);
 }
 
 /** The same row OFF a phone (an iPad, an iPhone on its side, a browser), in
@@ -55,8 +76,8 @@ export function footerRowNeed(total: string | null, label: string, back: boolean
  *  tracking) and the row's 16px gap, then the buttons 8 apart: Update draft &
  *  exit when it is in the row (`save`), Back with its word, and the main
  *  button (at least 168). A button is its 24px padding each side, 18px icon,
- *  8px gap and an 18pt semibold label at 9.7 a letter (real labels are 8 to
- *  10; "Update draft & exit" is 160). Measured with Apple's system font on the
+ *  8px gap and its label (labelWidth; "Update draft & exit" is 160 measured
+ *  on the Mac, 162 with the spare). Measured with Apple's system font on the
  *  Mac: "$19,105,782" is 195. The row used to be chosen by width alone (640),
  *  and an iPad mini drew that total on top of Update draft & exit. */
 export function footerWideNeed(total: string | null, label: string, back: boolean, save: string | null, scale = 1) {
@@ -65,7 +86,7 @@ export function footerWideNeed(total: string | null, label: string, back: boolea
     for (const ch of total) totalW += ch === "," || ch === "." ? 7.5 : 20.1;
     totalW = totalW * scale + 16;
   }
-  const button = (text: string) => 24 * 2 + 18 + 8 + text.length * 9.7 * scale;
+  const button = (text: string) => 24 * 2 + 18 + 8 + labelWidth(text) * scale;
   return 32 + totalW + (save ? button(save) + 8 : 0) + (back ? button("Back") + 8 : 0) + Math.max(168, button(label));
 }
 

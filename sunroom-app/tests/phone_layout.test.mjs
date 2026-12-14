@@ -90,7 +90,7 @@ assert.ok(read("./components/ui/Segmented.tsx").includes("trackFill: { alignSelf
 const cfg = read("./app/configure.tsx");
 assert.ok(cfg.includes("const nextNamed = !!nextLabel && (isFirstStep || textW >= 400);") && cfg.includes("const tight = textW < 360;"), "Next fits a small phone or larger text");
 assert.ok(/export function useTextWidth\(\) \{\s*const \{ fontScale \} = useWindowDimensions\(\);\s*return useUsableWidth\(\) \/ \(fakeFontScale\(\) \?\? fontScale \?\? 1\);/.test(read("./hooks/useIsPhone.ts")), "text width divides by the text size");
-assert.ok(read("./app/session/[id].tsx").includes("textW < 370 && styles.actionsStack"), "session footer stacks when the words do not fit");
+assert.ok(read("./app/session/[id].tsx").includes("textW < 384 && styles.actionsStack"), "session footer stacks when the words do not fit");
 
 assert.ok(/export function useFlowBar\(\) \{[\s\S]*?return flowBar\(useTextWidth\(\)\);/.test(read("./hooks/useIsPhone.ts")), "flow bar's words chosen in default-size text");
 // Larger text on the smallest phones.
@@ -103,7 +103,7 @@ const cam = read("./app/camera.tsx");
 assert.ok(cam.includes("const short = useWindowDimensions().height < 500;") && cam.includes("short && styles.photoAreaShort") && cam.includes("compact={short}") && cam.includes("reviewFooterShort: { paddingTop: Space.sm, paddingBottom: Space.sm }"), "photo step on a phone on its side: slim card and bar, taller photo");
 assert.ok(read("./components/camera/InstructionBanner.tsx").includes("if (compact) {"), "instruction card has a slim form");
 const flowNav = read("./components/FlowNav.tsx");
-assert.ok(flowNav.includes("const bareTrigger = useTextWidth() < 300;") && /trigger: \{[\s\S]*?flexShrink: 1,\s*minWidth: 0,/.test(flowNav), "step menu title shrinks before the bell");
+assert.ok(flowNav.includes("const bareTrigger = textW < 300 || usableW < 340;") && /trigger: \{[\s\S]*?flexShrink: 1,\s*minWidth: 0,/.test(flowNav), "step menu title shrinks before the bell");
 assert.ok(home.includes('cardActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 2, flexShrink: 1, maxWidth: "100%" }'), "card buttons wrap inside the card");
 assert.ok(cfg.includes("gap: Space.sm, paddingLeft: Space.md }"), "wrapped total clears the screen edge");
 assert.ok((read("./components/configure/WallBuilder.tsx").match(/unitsBtnText\} allowFontScaling=\{false\}/g) ?? []).length === 4, "units stepper glyphs keep their size");

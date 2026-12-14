@@ -184,12 +184,18 @@ console.log("simulator pass: line item W x L and A + B + C boxes hold their digi
 {
   const ts = (await import("node:module")).createRequire(import.meta.url)("typescript");
   const hook = read("hooks/useIsPhone.ts");
-  const src = hook.slice(hook.indexOf("export function footerRowNeed"), hook.indexOf("/** Below this width"));
+  const src = hook.slice(hook.indexOf("const LABEL_CHARS"), hook.indexOf("/** Below this width"));
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const { footerRowNeed, footerWideNeed } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
+  const { footerRowNeed, footerWideNeed, labelWidth } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
   // The parts measured: 16px gutters, total + 12, Back 68 + 8, the button's
   // 24 + 24 padding, 18px icon, 8px gap. Apple: "$13,223" 96.0, "Regenerate" 96.7.
-  assert.ok(Math.abs(footerRowNeed("$13,223", "Regenerate", true) - (32 + 96 + 12 + 76 + 74 + 96.7)) < 1.5, "measured parts");
+  const parts = 32 + 96 + 12 + 76 + 74 + 97.7;
+  assert.ok(footerRowNeed("$13,223", "Regenerate", true) >= parts && footerRowNeed("$13,223", "Regenerate", true) - parts < 3, "measured parts");
+  // Labels from Apple's per-letter widths, never short of what the Mac
+  // measured and at most 3 over. A flat 9.7 a letter made "Next: Summary"
+  // 126 and cut it on a 402-point iPhone (final sweep, 2026-12-14).
+  for (const [label, mac] of [["Next: Summary", 129.8], ["Regenerate", 97.7], ["Update draft & exit", 160.4], ["Back", 41.9], ["Next: Concrete", 127.4], ["Next: Electrical", 128.1], ["Next: Demo", 99.2]])
+    assert.ok(labelWidth(label) >= mac && labelWidth(label) - mac < 3, `${label}: ${labelWidth(label).toFixed(1)} for ${mac}`);
   assert.ok(footerRowNeed("$13,223", "Regenerate", true) > 375, "iPhone SE: a five-digit total goes below Regenerate");
   assert.ok(footerRowNeed("$13,223", "Regenerate", true) <= 393, "iPhone 15: it stays in the row");
   assert.ok(footerRowNeed("$4,440", "Regenerate", true) <= 375, "a four-digit total stays in the row on an SE");
@@ -358,8 +364,37 @@ console.log("simulator pass: a big total never cuts off Next or Regenerate on a 
   const sum = read("components/configure/steps/Step9Summary.tsx");
   assert.match(sum, /grandTotalRow: \{\s*flexDirection: "row",\s*flexWrap: "wrap",/);
   assert.match(sum, /grandTotalValue: \{\s*\.\.\.Numeric,\s*marginLeft: "auto",/);
+  // The sign-in wordmark: 800 italic capitals with 2.5 tracking after each of
+  // its 8 letters. Sized to its panel as if the tracking were not there, it
+  // ran ~20 past the panel and ended in "…" on an iPhone held sideways and on
+  // every iPad (final sweep, 2026-12-14). Now it fits at every tablet width,
+  // with or without a notch side.
+  const login = read("app/login.tsx");
+  assert.match(login, /const markSize = wide \? Math\.max\(24, Math\.min\(56, Math\.floor\(\(panelW - 2\.5 \* 8\) \/ 5\.7\)\)\) : undefined;/);
+  const mark = (m) => width("CHAMPION", m, "800") + 2.5 * 8;
+  {
+    const panel = Math.min(560, 852 * 0.44) - 48 * 2 - 59;
+    assert.ok(mark(Math.floor(panel / 5.6)) > panel, "the old size overflowed an iPhone 15 held sideways");
+  }
+  for (let w = 820; w <= 1400; w += 2)
+    for (const inset of [0, 47, 59, 62]) {
+      const panel = Math.min(560, w * 0.44) - 48 * 2 - inset;
+      const m = Math.max(24, Math.min(56, Math.floor((panel - 2.5 * 8) / 5.7)));
+      assert.ok(mark(m) <= panel, `CHAMPION at ${m}pt fits its ${panel.toFixed(0)} panel (${w} wide, inset ${inset})`);
+    }
+  // The step menu's title on a 320 screen: beside Configure's back arrow, the
+  // ≡ left "Configure" 79 of what it needs; it goes on every 320 screen.
+  assert.ok(width("Configure", 18, "600") > 79, "Configure needs more than the 79 the ≡ left it");
+  const flowNav = read("components/FlowNav.tsx");
+  assert.match(flowNav, /const bareTrigger = textW < 300 \|\| usableW < 340;/);
+  // The session card on a 320 width at the largest text: the four specs wrap
+  // and the deal switch shares the card's width (iPad Slide Over).
+  const sess = read("app/session/[id].tsx");
+  assert.ok(["16 ft", "12 ft", "8 ft", "192 sq ft"].reduce((t, v) => t + width(v, 18 * 1.35, "600"), 0) + 3 * 16 > 320 - 64, "four specs at x1.35 are wider than a 320 card");
+  assert.match(sess, /specRow: \{ flexDirection: "row", flexWrap: "wrap", columnGap: Space\.lg, rowGap: Space\.sm \},/);
+  assert.match(sess, /options=\{DEAL_STATUSES\}[\s\S]{0,260}fill=\{phone\}/);
 }
-console.log("simulator pass: the sweep's Apple widths match AppKit; the roof-shape and siding switches wrap on a small iPhone");
+console.log("simulator pass: the sweep's Apple widths match AppKit; the roof-shape and siding switches wrap on a small iPhone; the wordmark, step title and session card fit");
 
 // A floating panel (photos, chat) stays inside the safe area like the menus:
 // the iPhone Duo's cover screen has its status bar down the right side, and
