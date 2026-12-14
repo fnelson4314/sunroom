@@ -481,6 +481,9 @@ const styles = StyleSheet.create({
     // made a dozen filters read as a row of tags rather than as menus.
     borderRadius: Radius.md,
     borderWidth: 1.5,
+    // A long value wraps inside its chip: "Roof style Under existing" ran to
+    // the edge of a 320-wide phone at the largest standard text (2026-12-14).
+    maxWidth: "100%",
   },
   chipOn: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   // A real outline, not the near-invisible hairline the rest of the app uses
@@ -491,7 +494,7 @@ const styles = StyleSheet.create({
   // Frame colour or Transom; the value is read once he has found it.
   chipKey: { fontSize: FontSize.callout, fontWeight: "700", color: Colors.text.primary },
   chipKeyOn: { color: Colors.text.onPrimary },
-  chipText: { fontSize: FontSize.callout, fontWeight: "500", color: Colors.text.secondary },
+  chipText: { flexShrink: 1, fontSize: FontSize.callout, fontWeight: "500", color: Colors.text.secondary },
   chipTextOn: { color: Colors.text.onPrimary, opacity: 0.9 },
   reset: {
     flexDirection: "row",

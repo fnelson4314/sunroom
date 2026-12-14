@@ -1701,7 +1701,7 @@ ${
           the left, the things the rep leaves behind on the right with the
           proposal PDF as the primary. It was two rows of equal-weight
           buttons, six boxes the same size. */}
-      <StickyFooter>
+      <StickyFooter innerStyle={styles.footerColumn}>
         {/* On a phone the two groups dissolve into one wrapping row, so six
             buttons sit in two tidy lines instead of four running off the
             right edge (user, 2026-10-15). */}
@@ -2264,15 +2264,25 @@ const styles = StyleSheet.create({
     lineHeight: leading(FontSize.tiny, LineHeight.body),
   },
 
+  // Wraps only when one row does not fit: the leave-behinds take a line of
+  // their own under Design / New, and wrap again inside it if they must. At
+  // "nowrap" Export PDF ran off an iPad mini at the largest standard text
+  // (simulator, 2026-12-14). The group does not shrink: shrinking, it stayed
+  // beside Design / New and left PDF alone on a second line.
   footerRow: {
     flexDirection: "row",
-    flexWrap: "nowrap",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: Space.sm,
   },
+  // As wide as the sheet above it (scrollContent's 940 less its padding),
+  // not the app's usual 820: the footer lines up with the sheet, and on a
+  // 13-inch iPad the six buttons keep to one row. At 820 they missed it by a
+  // few points on the device and broke onto two (simulator, 2026-12-14).
+  footerColumn: { maxWidth: 940 - 2 * Space.lg },
   footerGroup: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
-  footerGroupEnd: { justifyContent: "flex-end", flexGrow: 1 },
+  footerGroupEnd: { justifyContent: "flex-end", flexGrow: 1, flexShrink: 0, maxWidth: "100%" },
   footerRowPhone: { justifyContent: "center", flexWrap: "wrap" },
   footerGroupPhone: { display: "contents" } as any,
 });

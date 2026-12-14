@@ -112,7 +112,10 @@ export default function LoginScreen() {
           contentContainerStyle={[
             styles.scroll,
             wide && styles.scrollWide,
-            { paddingBottom: Space.xl + insets.bottom, paddingRight: insets.right },
+            // Added to the padding, not in place of it: as `paddingRight:
+            // insets.right` it wiped the right padding (0 on an upright phone)
+            // and the fields ran to the screen's edge (simulator, 2026-12-14).
+            { paddingBottom: Space.xl + insets.bottom, paddingRight: Space.xl + insets.right },
           ]}
           keyboardShouldPersistTaps="handled"
         >

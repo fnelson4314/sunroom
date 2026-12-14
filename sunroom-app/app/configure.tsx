@@ -1502,7 +1502,13 @@ export default function ConfigureScreen() {
       title={st.customerName?.trim() || sessionName || "New design"}
     />
   );
-  const roomy = screenW >= 560;
+  // Room for the total, Update draft & exit, Back and "Next: Electrical" in
+  // one row: ~640 of the FOOTER'S width in default-size text (the sidebar
+  // takes 300 of a wide screen). By the screen width alone, an iPad mini at
+  // the largest standard text drew the total on top of Update draft & exit
+  // (simulator, 2026-12-14); below this the save link moves to the row under.
+  const footerTextW = textW * (wide ? 1 - 300 / screenW : 1);
+  const roomy = footerTextW >= 640;
   // A phone: Back is an arrow and Next takes what is left of the row, or
   // "Next: Electrical" runs off the edge.
   const compact = screenW < 480;
@@ -1552,7 +1558,7 @@ export default function ConfigureScreen() {
             left, the way forward on the right. It used to be three stacked
             full-width rows (TOTAL, Next, Save & exit), which read as a form's
             submit area rather than a running quote. */}
-        <View style={[styles.footerRow, compact && styles.footerRowCompact]}>
+        <View style={[styles.footerRow, compact ? styles.footerRowCompact : styles.footerRowWrap]}>
           {!tight && totalView}
 
           <View style={styles.footerActions}>
@@ -1754,13 +1760,16 @@ const styles = StyleSheet.create({
   // A phone keeps the one row (it used to stack below 380 wide, three rows
   // that took half an iPhone SE): a smaller total, a tighter gap.
   footerRowCompact: { gap: Space.md },
+  // Off a phone, a row that still does not fit (an unusual total, a longer
+  // label) puts the buttons under the total instead of over it.
+  footerRowWrap: { flexWrap: "wrap", rowGap: Space.sm },
   footerTotalValueCompact: { fontSize: FontSize.heading, letterSpacing: -0.2 },
   footerTotal: { gap: 0 },
   // paddingLeft: the minor row is pulled left by Space.md for the ghost
   // buttons' own padding; if the total wraps under Save & exit (larger text
   // on a 320 phone) it would otherwise sit on the screen edge.
   footerTotalInline: { flexDirection: "row", alignItems: "baseline", gap: Space.sm, paddingLeft: Space.md },
-  minorLead: { width: "100%", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
+  minorLead: { width: "100%", paddingRight: Space.md, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   footerTotalLabel: {
     fontSize: FontSize.caption,
     fontWeight: "600",
@@ -1785,22 +1794,32 @@ const styles = StyleSheet.create({
     borderTopWidth: Hairline.base,
     borderTopColor: Colors.border,
   },
-  freeButtons: { flexDirection: "row", gap: Space.sm },
+  // Wraps inside the row when it must: "See it in the yard" ran off an iPad in
+  // split view (507 wide) at the largest standard text (sweep, 2026-12-14).
+  freeButtons: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, maxWidth: "100%" },
   // A phone: they wrap, "See it in the yard" to a line of its own. In one row
   // the third ran off the edge of every iPhone (2026-12-11).
   freeButtonsFill: { flexGrow: 1, width: "100%", flexWrap: "wrap" },
-  freeMinor: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs },
+  // maxWidth: without it the row grows to its content and never wraps: "In
+  // the yard" ran off a 320-wide phone at the largest text (sweep, 2026-12-14);
+  // now it takes a line of its own there.
+  freeMinor: { flexDirection: "row", flexWrap: "wrap", gap: Space.xs, maxWidth: "100%" },
   footerHint: {
     flex: 1,
     minWidth: 220,
     fontSize: FontSize.small,
     color: Colors.text.secondary,
   },
+  // Out into the gutter on both sides by the links' own padding, so their
+  // words line up with the content edge and the last link's padding has room:
+  // "On photo · In 3D · In the yard" stays one row on a 375 phone at the
+  // largest standard text.
   minorRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: Space.xs,
     marginLeft: -Space.md,
+    marginRight: -Space.md,
     marginBottom: -Space.sm,
   },
   loadingText: { fontSize: FontSize.callout, color: Colors.text.secondary },

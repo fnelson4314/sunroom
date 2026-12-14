@@ -34,13 +34,17 @@ export function Column({
 export function StickyFooter({
   children,
   style,
+  innerStyle,
 }: {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** The centred column inside: a screen whose content is wider than the
+   *  usual column (the quote sheet) lines its footer up with it here. */
+  innerStyle?: StyleProp<ViewStyle>;
 }) {
   return (
     <View style={[styles.footer, style]}>
-      <Column style={styles.footerInner}>{children}</Column>
+      <Column style={[styles.footerInner, innerStyle]}>{children}</Column>
     </View>
   );
 }

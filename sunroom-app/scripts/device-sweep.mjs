@@ -20,6 +20,10 @@
 // Device and screen names take a trailing * (ipad*). SWEEP_URL overrides the
 // address. iOS text sizes: Large (default) 1, xLarge 1.12, xxLarge 1.24,
 // xxxLarge 1.35. Display Zoom on a small iPhone is the 320-wide devices.
+// Text the app pins with allowFontScaling={false} (the CHAMPION wordmark on
+// sign-in and the quote) still grows here, so "truncated"/"clipped" on it at a
+// larger scale is this emulation, not the app. Step names after a skipped step
+// (no Roof) are off by one; the screenshots show which step it really is.
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -178,8 +182,14 @@ function installScale(s) {
 }
 
 // The checks, in the page.
-function detect(ins) {
-  const W = innerWidth, H = innerHeight;
+function detect([ins, VW]) {
+  // The DEVICE's width, not innerWidth: a mobile page whose content overflows
+  // widens its own layout viewport to fit it (744 -> 808), so measured against
+  // innerWidth nothing was ever off the side. "Export PDF" off an iPad mini and
+  // "In the yard" off a 320 phone both passed that way (2026-12-14).
+  const W = VW, H = innerHeight;
+  const pageW = Math.max(innerWidth, document.documentElement.scrollWidth);
+  const wide = pageW > VW + 1 ? [{ kind: "page-wider", text: `${pageW} > ${VW}` }] : [];
   const [it, ir, ib, il] = ins;
   const issues = [];
   const txt = (el) => (el.getAttribute?.("aria-label") || el.innerText || el.value || el.placeholder || "").trim().replace(/\s+/g, " ").slice(0, 60);
@@ -318,7 +328,7 @@ function detect(ins) {
     }
   // de-dup
   const seen = new Set();
-  return issues.filter((i) => {
+  return wide.concat(issues).filter((i) => {
     const k = i.kind + i.text;
     if (seen.has(k)) return false;
     seen.add(k);
@@ -350,7 +360,7 @@ for (const s of scales)
     await page.goto(`${BASE}/?insets=${ins.join(",")}&fontScale=${s}`, { waitUntil: "networkidle" }).catch(() => {});
     const shot = async (name) => {
       let issues = [];
-      try { issues = await page.evaluate(detect, ins); } catch (e) { issues = [{ kind: "detect-failed", text: String(e).slice(0, 80) }]; }
+      try { issues = await page.evaluate(detect, [ins, w]); } catch (e) { issues = [{ kind: "detect-failed", text: String(e).slice(0, 80) }]; }
       for (const i of issues) report.push({ dev, s, screen: name, ...i });
       await paintInsets(page, ins).catch(() => {});
       await page.screenshot({ path: `${out}/${name}__${dev}${s !== 1 ? "__x" + s : ""}.png` }).catch(() => {});
@@ -369,6 +379,8 @@ for (const s of scales)
             await shot(`configure-${i + 1}-${CONFIG_STEPS[i]}-end`);
             if (i < CONFIG_STEPS.length - 1) {
               const next = page.getByRole("button", { name: /^Next/ }).first();
+              // A draft with no Roof step is one step shorter: Summary is last.
+              if (!(await next.count())) break;
               await next.click({ timeout: 4000 }).catch(() => report.push({ dev, s, screen: "configure", kind: "nav-failed", text: `Next from ${CONFIG_STEPS[i]}` }));
               await wait(page, 1300);
             }
