@@ -1646,8 +1646,14 @@ export default function ConfigureScreen() {
         <View style={styles.minorRow}>
           {!roomy && (
             <View style={tight ? styles.minorLead : undefined}>
+              {/* Tight (a small phone, or larger text): the short words, so the
+                  total fits beside them instead of on a row of its own. With
+                  the free links below also short, the footer on an iPhone SE
+                  at the largest standard text is three rows, not five
+                  (simulator, 2026-12-14). */}
               <Button
-                label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
+                label={draftId && !liveAuto ? (tight ? "Update & exit" : "Update draft & exit") : "Save & exit"}
+                accessibilityLabel={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
                 icon="bookmark"
                 variant="ghost"
                 size="sm"
@@ -1659,7 +1665,8 @@ export default function ConfigureScreen() {
           {configure.canPreview(wallCorners, allOptions) && !isLastStep && (
             <View style={styles.freeMinor} {...WATCH_ALLOW}>
               <Button
-                label="See it on the photo now"
+                label={tight ? "On photo" : "See it on the photo now"}
+                accessibilityLabel="See it on the photo now"
                 icon="image"
                 variant="ghost"
                 size="sm"
@@ -1667,7 +1674,8 @@ export default function ConfigureScreen() {
                 disabled={isGenerating}
               />
                 <Button
-                  label="See in 3D"
+                  label={tight ? "In 3D" : "See in 3D"}
+                  accessibilityLabel="See in 3D"
                   icon="box"
                   variant="ghost"
                   size="sm"
@@ -1675,7 +1683,14 @@ export default function ConfigureScreen() {
                   disabled={isGenerating}
                 />
                 {arOk && (
-                  <Button label="See it in the yard" icon="map-pin" variant="ghost" size="sm" onPress={openArLive} />
+                  <Button
+                    label={tight ? "In the yard" : "See it in the yard"}
+                    accessibilityLabel="See it in the yard"
+                    icon="map-pin"
+                    variant="ghost"
+                    size="sm"
+                    onPress={openArLive}
+                  />
                 )}
             </View>
           )}

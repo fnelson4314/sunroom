@@ -71,13 +71,28 @@ function Rail({
 }) {
   const scroll = useRef<ScrollView>(null);
   const xs = useRef<Record<number, number>>({});
+  // The step last scrolled into view.
+  const shown = useRef<number | null>(null);
+
+  const reveal = (step: number, animated: boolean) => {
+    const x = xs.current[step];
+    if (x === undefined) return;
+    scroll.current?.scrollTo({ x: Math.max(0, x - 48), animated });
+    shown.current = step;
+  };
 
   // Keep the current tab in view: on a phone only four or five fit, and a rep
   // pressing Next from Deck would otherwise lose sight of where they are.
-  useEffect(() => {
-    const x = xs.current[current];
-    if (x !== undefined) scroll.current?.scrollTo({ x: Math.max(0, x - 48), animated: true });
-  }, [current]);
+  useEffect(() => reveal(current, true), [current]);
+
+  // ...and when Configure OPENS on a later step (back from Photos, a refresh),
+  // `current` is set before the tabs are measured, so the effect above finds
+  // no position and the rail sat on Setup / Demo / Concrete with "7/9" beside
+  // it (iPhone SE simulator, 2026-12-14). The tab's own layout finishes it.
+  const measured = (step: number, x: number) => {
+    xs.current[step] = x;
+    if (step === current && shown.current !== current) reveal(current, false);
+  };
 
   const index = steps.findIndex((s) => s.step === current);
 
@@ -97,7 +112,7 @@ function Rail({
             <Pressable
               key={s.step}
               onPress={() => onSelect(s.step)}
-              onLayout={(e) => (xs.current[s.step] = e.nativeEvent.layout.x)}
+              onLayout={(e) => measured(s.step, e.nativeEvent.layout.x)}
               accessibilityRole="tab"
               accessibilityState={{ selected: on }}
               accessibilityLabel={`${s.label}${s.attention ? ", needs attention" : ""}`}

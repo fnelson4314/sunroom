@@ -4,6 +4,7 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric } from "@/constants/Typography";
+import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 type Props = {
@@ -75,6 +76,17 @@ export default function LineItemRow({
   };
 
   const lineTotal = isChecked ? unitPrice * (parseFloat(quantity) || 0) : 0;
+
+  // The quantity field takes the focus when the rep TICKS the item, so they
+  // can type the number straight away. Not when a step opens with an item
+  // already ticked and its quantity still empty: that threw the keyboard over
+  // half the screen every time Electrical was opened (iPhone SE simulator,
+  // 2026-12-14). On the render that ticks it, the ref still holds false.
+  const wasChecked = useRef(isChecked);
+  const justTicked = isChecked && !wasChecked.current;
+  useEffect(() => {
+    wasChecked.current = isChecked;
+  }, [isChecked]);
 
   // A ROW IN A GROUP (components/ui/ListGroup), not a card of its own: the
   // group draws the surface and the dividers. Checked is the checkbox itself
@@ -168,7 +180,7 @@ export default function LineItemRow({
                 keyboardType="decimal-pad"
                 placeholder=""
                 placeholderTextColor={Colors.text.tertiary}
-                autoFocus={quantity === ""}
+                autoFocus={justTicked && quantity === ""}
               />
               <Text style={styles.unitLabel}>{formatUnitType(unitType)}</Text>
             </>

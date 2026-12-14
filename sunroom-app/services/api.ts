@@ -873,6 +873,27 @@ const PHOTO_PROBLEM: Record<string, string> = {
   unknown: "the file does not look like an image",
 };
 
+/**
+ * What the rep reads when storage refuses the photo. Storage answers with JSON
+ * ({"statusCode":"403","error":"Unauthorized","message":"new row violates
+ * row-level security policy"}), and that went on the Generate screen verbatim
+ * (iPhone SE simulator, 2026-12-14). A refusal is a sign-in problem the rep
+ * can act on; anything else keeps storage's own message, without the braces.
+ */
+export function photoUploadError(status: number, body: string): string {
+  let parsed: { statusCode?: string | number; error?: string; message?: string } | null = null;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    parsed = null;
+  }
+  const code = Number(parsed?.statusCode ?? status);
+  if (code === 401 || code === 403 || /row-level security/i.test(parsed?.message ?? body))
+    return "Photo upload failed: the upload was refused. Sign out and back in, then try again.";
+  const detail = parsed?.message || parsed?.error || body.trim() || `error ${status}`;
+  return `Photo upload failed: ${detail}`;
+}
+
 // ONE UPLOAD PER PHOTO, AND EVERY UPLOAD A NEW OBJECT (2026-10-28, Kevin's
 // Surface). Callers pass a stable name (`draft-<localId>`), and the bucket
 // has NO UPDATE policy, so the second PUT to that name always answered 400:
@@ -963,8 +984,7 @@ const putHousePhoto = async (localUri: string, name: string): Promise<string> =>
   );
 
   if (!uploadResponse.ok) {
-    const err = await uploadResponse.text();
-    throw new Error(`Photo upload failed: ${err}`);
+    throw new Error(photoUploadError(uploadResponse.status, await uploadResponse.text()));
   }
 
   return `${SUPABASE_URL}/storage/v1/object/public/renders/${filename}`;

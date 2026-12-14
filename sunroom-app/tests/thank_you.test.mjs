@@ -62,6 +62,18 @@ assert.match(read("contexts/Auth.tsx"), /user_metadata\?\.phone/, "the rep's pho
 // See in 3D sits beside "See it on the photo now" on every step, not only the last.
 const c = read("app/configure.tsx");
 const minor = c.slice(c.indexOf("styles.minorRow"));
-assert.match(minor.slice(0, 1500), /label="See in 3D"[\s\S]*?handleGenerate\("scene"\)/, "3D on every step");
+assert.match(minor.slice(0, 2200), /"See in 3D"[\s\S]*?handleGenerate\("scene"\)/, "3D on every step");
+// Tight (small phone or larger text): short words so the footer is three rows
+// on an iPhone SE at the largest text, and the full names stay for VoiceOver.
+assert.match(minor.slice(0, 2200), /tight \? "Update & exit" : "Update draft & exit"/, "short save label when tight");
+for (const [short, full] of [["On photo", "See it on the photo now"], ["In 3D", "See in 3D"], ["In the yard", "See it in the yard"]])
+  assert.ok(minor.includes(`label={tight ? "${short}" : "${full}"}`) && minor.includes(`accessibilityLabel="${full}"`), `${full}: short when tight, named in full`);
+
+// The step rail shows the current step even when Configure OPENS on it: the
+// tab's own layout scrolls it into view once it is measured (it sat on
+// Setup / Demo / Concrete at "7/9" in the iPhone SE simulator).
+const rail = read("components/configure/StepRail.tsx");
+assert.match(rail, /onLayout=\{\(e\) => measured\(s\.step, e\.nativeEvent\.layout\.x\)\}/, "tabs report their position");
+assert.match(rail, /if \(step === current && shown\.current !== current\) reveal\(current, false\)/, "the current tab is revealed once measured");
 
 console.log("thank-you letter: verbatim message, built before the tap, share link gone; 3D on every step");
