@@ -4,6 +4,7 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize, Numeric } from "@/constants/Typography";
+import { useFontScale } from "@/hooks/useIsPhone";
 import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -25,6 +26,44 @@ type Props = {
   /** A choice that belongs to this row, shown under it once it is ticked. */
   children?: React.ReactNode;
 };
+
+/**
+ * How wide the W x L and A + B + C fields are, from the phone's text size.
+ *
+ * They used to share the row from a width of 0. On a phone the row is about
+ * 270 wide, so a W x L pair got about 17px of room for its feet digits and
+ * none for its inches: "you can basically only see one digit at a time, if a
+ * digit at all" (user, 2026-12-14). Each box is now as wide as its digits
+ * need: a 1px border and 8px of padding on each side, then the digits, the
+ * 4px gap and the "ft" or "in". Apple's system font, measured on the Mac
+ * (2026-12-14): 17pt semibold "888" is 33 wide, so 11 a digit; 15pt semibold
+ * "in" is 12.8, so 13. Feet holds three digits ("120 ft"), inches two
+ * ("11 in"; line items are priced in whole feet, so nobody needs 6.5), and
+ * inches stays the narrower box (FtInInput, styles.boxIn). Clamped at 2x:
+ * past that a term simply takes the whole line (styles.term).
+ */
+export function dimSizes(fontScale: number) {
+  const s = Math.min(Math.max(fontScale || 1, 1), 2);
+  const frame = 2 * 1 + 2 * 8;
+  const ft = Math.ceil(frame + (3 * 11 + 4 + 13) * s);
+  const inch = Math.ceil(frame + (2 * 11 + 4 + 13) * s);
+  // The x, + or = sits in a slot of its own to the left of each field, so on
+  // a phone the fields stack like a sum on paper with the signs in a column.
+  // A 17pt x, + or = is 10.3 wide.
+  const op = Math.ceil(14 * s);
+  return {
+    ft,
+    inch,
+    op,
+    term: op + OP_GAP + ft + FTIN_GAP + inch,
+    // The plain Quantity box: its 12px padding each side and four digits.
+    quantity: Math.ceil(2 + 2 * 12 + 46 * s),
+  };
+}
+/** Between the sign and its field (styles.term). */
+const OP_GAP = 6;
+/** Between the feet and inches boxes (FtInInput styles.row). */
+const FTIN_GAP = 6;
 
 const formatUnitType = (unitType: string): string => {
   const labels: Record<string, string> = {
@@ -76,6 +115,7 @@ export default function LineItemRow({
   };
 
   const lineTotal = isChecked ? unitPrice * (parseFloat(quantity) || 0) : 0;
+  const size = dimSizes(useFontScale());
 
   // The quantity field takes the focus when the rep TICKS the item, so they
   // can type the number straight away. Not when a step opens with an item
@@ -117,74 +157,55 @@ export default function LineItemRow({
       </Pressable>
 
       {/* Quantity inputs, only when checked */}
-      {isChecked && (
+      {isChecked && (isSqFt || isLinFt) && (
+        // W x L or A + B + C, a TERM at a time: each field carries the sign
+        // in front of it, so when the row wraps the sign goes with its field
+        // and the fields line up under each other. The first field's slot is
+        // empty; the row starts that slot's width left of the name, so the
+        // fields still line up with it.
+        <View style={[styles.dimRow, { paddingLeft: NAME_LEFT - size.op - OP_GAP }]}>
+          {(isSqFt ? [sqW, sqL] : [linA, linB, linC]).map((v, i, all) => (
+            <View key={i} style={[styles.term, { width: size.term }]}>
+              <Text style={[styles.op, { width: size.op }]}>
+                {i === 0 ? "" : isSqFt ? "×" : "+"}
+              </Text>
+              <FtInInput
+                containerStyle={styles.termField}
+                style={[styles.quantityInput, styles.dimBox]}
+                inchFlex={size.inch / size.ft}
+                value={v}
+                onChangeText={(next) => {
+                  const d = all.map((x, j) => (j === i ? next : x));
+                  if (isSqFt) handleSqChange(d[0], d[1]);
+                  else handleLinChange(d[0], d[1], d[2]);
+                }}
+                placeholder={isSqFt ? (i === 0 ? "W" : "L") : undefined}
+              />
+            </View>
+          ))}
+          <View style={styles.resultTerm}>
+            <Text style={[styles.op, { width: size.op }]}>=</Text>
+            <Text style={styles.unitLabel}>
+              {quantity ? `${quantity} ` : ""}
+              {isSqFt ? "sq ft" : "lin ft"}
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {isChecked && !isSqFt && !isLinFt && (
         <View style={styles.quantityRow}>
-          {isSqFt && (
-            <>
-              <FtInInput
-                containerStyle={ROW_SHARE}
-                style={styles.quantityInput}
-                value={sqW}
-                onChangeText={(v) => handleSqChange(v, sqL)}
-                placeholder="W"
-              />
-              <Text style={styles.unitLabel}>×</Text>
-              <FtInInput
-                containerStyle={ROW_SHARE}
-                style={styles.quantityInput}
-                value={sqL}
-                onChangeText={(v) => handleSqChange(sqW, v)}
-                placeholder="L"
-              />
-              <Text style={styles.unitLabel}>
-                {quantity ? `= ${quantity} sq ft` : "= sq ft"}
-              </Text>
-            </>
-          )}
-
-          {isLinFt && (
-            <>
-              <FtInInput
-                containerStyle={ROW_SHARE}
-                style={styles.quantityInput}
-                value={linA}
-                onChangeText={(v) => handleLinChange(v, linB, linC)}
-              />
-              <Text style={styles.unitLabel}>+</Text>
-              <FtInInput
-                containerStyle={ROW_SHARE}
-                style={styles.quantityInput}
-                value={linB}
-                onChangeText={(v) => handleLinChange(linA, v, linC)}
-              />
-              <Text style={styles.unitLabel}>+</Text>
-              <FtInInput
-                containerStyle={ROW_SHARE}
-                style={styles.quantityInput}
-                value={linC}
-                onChangeText={(v) => handleLinChange(linA, linB, v)}
-              />
-              <Text style={styles.unitLabel}>
-                {quantity ? `= ${quantity} lin ft` : "= lin ft"}
-              </Text>
-            </>
-          )}
-
-          {!isSqFt && !isLinFt && (
-            <>
-              <Text style={styles.quantityLabel}>Quantity:</Text>
-              <TextInput
-                style={styles.quantityInput}
-                value={quantity}
-                onChangeText={onQuantityChange}
-                keyboardType="decimal-pad"
-                placeholder=""
-                placeholderTextColor={Colors.text.tertiary}
-                autoFocus={justTicked && quantity === ""}
-              />
-              <Text style={styles.unitLabel}>{formatUnitType(unitType)}</Text>
-            </>
-          )}
+          <Text style={styles.quantityLabel}>Quantity:</Text>
+          <TextInput
+            style={[styles.quantityInput, { minWidth: size.quantity }]}
+            value={quantity}
+            onChangeText={onQuantityChange}
+            keyboardType="decimal-pad"
+            placeholder=""
+            placeholderTextColor={Colors.text.tertiary}
+            autoFocus={justTicked && quantity === ""}
+          />
+          <Text style={styles.unitLabel}>{formatUnitType(unitType)}</Text>
         </View>
       )}
       {isChecked && children ? <View style={styles.choice}>{children}</View> : null}
@@ -192,8 +213,8 @@ export default function LineItemRow({
   );
 }
 
-/** The W x L and A + B + C inputs share the row's width from 0 (FtInInput). */
-const ROW_SHARE = { flexBasis: 0 } as const;
+/** Where the name starts: the row's 16px gutter, the 22px box, the 14px gap. */
+const NAME_LEFT = Space.lg + 22 + 14;
 
 const styles = StyleSheet.create({
   container: { backgroundColor: Colors.surface },
@@ -239,15 +260,47 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: Space.sm,
-    paddingLeft: 52,
+    paddingLeft: NAME_LEFT,
     paddingRight: Space.lg,
     paddingBottom: 14,
+  },
+  // paddingLeft comes from dimSizes (the sign's slot sits left of the name).
+  dimRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: Space.sm,
+    rowGap: Space.sm,
+    paddingRight: Space.lg,
+    paddingBottom: 14,
+  },
+  // A fixed width (dimSizes), so every field is the same size on every line
+  // and every device. maxWidth: at a huge text size a term takes the line.
+  term: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: OP_GAP,
+    maxWidth: "100%",
+  },
+  termField: { flex: 1 },
+  resultTerm: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: OP_GAP,
+    flexShrink: 1,
+  },
+  op: {
+    fontSize: FontSize.callout,
+    color: Colors.text.secondary,
+    textAlign: "center",
   },
   quantityLabel: {
     fontSize: FontSize.small,
     color: Colors.text.secondary,
     fontWeight: "500",
   },
+  // The ft and in boxes: 8px padding, not 12, so the room goes to digits.
+  dimBox: { paddingHorizontal: Space.sm },
   quantityInput: {
     backgroundColor: Colors.surface,
     borderWidth: Hairline.base,
@@ -261,6 +314,6 @@ const styles = StyleSheet.create({
     minWidth: 72,
     textAlign: "center",
   },
-  choice: { paddingLeft: 52, paddingRight: Space.lg, paddingBottom: 14 },
+  choice: { paddingLeft: NAME_LEFT, paddingRight: Space.lg, paddingBottom: 14 },
   unitLabel: { fontSize: FontSize.small, color: Colors.text.secondary },
 });

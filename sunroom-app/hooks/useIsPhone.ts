@@ -21,6 +21,14 @@ export function useTextWidth() {
   return useUsableWidth() / (fakeFontScale() ?? fontScale ?? 1);
 }
 
+/** The phone's text size: 1 at the default, 1.35 at the largest standard
+ *  setting (the ?fontScale= stand-in on the web). For a box that has to hold
+ *  a number of digits at whatever size they are drawn (LineItemRow). */
+export function useFontScale() {
+  const { fontScale } = useWindowDimensions();
+  return fakeFontScale() ?? fontScale ?? 1;
+}
+
 /** Below this width the app lays out for a PHONE (user, 2026-10-15: reps
  *  rarely use one, but it has to fit). The same 640 the flow tabs already
  *  switched to a menu at, so a tablet and a desktop never see the phone

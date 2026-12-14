@@ -80,6 +80,10 @@ type Props = {
    *  sits in a ROW beside other things and should share the width from 0, as
    *  `flex: 1` used to make it everywhere (see styles.row). */
   containerStyle?: StyleProp<ViewStyle>;
+  /** The inches box's share of the width against feet's 1 (default 0.62,
+   *  see styles.boxIn). LineItemRow sizes both boxes for their digits and
+   *  passes the ratio, so each gets exactly the width it was given. */
+  inchFlex?: number;
   /** Shown in the FEET box only, while it is empty. */
   placeholder?: string;
   placeholderTextColor?: string;
@@ -90,6 +94,7 @@ export default function FtInInput({
   onChangeText,
   style,
   containerStyle,
+  inchFlex,
   placeholder,
   placeholderTextColor,
 }: Props) {
@@ -144,7 +149,15 @@ export default function FtInInput({
           ft
         </Text>
       </View>
-      <View style={[styles.box, styles.boxIn, box, inchFocused && styles.boxFocused]}>
+      <View
+        style={[
+          styles.box,
+          styles.boxIn,
+          box,
+          inchFlex != null && { flex: inchFlex },
+          inchFocused && styles.boxFocused,
+        ]}
+      >
         <TextInput
           style={[text, styles.num]}
           value={inch}

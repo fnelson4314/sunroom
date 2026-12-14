@@ -91,3 +91,54 @@ console.log("simulator pass: the quote footer lines up with the sheet");
   assert.doesNotMatch(login, /paddingRight: insets\.right \}/);
 }
 console.log("simulator pass: the sign-in form keeps its right margin");
+
+// Line items priced by W x L or A + B + C (Demo, Concrete, Deck, Roof, a
+// wall's add-ons): every ft and in box holds its digits on every phone at
+// every standard text size. They shared the row from a width of 0, and on a
+// phone that left the feet box one digit and the inches box none (user,
+// 2026-12-14). Widths of Apple's system font, measured on the Mac.
+{
+  const ts = (await import("node:module")).createRequire(import.meta.url)("typescript");
+  const src = row.slice(row.indexOf("export function dimSizes"), row.indexOf("const formatUnitType"));
+  const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const { dimSizes } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
+  const SF = { d888: 33.06, d11: 15.94, d36: 21.53, ft: 11.36, in: 12.79, op: 10.28 };
+  const frame = 2 + 2 * 8;
+  for (const s of [0.82, 1, 1.12, 1.24, 1.35, 1.6, 2]) {
+    const z = dimSizes(s);
+    const t = Math.max(s, 1); // the font follows the phone; the boxes never shrink below 1x
+    assert.ok(z.ft - frame - (4 + SF.ft) * t >= SF.d888 * t, `three feet digits fit at ${s}`);
+    assert.ok(z.inch - frame - (4 + SF.in) * t >= Math.max(SF.d11, SF.d36) * t, `two inch digits fit at ${s}`);
+    assert.ok(z.inch < z.ft, `inches stays the narrower box at ${s}`);
+    assert.ok(z.op >= SF.op * t, `the sign fits its slot at ${s}`);
+    assert.strictEqual(z.term, z.op + 6 + z.ft + 6 + z.inch, "a term is its sign, its two boxes and the gaps");
+    // Starts right of the checkbox, so the sign never sits on it.
+    assert.ok(16 + 22 + 14 - z.op - 6 >= 16, `the sign's slot is inside the row at ${s}`);
+  }
+  // The narrowest row: a 320 phone (an SE, or a mini on Display Zoom) at the
+  // largest standard text, less the 16px gutters, the group's border, the
+  // row's left padding and its 16px right padding.
+  {
+    const z = dimSizes(1.35);
+    assert.ok(320 - 32 - 2 - (52 - z.op - 6) - 16 >= z.term, "a field fits a 320 phone at 1.35");
+  }
+  // An iPad mini upright at the default: A + B + C and the total on one line.
+  {
+    const z = dimSizes(1);
+    assert.ok(3 * z.term + 3 * 8 + 100 <= 744 - 32 - 2 - (52 - z.op - 6) - 16, "A + B + C on one line on an iPad");
+  }
+  assert.doesNotMatch(row, /ROW_SHARE|flexBasis: 0/, "no field shares the row from 0 any more");
+  assert.match(row, /const size = dimSizes\(useFontScale\(\)\);/);
+  assert.match(row, /<View style=\{\[styles\.dimRow, \{ paddingLeft: NAME_LEFT - size\.op - OP_GAP \}\]\}>/, "fields line up with the name");
+  assert.match(row, /<View key=\{i\} style=\{\[styles\.term, \{ width: size\.term \}\]\}>/);
+  assert.match(row, /inchFlex=\{size\.inch \/ size\.ft\}/);
+  assert.match(row, /style=\{\[styles\.quantityInput, styles\.dimBox\]\}/);
+  assert.match(row, /dimBox: \{ paddingHorizontal: Space\.sm \}/);
+  assert.match(row, /term: \{\s*flexDirection: "row",\s*alignItems: "center",\s*gap: OP_GAP,\s*maxWidth: "100%",\s*\}/, "a term takes the line at most");
+  assert.match(row, /dimRow: \{\s*flexDirection: "row",\s*alignItems: "center",\s*flexWrap: "wrap",/, "the row wraps a term at a time");
+  assert.match(row, /style=\{\[styles\.quantityInput, \{ minWidth: size\.quantity \}\]\}/, "the plain Quantity box grows with the text too");
+  const ftin = read("components/ui/FtInInput.tsx");
+  assert.match(ftin, /box,\s*inchFlex != null && \{ flex: inchFlex \},/, "the inches share overrides the default after the caller's style");
+  assert.match(read("hooks/useIsPhone.ts"), /export function useFontScale\(\) \{\s*const \{ fontScale \} = useWindowDimensions\(\);\s*return fakeFontScale\(\) \?\? fontScale \?\? 1;/);
+}
+console.log("simulator pass: line item W x L and A + B + C boxes hold their digits on every phone");
