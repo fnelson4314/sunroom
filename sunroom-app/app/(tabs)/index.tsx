@@ -63,7 +63,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { menuEdges } from "@/components/ScreenFrame";
-import { useTextWidth } from "@/hooks/useIsPhone";
+import { useFontScale, useTextWidth } from "@/hooks/useIsPhone";
 import { useUpdateReady } from "@/hooks/useAppUpdate";
 
 
@@ -124,6 +124,13 @@ export default function HomeScreen() {
   // Two columns of pictures from a portrait iPad up; a list below that.
   const grid = screenW >= 760;
   const wideList = screenW >= 560;
+  // A phone row gives the name and price what the 92 pt picture, its 12 pt gap
+  // and the 16 pt gutters leave. Under 160 pt of default-size text the price
+  // goes under the name: side by side, "Maria Delgado" and "$64,980" need 204
+  // pt in Apple's font on a 320 pt screen at the largest text size, which has
+  // 184 (measured 2026-12-14).
+  const fontScale = useFontScale();
+  const priceUnder = !grid && textW - 136 / fontScale < 160;
   const listMax = grid ? 1180 : 820;
   // Admins can widen the list to everyone. OFF by default and per-session only:
   // an admin whose normal list quietly contained everybody's work would break
@@ -643,7 +650,7 @@ export default function HomeScreen() {
         >
           {media}
           <View style={grid ? styles.cardBody : styles.rowBody}>
-            <View style={styles.titleLine}>
+            <View style={priceUnder ? styles.titleStack : styles.titleLine}>
               {/* Two lines in a phone's list: at 320 wide one line left
                   "Maria Delga…" (2026-12-11). */}
               <Text style={styles.customerName} numberOfLines={grid ? 1 : 2}>
@@ -1256,6 +1263,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: Space.md,
   },
+  titleStack: { alignItems: "flex-start" },
   customerName: {
     flexShrink: 1,
     fontSize: FontSize.label,

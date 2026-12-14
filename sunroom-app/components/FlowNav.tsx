@@ -333,7 +333,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.sm,
     paddingVertical: Space.sm,
     borderRadius: Radius.sm,
-    maxWidth: 220,
+    // "Photo & Points" at its 1.3 text cap is about 160 pt of the 163 that
+    // 220 left it (sweep, 2026-12-14): room to spare where there is room.
+    maxWidth: 240,
   },
   triggerPressed: { backgroundColor: "rgba(255,255,255,0.10)" },
   triggerBare: { paddingHorizontal: Space.xs },

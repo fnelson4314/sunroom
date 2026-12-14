@@ -62,8 +62,12 @@ assert.ok(
   "an unsaved design's Save opens the configurator's own save box; a saved one saves and goes home",
 );
 assert.ok(/setSaveDraftOpener\(\(\) => setShowSaveModal\(true\)\)/.test(read("./app/configure.tsx")));
-assert.ok(/label=\{draftId && !liveAuto \? "Update draft & exit" : "Save & exit"\}/.test(read("./app/configure.tsx")),
-  "same words as the footer button it stands in for");
+{
+  const cfg = read("./app/configure.tsx");
+  assert.ok(/const saveLabel = draftId && !liveAuto \? "Update draft & exit" : "Save & exit";/.test(cfg)
+    && /label=\{saveLabel\}/.test(cfg),
+    "same words as the footer button it stands in for");
+}
 // The third button reaches the caller: DialogHost resolves "alt" for it and
 // confirmLeave runs alt.onPress for exactly that result.
 assert.ok(/onAlt=\{\(\) => finish\("alt"\)\}/.test(read("./components/DialogHost.tsx")));

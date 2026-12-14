@@ -166,10 +166,15 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: Colors.text.primary,
   },
+  // Wraps: at the largest text "Estimated Total" and a five-figure total need
+  // about 354 pt side by side, more than a 375 pt iPhone gives the row (sweep,
+  // 2026-12-14). Wrapped, the total keeps to the right on its own line.
   grandTotalRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
     alignItems: "baseline",
+    columnGap: Space.md,
     paddingTop: Space.lg,
   },
   grandTotalLabel: {
@@ -179,6 +184,7 @@ const styles = StyleSheet.create({
   },
   grandTotalValue: {
     ...Numeric,
+    marginLeft: "auto",
     fontSize: FontSize.sectionTitle,
     fontWeight: "700",
     color: Colors.text.primary,

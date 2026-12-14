@@ -39,7 +39,7 @@ import {
   setSaveDraftOpener,
 } from "@/utils/leaveSaver";
 import { deckForBackend, engineeringFlags, type Option } from "@/hooks/useConfigureState";
-import { footerRowNeed, useTextWidth } from "@/hooks/useIsPhone";
+import { footerRowNeed, footerWideNeed, useFontScale, useTextWidth } from "@/hooks/useIsPhone";
 import {
   blockerTarget,
   hasKeepRegions,
@@ -102,8 +102,9 @@ export default function ConfigureScreen() {
   const [currentStep, setCurrentStep] = useState(1);
   // Wide enough for the steps to sit down the side with what is chosen on each
   // (landscape iPad, a laptop). Narrower gets the tab rail along the top.
-  const { width: screenW } = useWindowDimensions();
+  const { width: screenW, height: screenH } = useWindowDimensions();
   const textW = useTextWidth();
+  const fontScale = useFontScale();
   const wide = screenW >= 1080;
   const [allOptions, setAllOptions] = useState<Option[]>([]);
   const [productLines, setProductLines] = useState<any[]>([]);
@@ -1502,13 +1503,17 @@ export default function ConfigureScreen() {
       title={st.customerName?.trim() || sessionName || "New design"}
     />
   );
-  // Room for the total, Update draft & exit, Back and "Next: Electrical" in
-  // one row: ~640 of the FOOTER'S width in default-size text (the sidebar
-  // takes 300 of a wide screen). By the screen width alone, an iPad mini at
-  // the largest standard text drew the total on top of Update draft & exit
-  // (simulator, 2026-12-14); below this the save link moves to the row under.
+  // The FOOTER'S width in default-size text (the sidebar takes 300 of a wide
+  // screen): by the screen width alone, an iPad mini at the largest standard
+  // text drew the total on top of Update draft & exit (simulator, 2026-12-14).
   const footerTextW = textW * (wide ? 1 - 300 / screenW : 1);
-  const roomy = footerTextW >= 640;
+  const footerW = footerTextW * fontScale;
+  // A SHORT screen (a phone on its side, a short iPad window, or larger
+  // text): the footer never shrinks, so on the last step it took all of a
+  // landscape iPhone at the largest standard text and pushed its own buttons
+  // off the bottom (sweep, 2026-12-14). The free-look hint goes first; the
+  // buttons under it say the same thing.
+  const short = screenH / fontScale < 520;
   // A phone: Back is an arrow and Next takes what is left of the row, or
   // "Next: Electrical" runs off the edge.
   const compact = screenW < 480;
@@ -1531,7 +1536,22 @@ export default function ConfigureScreen() {
   const mainLabel = isLastStep
     ? hasRender ? "Regenerate" : "Generate"
     : nextNamed && nextNameFits ? `Next: ${nextLabel}` : "Next";
-  const totalBelow = tight || (compact && textW < footerRowNeed(totalText, mainLabel, !isFirstStep));
+  const totalBelow = tight || (compact
+    ? textW < footerRowNeed(totalText, mainLabel, !isFirstStep)
+    : footerW < footerWideNeed(totalText, mainLabel, !isFirstStep, null, fontScale));
+  // Off a phone, Update draft & exit joins the row only if the whole row fits,
+  // added up from its parts like a phone's. A fixed width (640) let an iPad
+  // mini draw an eight-digit total on top of it (simulator, 2026-12-14), and a
+  // five-digit total with "Next: Electrical" needs 744, all of an iPad mini 6.
+  // Otherwise the link moves to the row under.
+  const saveLabel = draftId && !liveAuto ? "Update draft & exit" : "Save & exit";
+  const roomy = !compact && !totalBelow && footerW >= footerWideNeed(totalText, mainLabel, !isFirstStep, saveLabel, fontScale);
+  // An iPhone on its side at a larger text size: the last step's footer took
+  // the whole screen and Update draft & exit fell off the bottom (sweep,
+  // 2026-12-14). On a short screen the free looks take their short words and
+  // the save link joins their row instead of taking one of its own.
+  const freeShort = tight || (short && !compact);
+  const saveInFree = isLastStep && short && !compact && !roomy && !totalBelow;
   const totalView = (
     <View style={[styles.footerTotal, totalBelow && styles.footerTotalInline]}>
       <Text style={styles.footerTotalLabel}>Total</Text>
@@ -1560,11 +1580,25 @@ export default function ConfigureScreen() {
         </Column>
       </ScrollView>
 
-      <StickyFooter>
+      {/* On a short screen the last step's footer (the reasons, the total and
+          Generate, the free looks, the save link) took the whole screen: a
+          phone on its side, or an iPhone SE at the largest text, showed
+          nothing of the step (sweep, 2026-12-14). There it takes at most half
+          and scrolls inside. */}
+      <StickyFooter maxHeight={short && isLastStep ? Math.round(screenH * 0.5) : undefined}>
         {/* Why Preview/Generate are grey. Only on the last step, where those
             buttons actually appear - listing blockers on step 2 would just be
             noise for a form the rep has not finished filling in yet. */}
-        {isLastStep && <BlockedNote reasons={blockers} fix={fixBlocker} />}
+        {/* Capped, and scrolls inside: three long reasons at the largest
+            text took all of a 320 x 568 iPhone, and the total and Update &
+            exit fell off the bottom (sweep, 2026-12-14). */}
+        {isLastStep && (
+          <BlockedNote
+            reasons={blockers}
+            fix={fixBlocker}
+            maxHeight={Math.max(48, Math.round(screenH * (short ? 0.14 : 0.25)))}
+          />
+        )}
 
         {/* ONE ROW (2026-10 redesign): the total the rep is steering on the
             left, the way forward on the right. It used to be three stacked
@@ -1576,7 +1610,7 @@ export default function ConfigureScreen() {
           <View style={styles.footerActions}>
             {roomy && (
               <Button
-                label={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
+                label={saveLabel}
                 icon="bookmark"
                 variant="ghost"
                 size="lg"
@@ -1624,7 +1658,7 @@ export default function ConfigureScreen() {
             which is which at a glance, hence the line above them. */}
         {isLastStep && (
           <View style={styles.freeRow}>
-            {!compact ? (
+            {!compact && !short ? (
               <Text style={styles.footerHint}>
                 Free to look first: on their photo, or in 3D where you can spin
                 it and step inside.
@@ -1632,7 +1666,7 @@ export default function ConfigureScreen() {
             ) : null}
             <View style={[styles.freeButtons, compact && styles.freeButtonsFill]} {...WATCH_ALLOW}>
               <Button
-                label={tight ? "On photo" : "See on photo"}
+                label={freeShort ? "On photo" : "See on photo"}
                 icon="image"
                 variant="tinted"
                 fill={compact}
@@ -1640,7 +1674,7 @@ export default function ConfigureScreen() {
                 disabled={!configure.canPreview(wallCorners, allOptions) || isGenerating}
               />
                 <Button
-                  label={tight ? "In 3D" : "See in 3D"}
+                  label={freeShort ? "In 3D" : "See in 3D"}
                   icon="box"
                   variant="tinted"
                   fill={compact}
@@ -1649,7 +1683,7 @@ export default function ConfigureScreen() {
                 />
                 {arOk && (
                   <Button
-                    label={tight ? "In the yard" : "See it in the yard"}
+                    label={freeShort ? "In the yard" : "See it in the yard"}
                     icon="map-pin"
                     variant="tinted"
                     fill={compact}
@@ -1657,12 +1691,24 @@ export default function ConfigureScreen() {
                   />
                 )}
             </View>
+            {saveInFree && (
+              <View style={styles.freeSave}>
+                <Button
+                  label={draftId && !liveAuto ? "Update & exit" : "Save & exit"}
+                  accessibilityLabel={saveLabel}
+                  icon="bookmark"
+                  variant="ghost"
+                  size="sm"
+                  onPress={() => setShowSaveModal(true)}
+                />
+              </View>
+            )}
           </View>
         )}
 
-        {(!roomy || (configure.canPreview(wallCorners, allOptions) && !isLastStep)) && (
+        {((!roomy && !saveInFree) || (configure.canPreview(wallCorners, allOptions) && !isLastStep)) && (
         <View style={styles.minorRow}>
-          {!roomy && (
+          {!roomy && !saveInFree && (
             <View style={totalBelow ? styles.minorLead : undefined}>
               {/* Tight (a small phone, or larger text): the short words, so the
                   total fits beside them instead of on a row of its own. With
@@ -1671,7 +1717,7 @@ export default function ConfigureScreen() {
                   (simulator, 2026-12-14). */}
               <Button
                 label={draftId && !liveAuto ? (totalBelow ? "Update & exit" : "Update draft & exit") : "Save & exit"}
-                accessibilityLabel={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
+                accessibilityLabel={saveLabel}
                 icon="bookmark"
                 variant="ghost"
                 size="sm"
@@ -1809,6 +1855,7 @@ const styles = StyleSheet.create({
   // Wraps inside the row when it must: "See it in the yard" ran off an iPad in
   // split view (507 wide) at the largest standard text (sweep, 2026-12-14).
   freeButtons: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm, maxWidth: "100%" },
+  freeSave: { marginLeft: "auto" },
   // A phone: they wrap, "See it in the yard" to a line of its own. In one row
   // the third ran off the edge of every iPhone (2026-12-11).
   freeButtonsFill: { flexGrow: 1, width: "100%", flexWrap: "wrap" },

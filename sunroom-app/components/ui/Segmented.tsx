@@ -18,6 +18,7 @@ export default function Segmented<K extends string>({
   accessibilityLabel,
   fill = false,
   counts = true,
+  lines = 1,
 }: {
   options: readonly { key: K; label: string; count?: number }[];
   value: K;
@@ -27,6 +28,13 @@ export default function Segmented<K extends string>({
   fill?: boolean;
   /** Show the counts. Off where they do not fit beside the words. */
   counts?: boolean;
+  /**
+   * Lines a label may take. Two for a label of several words ("Studio: wings
+   * on A and C" needs 178 pt; half an iPhone SE row is about 146, and the 80%
+   * shrink below does not save it at a larger text size, 2026-12-14). One for
+   * single words, which would break mid-word.
+   */
+  lines?: 1 | 2;
 }) {
   // A phone: the iOS-style full-width switch. Its content width at the
   // default text size was 336 of a 375 phone's 343, so a larger text size or
@@ -55,8 +63,8 @@ export default function Segmented<K extends string>({
             ]}
           >
             <Text
-              style={[styles.label, fill && styles.labelFill, on && styles.labelOn]}
-              numberOfLines={1}
+              style={[styles.label, fill && styles.labelFill, lines > 1 && styles.labelWrap, on && styles.labelOn]}
+              numberOfLines={lines}
               maxFontSizeMultiplier={1.3}
               // iOS: shrink a little before cutting a word short.
               adjustsFontSizeToFit={fill}
@@ -127,6 +135,7 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   labelFill: { flexShrink: 1, minWidth: 0 },
+  labelWrap: { textAlign: "center", paddingVertical: Space.xs },
   labelOn: { color: Colors.text.primary, fontWeight: "600" },
   count: {
     fontSize: FontSize.tiny,

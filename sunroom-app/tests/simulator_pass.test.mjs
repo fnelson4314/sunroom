@@ -36,12 +36,46 @@ assert.match(api, /throw new Error\(photoUploadError\(uploadResponse\.status, aw
 console.log("simulator pass: a refused photo upload says what to do");
 
 // The footer's one-row layout is chosen from the footer's own width in
-// default-size text, and a row that still does not fit wraps instead of
-// drawing the buttons over the total (iPad mini, largest standard text).
+// default-size text (iPad mini, largest standard text), added up from what is
+// in the row (below), and a row that still does not fit wraps instead of
+// drawing the buttons over the total.
 const cfg = read("app/configure.tsx");
-assert.match(cfg, /const footerTextW = textW \* \(wide \? 1 - 300 \/ screenW : 1\);\n\s*const roomy = footerTextW >= 640;/, "roomy from the footer's text width");
+assert.match(cfg, /const footerTextW = textW \* \(wide \? 1 - 300 \/ screenW : 1\);/, "the footer's text width");
+assert.match(cfg, /const footerW = footerTextW \* fontScale;/, "in points");
+assert.match(cfg, /const roomy = !compact && !totalBelow && footerW >= footerWideNeed\(totalText, mainLabel, !isFirstStep, saveLabel, fontScale\);/, "roomy from the row's parts");
 assert.match(cfg, /compact \? styles\.footerRowCompact : styles\.footerRowWrap/, "off a phone the row wraps");
 assert.match(cfg, /footerRowWrap: \{ flexWrap: "wrap", rowGap: Space\.sm \}/);
+// An iPhone on its side at the largest text: the footer filled the screen and
+// pushed the free looks and Update draft & exit below the bottom (sweep,
+// 2026-12-14). On a short screen the free-look hint gives up its line.
+assert.match(cfg, /const short = screenH \/ fontScale < 520;/, "short in default-size text");
+assert.match(cfg, /\{!compact && !short \? \(\s*<Text style=\{styles\.footerHint\}>/, "no hint on a short screen");
+// Still too tall there with the save link on a row of its own: on a short
+// screen off a phone it joins the free looks, which take their short words.
+assert.match(cfg, /const freeShort = tight \|\| \(short && !compact\);/);
+assert.match(cfg, /const saveInFree = isLastStep && short && !compact && !roomy && !totalBelow;/);
+assert.match(cfg, /label=\{freeShort \? "On photo" : "See on photo"\}/);
+assert.match(cfg, /\{saveInFree && \(\s*<View style=\{styles\.freeSave\}>/);
+assert.match(cfg, /\{\(\(!roomy && !saveInFree\) \|\|/, "no second save link");
+// Three long reasons above Generate took all of a 320 x 568 iPhone at the
+// largest text (sweep, 2026-12-14): the list is capped and scrolls inside.
+assert.match(cfg, /maxHeight=\{Math\.max\(48, Math\.round\(screenH \* \(short \? 0\.14 : 0\.25\)\)\)\}/);
+// And the whole footer: on a short screen the last step's takes at most half
+// of it and scrolls inside, so some of the step always shows.
+assert.match(cfg, /<StickyFooter maxHeight=\{short && isLastStep \? Math\.round\(screenH \* 0\.5\) : undefined\}>/);
+{
+  const layout = read("components/ui/Layout.tsx");
+  assert.match(layout, /if \(maxHeight == null\) return <View style=\{\[styles\.footer, style\]\}>\{inner\}<\/View>;/, "unchanged without a cap");
+  assert.match(layout, /<View style=\{\[styles\.footer, \{ maxHeight \}, style\]\}>\s*<ScrollView ref=\{scroll\} style=\{styles\.footerScroll\}/);
+  assert.match(layout, /scroll\.current\?\.flashScrollIndicators\(\)/, "shows that it scrolls");
+  assert.match(layout, /footerScroll: \{ flexGrow: 0, flexShrink: 1 \}/);
+  assert.match(layout, /flexShrink: 0,\s*backgroundColor: Colors\.surface,/, "the bar itself is still never squeezed");
+}
+{
+  const note = read("components/ui/BlockedNote.tsx");
+  assert.match(note, /<ScrollView style=\{\[styles\.list, \{ maxHeight \}\]\}/, "the capped list scrolls");
+  assert.ok(!/function List\(/.test(note), "no component made inside render: it would remount and lose its scroll");
+}
 console.log("simulator pass: the footer row never draws over the total");
 
 // The free links under the buttons wrap inside the footer: "In the yard" ran
@@ -152,7 +186,7 @@ console.log("simulator pass: line item W x L and A + B + C boxes hold their digi
   const hook = read("hooks/useIsPhone.ts");
   const src = hook.slice(hook.indexOf("export function footerRowNeed"), hook.indexOf("/** Below this width"));
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
-  const { footerRowNeed } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
+  const { footerRowNeed, footerWideNeed } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
   // The parts measured: 16px gutters, total + 12, Back 68 + 8, the button's
   // 24 + 24 padding, 18px icon, 8px gap. Apple: "$13,223" 96.0, "Regenerate" 96.7.
   assert.ok(Math.abs(footerRowNeed("$13,223", "Regenerate", true) - (32 + 96 + 12 + 76 + 74 + 96.7)) < 1.5, "measured parts");
@@ -173,11 +207,49 @@ console.log("simulator pass: line item W x L and A + B + C boxes hold their digi
     for (const total of ["$0", "$4,440", "$13,223", "$134,223", "$999,999"])
       for (const [last, render, first, next] of [[true, true, false, null], [true, false, false, null], [false, false, false, "Electrical"], [false, false, false, "Concrete"], [false, false, true, "Demo"]])
         assert.ok(choose(w, total, last, render, first, next) <= w, `footer row fits ${w} with ${total}`);
+  // Off a phone (an iPad, a phone on its side, a browser). Apple's font,
+  // measured on the Mac (2026-12-14): the 31pt bold tabular total "$19,105,782"
+  // 195.4 and "$99,999" 127.8; 18pt semibold "Update draft & exit" 160.4,
+  // "Back" 41.9, "Next: Concrete" 127.4, "Next: Electrical" 128.1. A button is
+  // 24 + 24 padding, an 18px icon and an 8px gap; the row 16px gutters, 16
+  // after the total, 8 between buttons. The estimate may be generous, never
+  // short.
+  const btn = (label) => 74 + label;
+  const truth = (totalW, labelW, back, saveW) =>
+    32 + (totalW == null ? 0 : totalW + 16) + (saveW == null ? 0 : btn(saveW) + 8) + (back ? btn(41.9) + 8 : 0) + Math.max(168, btn(labelW));
+  const mini = truth(195.4, 127.4, true, 160.4);
+  assert.ok(mini > 756, "the iPad mini (A20 Pro) row the simulator drew over the total does not fit 756");
+  assert.ok(footerWideNeed("$19,105,782", "Next: Concrete", true, "Update draft & exit") >= mini, "estimate not short (8 digits)");
+  assert.ok(footerWideNeed("$99,999", "Next: Electrical", true, "Update draft & exit") >= truth(127.8, 128.1, true, 160.4), "estimate not short (5 digits)");
+  assert.ok(footerWideNeed("$19,105,782", "Next: Concrete", true, null) <= 756, "without the save link that row fits the iPad mini");
+  assert.ok(footerWideNeed("$99,999", "Next: Electrical", true, "Update draft & exit") <= 810, "a five-digit total keeps the link in the row on a 10.2\" iPad");
+  // Mirror of configure.tsx off a phone: for every width and total, what is in
+  // the row fits it.
+  // At a larger text size only the words grow. The iPad mini (A20 Pro) at the
+  // largest standard text (1.35) kept "$19,105,782", Back and "Next: Concrete"
+  // on one row, Update draft & exit under it (simulator): 264 + 131 + 246 of
+  // words and buttons, 697 of its 756 with the gutters and gaps.
+  const big = 32 + 195.4 * 1.35 + 16 + (74 + 41.9 * 1.35) + 8 + (74 + 127.4 * 1.35);
+  assert.ok(big <= 756, "the simulator's row fits");
+  assert.ok(footerWideNeed("$19,105,782", "Next: Concrete", true, null, 1.35) >= big, "estimate not short at 1.35");
+  assert.ok(footerWideNeed("$19,105,782", "Next: Concrete", true, null, 1.35) <= 756, "the total stays in the row there");
+  assert.ok(footerWideNeed("$19,105,782", "Next: Concrete", true, "Update draft & exit", 1.35) > 756, "and the save link goes under it");
+  const wideRow = (w, total, label, back, save, scale) => {
+    const tight = w / scale < 360;
+    const below = tight || w < footerWideNeed(total, label, back, null, scale);
+    const roomy = !below && w >= footerWideNeed(total, label, back, save, scale);
+    return footerWideNeed(below ? null : total, label, back, roomy ? save : null, scale);
+  };
+  for (const scale of [1, 1.12, 1.24, 1.35])
+    for (let w = 480; w <= 1400; w++)
+      for (const total of ["$0", "$13,223", "$134,223", "$999,999", "$19,105,782"])
+        for (const [label, back] of [["Regenerate", true], ["Next: Electrical", true], ["Next: Demo", false]])
+          assert.ok(wideRow(w, total, label, back, "Update draft & exit", scale) <= w, `wide footer row fits ${w} with ${total} at ${scale}`);
   const cfg = read("app/configure.tsx");
   assert.match(cfg, /const totalText = `\$\$\{total\.toLocaleString\(\)\}`;/);
   assert.match(cfg, /const nextNameFits =\s*!nextNamed \|\| !compact \|\| textW >= footerRowNeed\(tight \? null : totalText, `Next: \$\{nextLabel\}`, !isFirstStep\);/);
   assert.match(cfg, /const mainLabel = isLastStep\s*\? hasRender \? "Regenerate" : "Generate"\s*: nextNamed && nextNameFits \? `Next: \$\{nextLabel\}` : "Next";/);
-  assert.match(cfg, /const totalBelow = tight \|\| \(compact && textW < footerRowNeed\(totalText, mainLabel, !isFirstStep\)\);/);
+  assert.match(cfg, /const totalBelow = tight \|\| \(compact\s*\? textW < footerRowNeed\(totalText, mainLabel, !isFirstStep\)\s*: footerW < footerWideNeed\(totalText, mainLabel, !isFirstStep, null, fontScale\)\);/);
   assert.equal((cfg.match(/label=\{mainLabel\}/g) || []).length, 2, "Next and Generate both wear the chosen label");
   assert.match(cfg, /\{!totalBelow && totalView\}/);
   assert.match(cfg, /\{totalBelow && totalView\}/);
@@ -185,3 +257,117 @@ console.log("simulator pass: line item W x L and A + B + C boxes hold their digi
   assert.match(cfg, /<View style=\{\[styles\.footerTotal, totalBelow && styles\.footerTotalInline\]\}>/);
 }
 console.log("simulator pass: a big total never cuts off Next or Regenerate on a phone");
+
+// THE SWEEP'S APPLE WIDTHS AND THE ROOF-SHAPE SWITCH (2026-12-14). The device
+// sweep now draws the app in a stand-in with Apple's character widths
+// (scripts/device-sweep-apple-widths.json); these are AppKit's own figures
+// for strings measured on the Mac, so the table cannot drift from them.
+{
+  const W = JSON.parse(read("scripts/device-sweep-apple-widths.json"));
+  const ls = (w, s) => {
+    const t = Object.entries(W.weights[w].ls).map(([k, v]) => [Number(k), v[0]]).sort((a, b) => a[0] - b[0]);
+    if (s <= t[0][0]) return t[0][1];
+    for (let i = 1; i < t.length; i++) if (s <= t[i][0]) return t[i - 1][1] + ((t[i][1] - t[i - 1][1]) * (s - t[i - 1][0])) / (t[i][0] - t[i - 1][0]);
+    return (t[t.length - 1][1] * s) / t[t.length - 1][0];
+  };
+  const width = (text, size, w) => [...text].reduce((t, ch) => t + W.weights[w].em17[W.chars.indexOf(ch)] * size + ls(w, size), 0);
+  // AppKit, NSFont.systemFont: [text, pt, weight, width].
+  for (const [text, size, w, apple] of [
+    ["Regenerate", 18, "600", 96.7], ["Generate", 18, "600", 77.3], ["Next", 18, "600", 39.2],
+    ["888", 17, "600", 33.06], ["120", 17, "600", 29.1], ["ft", 15, "600", 11.36], ["in", 15, "600", 12.79],
+    ["Next: Electrical", 17, "600", 119.87], ["Update draft & exit", 13, "400", 114.96], ["$13,223", 23, "700", 89.39],
+  ]) {
+    const got = width(text, size, w);
+    assert.ok(got / apple > 0.98 && got / apple < 1.11, `${text} at ${size} pt ${w}: ${got.toFixed(1)} vs Apple ${apple}`);
+  }
+  // The existing roof's shape: "Studio: wings on A and C" is 178 pt in the
+  // selected segment's 15 pt semibold, and half the switch on an iPhone SE
+  // leaves about 146 for it. iOS shrinks a filled segment's label to 80% before
+  // cutting it (adjustsFontSizeToFit), which just saves it at the default text
+  // size; at the larger sizes (x1.3, its cap) it is 231 and was cut. On two
+  // lines it fits at every size: no word is wider than the room, and greedy
+  // wrapping needs two lines.
+  const room = 146, big = 1.3;
+  const studio = width("Studio: wings on A and C", 15, "600");
+  assert.ok(studio > room && studio * big * 0.8 > room, "one line: cut at the larger text sizes on an SE");
+  for (const label of ["Studio: wings on A and C", "Gable: gable over B"]) {
+    const lines = [""];
+    for (const word of label.split(" ")) {
+      const next = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
+      if (width(next, 15, "600") * big <= room) lines[lines.length - 1] = next;
+      else lines.push(word);
+    }
+    assert.ok(lines.length <= 2 && lines.every((l) => width(l, 15, "600") * big <= room), `${label}: two lines at x1.3 (${lines.join(" / ")})`);
+  }
+  // On a 320 phone the switch sits indented under its heading: about 117 a
+  // side. There iOS shrinks a two-line label (to 80% at most) rather than cut
+  // it, and both fit two lines by then.
+  for (const label of ["Studio: wings on A and C", "Gable: gable over B"]) {
+    const lines = [""];
+    for (const word of label.split(" ")) {
+      const next = lines[lines.length - 1] ? `${lines[lines.length - 1]} ${word}` : word;
+      if (width(next, 15, "600") * big * 0.8 <= 117) lines[lines.length - 1] = next;
+      else lines.push(word);
+    }
+    assert.ok(lines.length <= 2, `${label}: two lines on a 320 phone at x1.3, shrunk (${lines.join(" / ")})`);
+  }
+  const seg = read("components/ui/Segmented.tsx");
+  assert.match(seg, /lines = 1,/);
+  assert.match(seg, /numberOfLines=\{lines\}/);
+  assert.match(seg, /lines > 1 && styles\.labelWrap/);
+  const walls = read("components/configure/steps/Step5Walls.tsx");
+  assert.match(walls, /accessibilityLabel="Existing roof shape"\s*fill\s*lines=\{2\}/);
+  for (const f of ["app/(tabs)/index.tsx", "app/feedback.tsx"])
+    assert.doesNotMatch(read(f), /lines=\{2\}/, `${f}: one-word segments stay on one line`);
+  // The deck skirting's siding direction (sweep, 2026-12-14): side by side,
+  // padded, "Horizontal siding" and "Vertical siding" need 277 pt; under a
+  // line item a 375 phone gives them about 288 and a 320 one about 233, so it
+  // ran off the card on a zoomed phone at the default text size and on an SE
+  // from x1.12. Filled and on two lines, each word fits half of the 320 row.
+  const pair = 6 + 2 + 48 + width("Horizontal siding", 15, "600") + width("Vertical siding", 15, "500");
+  assert.ok(pair > 233 && pair * 1.12 - 56 * 0.12 > 288, "side by side: off the card");
+  const half = (233 - 6 - 2) / 2 - 8;
+  for (const word of ["Horizontal", "siding", "Vertical"])
+    assert.ok(width(word, 15, "600") * big <= half, `${word} fits half a 320 row at x1.3`);
+  const deck = read("components/configure/steps/StepDeck.tsx");
+  assert.match(deck, /accessibilityLabel="Siding direction"\s*fill\s*lines=\{2\}/);
+  assert.doesNotMatch(deck.slice(deck.indexOf('"Lattice material"'), deck.indexOf('"Siding direction"')), /lines=/, "Vinyl / Wood stay one word each");
+  // The admin feedback list's five filters with counts need 407 pt, more than
+  // any phone: there they fill the row, counts only where they fit.
+  const fb = read("app/feedback.tsx");
+  assert.match(fb, /fill=\{phone\}\s*counts=\{!phone \|\| textW >= 410\}/);
+  // Home's phone row (sweep, 2026-12-14): the name and price share what the
+  // 92 pt picture, its 12 pt gap and the gutters leave. On a 320 phone at the
+  // largest text, "Delgado" and "$64,980" side by side need more than that, and
+  // the price ran off the screen; there the price goes under the name. Where it
+  // stays beside the name, a six-figure price and the name's longest word fit.
+  const home = read("app/(tabs)/index.tsx");
+  assert.match(home, /const priceUnder = !grid && textW - 136 \/ fontScale < 160;/);
+  assert.match(home, /<View style=\{priceUnder \? styles\.titleStack : styles\.titleLine\}>/);
+  const side = (s, price) => width("Delgado", 18 * s, "600") + 12 + width(price, 18 * s, "600");
+  for (const [screen, s] of [[320, 1], [320, 1.12], [320, 1.24], [320, 1.35], [360, 1.35], [375, 1.24], [375, 1.35], [390, 1.35]]) {
+    const body = screen - 136;
+    const under = body / s < 160;
+    if (screen === 320 && s === 1.35) assert.ok(side(s, "$64,980") > body && under, "320 at x1.35: off the screen side by side, so under");
+    if (!under) assert.ok(side(s, "$148,150") <= body, `${screen} at x${s}: the price fits beside the name`);
+  }
+  // Summary's "Estimated Total" row: with a five-figure total (127.8 pt at 31 pt
+  // bold, measured on the Mac) it needs more than a 375 phone's 343 at the
+  // largest text, so the row wraps and the total keeps to the right.
+  assert.ok(width("Estimated Total", 18 * 1.35, "700") + 12 + 127.8 * 1.35 > 343, "side by side: off a 375 phone at x1.35");
+  const sum = read("components/configure/steps/Step9Summary.tsx");
+  assert.match(sum, /grandTotalRow: \{\s*flexDirection: "row",\s*flexWrap: "wrap",/);
+  assert.match(sum, /grandTotalValue: \{\s*\.\.\.Numeric,\s*marginLeft: "auto",/);
+}
+console.log("simulator pass: the sweep's Apple widths match AppKit; the roof-shape and siding switches wrap on a small iPhone");
+
+// A floating panel (photos, chat) stays inside the safe area like the menus:
+// the iPhone Duo's cover screen has its status bar down the right side, and
+// Take photo ran under it (sweep, 2026-12-14).
+{
+  const fp = read("components/ui/FloatPanel.tsx");
+  assert.match(fp, /const insets = useSafeAreaInsets\(\);/);
+  assert.match(fp, /const narrow = winW - insets\.left - insets\.right < width \+ 48;/);
+  assert.match(fp, /paddingTop: Math\.max\(64, insets\.top \+ 48\),\s*paddingLeft: 16 \+ insets\.left,\s*paddingRight: 16 \+ insets\.right,\s*paddingBottom: 16 \+ insets\.bottom,/);
+}
+console.log("simulator pass: floating panels keep inside the safe area");

@@ -12,6 +12,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /**
  * A panel that floats over the page: the chat bubble and the photos sheet
@@ -43,7 +44,11 @@ export default function FloatPanel({
   const t = useRef(new Animated.Value(0)).current;
   const [mounted, setMounted] = useState(visible);
   const { width: winW } = useWindowDimensions();
-  const narrow = winW < width + 48;
+  // Inside the safe area, like the app's menus (menuEdges): on the iPhone
+  // Duo's cover screen the status bar is a column down the right side, and
+  // the photos sheet's Take photo ran under it (sweep, 2026-12-14).
+  const insets = useSafeAreaInsets();
+  const narrow = winW - insets.left - insets.right < width + 48;
   // Built ONCE: an interpolate in the render body makes a new node per render
   // and strands the running animation (tests/animation.test.mjs).
   const fade = useMemo(() => t.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: "clamp" }), [t]);
@@ -84,6 +89,12 @@ export default function FloatPanel({
         pointerEvents="box-none"
         style={[
           styles.layer,
+          {
+            paddingTop: Math.max(64, insets.top + 48),
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+            paddingBottom: 16 + insets.bottom,
+          },
           anchor === "center" || narrow ? styles.center : styles.topRight,
         ]}
       >
@@ -108,7 +119,7 @@ export default function FloatPanel({
 
 const styles = StyleSheet.create({
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(10,18,30,0.28)" },
-  layer: { ...StyleSheet.absoluteFillObject, paddingHorizontal: 16, paddingTop: 64, paddingBottom: 16 },
+  layer: StyleSheet.absoluteFillObject,
   topRight: { alignItems: "flex-end" },
   center: { alignItems: "center" },
   panel: {

@@ -2,7 +2,7 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 /**
  * Why the thing next to this is greyed out.
@@ -34,16 +34,25 @@ export default function BlockedNote({
   reasons,
   tone = "blocked",
   fix,
+  maxHeight,
 }: {
   reasons: string[];
   /** "blocked" = can't proceed yet. "info" = works, but worth knowing. */
   tone?: "blocked" | "info";
   /** Where this reason is fixed, or null for a row that cannot be jumped to. */
   fix?: (reason: string) => (() => void) | null;
+  /**
+   * The tallest the list may be before it scrolls inside the box. In a
+   * footer that never shrinks, three long reasons at the largest text took
+   * the whole of a small iPhone and pushed the buttons under them off the
+   * bottom (sweep, 2026-12-14).
+   */
+  maxHeight?: number;
 }) {
   if (reasons.length === 0) return null;
   const isInfo = tone === "info";
   const color = isInfo ? Colors.text.secondary : Colors.status.generating;
+  const rows = <Rows reasons={reasons} color={color} fix={fix} />;
 
   return (
     <View style={[styles.box, isInfo && styles.boxInfo]}>
@@ -53,34 +62,54 @@ export default function BlockedNote({
         color={color}
         style={styles.icon}
       />
-      <View style={styles.list}>
-        {reasons.map((r) => {
-          const go = fix?.(r);
-          if (!go)
-            return (
-              <Text key={r} style={[styles.text, { color }]}>
-                {r}
-              </Text>
-            );
-          return (
-            <Pressable
-              key={r}
-              onPress={go}
-              accessibilityRole="button"
-              accessibilityHint="Goes to the step where this is fixed"
-              // The rows sit 2px apart in a small box, so the target is grown
-              // rather than the row: a taller row would space the list out and
-              // make four reasons a scroll of their own.
-              hitSlop={6}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-            >
-              <Text style={[styles.text, styles.rowText, { color }]}>{r}</Text>
-              <Icon name="chevron-right" size="sm" color={color} />
-            </Pressable>
-          );
-        })}
-      </View>
+      {maxHeight ? (
+        <ScrollView style={[styles.list, { maxHeight }]} contentContainerStyle={styles.listInner} nestedScrollEnabled>
+          {rows}
+        </ScrollView>
+      ) : (
+        <View style={[styles.list, styles.listInner]}>{rows}</View>
+      )}
     </View>
+  );
+}
+
+function Rows({
+  reasons,
+  color,
+  fix,
+}: {
+  reasons: string[];
+  color: string;
+  fix?: (reason: string) => (() => void) | null;
+}) {
+  return (
+    <>
+      {reasons.map((r) => {
+        const go = fix?.(r);
+        if (!go)
+          return (
+            <Text key={r} style={[styles.text, { color }]}>
+              {r}
+            </Text>
+          );
+        return (
+          <Pressable
+            key={r}
+            onPress={go}
+            accessibilityRole="button"
+            accessibilityHint="Goes to the step where this is fixed"
+            // The rows sit 2px apart in a small box, so the target is grown
+            // rather than the row: a taller row would space the list out and
+            // make four reasons a scroll of their own.
+            hitSlop={6}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <Text style={[styles.text, styles.rowText, { color }]}>{r}</Text>
+            <Icon name="chevron-right" size="sm" color={color} />
+          </Pressable>
+        );
+      })}
+    </>
   );
 }
 
@@ -99,7 +128,8 @@ const styles = StyleSheet.create({
   boxInfo: { backgroundColor: "transparent", borderColor: "transparent" },
   // Nudge the icon onto the first line's optical centre.
   icon: { marginTop: 1 },
-  list: { flex: 1, gap: 2 },
+  list: { flex: 1 },
+  listInner: { gap: 2 },
   text: { fontSize: FontSize.small, lineHeight: 17 },
   row: { flexDirection: "row", alignItems: "center", gap: Space.xs },
   // The text takes the room and the chevron sits at the end, so every row's

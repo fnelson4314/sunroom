@@ -115,8 +115,14 @@ export default function StepDeck({
       );
     if (/^vinyl skirting/i.test(name))
       return (
+        // Fills the row and wraps to two lines: side by side the two need
+        // 277 pt in Apple's font, more than a 320 phone gives them and more
+        // than an iPhone SE has from the first larger text size (measured
+        // 2026-12-14). Each label is two words, so a wrap breaks cleanly.
         <Segmented
           accessibilityLabel="Siding direction"
+          fill
+          lines={2}
           value={st.skirtingDir}
           onChange={(skirtingDir) => configure.setDeck({ skirtingDir })}
           options={[

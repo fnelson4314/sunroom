@@ -199,6 +199,7 @@ export default function Step5Walls({
               <Segmented
                 accessibilityLabel="Existing roof shape"
                 fill
+                lines={2}
                 options={[
                   { key: "studio", label: "Studio: wings on A and C" },
                   { key: "gable", label: "Gable: gable over B" },

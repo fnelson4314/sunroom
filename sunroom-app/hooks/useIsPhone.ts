@@ -47,6 +47,28 @@ export function footerRowNeed(total: string | null, label: string, back: boolean
   return 32 + totalW + (back ? 68 + 8 : 0) + 24 * 2 + 18 + 8 + label.length * 9.7;
 }
 
+/** The same row OFF a phone (an iPad, an iPhone on its side, a browser), in
+ *  points at text size `scale` (useFontScale): only the words grow with the
+ *  text size; the padding, icons and gaps do not (an iPad mini at the largest
+ *  standard text, simulator 2026-12-14). The 16px gutters, the 31pt bold total
+ *  with tabular digits (20.1 a digit or $, 7.5 a comma, after its -0.4
+ *  tracking) and the row's 16px gap, then the buttons 8 apart: Update draft &
+ *  exit when it is in the row (`save`), Back with its word, and the main
+ *  button (at least 168). A button is its 24px padding each side, 18px icon,
+ *  8px gap and an 18pt semibold label at 9.7 a letter (real labels are 8 to
+ *  10; "Update draft & exit" is 160). Measured with Apple's system font on the
+ *  Mac: "$19,105,782" is 195. The row used to be chosen by width alone (640),
+ *  and an iPad mini drew that total on top of Update draft & exit. */
+export function footerWideNeed(total: string | null, label: string, back: boolean, save: string | null, scale = 1) {
+  let totalW = 0;
+  if (total != null) {
+    for (const ch of total) totalW += ch === "," || ch === "." ? 7.5 : 20.1;
+    totalW = totalW * scale + 16;
+  }
+  const button = (text: string) => 24 * 2 + 18 + 8 + text.length * 9.7 * scale;
+  return 32 + totalW + (save ? button(save) + 8 : 0) + (back ? button("Back") + 8 : 0) + Math.max(168, button(label));
+}
+
 /** Below this width the app lays out for a PHONE (user, 2026-10-15: reps
  *  rarely use one, but it has to fit). The same 640 the flow tabs already
  *  switched to a menu at, so a tablet and a desktop never see the phone

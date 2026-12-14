@@ -24,9 +24,26 @@
 // sign-in and the quote) still grows here, so "truncated"/"clipped" on it at a
 // larger scale is this emulation, not the app. Step names after a skipped step
 // (no Roof) are off by one; the screenshots show which step it really is.
+//
+// THE APP'S FONT (SWEEP_FONT=app, 2026-12-14). The web build draws in Barlow;
+// the iPhone/iPad app draws in Apple's system font, which is about 10% wider,
+// so a plain sweep passes text that an iPhone cuts off ("Regenerate" beside a
+// $13,223 total). With SWEEP_FONT=app the page gets a stand-in with Apple's
+// own character widths (scripts/build-sweep-font.py, needs `pip install
+// fonttools` and Inter) and Apple's size-dependent tracking as letter-spacing:
+// strings come out 1% narrower to 10% wider than on the device. Sweep the app
+// that way at every text size, and the web build without it at 1.
+//
+// Two screens need a second mock each, so what they change stays out of every
+// other screen: `configure-filled` (every line item ticked and given 3-digit
+// sizes, so totals run to six figures) on :8001 and `configure-existing` (an
+// under-existing roof with gable or wings) on :8002:
+//   MOCK_PORT=8001 MOCK_CATALOG=... MOCK_DRAFT=... node scripts/mock-api.mjs
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
+const APP_FONT = process.env.SWEEP_FONT === "app";
 
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
@@ -36,7 +53,10 @@ const onlyScr = pick(process.argv[4]);
 const scales = (process.argv[5] ?? "1").split(",").map(Number);
 const BASE = process.env.SWEEP_URL ?? "http://localhost:8081";
 
-// name, width, height, insets top,right,bottom,left
+// name, width, height, insets top,right,bottom,left. Every screen size Xcode
+// 27 has a simulator for (the profiles' pixel size over their scale, read
+// 2026-12-14), in points, upright and on its side (the app turns on a phone
+// too: app.json orientation "default"), plus iPad windows and Display Zoom.
 const DEVICES = [
   ["se1-zoom320", 320, 568, [20, 0, 0, 0]],
   ["mini-zoom320", 320, 693, [48, 0, 28, 0]],
@@ -68,6 +88,34 @@ const DEVICES = [
   ["ipad13m4-L", 1376, 1032, [24, 0, 20, 0]],
   ["ipad-split", 507, 820, [24, 0, 20, 0]],
   ["ipad-split2", 694, 1024, [24, 0, 20, 0]],
+  // Added 2026-12-14 from Xcode's device list.
+  ["plus414-736", 414, 736, [20, 0, 0, 0]], //  6s/7/8 Plus
+  ["air-420", 420, 912, [62, 0, 34, 0]], //     iPhone Air
+  // iPhone Duo folds. Cover screen: the Simulator draws its status bar as a
+  // column down the right side, so no top inset (read off a screenshot).
+  ["duo-466", 466, 678, [0, 84, 34, 0]],
+  // Inner screen, unfolded. simctl can't unfold it, so these insets are a guess.
+  ["duo-inner", 669, 951, [44, 0, 20, 0]],
+  ["duo-inner-L", 951, 669, [24, 0, 20, 0]],
+  ["mini-land", 812, 375, [0, 50, 21, 50]], //  X/XS/11 Pro/12-13 mini on its side
+  ["i14-land", 844, 390, [0, 47, 21, 47]],
+  ["plus-land", 736, 414, [0, 0, 0, 0]],
+  ["promax-land", 956, 440, [0, 62, 21, 62]],
+  ["duo-land", 678, 466, [84, 0, 21, 0]],
+  ["ipadminiA20", 756, 1158, [24, 0, 20, 0]], // iPad mini (A20 Pro)
+  ["ipadminiA20-L", 1158, 756, [24, 0, 20, 0]],
+  ["ipad105", 834, 1112, [20, 0, 0, 0]], //      iPad Air 3, iPad Pro 10.5
+  ["ipad105-L", 1112, 834, [20, 0, 0, 0]],
+  ["ipadpro11m4", 834, 1210, [24, 0, 20, 0]], // iPad Pro 11 (M4, M5)
+  ["ipadpro11m4-L", 1210, 834, [24, 0, 20, 0]],
+  // iPad windows: Slide Over, thirds and halves of a landscape 13", and a
+  // free-size window (iPadOS 26 windows resize to anything).
+  ["ipad-slideover", 320, 980, [24, 0, 20, 0]],
+  ["ipad13-third", 375, 1024, [24, 0, 20, 0]],
+  ["ipad13-half", 678, 1024, [24, 0, 20, 0]],
+  ["ipad13-twothirds", 981, 1024, [24, 0, 20, 0]],
+  ["ipad11-half-L", 590, 820, [24, 0, 20, 0]],
+  ["ipad-window", 600, 700, [24, 0, 20, 0]],
 ].filter((d) => !onlyDev || onlyDev.some((o) => d[0] === o || (o.endsWith("*") && d[0].startsWith(o.slice(0, -1)))));
 
 const D = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -92,7 +140,7 @@ const SCREENS = [
   ["camera", (p) => go(p, `/camera?draftId=${D(1)}`, 2500)],
   ["camera-new", (p) => go(p, `/camera`, 2000)],
   ["ar", (p) => go(p, `/ar-capture`, 2500)],
-  ["configure", null], // expanded below into every step
+  ["configure", null], // expanded below into every step (CONFIGURE)
   ["editor", (p) => go(p, `/editor?sessionId=${D(1)}&renderUrl=${encodeURIComponent("http://localhost:8000/img/render-0.svg")}&draftId=${D(1)}`, 2500)],
   ["quote", (p) => go(p, `/quote?sessionId=${D(1)}&renderUrl=${encodeURIComponent("http://localhost:8000/img/render-0.svg")}&draftId=${D(1)}`, 2500)],
   ["generate", (p) => go(p, `/generate?sessionId=${D(6)}`, 2000)],
@@ -110,6 +158,10 @@ const SCREENS = [
     if (!(await p.getByRole("button", { name: /Go to another step/ }).first().isVisible().catch(() => false))) throw new Error("SKIP");
     await openStepMenu(p);
   }],
+  // Last: each talks to its own mock (CONFIGURE), and the app keeps the draft
+  // it loaded, so nothing after them should open the configurator.
+  ["configure-filled", null],
+  ["configure-existing", null],
 ];
 
 async function openPhotos(p) {
@@ -133,6 +185,160 @@ async function openStepMenu(p) {
 }
 
 const CONFIG_STEPS = ["Setup", "Demo", "Concrete", "Deck", "Walls", "Roof", "Electrical", "Misc", "Summary"];
+
+// Every option name in the mock's catalog: the line items' checkboxes are
+// labelled with them (LineItemRow accessibilityLabel={name}).
+const CATALOG = (() => {
+  try {
+    const path = process.env.MOCK_CATALOG ?? new URL("../tests/fixtures/catalog.json", import.meta.url);
+    return new Set(JSON.parse(readFileSync(path, "utf8")).options.map((o) => o.name));
+  } catch {
+    return new Set();
+  }
+})();
+
+// configure-filled: tick every line item on the step and type 888 in every
+// number box: the widest 3 digits, and the inch boxes keep 2 (88), so every
+// ft/in pair reads "888 ft 88 in" and totals run to eight figures. Ticks only
+// what is not ticked, so it holds across devices.
+async function fillStep(page) {
+  await page.evaluate((names) => {
+    for (const el of document.querySelectorAll('[role="checkbox"]')) {
+      if (!names.includes(el.getAttribute("aria-label") ?? "") || el.getAttribute("aria-checked") === "true") continue;
+      el.click();
+    }
+  }, [...CATALOG]);
+  await wait(page, 700);
+  const boxes = page.locator('input[inputmode="decimal"]:visible, input[inputmode="numeric"]:visible');
+  const n = Math.min(await boxes.count(), 60);
+  for (let i = 0; i < n; i++) {
+    const box = boxes.nth(i);
+    if (/^8+$/.test(await box.inputValue().catch(() => "8"))) continue;
+    await box.fill("888", { timeout: 2000 }).catch(() => {});
+  }
+  await wait(page, 500);
+}
+
+// configure-existing: an under-existing roof with new gable or wings, the
+// fields that say which height is which (2026-12-13).
+async function existingSetup(page) {
+  await page.getByText("Under Existing", { exact: true }).first().click({ timeout: 4000 });
+  await wait(page, 900);
+}
+async function existingWalls(page, shot, prefix) {
+  await page.getByText("Add gable or wing", { exact: true }).first().click({ timeout: 4000 });
+  await wait(page, 900);
+  for (const shape of [/^Studio/, /^Gable/]) {
+    await page.getByRole("tab", { name: shape }).first().click({ timeout: 4000 });
+    await wait(page, 700);
+    const which = String(shape).includes("Gable") ? "gable" : "wings";
+    const field = page.getByText(/^Height at the (gable's peak|top of the wings)$/).first();
+    await field.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+    await wait(page, 300);
+    await shot(`${prefix}-5-Walls-${which}`);
+  }
+}
+
+// Through every step of the configurator: each step from the top and scrolled
+// to its end, where the footer meets the content. `each(i)` runs on step i
+// before its shots; `after(i)` after them.
+async function walkConfigure(page, shot, report, prefix, { each, after } = {}) {
+  await go(page, `/configure?draftId=${D(1)}`, 2500);
+  for (let i = 0; i < CONFIG_STEPS.length; i++) {
+    if (each) await each(i);
+    await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
+    await shot(`${prefix}-${i + 1}-${CONFIG_STEPS[i]}`);
+    await page.evaluate(() => document.querySelectorAll("*").forEach((e) => { if (e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight; })).catch(() => {});
+    await wait(page, 400);
+    await shot(`${prefix}-${i + 1}-${CONFIG_STEPS[i]}-end`);
+    if (after) await after(i);
+    if (i < CONFIG_STEPS.length - 1) {
+      const next = page.getByRole("button", { name: /^Next/ }).first();
+      // A draft with no Roof step is one step shorter: Summary is last.
+      if (!(await next.count())) break;
+      await next.click({ timeout: 4000 }).catch(() => report(`Next from ${CONFIG_STEPS[i]}`));
+      await wait(page, 1300);
+    }
+  }
+}
+
+// The configure screens and the mock each talks to (null: the sweep's own).
+const CONFIGURE = {
+  configure: { port: null },
+  "configure-filled": { port: Number(process.env.SWEEP_FILLED_PORT ?? 8001) },
+  "configure-existing": { port: Number(process.env.SWEEP_EXISTING_PORT ?? 8002) },
+};
+
+// The app's font in the page (SWEEP_FONT=app): Apple's widths from the font
+// files, Apple's tracking for each element's size as letter-spacing. Runs in
+// the page; `ls` is the widths file's per-weight [size, px] table.
+function installAppFont({ ls, weights }) {
+  const ALIASES = ["-apple-system", "BlinkMacSystemFont", "Segoe UI", "Roboto", "Barlow", "System"];
+  const ICON = /feather|ionicons|material|fontawesome|entypo|antdesign|octicons|simple-line/i;
+  const css = weights
+    .flatMap((w) => ALIASES.map((f) => `@font-face{font-family:"${f}";font-weight:${w};font-style:normal;src:url("/__sweep_font/${w}.otf") format("opentype");}`))
+    .join("\n");
+  const nearest = (w) => {
+    const n = w === "normal" ? 400 : w === "bold" ? 700 : Number(w) || 400;
+    return String(weights.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a), weights[0]));
+  };
+  const lsFor = (w, s) => {
+    const t = ls[w];
+    if (s <= t[0][0]) return t[0][1];
+    for (let i = 1; i < t.length; i++)
+      if (s <= t[i][0]) return t[i - 1][1] + ((t[i][1] - t[i - 1][1]) * (s - t[i - 1][0])) / (t[i][0] - t[i - 1][0]);
+    const [b, vb] = t[t.length - 1];
+    return (vb * s) / b;
+  };
+  const done = new WeakMap();
+  const hasText = (el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA" || [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
+  // full: look at every element again (its size may have changed); else only
+  // elements not yet done or whose letter-spacing React has since replaced.
+  const sync = (full) => {
+    for (const el of document.querySelectorAll("div, span, input, textarea")) {
+      const rec = done.get(el);
+      if (!full && rec && el.style.letterSpacing === rec.set) continue;
+      if (!hasText(el)) continue;
+      const cs = getComputedStyle(el);
+      if (ICON.test(cs.fontFamily)) continue;
+      const size = parseFloat(cs.fontSize);
+      const w = nearest(cs.fontWeight);
+      if (rec && el.style.letterSpacing === rec.set && rec.size === size && rec.w === w) continue;
+      let base = rec && el.style.letterSpacing === rec.set ? rec.base : null;
+      if (base == null) {
+        base = cs.letterSpacing === "normal" ? 0 : parseFloat(cs.letterSpacing) || 0;
+        // A text inside a text inherits its parent's letter-spacing, the
+        // tracking added here included: start from the parent's own instead.
+        const parent = el.parentElement;
+        const prec = parent && done.get(parent);
+        if (prec && parent.style.letterSpacing === prec.set && !el.style.letterSpacing && getComputedStyle(parent).letterSpacing === cs.letterSpacing)
+          base = prec.base;
+      }
+      el.style.letterSpacing = `${(base + lsFor(w, size)).toFixed(3)}px`;
+      // Keep what the page reads back: it drops trailing zeros ("-0.240px" is
+      // "-0.24px"), and comparing against the string written made every pass
+      // add the tracking again, squeezing that text narrower than an iPhone
+      // draws it (2026-12-14).
+      done.set(el, { base, set: el.style.letterSpacing, size, w });
+    }
+  };
+  window.__sweepFontSync = () => sync(true);
+  const start = () => {
+    const st = document.createElement("style");
+    st.id = "__sweep-app-font";
+    st.textContent = css;
+    document.head.appendChild(st);
+    // The app's own faces (utils/appFonts.web.ts) would win, coming later.
+    const quiet = () => document.querySelectorAll("style[data-app-fonts]").forEach((s) => { if (s.textContent) s.textContent = ""; });
+    quiet();
+    new MutationObserver(quiet).observe(document.head, { childList: true });
+    for (const w of weights) document.fonts.load(`${w} 16px "-apple-system"`);
+    sync(false);
+    setInterval(() => sync(false), 150);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+}
 
 // Emulated Dynamic Type: every px font-size / line-height in the page's CSS
 // and inline styles times `s`, except icon fonts (allowFontScaling={false}).
@@ -176,7 +382,15 @@ function installScale(s) {
       if (cs.lineHeight.endsWith("px")) el.style.lineHeight = parseFloat(cs.lineHeight) / s + "px";
     }
   };
-  const start = () => { tick(); setInterval(tick, 120); };
+  // A browser field is never narrower than about 20 characters of its font,
+  // and scaled up that minimum widened Home to 413 on every phone. An iOS
+  // text field has no such floor: it takes the width its row gives it.
+  const fields = () => {
+    const st = document.createElement("style");
+    st.textContent = "input, textarea { min-width: 0 !important; }";
+    document.head.appendChild(st);
+  };
+  const start = () => { fields(); tick(); setInterval(tick, 120); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 }
@@ -348,17 +562,44 @@ async function paintInsets(page, ins) {
   }, ins);
 }
 
-const report = [];
+// The report is saved after every device, with the devices done so far, so a
+// run that is stopped picks up where it was when started again with the same
+// <out> (delete <out>/done.json to start over).
+const reportPath = `${out}/report.json`;
+const donePath = `${out}/done.json`;
+const done = new Set(existsSync(donePath) ? JSON.parse(readFileSync(donePath, "utf8")) : []);
+const report = done.size ? JSON.parse(readFileSync(reportPath, "utf8")).filter((r) => done.has(`${r.dev}@${r.s}`)) : [];
+// SWEEP_FONT=app: the stand-in font, built from the measured widths.
+let fontFiles = null;
+let fontArgs = null;
+if (APP_FONT) {
+  const dir = `${out}/_font`;
+  execFileSync("python3", [new URL("./build-sweep-font.py", import.meta.url).pathname, dir], { stdio: "ignore" });
+  const W = JSON.parse(readFileSync(new URL("./device-sweep-apple-widths.json", import.meta.url), "utf8"));
+  const weights = Object.keys(W.weights).map(Number);
+  fontFiles = Object.fromEntries(weights.map((x) => [x, readFileSync(`${dir}/sweep-app-${x}.otf`)]));
+  const ls = Object.fromEntries(Object.entries(W.weights).map(([x, v]) => [x, Object.entries(v.ls).map(([k, [px]]) => [Number(k), px]).sort((a, c) => a[0] - c[0])]));
+  fontArgs = { ls, weights };
+}
 const b = await chromium.launch();
 for (const s of scales)
   for (const [dev, w, h, ins] of DEVICES) {
+    if (done.has(`${dev}@${s}`)) continue;
     const ctx = await b.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await ctx.addInitScript(installScale, s);
+    if (APP_FONT) {
+      await ctx.route("**/__sweep_font/*.otf", (r) => r.fulfill({ body: fontFiles[r.request().url().match(/(\d+)\.otf$/)[1]], contentType: "font/otf" }));
+      await ctx.addInitScript(installAppFont, fontArgs);
+    }
     const page = await ctx.newPage();
     page.on("pageerror", (e) => report.push({ dev, s, screen: "?", kind: "pageerror", text: String(e).slice(0, 120) }));
     // fontScale: what a phone reports at that text size (utils/devInsets.ts).
     await page.goto(`${BASE}/?insets=${ins.join(",")}&fontScale=${s}`, { waitUntil: "networkidle" }).catch(() => {});
     const shot = async (name) => {
+      if (APP_FONT) {
+        await page.evaluate(() => document.fonts.ready.then(() => window.__sweepFontSync?.())).catch(() => {});
+        await wait(page, 120);
+      }
       let issues = [];
       try { issues = await page.evaluate(detect, [ins, w]); } catch (e) { issues = [{ kind: "detect-failed", text: String(e).slice(0, 80) }]; }
       for (const i of issues) report.push({ dev, s, screen: name, ...i });
@@ -368,22 +609,23 @@ for (const s of scales)
     for (const [name, fn] of SCREENS) {
       if (onlyScr && !onlyScr.some((o) => name === o || (o.endsWith("*") && name.startsWith(o.slice(0, -1))))) continue;
       try {
-        if (name === "configure") {
-          await go(page, `/configure?draftId=${D(1)}`, 2500);
-          for (let i = 0; i < CONFIG_STEPS.length; i++) {
-            await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
-            await shot(`configure-${i + 1}-${CONFIG_STEPS[i]}`);
-            // scrolled to the end of the step, where the footer meets the content
-            await page.evaluate(() => document.querySelectorAll("*").forEach((e) => { if (e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight; })).catch(() => {});
-            await wait(page, 400);
-            await shot(`configure-${i + 1}-${CONFIG_STEPS[i]}-end`);
-            if (i < CONFIG_STEPS.length - 1) {
-              const next = page.getByRole("button", { name: /^Next/ }).first();
-              // A draft with no Roof step is one step shorter: Summary is last.
-              if (!(await next.count())) break;
-              await next.click({ timeout: 4000 }).catch(() => report.push({ dev, s, screen: "configure", kind: "nav-failed", text: `Next from ${CONFIG_STEPS[i]}` }));
-              await wait(page, 1300);
+        if (CONFIGURE[name]) {
+          const { port } = CONFIGURE[name];
+          const fail = (text) => report.push({ dev, s, screen: name, kind: "nav-failed", text });
+          if (port) await page.route(/^http:\/\/localhost:8000\//, (r) => r.continue({ url: r.request().url().replace("localhost:8000", `localhost:${port}`) }));
+          try {
+            if (name === "configure-filled") {
+              await walkConfigure(page, shot, fail, name, { each: (i) => (i >= 1 && i <= 7 ? fillStep(page) : null) });
+            } else if (name === "configure-existing") {
+              await walkConfigure(page, shot, fail, name, {
+                each: (i) => (i === 0 ? existingSetup(page) : null),
+                after: (i) => (CONFIG_STEPS[i] === "Walls" ? existingWalls(page, shot, name) : null),
+              });
+            } else {
+              await walkConfigure(page, shot, fail, name);
             }
+          } finally {
+            if (port) await page.unroute(/^http:\/\/localhost:8000\//);
           }
           continue;
         }
@@ -398,9 +640,12 @@ for (const s of scales)
       await page.keyboard.press("Escape").catch(() => {});
     }
     await ctx.close();
+    done.add(`${dev}@${s}`);
+    writeFileSync(reportPath, JSON.stringify(report, null, 1));
+    writeFileSync(donePath, JSON.stringify([...done]));
   }
 await b.close();
-writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 1));
+writeFileSync(reportPath, JSON.stringify(report, null, 1));
 const by = {};
 for (const r of report) (by[`${r.kind}`] ??= []).push(r);
 for (const [k, v] of Object.entries(by)) console.log(k, v.length);

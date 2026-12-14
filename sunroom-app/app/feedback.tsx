@@ -7,6 +7,7 @@ import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 import { useAuth } from "@/contexts/Auth";
+import { useIsPhone, useTextWidth } from "@/hooks/useIsPhone";
 import {
   type Feedback,
   type FeedbackStatus,
@@ -63,6 +64,8 @@ export default function FeedbackScreen() {
   const [items, setItems] = useState<Feedback[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("new");
+  const phone = useIsPhone();
+  const textW = useTextWidth();
 
   const load = useCallback(async () => {
     setError(null);
@@ -112,10 +115,17 @@ export default function FeedbackScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.scroll}>
       <Column style={styles.column}>
+        {/* Five positions with their counts need 407 pt in Apple's font, more
+            than any phone has (measured 2026-12-14): on a phone the switch
+            fills the row, and the counts show only where they fit, as on
+            Home. This page is admin-only, so the device sweep never saw it. */}
         <Segmented
           options={FILTERS.map((f) => ({ ...f, count: counts[f.key] }))}
           value={filter}
           onChange={setFilter}
+          accessibilityLabel="Which feedback to show"
+          fill={phone}
+          counts={!phone || textW >= 410}
         />
         {shown.length === 0 ? <Text style={styles.muted}>Nothing here.</Text> : null}
         {shown.map((f) => (
