@@ -13,7 +13,6 @@ import FtInInput from "@/components/ui/FtInInput";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import Segmented from "@/components/ui/Segmented";
-import { useIsPhone } from "@/hooks/useIsPhone";
 import {
   engineeringFlags,
   gableLineFor,
@@ -47,7 +46,6 @@ export default function Step5Walls({
   onActiveWallChange,
   hasKeep = false,
 }: Props) {
-  const isPhone = useIsPhone();
   const isScreenRoom =
     configure.state.selectedProductLine?.wall_system === "2_inch";
   const { photoUri } = useDesignSession();
@@ -192,12 +190,15 @@ export default function Step5Walls({
             // A SETTING OF "Add gable or wing", not two more equal tiles
             // (user, 2026-10-28: four identical bubbles read as one choice of
             // four). Indented under it, with its own label and a switch.
-            // Under the "Add" tile: the right half on a wide screen, and
-            // straight below it where the tiles stack on a phone.
-            <View style={[sub.panel, !isPhone && sub.underRight]}>
+            // Below the two tiles, the full row: it used to sit in the right
+            // half on a tablet, under the Add tile, but larger text stacks
+            // the tiles there too and the half left the shape switch running
+            // off the screen (device sweep, iPad 11" at the largest text).
+            <View style={sub.panel}>
               <Text style={sub.label}>Existing roof shape</Text>
               <Segmented
                 accessibilityLabel="Existing roof shape"
+                fill
                 options={[
                   { key: "studio", label: "Studio: wings on A and C" },
                   { key: "gable", label: "Gable: gable over B" },
@@ -350,7 +351,6 @@ const sub = StyleSheet.create({
     borderLeftWidth: 2,
     borderLeftColor: Colors.borderStrong,
   },
-  underRight: { marginLeft: "50%" },
   label: {
     fontSize: FontSize.small,
     fontWeight: "600",

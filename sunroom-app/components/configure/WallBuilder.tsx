@@ -3386,8 +3386,11 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderWidth: 1,
     borderColor: Colors.primary,
+    // A long name wraps inside its chip: "Underbuild Wall Up Charge (4" and
+    // 6" rooms)" ran past the card on a 320-wide phone (device sweep).
+    maxWidth: "100%",
   },
-  autoChipText: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.primary },
+  autoChipText: { flexShrink: 1, fontSize: FontSize.caption, fontWeight: "600", color: Colors.primary },
   // What the rep ticked under Additional options: neutral and outlined, so it
   // never reads as something the app added (and not the accent, which is red).
   manualChipsLabel: { fontSize: FontSize.small, fontWeight: "700", color: Colors.text.secondary },
@@ -3401,8 +3404,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderWidth: 1,
     borderColor: Colors.borderStrong,
+    maxWidth: "100%",
   },
-  manualChipText: { fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.primary },
+  manualChipText: { flexShrink: 1, fontSize: FontSize.caption, fontWeight: "600", color: Colors.text.primary },
   splitRow: { flexDirection: "row", gap: 8 },
   splitToggle: {
     flex: 1,
