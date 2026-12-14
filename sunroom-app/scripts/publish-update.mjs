@@ -17,6 +17,7 @@
 // runtime that no finished build on the channel has: EAS itself publishes to
 // any runtime without a word, and the phones then never see the update.
 import { readFileSync, existsSync } from "node:fs";
+import releaseConfig from "./release-config.cjs";
 import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
@@ -36,8 +37,11 @@ function profileEnv(name) {
 const env = { ...process.env, ...profileEnv(channel) };
 
 const cfg = "services/config.ts";
-if (!existsSync(cfg) || /your-api-key-here|your-anon-key-here|your-project-ref/.test(readFileSync(cfg, "utf8"))) {
-  console.error(`${cfg} is missing or still has placeholder values; fill it in with the real keys first.`);
+try {
+  if (!existsSync(cfg)) throw new Error("Missing file");
+  releaseConfig.validateSource(readFileSync(cfg, "utf8"));
+} catch (error) {
+  console.error(`${cfg}: ${error.message}`);
   process.exit(1);
 }
 

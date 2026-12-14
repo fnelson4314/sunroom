@@ -5,24 +5,21 @@
 // Never overwrites a real config.ts on this workstation.
 const fs = require("node:fs");
 const out = "services/config.ts";
-if (fs.existsSync(out)) process.exit(0);
-const need = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "API_KEY"];
-const missing = need.filter((k) => !process.env[k]?.trim());
-if (missing.length) {
-  console.error(`eas-config: set ${missing.join(", ")} as EAS environment variables`);
-  process.exit(1);
+const { keys, declaration, validate, validateSource } = require("./release-config.cjs");
+if (fs.existsSync(out)) {
+  validateSource(fs.readFileSync(out, "utf8"));
+  process.exit(0);
 }
-if (!URL.canParse(process.env.SUPABASE_URL) || !/^https?:\/\//i.test(process.env.SUPABASE_URL)) {
-  throw new Error("eas-config: SUPABASE_URL must be an HTTP or HTTPS URL");
-}
+validate(process.env);
 // Match the export name even when the template contains empty strings.
 let source = fs.readFileSync("services/config.example.ts", "utf8");
-for (const key of need) {
-  const declaration = new RegExp(`^export const ${key} *= *("[^"\\r\\n]*"|'[^'\\r\\n]*');`, "gm");
-  if (source.match(declaration)?.length !== 1) {
+for (const key of keys) {
+  const pattern = declaration(key);
+  if (source.match(pattern)?.length !== 1) {
     throw new Error(`eas-config: expected one string export for ${key} in config.example.ts`);
   }
-  source = source.replace(declaration, () => `export const ${key} = ${JSON.stringify(process.env[key])};`);
+  source = source.replace(pattern, () => `export const ${key} = ${JSON.stringify(process.env[key])};`);
 }
+validateSource(source);
 fs.writeFileSync(out, source);
 console.log("eas-config: wrote services/config.ts");
