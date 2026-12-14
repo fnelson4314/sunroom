@@ -117,6 +117,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useScreenBottom } from "@/components/ScreenFrame";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ShapeKey = "flat" | "corner" | "nook" | "roof";
 // After the two ends, the room's LAST point is aimed at too, with the room
@@ -190,6 +191,12 @@ export default function ArCaptureScreen() {
   const isPhone = useIsPhone();
   // Home bar plus anything the screen hangs below the display (ScreenFrame).
   const screenBottom = useScreenBottom();
+  // The screen runs edge to edge, so the panel and the stage's message keep
+  // their words off the sides themselves: an iPhone's notch held sideways, and
+  // the iPhone Duo's cover screen with its status bar down the right side
+  // (sweep, 2026-12-14). Off a phone the panel is the right-hand column and
+  // the stage the left, so each takes only its own side's inset.
+  const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const watch = useWatch();
   const {
@@ -1043,7 +1050,11 @@ export default function ArCaptureScreen() {
         isPhone ? styles.panelPhone : styles.panelTablet,
         isPhone && (phase === "shape" || phase === "relocate") && styles.panelPhoneTall,
       ]}
-      contentContainerStyle={[styles.panelBody, { paddingBottom: Space.lg + screenBottom }]}
+      contentContainerStyle={[
+        styles.panelBody,
+        // Off a phone the panel is the right-hand column: only that side's inset.
+        { paddingBottom: Space.lg + screenBottom, paddingLeft: Space.lg + (isPhone ? insets.left : 0), paddingRight: Space.lg + insets.right },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.instruction}>{instruction}</Text>
@@ -1384,7 +1395,13 @@ export default function ArCaptureScreen() {
           }}
         />
         {phase === "shape" && (
-          <View style={[StyleSheet.absoluteFill, styles.centered]}>
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.centered,
+              { paddingLeft: Space.xl + insets.left, paddingRight: Space.xl + (isPhone ? insets.right : 0) },
+            ]}
+          >
             <Icon name="box" size="hero" color="rgba(255,255,255,0.5)" />
             <Text style={styles.stageText}>Measure the room in the yard with the camera.</Text>
           </View>

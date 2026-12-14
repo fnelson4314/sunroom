@@ -408,5 +408,11 @@ console.log("simulator pass: the sweep's Apple widths match AppKit; the roof-sha
   assert.match(fp, /const insets = useSafeAreaInsets\(\);/);
   assert.match(fp, /const narrow = winW - insets\.left - insets\.right < width \+ 48;/);
   assert.match(fp, /paddingTop: Math\.max\(64, insets\.top \+ 48\),\s*paddingLeft: 16 \+ insets\.left,\s*paddingRight: 16 \+ insets\.right,\s*paddingBottom: 16 \+ insets\.bottom,/);
+  // The AR screen runs edge to edge: its panel pads its words by the side
+  // insets (the Duo's cover screen put Start under its status bar).
+  const ar = read("app/ar-capture.tsx");
+  assert.match(ar, /const insets = useSafeAreaInsets\(\);/);
+  assert.match(ar, /paddingBottom: Space\.lg \+ screenBottom, paddingLeft: Space\.lg \+ \(isPhone \? insets\.left : 0\), paddingRight: Space\.lg \+ insets\.right/);
+  assert.match(ar, /styles\.centered,\s*\{ paddingLeft: Space\.xl \+ insets\.left, paddingRight: Space\.xl \+ \(isPhone \? insets\.right : 0\) \},/);
 }
 console.log("simulator pass: floating panels keep inside the safe area");
