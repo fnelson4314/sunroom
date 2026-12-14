@@ -142,3 +142,46 @@ console.log("simulator pass: the sign-in form keeps its right margin");
   assert.match(read("hooks/useIsPhone.ts"), /export function useFontScale\(\) \{\s*const \{ fontScale \} = useWindowDimensions\(\);\s*return fakeFontScale\(\) \?\? fontScale \?\? 1;/);
 }
 console.log("simulator pass: line item W x L and A + B + C boxes hold their digits on every phone");
+
+// Configure's footer on a phone: Back, Next or Regenerate and the total in
+// one row only when they fit, added up from Apple's font widths. "$13,223"
+// left "Regenerate" short on an iPhone SE: the browser's narrower font only
+// showed it at 360 wide (sweep, 2026-12-14).
+{
+  const ts = (await import("node:module")).createRequire(import.meta.url)("typescript");
+  const hook = read("hooks/useIsPhone.ts");
+  const src = hook.slice(hook.indexOf("export function footerRowNeed"), hook.indexOf("/** Below this width"));
+  const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const { footerRowNeed } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
+  // The parts measured: 16px gutters, total + 12, Back 68 + 8, the button's
+  // 24 + 24 padding, 18px icon, 8px gap. Apple: "$13,223" 96.0, "Regenerate" 96.7.
+  assert.ok(Math.abs(footerRowNeed("$13,223", "Regenerate", true) - (32 + 96 + 12 + 76 + 74 + 96.7)) < 1.5, "measured parts");
+  assert.ok(footerRowNeed("$13,223", "Regenerate", true) > 375, "iPhone SE: a five-digit total goes below Regenerate");
+  assert.ok(footerRowNeed("$13,223", "Regenerate", true) <= 393, "iPhone 15: it stays in the row");
+  assert.ok(footerRowNeed("$4,440", "Regenerate", true) <= 375, "a four-digit total stays in the row on an SE");
+  // Mirror of configure.tsx's choice; for every phone width and total, what
+  // is in the row fits it.
+  const choose = (w, total, last, render, firstStep, nextLabel) => {
+    const compact = w < 480, tight = w < 360;
+    const nextNamed = !!nextLabel && (firstStep || w >= 400);
+    const nextNameFits = !nextNamed || !compact || w >= footerRowNeed(tight ? null : total, `Next: ${nextLabel}`, !firstStep);
+    const label = last ? (render ? "Regenerate" : "Generate") : nextNamed && nextNameFits ? `Next: ${nextLabel}` : "Next";
+    const below = tight || (compact && w < footerRowNeed(total, label, !firstStep));
+    return footerRowNeed(below ? null : total, label, !firstStep);
+  };
+  for (let w = 320; w < 480; w++)
+    for (const total of ["$0", "$4,440", "$13,223", "$134,223", "$999,999"])
+      for (const [last, render, first, next] of [[true, true, false, null], [true, false, false, null], [false, false, false, "Electrical"], [false, false, false, "Concrete"], [false, false, true, "Demo"]])
+        assert.ok(choose(w, total, last, render, first, next) <= w, `footer row fits ${w} with ${total}`);
+  const cfg = read("app/configure.tsx");
+  assert.match(cfg, /const totalText = `\$\$\{total\.toLocaleString\(\)\}`;/);
+  assert.match(cfg, /const nextNameFits =\s*!nextNamed \|\| !compact \|\| textW >= footerRowNeed\(tight \? null : totalText, `Next: \$\{nextLabel\}`, !isFirstStep\);/);
+  assert.match(cfg, /const mainLabel = isLastStep\s*\? hasRender \? "Regenerate" : "Generate"\s*: nextNamed && nextNameFits \? `Next: \$\{nextLabel\}` : "Next";/);
+  assert.match(cfg, /const totalBelow = tight \|\| \(compact && textW < footerRowNeed\(totalText, mainLabel, !isFirstStep\)\);/);
+  assert.equal((cfg.match(/label=\{mainLabel\}/g) || []).length, 2, "Next and Generate both wear the chosen label");
+  assert.match(cfg, /\{!totalBelow && totalView\}/);
+  assert.match(cfg, /\{totalBelow && totalView\}/);
+  assert.match(cfg, /<View style=\{totalBelow \? styles\.minorLead : undefined\}>/);
+  assert.match(cfg, /<View style=\{\[styles\.footerTotal, totalBelow && styles\.footerTotalInline\]\}>/);
+}
+console.log("simulator pass: a big total never cuts off Next or Regenerate on a phone");

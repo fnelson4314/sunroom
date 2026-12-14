@@ -29,6 +29,24 @@ export function useFontScale() {
   return fakeFontScale() ?? fontScale ?? 1;
 }
 
+/** What a phone's Configure footer row needs, in default-size text: the 16px
+ *  gutters, the total and its 12px gap (null: the total sits on the row
+ *  below), the Back arrow (68) and its 8px gap, then the main button: 24px
+ *  padding each side, its 18px icon and 8px gap, and its label. Apple's
+ *  system font, measured on the Mac (2026-12-14): the 23pt bold total is 15
+ *  a digit or $ and 6.25 a comma ("$13,223" is 96); an 18pt semibold label
+ *  is about 9.7 a letter ("Regenerate" is 96.7). The browser's font is
+ *  narrower, so its sweep saw this only at 360 wide; an iPhone SE cut off
+ *  "Regenerate" beside a five-digit total. */
+export function footerRowNeed(total: string | null, label: string, back: boolean) {
+  let totalW = 0;
+  if (total != null) {
+    for (const ch of total) totalW += ch === "," || ch === "." ? 6.25 : 15;
+    totalW += 12;
+  }
+  return 32 + totalW + (back ? 68 + 8 : 0) + 24 * 2 + 18 + 8 + label.length * 9.7;
+}
+
 /** Below this width the app lays out for a PHONE (user, 2026-10-15: reps
  *  rarely use one, but it has to fit). The same 640 the flow tabs already
  *  switched to a menu at, so a tablet and a desktop never see the phone

@@ -39,7 +39,7 @@ import {
   setSaveDraftOpener,
 } from "@/utils/leaveSaver";
 import { deckForBackend, engineeringFlags, type Option } from "@/hooks/useConfigureState";
-import { useTextWidth } from "@/hooks/useIsPhone";
+import { footerRowNeed, useTextWidth } from "@/hooks/useIsPhone";
 import {
   blockerTarget,
   hasKeepRegions,
@@ -1520,13 +1520,25 @@ export default function ConfigureScreen() {
   // total moves down beside Save & exit, so Back and Next/Generate get the
   // whole row ("Rege…" otherwise). The row under them was there anyway.
   const tight = textW < 360;
+  // How much of a phone's row the total takes depends on the amount, so the
+  // row is added up from its parts (footerRowNeed): "$13,223" left
+  // "Regenerate" short on an iPhone SE ("Regener…", 2026-12-14). The step
+  // name drops first; then the total moves down beside Update & exit, as on
+  // a 320 phone.
+  const totalText = `$${total.toLocaleString()}`;
+  const nextNameFits =
+    !nextNamed || !compact || textW >= footerRowNeed(tight ? null : totalText, `Next: ${nextLabel}`, !isFirstStep);
+  const mainLabel = isLastStep
+    ? hasRender ? "Regenerate" : "Generate"
+    : nextNamed && nextNameFits ? `Next: ${nextLabel}` : "Next";
+  const totalBelow = tight || (compact && textW < footerRowNeed(totalText, mainLabel, !isFirstStep));
   const totalView = (
-    <View style={[styles.footerTotal, tight && styles.footerTotalInline]}>
+    <View style={[styles.footerTotal, totalBelow && styles.footerTotalInline]}>
       <Text style={styles.footerTotalLabel}>Total</Text>
       <Money
         hideKey="total"
         style={[styles.footerTotalValue, compact && styles.footerTotalValueCompact]}
-        text={`$${total.toLocaleString()}`}
+        text={totalText}
       />
     </View>
   );
@@ -1559,7 +1571,7 @@ export default function ConfigureScreen() {
             full-width rows (TOTAL, Next, Save & exit), which read as a form's
             submit area rather than a running quote. */}
         <View style={[styles.footerRow, compact ? styles.footerRowCompact : styles.footerRowWrap]}>
-          {!tight && totalView}
+          {!totalBelow && totalView}
 
           <View style={styles.footerActions}>
             {roomy && (
@@ -1583,7 +1595,7 @@ export default function ConfigureScreen() {
             )}
             {!isLastStep ? (
               <Button
-                label={nextNamed ? `Next: ${nextLabel}` : "Next"}
+                label={mainLabel}
                 iconRight="arrow-right"
                 size="lg"
                 onPress={goNext}
@@ -1594,7 +1606,7 @@ export default function ConfigureScreen() {
                  the rep to it, so a label promising a fresh draw is the honest
                  one. */
               <Button
-                label={hasRender ? "Regenerate" : "Generate"}
+                label={mainLabel}
                 iconRight={hasRender ? "refresh-cw" : "arrow-right"}
                 size="lg"
                 onPress={() => handleGenerate("generate")}
@@ -1651,21 +1663,21 @@ export default function ConfigureScreen() {
         {(!roomy || (configure.canPreview(wallCorners, allOptions) && !isLastStep)) && (
         <View style={styles.minorRow}>
           {!roomy && (
-            <View style={tight ? styles.minorLead : undefined}>
+            <View style={totalBelow ? styles.minorLead : undefined}>
               {/* Tight (a small phone, or larger text): the short words, so the
                   total fits beside them instead of on a row of its own. With
                   the free links below also short, the footer on an iPhone SE
                   at the largest standard text is three rows, not five
                   (simulator, 2026-12-14). */}
               <Button
-                label={draftId && !liveAuto ? (tight ? "Update & exit" : "Update draft & exit") : "Save & exit"}
+                label={draftId && !liveAuto ? (totalBelow ? "Update & exit" : "Update draft & exit") : "Save & exit"}
                 accessibilityLabel={draftId && !liveAuto ? "Update draft & exit" : "Save & exit"}
                 icon="bookmark"
                 variant="ghost"
                 size="sm"
                 onPress={() => setShowSaveModal(true)}
               />
-              {tight && totalView}
+              {totalBelow && totalView}
             </View>
           )}
           {configure.canPreview(wallCorners, allOptions) && !isLastStep && (

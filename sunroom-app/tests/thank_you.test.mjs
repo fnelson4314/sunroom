@@ -65,7 +65,7 @@ const minor = c.slice(c.indexOf("styles.minorRow"));
 assert.match(minor.slice(0, 2200), /"See in 3D"[\s\S]*?handleGenerate\("scene"\)/, "3D on every step");
 // Tight (small phone or larger text): short words so the footer is three rows
 // on an iPhone SE at the largest text, and the full names stay for VoiceOver.
-assert.match(minor.slice(0, 2200), /tight \? "Update & exit" : "Update draft & exit"/, "short save label when tight");
+assert.match(minor.slice(0, 2200), /totalBelow \? "Update & exit" : "Update draft & exit"/, "short save label when the total sits beside it");
 for (const [short, full] of [["On photo", "See it on the photo now"], ["In 3D", "See in 3D"], ["In the yard", "See it in the yard"]])
   assert.ok(minor.includes(`label={tight ? "${short}" : "${full}"}`) && minor.includes(`accessibilityLabel="${full}"`), `${full}: short when tight, named in full`);
 
