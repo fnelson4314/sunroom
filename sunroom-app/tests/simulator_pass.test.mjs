@@ -387,6 +387,10 @@ console.log("simulator pass: a big total never cuts off Next or Regenerate on a 
   assert.ok(width("Configure", 18, "600") > 79, "Configure needs more than the 79 the ≡ left it");
   const flowNav = read("components/FlowNav.tsx");
   assert.match(flowNav, /const bareTrigger = textW < 300 \|\| usableW < 340;/);
+  // At the largest text it had 109 for the 108.2 "Configure" needs at the
+  // title's 1.3 cap (sweep); a 1.2 cap on a 320 screen leaves room to spare.
+  assert.match(flowNav, /maxFontSizeMultiplier=\{usableW < 340 \? 1\.2 : 1\.3\}/);
+  assert.ok(width("Configure", 18 * 1.2, "600") <= 109 - 8, "Configure at 1.2 has 8 pt to spare");
   // The session card on a 320 width at the largest text: the four specs wrap
   // and the deal switch shares the card's width (iPad Slide Over).
   const sess = read("app/session/[id].tsx");

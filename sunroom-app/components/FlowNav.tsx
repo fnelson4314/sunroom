@@ -200,7 +200,13 @@ export default function FlowNav({ current, onBeforeNavigate }: Props) {
             accessibilityLabel={`${currentLabel}. Go to another step`}
           >
             {!bareTrigger && <Icon name="menu" size="md" color={Colors.white} />}
-            <Text style={styles.triggerText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            <Text
+              style={styles.triggerText}
+              numberOfLines={1}
+              // On a 320-point screen at its 1.3 cap "Configure" (108 pt in
+              // Apple's font) had 109 beside the back arrow: 1.2 leaves ~9 spare.
+              maxFontSizeMultiplier={usableW < 340 ? 1.2 : 1.3}
+            >
               {currentLabel}
             </Text>
             <Icon name="chevron-down" size="sm" color={Colors.white} />
