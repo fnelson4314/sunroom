@@ -64,6 +64,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { menuEdges } from "@/components/ScreenFrame";
 import { useTextWidth } from "@/hooks/useIsPhone";
+import { useUpdateReady } from "@/hooks/useAppUpdate";
 
 
 type Session = {
@@ -119,6 +120,7 @@ export default function HomeScreen() {
   const navigation = useNavigation();
   const { width: screenW } = useWindowDimensions();
   const textW = useTextWidth();
+  const update = useUpdateReady();
   // Two columns of pictures from a portrait iPad up; a list below that.
   const grid = screenW >= 760;
   const wideList = screenW >= 560;
@@ -772,6 +774,17 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
+      {/* A downloaded update, offered here and only here: the home screen is
+          the one place a restart interrupts nothing (hooks/useAppUpdate). */}
+      {update.ready ? (
+        <View style={styles.syncBar}>
+          <Icon name="download" size="xs" color={Colors.text.secondary} />
+          <Text style={styles.syncText} accessibilityLiveRegion="polite">
+            An app update is ready. Restart to use it.
+          </Text>
+          <Button label="Restart" variant="secondary" size="sm" onPress={update.restart} />
+        </View>
+      ) : null}
       {error ? (
         <View style={styles.syncBar}>
           <Icon name="wifi-off" size="xs" color={Colors.text.secondary} />

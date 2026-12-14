@@ -109,6 +109,20 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   const front = A.withFrontAt({ ...room0, D: 6 }, house(3 * FT, 10.25 * FT));
   assert.ok(Math.abs(front.D - 10.25) < 1e-9, `aiming at the front wall sets the depth (${front.D})`);
   assert.equal(A.withFrontAt(room0, house(3 * FT, -5 * FT)).D, 3, "an aim behind the house keeps a 3 ft room");
+  // The front step's line runs through the circle, past both corners, at the
+  // circle's own height (user, 2026-12-13: the corner "a few inches southeast
+  // of that circle").
+  {
+    const aimF = house(1.3 * FT, 10.25 * FT); aimF[1] = G + 0.06;
+    const fr = A.withFrontAt(room0, aimF);
+    const fl = A.frontLineShapes(fr, aimF);
+    const line = fl[0];
+    const [p0, p1] = line.points;
+    const t = dot(sub(aimF, p0), nrm(sub(p1, p0)));
+    const foot = p0.map((v, i) => v + nrm(sub(p1, p0))[i] * t);
+    assert.ok(line.dashed && Math.hypot(...sub(foot, aimF)) < 0.03, "the line passes through the circle");
+    assert.equal(fl.length, 3, "the ground there is 6 cm up: plumb lines at both corners");
+  }
   // An end set again: the width follows, the side and depth stay.
   const wider = A.withEndAt({ ...room0, D }, 1, house((W + 2) * FT, 0));
   assert.ok(Math.abs(wider.W - (W + 2)) < 1 / 48 && wider.D === D && wider.out.every((v, i) => Math.abs(v - room0.out[i]) < 1e-9), "an end set again widens the room on the same side");
@@ -123,6 +137,35 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.deepEqual(A.groundPoint({ origin: eye, direction: d1, localHit: [1, 2, 3] }, G), [1, 2, 3], "a hit on the plane found there wins");
   const reach = A.aimReach(eye, target);
   assert.ok(Math.abs(reach.feet - 30) < 1e-6 && reach.steep > 0 && reach.steep < 15, "30 ft away, looking down shallowly");
+  // User, 2026-12-13: lengths an inch or three long, an iPhone with no LiDAR.
+  // The ground where the circle is sat 5 cm under the main ground's level:
+  // the main level put the point short of it; ARKit's local estimate puts it
+  // there. 30 cm off is a step or a bench, not the ground: ignored.
+  const low = house(4 * FT, 2 * FT); low[1] = G - 0.05;
+  const dl = nrm(sub(low, eye));
+  assert.ok(Math.hypot(...sub(A.groundPoint({ origin: eye, direction: dl, estHit: [0, G - 0.05, 0] }, G), low)) < 1e-9, "the local ground's level");
+  assert.ok(Math.hypot(...sub(A.groundPoint({ origin: eye, direction: dl, estHit: [0, G - 0.3, 0] }, G), low)) > 0.1, "a far-off estimate is not the ground");
+  // Aimed at the foot of the house wall, a hair high: the ray meets the wall
+  // first and carried on under the house. The point is the wall's foot.
+  const behind = house(4 * FT, -0.2); behind[1] = G;
+  const db = nrm(sub(behind, eye));
+  // Where that ray crosses the wall (z = 0, from 30 ft out to 0.2 m in).
+  const f = (30 * FT) / (30 * FT + 0.2);
+  const wallAt = eye.map((v, i) => v + (behind[i] - v) * f);
+  const tWall = A.groundPoint({ origin: eye, direction: db }, G);
+  assert.ok(Math.hypot(...sub(tWall, behind)) < 1e-9, "without the wall: inside the house");
+  const atFoot = A.groundPoint({ origin: eye, direction: db, wallHit: wallAt }, G);
+  assert.ok(Math.hypot(atFoot[0] - wallAt[0], atFoot[2] - wallAt[2]) < 1e-9 && Math.abs(atFoot[1] - G) < 1e-9, "with it: the wall's foot, on the ground");
+  assert.deepEqual(A.groundPoint({ origin: eye, direction: d1, wallHit: house(4 * FT, -3) }, G), onGround, "a wall behind the spot changes nothing");
+  // Walk to each point: within 7 ft, looking down 30 degrees or more.
+  assert.equal(A.closeEnough(reach), false);
+  assert.equal(A.closeEnough({ feet: 6, steep: 37 }), true);
+  assert.equal(A.closeEnough({ feet: 6, steep: 20 }), false, "close but shallow (phone held low)");
+  assert.equal(A.closeEnough({ feet: 9, steep: 45 }), false);
+  assert.deepEqual(A.medianPoint([[1, 5, 0], [2, 1, 0], [9, 3, 1]]), [2, 3, 0], "the middle of each axis");
+  const still = [1, 2, 3];
+  assert.equal(A.steadyPoint(still, [1.002, 2, 3]), still, "a hair's move keeps the point");
+  assert.deepEqual(A.steadyPoint(still, [1.01, 2, 3]), [1.01, 2, 3]);
   const room = { ...room0, W, H };
   const truth = [[0, H, 0], [W, H, 0], [W, 0, 0], [0, 0, 0], [W, 0, D], [0, 0, D]]
     .map(([x, y, z]) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; });
@@ -285,7 +328,7 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   ]);
   assert.deepEqual(A.wallSizesFromAr({ kind: "corner", W: 14, D: 10, H: 8 }, { roofOnly: false, combo: "BC" }).walls.map((w) => [w.id, w.widthIn]), [["B", "120"], ["C", "168"]]);
   assert.deepEqual(A.wallSizesFromAr({ kind: "corner", W: 14, D: 10, H: 8 }, { roofOnly: false, combo: "AB" }).walls.map((w) => [w.id, w.widthIn]), [["A", "120"], ["B", "168"]]);
-  assert.deepEqual(A.wallSizesFromAr({ kind: "flat", W: 20, D: 10, H: 8 }, { roofOnly: true, combo: null }).roofOnly, { widthIn: "240", depthIn: "120" });
+  assert.deepEqual(A.wallSizesFromAr({ kind: "flat", W: 20, D: 10, H: 8 }, { roofOnly: true, combo: null }).roofOnly, { widthIn: "240", depthIn: "120", heightIn: "96" });
   assert.equal(A.readArDims('{"kind":"flat","W":16,"D":12,"H":8}').W, 16);
   assert.equal(A.readArDims('{"kind":"flat","W":-1,"D":12,"H":8}'), null);
   assert.equal(A.readArDims("nope"), null);
@@ -365,7 +408,9 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
       unitTransomHeights: ["14", ""], unitKneewallHeights: ["", ""], unitMaterials: [{ kneewall: "solid", transom: "glass" }, { kneewall: "solid", transom: "solid" }], unitSlideDirs: ["left", "right"] }],
   });
   const ou = oper.walls[0].units;
-  assert.deepEqual(ou.map((u) => [u.kind, u.slide, u.transomSolid]), [["oper", "left", false], ["oper", "right", true]]);
+  // unitSlideDirs is TRAVEL (the arrow on the walls step); the sash sits on
+  // the other half (operableSideFor).
+  assert.deepEqual(ou.map((u) => [u.kind, u.slide, u.transomSolid]), [["oper", "right", false], ["oper", "left", true]]);
   assert.ok(Math.abs(ou[0].transomFt - 14 / 12) < 1e-9 && Math.abs(ou[1].transomFt - 8 * 0.18) < 1e-9, "typed transom, else the renderer's default");
   assert.ok(ou.every((u) => Math.abs(u.kneewallFt - 8 * 0.22) < 1e-9), "an untyped kneewall gets the renderer's default");
   const nroom = A.arRoomFromEnds("nook", [0, 0, 0], [10 * FT, 0, 0], [2, 1.5, 6], { W: 10, D: 0, H: 8 });
@@ -503,6 +548,38 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
     assert.equal(railsIn(ss, 5.0, 6.95), 0, `${h}"/${t}": no rail between the screen door's mid rail and its 7 ft top`);
   }
 
+  // User, 2026-12-13: under an existing roof "just the block rectangle box
+  // with no wings that we wanted". The gable or wings Configure adds are
+  // drawn up to its mount height; walls only, nothing above the walls.
+  {
+    const ue = { ...src, roofStyle: "under_existing", mountHeight: "132" };
+    const room3 = A.arRoomFromEnds("flat", [0, 0, 0], [16 * FT, 0, 0], [8 * FT, 1.5, 30 * FT], { W: 16, D: 12, H: 8 });
+    const topOf = (d, pred = () => true) => Math.max(...A.designShapes(room3, d).filter(pred).flatMap((x) => x.points.map((p) => p[1] / FT)));
+    const only = A.arDesignFrom({ ...ue, includeGableWings: false });
+    assert.deepEqual([only.roof, only.existingFill], ["none", null]);
+    assert.ok(topOf(only) < 8 + 1e-6, "walls only: nothing above the walls");
+    const wings = A.arDesignFrom({ ...ue, includeGableWings: true, underExistingShape: "studio" });
+    assert.deepEqual([wings.roof, wings.existingFill], ["none", "studio"]);
+    assert.ok(Math.abs(topOf(wings) - 11) < 1e-6, "the wings reach the mount height");
+    // At the house (z = 0), on both side walls; nothing over the front wall.
+    const atHouse = A.designShapes(room3, wings).filter((x) => x.kind === "fill").flatMap((x) => x.points).filter((p) => p[1] / FT > 10.9);
+    assert.ok(atHouse.length >= 2 && atHouse.every((p) => Math.abs(p[2]) < 1e-6), "high at the house");
+    assert.ok(new Set(atHouse.map((p) => Math.round(p[0] / FT))).size === 2, "one wing each side");
+    const gable = A.arDesignFrom({ ...ue, includeGableWings: true, underExistingShape: "gable" });
+    assert.equal(gable.existingFill, "gable");
+    const peak = A.designShapes(room3, gable).filter((x) => x.kind === "fill").flatMap((x) => x.points).filter((p) => p[1] / FT > 10.9);
+    assert.ok(peak.length && peak.every((p) => Math.abs(p[0] / FT - 8) < 1e-6 && Math.abs(p[2] / FT - 12) < 1e-6), "the gable's peak over the middle of B");
+    // No height to go to: walls only, rather than a made-up wing.
+    assert.equal(A.arDesignFrom({ ...ue, mountHeight: "", includeGableWings: true, underExistingShape: "studio" }).existingFill, null);
+    // A nook: a gable over its one wall, never wings.
+    const nk = { ...ue, numberOfWalls: 1, includeGableWings: true };
+    assert.equal(A.arDesignFrom({ ...nk, underExistingShape: "studio" }).existingFill, null);
+    const ng = A.arDesignFrom({ ...nk, underExistingShape: "gable" });
+    assert.equal(ng.existingFill, "gable");
+    const nroom3 = A.arRoomFromEnds("nook", [0, 0, 0], [16 * FT, 0, 0], [8 * FT, 1.5, 30 * FT], { W: 16, D: 0, H: 8 });
+    assert.ok(Math.abs(Math.max(...A.designShapes(nroom3, ng).flatMap((x) => x.points.map((p) => p[1] / FT))) - 11) < 1e-6, "a nook's gable to the mount");
+  }
+
   // User, 2026-12-11: tap a door or an operable window in the yard and it
   // opens, as in the 3D view (scene.html markSwing / markSlider).
   {
@@ -551,15 +628,40 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
     const sl = opened(swingOf("sliding"), "0.1");
     assert.equal(sl.ms[0].kind, "slide");
     const alongW = (v) => dot(v, nrm(sub(A.roomToWorld(fr, [1, 0, 0]), A.roomToWorld(fr, [0, 0, 0]))));
-    assert.ok(Math.abs(-alongW(sub(sl.now["0.1"], sl.shut["0.1"])) / FT - 0.92 * 1.5) < 0.05, "a right-hand leaf slides left, most of a half");
+    // Untouched, a slider travels right (DEFAULT_SLIDE_DIR), as on the walls
+    // step and in the 3D view.
+    assert.ok(Math.abs(alongW(sub(sl.now["0.1"], sl.shut["0.1"])) / FT - 0.92 * 1.5) < 0.05, "an untouched leaf slides right, most of a half");
+    // Its pull is on the leaf's outer stile, opposite the travel: the left jamb.
+    const pullAt = (shapes, part) => {
+      const h = shapes.filter((x) => x.part === part && x.kind === "line" && x.color === "#26292d" && Math.abs(x.points[0][1] - x.points[1][1]) > 0.1 * FT);
+      assert.equal(h.length, 1, `${part}: one pull`);
+      return alongW(h[0].points[0]) / FT;
+    };
+    const slPull = pullAt(sl.shapes, "0.1");
+    assert.ok(slPull > 6.5 - 0.01 && slPull < 6.5 + 0.3, `the sliding door's pull by its left jamb (${slPull.toFixed(2)})`);
+    const slLeft = opened(one(["fixed_glass", "door", "fixed_glass"], { unitWidths: ["", "36", ""], unitSlideDirs: ["", "left", ""] }), "0.1");
+    assert.ok(alongW(sub(slLeft.now["0.1"], slLeft.shut["0.1"])) < -0.9 * 1.5 * FT, "an arrow to the left slides it left");
+    const slLeftPull = pullAt(slLeft.shapes, "0.1");
+    assert.ok(slLeftPull < 9.5 + 0.01 && slLeftPull > 9.5 - 0.3, `and its pull is by the right jamb (${slLeftPull.toFixed(2)})`);
     const op = A.arDesignFrom({ ...src, numberOfWalls: 1, defaultKneewallHeightIn: "", walls: [{ id: "B", widthIn: "120", heightIn: "96", units: 2, panelTypes: ["oper_tk", "oper_tk"], unitSlideDirs: ["left", "right"] }] });
     const { shapes: os2, motions: om } = A.designParts(fr, op);
     assert.deepEqual(om.map((m) => [m.unit, m.kind]), [["0.0", "slide"], ["0.1", "slide"]]);
     const sash = (u) => center(partPts(os2, u));
     const sashOpen = (u) => center(partPts(A.openShapes(os2, om, { [u]: 1 }), u));
-    // "left": the sash is the left half and slides right, over the fixed one.
-    assert.ok(alongW(sub(sashOpen("0.0"), sash("0.0"))) > 0.8 * 2.5 * FT, "a left sash slides right");
-    assert.ok(alongW(sub(sashOpen("0.1"), sash("0.1"))) < -0.8 * 2.5 * FT, "a right sash slides left");
+    // User, 2026-12-13: two operable windows, both arrows pointing out. The
+    // left one slides left, the right one right, and their pulls sit side by
+    // side in the middle of the wall, each opposite its own travel.
+    assert.ok(alongW(sub(sashOpen("0.0"), sash("0.0"))) < -0.8 * 2.5 * FT, "an arrow to the left slides the sash left");
+    assert.ok(alongW(sub(sashOpen("0.1"), sash("0.1"))) > 0.8 * 2.5 * FT, "an arrow to the right slides it right");
+    const p0 = pullAt(os2, "0.0");
+    const p1 = pullAt(os2, "0.1");
+    assert.ok(p0 > 7 && p0 < 8 && p1 > 8 && p1 < 9, `the pulls meet in the middle (${p0.toFixed(2)}, ${p1.toFixed(2)})`);
+    // Both arrows in: the pulls go out to the ends of the wall.
+    const opIn = A.designParts(fr, A.arDesignFrom({ ...src, numberOfWalls: 1, defaultKneewallHeightIn: "", walls: [{ id: "B", widthIn: "120", heightIn: "96", units: 2, panelTypes: ["oper_tk", "oper_tk"], unitSlideDirs: ["right", "left"] }] }));
+    const q0 = pullAt(opIn.shapes, "0.0");
+    const q1 = pullAt(opIn.shapes, "0.1");
+    // (The 10 ft design is centred between the 16 ft ends: its jambs are at 3 and 13.)
+    assert.ok(q0 > 3 && q0 < 3.5 && q1 > 12.5 && q1 < 13, `arrows in: pulls at the outer jambs (${q0.toFixed(2)}, ${q1.toFixed(2)})`);
     const fixedPts = os2.filter((x) => !x.part).flatMap((x) => x.points);
     assert.deepEqual(A.openShapes(os2, om, { "0.0": 1, "0.1": 1 }).filter((x) => !x.part).flatMap((x) => x.points), fixedPts, "nothing else moves");
     // Picture windows and walls do not open.
@@ -672,6 +774,80 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.equal(out.dims.H, 9);
   const sol = quiet(() => pnp.solveCameraThreeWall(pts, { wallW_B: D, wallW_C: W, wallH: 9 }, cam.width, cam.height));
   assert.ok(quiet(() => pnp.reprojectionError(sol)) < 1.5, "under existing: the renderer's camera reprojects within 1.5px");
+
+  // User, 2026-12-13: walls set to the front's height under a studio cover
+  // came out a box with empty wings. The trace says both heights and the
+  // shape, so the rep never has to pick which height is the wall's.
+  const ex = A.existingRoofFrom(sized, taps);
+  assert.deepEqual([ex.eave, ex.mount, ex.shape].map((v) => (typeof v === "number" ? +v.toFixed(6) : v)), [8, 9, "studio"]);
+  const out2 = A.arCapture(room, cam.info, { roofline: A.topLineWorld(room, taps), dims: { H: ex.eave, mount: ex.mount, shape: ex.shape, fill: true } });
+  assert.deepEqual(out2.wallCorners._6pt, pts, "the photo's points are the same: only the sizes change");
+  assert.deepEqual(out2.dims, { kind: "flat", W, D, H: 8, mount: 9, shape: "studio", fill: true });
+  assert.deepEqual(A.readArDims(JSON.stringify(out2.dims)), out2.dims, "the sizes reach Configure whole");
+  assert.ok(A.wallSizesFromAr(out2.dims, { roofOnly: false, combo: null }).walls.every((w) => w.heightIn === "96"), "every wall at the eave");
+  assert.deepEqual(A.readArDims(JSON.stringify({ kind: "flat", W: 16, D: 12, H: 8, mount: 7, shape: "dome", fill: "yes" })), { kind: "flat", W: 16, D: 12, H: 8 }, "nonsense is dropped");
+
+  // While tracing, the walls rise to the line: glass above the eave, convex
+  // strips, the wings filled; turned off, nothing above the eave.
+  const isConvex = (pts) => {
+    const n = crs(sub(pts[1], pts[0]), sub(pts[2], pts[1]));
+    return pts.every((p, i) => {
+      const a = pts[i], b = pts[(i + 1) % pts.length], c = pts[(i + 2) % pts.length];
+      return dot(crs(sub(b, a), sub(c, b)), n) >= -1e-12;
+    });
+  };
+  const heightFt = (p) => (p[1] - G) / FT;
+  const filled = A.tracedWallShapes(sized, taps, true);
+  const wing = filled.filter((x) => x.kind === "fill" && x.color === "#9fd3ff");
+  assert.ok(wing.length >= 2, "both wings drawn");
+  assert.ok(filled.filter((x) => x.kind === "fill").every((x) => isConvex(x.points)), "every fill convex");
+  assert.ok(Math.abs(Math.max(...wing.flatMap((x) => x.points.map(heightFt))) - 9) < 1e-6, "the wings reach the roof at the house");
+  assert.ok(wing.every((x) => x.points.every((p) => heightFt(p) > 8 - 1e-6)), "and start at the eave");
+  const walled = A.tracedWallShapes(sized, taps, false);
+  assert.equal(walled.filter((x) => x.color === "#9fd3ff").length, 0, "walls only: no glass above");
+  assert.ok(walled.filter((x) => x.kind === "fill").every((x) => x.points.every((p) => heightFt(p) < 8 + 1e-6)), "the walls stop at the eave");
+  assert.ok(walled.some((x) => x.kind === "line" && x.dashed && x.color === "#f2994a"), "the roof's line dashed above");
+
+  // A gable over B: the peak inside the front wall.
+  const gTaps = [[0, P(0, 8, 0)], [0, P(0, 8, D)], [1, P(8, 10.5, D)], [2, P(W, 8, D)], [2, P(W, 8, 0)]]
+    .map(([wall, T]) => A.topTap(sized, wall, eye, nrm(sub(T, eye))));
+  const gx = A.existingRoofFrom(sized, gTaps);
+  assert.deepEqual([+gx.eave.toFixed(6), +gx.mount.toFixed(6), gx.shape], [8, 10.5, "gable"]);
+  // Level within a few inches: nothing to fill.
+  const lTaps = [[0, P(0, 8.1, 0)], [1, P(8, 8, D)], [2, P(W, 8.05, 0)]]
+    .map(([wall, T]) => A.topTap(sized, wall, eye, nrm(sub(T, eye))));
+  assert.equal(A.existingRoofFrom(sized, lTaps).shape, null, "a level roof has no gable or wings");
+  assert.equal(A.tracedWallShapes(sized, lTaps, true).filter((x) => x.color === "#9fd3ff").length, 0);
+}
+
+// ── A new roof's mount height, aimed at the house (user, 2026-12-13) ─────────
+{
+  const W = 16, D = 12;
+  const P = (x, y, z) => { const p = house(x * FT, z * FT); return [p[0], G + y * FT, p[2]]; };
+  const eye = P(9, 5.4, 26);
+  const room = { ...A.arRoomFromEnds("flat", P(0, 0, 0), P(W, 0, 0), eye, { W, D, H: 8 }), D };
+  for (const [x, y] of [[3, 11], [12, 10.25], [-2, 12]]) {
+    const t = A.mountTap(room, eye, nrm(sub(P(x, y, 0), eye)));
+    assert.ok(t && Math.abs(t.y - y) < 1e-6, `aimed at the house at ${x} ft: ${y} ft (${t?.y})`);
+  }
+  assert.equal(A.mountTap(room, eye, nrm(sub(P(25, 11, 0), eye))), null, "past the end of the room: no height");
+  assert.equal(A.mountTap(room, eye, nrm(sub(P(5, 2, 0), eye))), null, "under 5 ft is no roof");
+  const ms = A.mountShapes(room, 11, null);
+  assert.ok(ms.some((x) => x.kind === "line" && x.points.every((p) => Math.abs((p[1] - G) / FT - 11) < 1e-6)), "the line on the house at 11 ft");
+  // A corner room: straight above the end nearer the aim.
+  const cr = A.withCornerDepth(A.arRoomFromEnds("corner", P(0, 0, 0), P(W, 0, D), eye, { W: 12, D: 12, H: 8 }), 10);
+  const end = cr.ends[1];
+  const above = [end[0], end[1] + 10.5 * FT, end[2]];
+  const ct = A.mountTap(cr, eye, nrm(sub(above, eye)));
+  assert.ok(ct && Math.abs(ct.y - 10.5) < 1e-6, `corner: above the end (${ct?.y})`);
+  // The capture carries it, over the wall height.
+  const cam = arCamera({ eye, target: P(8, 4, 3), orientation: "up" });
+  const out = A.arCapture(room, cam.info, { dims: { mount: 11 } });
+  assert.ok(!out.issue, out.issue);
+  assert.deepEqual([out.dims.H, out.dims.mount], [8, 11]);
+  assert.equal(A.arCapture(room, cam.info, { dims: { mount: 8 } }).dims.mount, undefined, "a mount not above the walls is dropped");
+  // A cover: its beam is Configure's wall height.
+  assert.deepEqual(A.wallSizesFromAr({ kind: "flat", W: 16, D: 12, H: 8 }, { roofOnly: true, combo: null }).roofOnly, { widthIn: "192", depthIn: "144", heightIn: "96" });
 }
 
 // ── Two walls in a corner under an existing roof: the trace's join is the
@@ -698,6 +874,14 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   close({ x: near[0] * cam.width, y: near[1] * cam.height }, cam.upright(P(0, 8.5, D)), 1e-6, "and it is that corner's top");
   const sol = quiet(() => pnp.solveCamera([...pts, near], { wallW_B: D, wallW_C: W, wallH: 8.5 }, cam.width, cam.height));
   assert.ok(quiet(() => pnp.reprojectionError(sol)) < 1.5, "corner under existing: reprojects within 1.5px with the sixth point");
+}
+
+// Under an existing roof the height stepper is hidden, so the TRACE is the
+// walls' height: a level trace too, not only a sloped one (user, 2026-12-14).
+{
+  const screen = read("./app/ar-capture.tsx");
+  assert.match(screen, /const dims = ex\s*\?\s*\{ H: ex\.eave, \.\.\.\(ex\.shape \?/,
+    "the photo's height is the traced eave whenever there is a trace");
 }
 
 console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js (flat, corner, nook, under an existing roof), sizes reach Configure");

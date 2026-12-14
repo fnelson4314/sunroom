@@ -104,7 +104,10 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
 
   private func makeConfiguration() -> ARWorldTrackingConfiguration {
     let config = ARWorldTrackingConfiguration()
-    config.planeDetection = [.horizontal]
+    // Vertical too (2026-12-13): the house wall where the room meets it, so a
+    // point aimed at its foot stops there instead of carrying on under the
+    // house (aim's wallHit). Only horizontal planes are drawn or counted.
+    config.planeDetection = [.horizontal, .vertical]
     config.worldAlignment = .gravity
     config.isAutoFocusEnabled = true
     if #available(iOS 16.0, *) {
@@ -551,6 +554,19 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       // itself, where it is.
       result["localHit"] = SightlineArView.array(hit.worldTransform.columns.3)
     }
+    // A wall found right where the circle is (the house, a jamb): the ray
+    // meets it before the ground when the circle is on its foot.
+    if let query = sceneView.raycastQuery(from: center, allowing: .existingPlaneGeometry, alignment: .vertical),
+      let hit = sceneView.session.raycast(query).first {
+      result["wallHit"] = SightlineArView.array(hit.worldTransform.columns.3)
+    }
+    // ARKit's own estimate of the ground right where the circle is, from the
+    // points it tracks there: its height, where no plane has been found yet,
+    // is the local ground's rather than the biggest plane's.
+    if let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal),
+      let hit = sceneView.session.raycast(query).first {
+      result["estHit"] = SightlineArView.array(hit.worldTransform.columns.3)
+    }
     if result["hit"] == nil,
       let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal) {
       if result["origin"] == nil {
@@ -632,6 +648,8 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     let aimed = aim()
     if let hit = aimed["hit"] { status["aim"] = hit }
     if let local = aimed["localHit"] { status["localAim"] = local }
+    if let wall = aimed["wallHit"] { status["wallAim"] = wall }
+    if let est = aimed["estHit"] { status["estAim"] = est }
     if let o = aimed["origin"], let d = aimed["direction"] {
       status["rayOrigin"] = o
       status["rayDirection"] = d

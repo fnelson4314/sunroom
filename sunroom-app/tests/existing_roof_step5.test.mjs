@@ -67,3 +67,14 @@ assert.ok(step5.indexOf('label: "Walls only"') < step5.indexOf('label: "Add gabl
 assert.match(step5, /\{configure\.state\.includeGableWings && \([\s\S]*setUnderExistingShape/,
   "the wings/gable choice shows only once a gable or wing is added");
 console.log("UI: the camera does not ask; Step 5 asks walls-only | add, then wings | gable");
+
+// WHICH HEIGHT IS WHICH (user, 2026-12-14: a rep took the wall height as the
+// house side's). Said where the height is typed, in BOTH builders, only
+// under an existing roof; and the wing/gable top has its own field.
+assert.match(step5, /roofStyle === "under_existing"\s*\?\s*"Height: floor to the existing roof's lowest edge/,
+  "the note names the roof's lowest edge, under an existing roof only");
+assert.strictEqual((step5.match(/heightNote=\{heightNote\}/g) || []).length, 2, "both builders get the note");
+for (const b of ["WallBuilder", "ScreenRoomBuilder"])
+  assert.match(read(`./components/configure/${b}.tsx`), /\{!!heightNote && <Text/, `${b} shows it`);
+assert.match(step5, /value=\{configure\.state\.mountHeight\}/, "the gable's peak / wings' top is asked under Add");
+console.log("UI: the wall height says it stops at the roof's lowest edge; the wings' top is its own field");

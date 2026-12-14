@@ -38,6 +38,12 @@ export type ArCaptureProgress = {
   room: ArRoom | null;
   taps: TopTap[];
   topWall: number;
+  /** Under an existing roof: the gable or wings filled (absent: yes). */
+  fill?: boolean;
+  /** A new roof's height at the house, feet, once aimed. */
+  mount?: number | null;
+  /** A patio cover's front beam, feet (absent: as at the house). */
+  beam?: number | null;
   /** The photo was taken from this room. */
   shot?: boolean;
 };

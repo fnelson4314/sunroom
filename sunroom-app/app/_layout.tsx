@@ -16,6 +16,7 @@ import { installWebStyles } from "@/utils/webStyles";
 import { flushQueue } from "@/services/offlineQueue";
 import { Stack } from "expo-router";
 import { useIsPhone } from "@/hooks/useIsPhone";
+import { useUpdateCheck } from "@/hooks/useAppUpdate";
 import { useEffect, useState } from "react";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { fakeInsets } from "@/utils/devInsets";
@@ -97,6 +98,9 @@ export default function RootLayout() {
 }
 
 function RootNavigator() {
+  // A published update is asked for on every return to the app, not only at
+  // a cold start (hooks/useAppUpdate); the home screen offers the restart.
+  useUpdateCheck();
   // Drain the offline draft queue whenever there is a plausible reason to think
   // the network came back: app launch, returning from the background, the
   // browser's own online event, and a slow heartbeat for the case where none of

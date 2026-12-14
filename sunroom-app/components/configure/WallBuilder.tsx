@@ -1883,6 +1883,9 @@ interface WallBuilderProps {
    *  Existing UNIT is no longer offered for new picks (user, 2026-10-20: extra
    *  units the rep never counted); a unit already set to it keeps showing. */
   allowExisting?: boolean;
+  /** One line under the wall's size fields saying what its height is
+   *  measured to (under an existing roof: the roof's lowest edge). */
+  heightNote?: string;
   roofStyle: string | null;
   mountHeight: string;
   allOptions: Option[];
@@ -2005,6 +2008,7 @@ export default function WallBuilder({
   wallSystem,
   limitFlags = [],
   allowExisting = false,
+  heightNote,
   roofStyle,
   mountHeight,
   allOptions,
@@ -2402,6 +2406,7 @@ export default function WallBuilder({
               five lines and shoves the units stepper off the screen. */}
           <LimitNote message={widthFlag?.message} />
           <LimitNote message={heightFlag?.message} />
+          {!!heightNote && <Text style={styles.sectionHint}>{heightNote}</Text>}
         </View>
 
         {/* Transom and kneewall heights.

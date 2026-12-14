@@ -377,10 +377,21 @@ export default function ConfigureScreen() {
     if (sizes.roofOnly) {
       configure.setRoofOnlyWidthIn(sizes.roofOnly.widthIn);
       configure.setRoofOnlyDepthIn(sizes.roofOnly.depthIn);
+      configure.setRoofOnlyWallHeightIn(sizes.roofOnly.heightIn);
     }
     for (const w of sizes.walls) {
       configure.setWallDimension(w.id, "widthIn", w.widthIn);
       configure.setWallDimension(w.id, "heightIn", w.heightIn);
+    }
+    // Wall height and mount height are told apart in AR (user, 2026-12-13):
+    // the walls are H, the roof at the house (or a gable's peak) is mount.
+    if (dims.mount) configure.setMountHeight(String(Math.round(dims.mount * 12)));
+    // Under an existing roof the trace says whether there is a gable or wings
+    // above the walls, and the rep left them filled or not. Applied after
+    // setRoofStyle("under_existing"), which starts every design walls-only.
+    if (params.preset_roof_style === "under_existing" && dims.shape) {
+      configure.setUnderExistingShape(dims.shape);
+      if (dims.fill !== false) configure.setIncludeGableWings(true, allOptions);
     }
   };
 

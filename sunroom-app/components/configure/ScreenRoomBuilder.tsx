@@ -1009,6 +1009,9 @@ interface ScreenRoomBuilderProps {
   ) => void;
   /** The design's engineering flags; this builder shows its frame ones. */
   limitFlags?: EngineeringFlag[];
+  /** One line under the wall's size fields saying what its height is
+   *  measured to (under an existing roof: the roof's lowest edge). */
+  heightNote?: string;
   onUnitTypeChange: (
     wallId: "A" | "B" | "C",
     unitIndex: number,
@@ -1058,6 +1061,7 @@ export default function ScreenRoomBuilder({
   onUnitWidthChange,
   onFrameWidthChange,
   limitFlags = [],
+  heightNote,
   onUnitTypeChange,
   onUnitCountChange,
   onKneewallChange,
@@ -1368,6 +1372,7 @@ export default function ScreenRoomBuilder({
                   </View>
                 )}
               </View>
+              {!!heightNote && <Text style={styles.sectionHint}>{heightNote}</Text>}
             </View>
 
             {/* Gable/wing screen inline */}

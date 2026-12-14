@@ -46,8 +46,10 @@ export function hasLidar(): boolean {
  *   tap:      taps are reported (onTap) and toggle() opens a unit;
  *   worldMap: the place can be saved and found again (saveWorldMap,
  *             loadWorldMap, status.map).
+ *   walls:    walls are found too, and the aim reports the wall and ARKit's
+ *             local ground estimate where the circle is (wallAim, estAim).
  */
-export type ArFeature = "parts" | "tap" | "worldMap";
+export type ArFeature = "parts" | "tap" | "worldMap" | "walls";
 
 let featureList: ArFeature[] | null = null;
 export function arFeatures(): ArFeature[] {
@@ -97,6 +99,10 @@ export type ArStatus = {
    * Native builds from 2026-12-10 on.
    */
   localAim?: V3;
+  /** Where the centre ray meets a wall found right there (builds with "walls"). */
+  wallAim?: V3;
+  /** ARKit's estimate of the ground right where the circle is (builds with "walls"). */
+  estAim?: V3;
   rayOrigin?: V3;
   rayDirection?: V3;
   /** Every drawn point is on screen and in front of the camera. */
@@ -112,7 +118,16 @@ export type ArStatus = {
   map?: "none" | "searching" | "found";
 };
 
-export type ArAim = { origin?: V3; direction?: V3; hit?: V3; localHit?: V3; estimated?: boolean };
+export type ArAim = {
+  origin?: V3;
+  direction?: V3;
+  hit?: V3;
+  localHit?: V3;
+  estimated?: boolean;
+  /** Builds with "walls": a wall found where the circle is, and the local ground estimate. */
+  wallHit?: V3;
+  estHit?: V3;
+};
 
 /** The photo (upright, nothing drawn on it) and the camera it was taken with. */
 export type ArPhoto = ArCameraInfo & { uri: string };

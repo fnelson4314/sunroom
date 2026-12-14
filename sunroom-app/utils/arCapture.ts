@@ -377,13 +377,58 @@ export function withEndAt(r: ArRoom, which: 0 | 1, p: V3): ArRoom | null {
  * are").
  */
 export function groundPoint(
-  a: { origin?: V3; direction?: V3; hit?: V3; localHit?: V3 } | null | undefined,
+  a: { origin?: V3; direction?: V3; hit?: V3; localHit?: V3; estHit?: V3; wallHit?: V3 } | null | undefined,
   groundY: number | null | undefined,
 ): V3 | null {
   if (!a) return null;
-  if (a.localHit) return a.localHit;
-  if (a.origin && a.direction && groundY != null) return rayToGround(a.origin, a.direction, groundY);
-  return a.hit ?? null;
+  let p: V3 | null = a.localHit ?? null;
+  if (!p && a.origin && a.direction && groundY != null) {
+    // MEASUREMENTS AN INCH OR THREE LONG (user, 2026-12-13, an iPhone with
+    // no LiDAR). Where no plane has been found under the circle the ray met
+    // the main ground's level, and wherever the real ground there sits lower
+    // (a patio edge, a dip, a lawn below a slab) the ray runs on past it:
+    // every point a little further from the device than the spot aimed at,
+    // so every length came out long. ARKit's own estimate of the ground right
+    // there (feature points; builds with "walls") gives that spot's level,
+    // when it is within 15 cm of the ground's (more is a step or a bench).
+    const y = a.estHit && Math.abs(a.estHit[1] - groundY) < 0.15 ? a.estHit[1] : groundY;
+    p = rayToGround(a.origin, a.direction, y);
+  }
+  if (!p) p = a.hit ?? null;
+  // A wall found where the circle is, nearer than that ground point: the
+  // circle is on the wall's foot (where the room meets the house), and the ray
+  // went on through it to the ground's level under the house. The point is
+  // the wall's foot, not inches inside the house: an end set there made the
+  // room that much deeper, and wider when aimed at from the side.
+  if (p && a.wallHit && a.origin) {
+    const toWall = len(minus(a.wallHit, a.origin));
+    if (toWall < len(minus(p, a.origin)) - 0.02) p = [a.wallHit[0], p[1], a.wallHit[2]];
+  }
+  return p;
+}
+
+/**
+ * WALK TO EACH POINT (user, 2026-12-13: "require being within about 6 ft and
+ * looking down"). From far off, a shallow ray turns a little error in the
+ * ground's height into a lot along the ground, always outward. Close and
+ * steep it is a fraction of an inch. A point is set from within 7 ft, the
+ * device at least 30 degrees above it.
+ */
+export const AIM_MAX_FT = 7;
+export const AIM_MIN_STEEP = 30;
+export function closeEnough(reach: { feet: number; steep: number }): boolean {
+  return reach.feet <= AIM_MAX_FT && reach.steep >= AIM_MIN_STEEP;
+}
+
+/** The middle of a few aims, axis by axis: one shaky frame doesn't move the point. */
+export function medianPoint(points: V3[]): V3 | null {
+  if (!points.length) return null;
+  const mid = (vs: number[]) => {
+    const a = [...vs].sort((x, y) => x - y);
+    const m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  };
+  return [mid(points.map((p) => p[0])), mid(points.map((p) => p[1])), mid(points.map((p) => p[2]))];
 }
 
 /**
@@ -404,6 +449,45 @@ export function withFrontAt(r: ArRoom, p: V3): ArRoom {
   const [L] = r.ends;
   const D = dot(flat(minus(p, L)), r.out) / FT;
   return { ...r, D: roundFeet(Math.max(3, Math.min(40, D))) };
+}
+
+/**
+ * THE FRONT STEP'S LINE (user, 2026-12-13: on a 3-wall room "the walls that
+ * come together and make the corner ... were a few inches southeast of that
+ * circle"). The circle sets how far out the front wall stands, not where its
+ * corners are: they stay square to the house over the two ends, so a circle
+ * on a corner only lands on it when the ends and that corner are exactly
+ * square. Drawn here: the front wall's line on the ground at the circle's
+ * own height, run past both corners, so the circle is seen ON the line it
+ * moves. Where the ground at the circle is higher or lower than the room's
+ * floor (the ends' level), short plumb lines join the corners to it, so a
+ * slope reads as a slope and not as the room missing the circle.
+ */
+export function frontLineShapes(r: ArRoom, aim: V3 | null): ArShape[] {
+  if (!aim || r.kind !== "flat") return [];
+  const w = (p: V3) => roomToWorld(r, p);
+  const q = worldToRoom(r, aim);
+  const y = q[1];
+  const x0 = Math.min(0, q[0]) - 2;
+  const x1 = Math.max(r.W, q[0]) + 2;
+  const shapes: ArShape[] = [
+    { kind: "line", points: [w([x0, y + 0.02, r.D]), w([x1, y + 0.02, r.D])], color: OUTLINE, width: 0.015, dashed: true },
+  ];
+  if (Math.abs(y) > 1 / 12)
+    for (const x of [0, r.W])
+      shapes.push({ kind: "line", points: [w([x, 0, r.D]), w([x, y, r.D])], color: OUTLINE, width: 0.012 });
+  return shapes;
+}
+
+/**
+ * The aim held still: the last point kept while a new one is within `tol`
+ * metres of it. The status comes eight times a second and every one moved the
+ * aim by a hair, so everything drawn from it (the room following the circle,
+ * the trace's cross) was rebuilt each time even with the device held still.
+ */
+export function steadyPoint(prev: V3 | null, next: V3 | null, tol = 0.004): V3 | null {
+  if (!next || !prev) return next;
+  return Math.abs(next[0] - prev[0]) < tol && Math.abs(next[1] - prev[1]) < tol && Math.abs(next[2] - prev[2]) < tol ? prev : next;
 }
 
 /** A ring on the ground where the centre circle is aiming. */
@@ -690,7 +774,24 @@ export type ArCaptureResult = {
   wallCorners: Record<string, unknown>;
   box: { box_x1: number; box_y1: number; box_x2: number; box_y2: number };
   /** The sizes for Configure (camera.tsx → configure ar_dims), feet. */
-  dims: { kind: ArKind; W: number; D: number; H: number };
+  dims: ArDims;
+};
+
+/**
+ * What AR measured, for Configure (feet). H is the WALL height: under an
+ * existing roof the eave, read off the trace. mount: Configure's mount height
+ * (the roof at the house, or a gable's peak), when it was measured. Under an
+ * existing roof, shape and fill: the gable or wings the trace showed, and
+ * whether the rep left them filled.
+ */
+export type ArDims = {
+  kind: ArKind;
+  W: number;
+  D: number;
+  H: number;
+  mount?: number;
+  shape?: "gable" | "studio";
+  fill?: boolean;
 };
 
 /** How far outside the photo a corner may land and still be marked (0-1 units). */
@@ -703,7 +804,7 @@ const EDGE = 0.02;
 export function arCapture(
   r: ArRoom,
   cam: ArCameraInfo,
-  opts: { roofline?: V3[] } = {},
+  opts: { roofline?: V3[]; dims?: Partial<Omit<ArDims, "kind" | "W" | "D">> } = {},
 ): ArCaptureResult | { issue: string } {
   const pts: number[][] = [];
   for (const c of roomCornersFt(r)) {
@@ -739,7 +840,16 @@ export function arCapture(
   const ys = pts.map((p) => p[1]);
   const W = roundFeet(r.W);
   const D = roundFeet(r.D);
-  const H = roundFeet(r.H);
+  // The points are the room as drawn (under an existing roof, its walls at
+  // the trace's house ends, as the camera screen's Top A and Top C); the
+  // sizes are what was measured, which can differ (the eave).
+  const H = roundFeet(opts.dims?.H ?? r.H);
+  const x = opts.dims ?? {};
+  const extra: Partial<ArDims> = {
+    ...(x.mount != null && x.mount > H + 0.1 ? { mount: roundFeet(x.mount) } : {}),
+    ...(x.shape ? { shape: x.shape } : {}),
+    ...(x.fill != null ? { fill: x.fill } : {}),
+  };
   return {
     wallCorners: {
       [r.kind === "flat" ? "_6pt" : r.kind === "corner" ? "_5pt" : "B"]: pts,
@@ -747,7 +857,7 @@ export function arCapture(
       _ar: {
         v: 1,
         kind: r.kind,
-        dims: { W, D, H },
+        dims: { W, D, H, ...extra },
         // The room in the camera's frame isn't needed to redraw it: the pose
         // and lens are, so a future renderer can skip the solve.
         camera: {
@@ -770,7 +880,7 @@ export function arCapture(
       box_x2: Math.max(...xs),
       box_y2: Math.max(...ys),
     },
-    dims: { kind: r.kind, W, D, H },
+    dims: { kind: r.kind, W, D, H, ...extra },
   };
 }
 
@@ -839,7 +949,12 @@ export function topTap(r: ArRoom, wall: number, origin: V3, dir: V3): TopTap | n
  * straight; past the first and last it stays level. `ends` are the heights at
  * the two house ends (Top A and Top C on the camera screen). Null with no taps.
  */
-export function topChain(r: ArRoom, taps: TopTap[]): { points: V3[]; ends: [number, number] } | null {
+/**
+ * The traced top as a height along the walls: `s` runs round the walls from
+ * the first house end (feet), `yAt(s)` is the height there. Between taps the
+ * height runs straight; past the first and last it stays level.
+ */
+function traceProfile(r: ArRoom, taps: TopTap[]) {
   if (!taps.length) return null;
   const runs = wallRuns(r);
   const lens = runs.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]));
@@ -860,13 +975,21 @@ export function topChain(r: ArRoom, taps: TopTap[]): { points: V3[]; ends: [numb
     }
     return samples[samples.length - 1].y;
   };
-  const at = (s: number): V3 => {
+  /** The point on the walls' line at `s`, at the trace's height there. */
+  const at = (s: number, y = yAt(s)): V3 => {
     let i = 0;
     while (i < runs.length - 1 && s > start[i] + lens[i]) i++;
     const u = lens[i] ? Math.min(1, Math.max(0, (s - start[i]) / lens[i])) : 0;
     const [a, b] = runs[i];
-    return [a[0] + (b[0] - a[0]) * u, yAt(s), a[1] + (b[1] - a[1]) * u];
+    return [a[0] + (b[0] - a[0]) * u, y, a[1] + (b[1] - a[1]) * u];
   };
+  return { runs, lens, start, total, samples, yAt, at };
+}
+
+export function topChain(r: ArRoom, taps: TopTap[]): { points: V3[]; ends: [number, number] } | null {
+  const pr = traceProfile(r, taps);
+  if (!pr) return null;
+  const { runs, start, total, samples, yAt, at } = pr;
   const NEAR = 0.25;
   const marks = [0, total, ...samples.map((p) => p.s)];
   for (let i = 1; i < runs.length; i++)
@@ -875,7 +998,7 @@ export function topChain(r: ArRoom, taps: TopTap[]): { points: V3[]; ends: [numb
     .map((s) => Math.min(total, Math.max(0, s)))
     .sort((a, b) => a - b)
     .filter((s, i, all) => i === 0 || s - all[i - 1] > 1e-6);
-  return { points: ss.map(at), ends: [yAt(0), yAt(total)] };
+  return { points: ss.map((s) => at(s)), ends: [yAt(0), yAt(total)] };
 }
 
 /**
@@ -896,18 +1019,200 @@ export function topLineWorld(r: ArRoom, taps: TopTap[]): V3[] | null {
   return chain ? chain.points.map((p) => roomToWorld(r, p)) : null;
 }
 
+/**
+ * MOUNT HEIGHT, AIMED (user, 2026-12-13: "is there some way we can
+ * distinguish between mount height and wall height?"). Where a new roof meets
+ * the house: the rep aims at the house wall there (where the ledger goes, or
+ * the gable's peak) and the aim ray meets the house. A room off a flat wall:
+ * the house is the plane through its two ends. A corner room: the house walls
+ * run through each end, so the height is read straight above the end nearer
+ * the aim. Feet above the room's ground, or null when the aim is off the
+ * house (past either end by over 3 ft, behind the device) or at a height no
+ * roof meets a house (under 5 ft, over 30 ft).
+ */
+export function mountTap(r: ArRoom, origin: V3, dir: V3): { y: number; at: V3 } | null {
+  const f = frame(r);
+  const o = worldToRoom(r, origin);
+  const d: V3 = [dot(dir, f.x), dir[1], dot(dir, f.z)];
+  if (r.kind !== "corner") {
+    if (Math.abs(d[2]) < 1e-6) return null;
+    const t = -o[2] / d[2];
+    if (!(t > 0)) return null;
+    const x = o[0] + t * d[0];
+    const y = o[1] + t * d[1];
+    if (x < -3 || x > r.W + 3 || !(y >= 5 && y <= 30)) return null;
+    return { y, at: [x, y, 0] };
+  }
+  let best: { y: number; at: V3; miss: number } | null = null;
+  for (const E of r.ends) {
+    const e = worldToRoom(r, E);
+    const h = d[0] * d[0] + d[2] * d[2];
+    if (h < 1e-9) continue;
+    const t = ((e[0] - o[0]) * d[0] + (e[2] - o[2]) * d[2]) / h;
+    if (!(t > 0)) continue;
+    const miss = Math.hypot(o[0] + t * d[0] - e[0], o[2] + t * d[2] - e[2]);
+    const y = o[1] + t * d[1] - e[1];
+    if (miss > 3 || !(y >= 5 && y <= 30)) continue;
+    if (!best || miss < best.miss) best = { y, at: [e[0], y, e[2]], miss };
+  }
+  return best ? { y: best.y, at: best.at } : null;
+}
+
+/**
+ * The mount step: the room's outline, the line on the house where the roof
+ * would meet it (solid once set, dashed where the circle is aiming), and the
+ * slope down to the walls' top at the front so the rep sees the roof's pitch.
+ */
+export function mountShapes(r: ArRoom, mount: number | null, aim: { y: number; at: V3 } | null): ArShape[] {
+  const w = (p: V3) => roomToWorld(r, p);
+  const shapes: ArShape[] = [...outlineShapes(r)];
+  const ledger = (y: number, dashed: boolean, color: string) => {
+    if (r.kind === "corner") {
+      for (const E of r.ends) {
+        const e = worldToRoom(r, E);
+        shapes.push({ kind: "line", points: [w([e[0], 0, e[2]]), w([e[0], y, e[2]])], color, width: 0.02, dashed: true });
+        const tick = 0.8;
+        shapes.push({ kind: "line", points: [w([e[0] - tick, y, e[2]]), w([e[0] + tick, y, e[2]])], color, width: 0.03 });
+      }
+      return;
+    }
+    shapes.push({ kind: "line", points: [w([0, y, 0]), w([r.W, y, 0])], color, width: 0.03, dashed });
+    // The roof's edges down to the front wall's top.
+    if (y > r.H + 0.1)
+      for (const x of [0, r.W])
+        shapes.push({ kind: "line", points: [w([x, y, 0]), w([x, r.H, r.D])], color, width: 0.015, dashed: true });
+  };
+  if (mount != null) ledger(mount, false, ROOFLINE);
+  if (aim) {
+    ledger(aim.y, true, OUTLINE);
+    const c = aim.at;
+    shapes.push({ kind: "line", points: [w([c[0] - 0.5, c[1], c[2]]), w([c[0] + 0.5, c[1], c[2]])], color: OUTLINE, width: 0.03 });
+    shapes.push({ kind: "line", points: [w([c[0], c[1] - 0.5, c[2]]), w([c[0], c[1] + 0.5, c[2]])], color: OUTLINE, width: 0.03 });
+  }
+  return shapes;
+}
+
+/** Under this much rise (feet) the existing roof reads as level: nothing to fill. */
+const LEVEL_RISE = 4 / 12;
+
+/**
+ * THE EXISTING ROOF, READ OFF THE TRACE (user, 2026-12-13). A rep under a
+ * studio cover set the walls to the front's height and got a box with empty
+ * wings; set to the height at the house, the walls would have been right
+ * only after the photo was cut to the trace. Neither is something to know.
+ * The trace already says both heights, so the rep never picks:
+ *   eave:  the lowest the roof comes down over the walls, the WALL height
+ *          (where the walls' header goes, what Configure prices them at).
+ *   mount: the highest, Configure's mount height (the top of the wings at
+ *          the house, or the gable's peak).
+ *   shape: where the rise is. A peak inside one wall is a gable over it; a
+ *          wall rising end to end is a wing. Null when the roof is level.
+ */
+export function existingRoofFrom(
+  r: ArRoom,
+  taps: TopTap[],
+): { eave: number; mount: number; shape: "gable" | "studio" | null } | null {
+  const pr = traceProfile(r, taps);
+  const chain = topChain(r, taps);
+  if (!pr || !chain) return null;
+  const ys = chain.points.map((p) => p[1]);
+  const eave = Math.min(...ys);
+  const mount = Math.max(...ys);
+  if (mount - eave < LEVEL_RISE) return { eave, mount, shape: null };
+  let gable = 0;
+  let wing = 0;
+  pr.runs.forEach((_, i) => {
+    const s0 = pr.start[i];
+    const s1 = s0 + pr.lens[i];
+    const y0 = pr.yAt(s0);
+    const y1 = pr.yAt(s1);
+    const inside = pr.samples.filter((p) => p.s > s0 + 0.5 && p.s < s1 - 0.5).map((p) => p.y);
+    if (inside.length) gable = Math.max(gable, Math.max(...inside) - Math.max(y0, y1));
+    wing = Math.max(wing, Math.abs(y1 - y0));
+  });
+  return { eave, mount, shape: gable >= wing ? "gable" : "studio" };
+}
+
+const WING_GLASS = "#9fd3ff";
+
+/**
+ * The walls drawn up to the traced roof, as they will be built: the walls to
+ * the eave (the wall height), and above it, where the roof is higher, the
+ * wing or gable glass up to the roof with a rail at the eave. `fill` off is
+ * "walls only": they stop at the eave and the roof above is left as it is,
+ * its line dashed. Drawn in upright strips between the taps so every fill is
+ * convex. `lit`: the wall being traced, drawn brighter.
+ */
+export function tracedWallShapes(r: ArRoom, taps: TopTap[], fill: boolean, lit = -1): ArShape[] {
+  const pr = traceProfile(r, taps);
+  const ex = existingRoofFrom(r, taps);
+  if (!pr || !ex) return outlineShapes(r);
+  const w = (p: V3) => roomToWorld(r, p);
+  const shapes: ArShape[] = [];
+  const eave = ex.shape ? ex.eave : ex.mount;
+  const top = (s: number) => (fill || !ex.shape ? pr.yAt(s) : eave);
+  pr.runs.forEach((_, i) => {
+    const s0 = pr.start[i];
+    const s1 = s0 + pr.lens[i];
+    // Where the line bends inside this wall, and where it crosses the eave:
+    // each strip is then wholly wall or wholly wing.
+    const cuts = [s0, s1, ...pr.samples.map((p) => p.s).filter((s) => s > s0 && s < s1)].sort((a, b) => a - b);
+    const ss: number[] = [];
+    cuts.forEach((s, k) => {
+      if (k > 0) {
+        const p = cuts[k - 1];
+        const [yp, yq] = [pr.yAt(p), pr.yAt(s)];
+        if ((yp - eave) * (yq - eave) < 0) ss.push(p + ((eave - yp) / (yq - yp)) * (s - p));
+      }
+      ss.push(s);
+    });
+    const op = i === lit ? 0.3 : 0.18;
+    for (let k = 1; k < ss.length; k++) {
+      const [a, b] = [ss[k - 1], ss[k]];
+      if (b - a < 1e-4) continue;
+      const [ta, tb] = [top(a), top(b)];
+      const lo = (y: number) => Math.min(y, eave);
+      shapes.push({ kind: "fill", points: [pr.at(a, lo(ta)), pr.at(b, lo(tb)), pr.at(b, 0), pr.at(a, 0)].map(w), color: ACCENT, opacity: op });
+      if (fill && ex.shape && (ta > eave + 0.01 || tb > eave + 0.01)) {
+        const pts: V3[] = [pr.at(a, Math.max(ta, eave)), pr.at(b, Math.max(tb, eave)), pr.at(b, eave), pr.at(a, eave)];
+        shapes.push({ kind: "fill", points: pts.map(w), color: WING_GLASS, opacity: 0.4 });
+      }
+    }
+    // The wall's frame: its ends, the ground line, and the top.
+    const edge = (s: number) => shapes.push({ kind: "line", points: [w(pr.at(s, 0)), w(pr.at(s, top(s)))], color: OUTLINE, width: 0.025 });
+    edge(s0);
+    edge(s1);
+    shapes.push({ kind: "line", points: [w(pr.at(s0, 0)), w(pr.at(s1, 0))], color: OUTLINE, width: 0.025 });
+    if (ex.shape) shapes.push({ kind: "line", points: [w(pr.at(s0, eave)), w(pr.at(s1, eave))], color: OUTLINE, width: fill ? 0.02 : 0.025 });
+    // Upright bay lines every ~4 ft, up to the eave, as on the outline.
+    const bays = Math.max(1, Math.round(pr.lens[i] / 4));
+    for (let k = 1; k < bays; k++) {
+      const s = s0 + (pr.lens[i] * k) / bays;
+      shapes.push({ kind: "line", points: [w(pr.at(s, 0)), w(pr.at(s, Math.min(eave, top(s))))], color: OUTLINE, width: 0.012 });
+    }
+  });
+  // The roof's underside: solid where the walls reach it, dashed where it is
+  // left as it is above them.
+  const chain = topChain(r, taps);
+  if (chain && chain.points.length >= 2)
+    shapes.push({ kind: "line", points: chain.points.map(w), color: ROOFLINE, width: 0.03, dashed: !fill && !!ex.shape });
+  return shapes;
+}
+
 const ROOFLINE = "#f2994a";
 
 /**
  * The trace step: the wall being traced lit up, the line so far in orange,
  * and a cross where the circle is aiming on that wall.
  */
-export function topShapes(r: ArRoom, taps: TopTap[], wall: number, aim: TopTap | null): ArShape[] {
+export function topShapes(r: ArRoom, taps: TopTap[], wall: number, aim: TopTap | null, marksOnly = false): ArShape[] {
   const w = (p: V3) => roomToWorld(r, p);
   const shapes: ArShape[] = [];
-  const quad = roomWallsFt(r)[wall];
+  // marksOnly: the walls and the line are tracedWallShapes', only the taps
+  // and the aim are drawn here.
+  const quad = marksOnly ? null : roomWallsFt(r)[wall];
   if (quad) shapes.push({ kind: "fill", points: quad.map(w), color: ACCENT, opacity: 0.3 });
-  const chain = topChain(r, taps);
+  const chain = marksOnly ? null : topChain(r, taps);
   if (chain && chain.points.length >= 2)
     shapes.push({ kind: "line", points: chain.points.map(w), color: ROOFLINE, width: 0.03 });
   const run = wallRuns(r);
@@ -939,11 +1244,16 @@ export function topShapes(r: ArRoom, taps: TopTap[], wall: number, aim: TopTap |
  * Roof only: the cover's width and depth.
  */
 export function wallSizesFromAr(
-  dims: { kind: ArKind; W: number; D: number; H: number },
+  dims: ArDims,
   opts: { roofOnly: boolean; combo: "AB" | "BC" | null },
-): { walls: { id: "A" | "B" | "C"; widthIn: string; heightIn: string }[]; roofOnly?: { widthIn: string; depthIn: string } } {
+): {
+  walls: { id: "A" | "B" | "C"; widthIn: string; heightIn: string }[];
+  /** A cover's width, depth and post height (the front beam's). */
+  roofOnly?: { widthIn: string; depthIn: string; heightIn: string };
+} {
   const inch = (ft: number) => String(Math.round(ft * 12));
-  if (opts.roofOnly) return { walls: [], roofOnly: { widthIn: inch(dims.W), depthIn: inch(dims.D) } };
+  if (opts.roofOnly)
+    return { walls: [], roofOnly: { widthIn: inch(dims.W), depthIn: inch(dims.D), heightIn: inch(dims.H) } };
   if (dims.kind === "nook") return { walls: [{ id: "B", widthIn: inch(dims.W), heightIn: inch(dims.H) }] };
   const pairs: ["A" | "B" | "C", number][] =
     dims.kind === "flat"
@@ -955,14 +1265,22 @@ export function wallSizesFromAr(
 }
 
 /** A saved ar_dims route param, checked, or null. */
-export function readArDims(raw: string | undefined | null): { kind: ArKind; W: number; D: number; H: number } | null {
+export function readArDims(raw: string | undefined | null): ArDims | null {
   if (!raw) return null;
   try {
     const d = JSON.parse(raw);
-    const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 200;
+    const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 200;
     const kindOk = d?.kind === "flat" || d?.kind === "corner" || d?.kind === "nook";
     if (!kindOk || !ok(d.W) || !(d.kind === "nook" ? d.D === 0 || ok(d.D) : ok(d.D)) || !ok(d.H)) return null;
-    return { kind: d.kind, W: d.W, D: d.D, H: d.H };
+    return {
+      kind: d.kind,
+      W: d.W,
+      D: d.D,
+      H: d.H,
+      ...(ok(d.mount) && d.mount > d.H ? { mount: d.mount } : {}),
+      ...(d.shape === "gable" || d.shape === "studio" ? { shape: d.shape } : {}),
+      ...(typeof d.fill === "boolean" ? { fill: d.fill } : {}),
+    };
   } catch {
     return null;
   }
@@ -991,7 +1309,11 @@ export type ArDesignUnit = {
   /** The band across the bottom; 0 = none. */
   kneewallFt: number;
   solidKneewall: boolean;
-  /** An operable window's sliding half, a sliding door's moving leaf, a swing door's handle side. */
+  /**
+   * The half an operable window's sash or a sliding door's moving leaf SITS
+   * on (it travels toward the other half), or a swing door's handle side.
+   * Sides as seen from the yard. Not Configure's SlideDir, which is travel.
+   */
   slide: "left" | "right";
   /** A swing door (entry, storm, french) rather than a slider. */
   hinged: boolean;
@@ -1036,6 +1358,12 @@ export type ArDesign = {
   combo: "AB" | "BC" | null;
   /** What closes the gable end or the studio's wings; none = a cover's open gable. */
   gableFill: "glass" | "solid" | "screen" | "none";
+  /**
+   * Under an existing roof: the gable or the wings filled up to it (Configure's
+   * "Add gable or wing" and the existing roof's shape), up to peakFt. Null or
+   * absent: walls only.
+   */
+  existingFill?: "gable" | "studio" | null;
   /** How many panes the gable or the wings are split into (Configure's gableGlass.count). */
   gablePanes?: number;
   /** A screen room: mesh where a sunroom has glass. */
@@ -1074,6 +1402,9 @@ export type ArDesignSource = {
   defaultKneewallHeightIn: string;
   defaultTransomHeightIn?: string;
   mountHeight?: string;
+  /** Under an existing roof: fill the gable or wings up to it, and which. */
+  includeGableWings?: boolean;
+  underExistingShape?: "gable" | "studio" | null;
   roofOnlyWidthIn: string;
   roofOnlyDepthIn: string;
   roofOnlyWallHeightIn: string;
@@ -1222,7 +1553,21 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
         const f = unitFrom(w?.panelTypes[i] ?? "fixed_glass");
         const door = f.kind === "door";
         const style = w?.unitDoorStyles?.[i] ?? "sliding";
-        const side = (door && style !== "sliding" ? w?.unitHandleSides?.[i] : w?.unitSlideDirs?.[i]) === "left" ? "left" : "right";
+        const hinged = door && style !== "sliding";
+        // A hinged door's handle side is stored as a side. A slider's is
+        // stored as the way it TRAVELS (SlideDir, the arrow on the walls
+        // step), and its sash sits on the OTHER half: operableSideFor in
+        // useConfigureState, inlined. Reading the arrow as the side drew
+        // every window and sliding door in the yard mirrored (user,
+        // 2026-12-13: "both arrows pointing outwards ... it's not consistent
+        // with what it is in augmented reality").
+        const side: "left" | "right" = hinged
+          ? w?.unitHandleSides?.[i] === "left"
+            ? "left"
+            : "right"
+          : (w?.unitSlideDirs?.[i] ?? "right") === "right"
+            ? "left"
+            : "right";
         return {
           widthFt,
           kind: f.kind,
@@ -1232,19 +1577,29 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
           kneewallFt: f.kneewall ? num(w?.unitKneewallHeights?.[i], 0) / 12 || kneeDefault || H * 0.22 : 0,
           solidKneewall: w?.unitMaterials?.[i]?.kneewall !== "glass",
           slide: side,
-          hinged: door && style !== "sliding",
-          ...(door && style !== "sliding" ? { swing: style === "storm" ? "out" : "in", pair: style === "french" } : null),
+          hinged,
+          ...(hinged ? { swing: style === "storm" ? "out" : "in", pair: style === "french" } : null),
         } as ArDesignUnit;
       }),
     };
   });
+  // Under an existing roof the gable or wings are the ones Configure adds
+  // (includeGableWings), the shape its answer, up to the mount height. With
+  // no mount height to go to there is nothing to draw them to: walls only.
+  const fillShape = existing ? (s.underExistingShape ?? "studio") : s.roofStyle;
+  const existingFill: ArDesign["existingFill"] =
+    existing && s.includeGableWings && mount > H + 0.25 && (s.numberOfWalls !== 1 || fillShape === "gable")
+      ? fillShape === "gable"
+        ? "gable"
+        : "studio"
+      : null;
   // What closes the gable or the wings: the gable/wing wall's own setting.
-  const gableWall = (s.roofStyle === "gable" ? ["B"] : ["A", "C"])
+  const gableWall = (fillShape === "gable" ? ["B"] : ["A", "C"])
     .map((id) => (screen ? s.screenRoom!.walls.find((x) => x.id === id) : s.walls.find((x) => x.id === id)))
     .find((w) => w?.gableGlass);
   const gableFill: ArDesign["gableFill"] = gableWall?.gableGlass?.glassType === "solid" ? "solid" : screen ? "screen" : gableWall ? "glass" : "solid";
   const gablePanes = Math.max(1, Math.floor(gableWall?.gableGlass?.count ?? 1) || 1);
-  const common = { ...base, H, screen, gableFill, gablePanes, peakFt: mount > H + 0.25 ? mount : 0, roofOnly: false, walls };
+  const common = { ...base, H, screen, gableFill, gablePanes, peakFt: mount > H + 0.25 ? mount : 0, roofOnly: false, walls, existingFill };
   // Which size is which: the same pairs as wallSizesFromAr, the other way.
   if (s.numberOfWalls === 1) return { ...common, kind: "nook", W: sizeOf("B").W, D: 0, roof: "none", deckFt: 0 };
   const roof: ArDesign["roof"] = existing ? "none" : s.roofStyle === "gable" ? "gable" : "studio";
@@ -1587,7 +1942,11 @@ function drawDesign(r: ArRoom, d: ArDesign, motions: ArMotion[]): ArShape[] {
             const L0 = lerp(s0, s1, inset / (u.widthFt / 2));
             const L1 = lerp(s1, s0, inset / (u.widthFt / 2));
             ring([at(L0, top - inset), at(L1, top - inset), at(L1, K + inset), at(L0, K + inset)], SASH);
-            const pull = lerp(m, u.slide === "left" ? a : b, 0.12);
+            // The pull on the sash's OUTER stile, the edge it opens from,
+            // so it sits opposite the way the sash travels: a pair sliding
+            // apart has its two pulls side by side in the middle (user,
+            // 2026-12-13), as the 3D view puts a door's.
+            const pull = lerp(u.slide === "left" ? a : b, m, 0.1);
             const py = K + (top - K) * 0.5;
             bar(at(pull, py - 0.3), at(pull, py + 0.3), 0.022, HARDWARE);
           });
@@ -1662,7 +2021,9 @@ function drawDesign(r: ArRoom, d: ArDesign, motions: ArMotion[]): ArShape[] {
               const i0 = lerp(s0, s1, 0.04);
               const i1 = lerp(s1, s0, 0.04);
               ring([at(i0, doorTop - 0.1), at(i1, doorTop - 0.1), at(i1, 0.1), at(i0, 0.1)], SASH * 1.2);
-              const h = lerp(m, u.slide === "left" ? a : b, 0.06);
+              // On the moving leaf's outer stile, opposite its travel
+              // (scene.html: handleX on the leaf's outer stile).
+              const h = lerp(u.slide === "left" ? a : b, m, 0.06);
               bar(at(h, 3.0), at(h, 3.8), 0.028, HARDWARE);
             });
             motions.push({ part: id, unit: id, kind: "slide", pivot: [0, 0, 0], angle: 0, travel: minusW(lerp(s0, f0, 0.92), s0), hit });
@@ -1709,7 +2070,7 @@ function drawDesign(r: ArRoom, d: ArDesign, motions: ArMotion[]): ArShape[] {
       bar([W, H, 0], [W, H, D], 0.15);
     }
   }
-  if (d.roof === "none") return shapes;
+  if (d.roof === "none" && !d.existingFill) return shapes;
 
   // ── Roof ──
   /**
@@ -1776,6 +2137,40 @@ function drawDesign(r: ArRoom, d: ArDesign, motions: ArMotion[]): ArShape[] {
   const sideOh = d.roofOnly ? OH : SIDE_OH;
   const bc = corner && d.combo !== "AB";
   const fasciaSide = (rise: number) => Math.max(0.2, Math.min(FASCIA_H, rise * 0.15));
+  if (d.roof === "none") {
+    // UNDER AN EXISTING ROOF (user, 2026-12-13: "just the block rectangle box
+    // with no wings that we wanted"): no roof of ours, the house's is there,
+    // but the gable or the wings Configure adds go up to it, to the mount
+    // height, where the new roof's would be (same walls, same shapes).
+    const P = Math.max(H + 0.25, d.peakFt);
+    if (d.existingFill === "gable") {
+      const wi = nook || bc ? 0 : 1;
+      const q = quads[wi];
+      if (q) {
+        const [a, b] = [q[3], q[2]];
+        const m = lerp(a, b, 0.5);
+        const out = unit(cross(minus(b, a), UP));
+        closer([at(a, H), at(m, P), at(b, H)], out, flatOf(wi));
+        if (d.gableFill !== "none") bar(at(m, H - flatOf(wi)), at(m, P), MULL * 1.2);
+        const run = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1;
+        dividers(wi, (p) => P - ((P - H) * Math.abs(Math.hypot(p[0] - m[0], p[2] - m[2]))) / (run / 2), true);
+      }
+    } else if (!bc) {
+      // Wings on the side walls, high at the house (z = 0).
+      const y = (z: number) => H + (P - H) * (1 - z / Math.max(0.5, D));
+      closer([[0, H, 0], [0, P, 0], [0, H, D]], [-1, 0, 0], flatOf(0));
+      dividers(0, (p) => y(p[2]));
+      if (!corner) {
+        closer([[W, H, D], [W, P, 0], [W, H, 0]], [1, 0, 0], flatOf(2));
+        dividers(2, (p) => y(p[2]));
+      }
+    } else {
+      // B+C: the wing on the front wall, high at the house (x = W).
+      closer([[0, H, D], [W, H, D], [W, P, D]], [0, 0, 1], flatOf(1));
+      dividers(1, (p) => H + ((P - H) * p[0]) / Math.max(0.5, W));
+    }
+    return shapes;
+  }
   if (d.roof === "studio" && !bc) {
     // High at the house (z = 0), down to the eave at the front wall, past it by OH.
     const rise = d.peakFt > H ? d.peakFt - H : Math.max(0.5, D * 0.08);

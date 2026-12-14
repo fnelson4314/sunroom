@@ -239,16 +239,17 @@ half-found session over the good map.
 
 **Native features are asked for, not assumed.** Over-the-air JS reaches
 builds made before a native feature, so the module answers `features()`
-(`parts`, `tap`, `worldMap`) and `arHas()` gates every use; the wrapper
+(`parts`, `tap`, `worldMap`, `walls`) and `arHas()` gates every use; the wrapper
 leaves off props an older view doesn't have. A new native feature adds its
 name there.
 
 **Measured with AR, on the photo step.** A capture with `wall_corners._ar`
-opens with its points held: "Measured with AR. To change the room's size or
-height, change it on Configure." Moving one needs "Adjust points" first, and
-once moved the `_ar` block is dropped (the pose no longer matches the points).
-The points set how the drawing sits on the photo; the room's size comes from
-Configure (`ar_dims`), so moving them never resized anything.
+opens with its points free to move, like hand-placed ones (owner,
+2026-12-13; the earlier "Adjust points" lock is gone). AR's sizes are a
+guide: the rep is responsible for checking them on Configure. The 3D view
+always builds from the points. Once a point moves, the `_ar` block is dropped
+(the pose no longer matches the points). Nothing reads `_ar` but the photo
+step itself.
 
 **AR corner (2-wall) placement holds the two ends.** While the rep aims the
 corner, `cornerRoomAimed` keeps the corner on the half circle through the two
@@ -272,6 +273,72 @@ same way in the same checkout: the hash depends on the machine's node_modules
 (a worktree with node_modules symlinked gives another number), so compare,
 don't trust a number written down. The JS must then only read what the old
 native side has (optional fields, as `localAim`).
+
+### AR, 2026-12-14: slides, heights, accuracy, and updates that arrive
+
+**A slider's handle is opposite its travel, in the yard as in the wall
+visualizer.** `unitSlideDirs` is the direction the sash TRAVELS (the arrow);
+`ArDesignUnit.slide` is the side it SITS on (`arDesignFrom` maps "right" to
+"left"). The pull is on the sash's outer stile, away from the travel: two
+windows with arrows pointing out have their pulls together in the middle.
+Hinged doors keep `unitHandleSides`. `tests/ar_capture.test.mjs` ("pullAt").
+
+**Under an existing roof, the TRACE is the height** (user, 2026-12-13/14: a
+studio-cover job gave a plain box with empty wings; the rep had typed the
+wall height and left Configure on "Walls only"). The AR screen hides the
+height stepper and, once the roof is traced, `existingRoofFrom` reads the
+eave (the trace's lowest point: the walls' height), the roof's highest
+(Configure's `mountHeight`) and the shape: under 4 in of rise is level,
+otherwise gable when an interior peak beats the wall-to-wall slope, else
+studio. `tracedWallShapes` draws the walls up to the eave and, above it,
+glass to the roof ("Glass in the wings/gable" switch, on by default; off =
+walls only, the roofline dashed). A level trace sets the height too. The
+photo carries `{H: eave, mount, shape, fill}` in `ar_dims`, and Configure
+sets the walls to the eave, the mount height, `underExistingShape`, and
+`includeGableWings` unless the switch was off. The yard view draws the
+wings or gable up to `mountHeight` (`ArDesign.existingFill`).
+Configure says the same in words where the height is TYPED: under an
+existing roof both builders show "Height: floor to the existing roof's
+lowest edge over this wall. Anything above that is the gable or wings."
+(`heightNote`), the Gable / Wing Area hint explains the two answers, and
+under "Add gable or wing" the wings' top / gable's peak is its own field
+(`mountHeight`, optional). Configure's default stays "Walls only" (the
+owner's 2026-10-28 rule); AR turns it on from the trace.
+
+**A new roof's mount height is aimed at, not guessed.** Flat and corner new
+roofs have a "mount" phase: aim at the house where the roof will meet it
+(`mountTap`: the ray against the house plane, or a corner room's two end
+verticals), sent as `ar_dims.mount`. A patio cover's own height stays the
+height AT THE HOUSE (the renderer reads its house points as the ledger), and
+"Beam height at the front" is a separate stepper sent as `ar_dims.H` (the
+roof-only wall height, `roofOnlyWallHeightIn`).
+
+**Accuracy: the over-measure had causes, and each has a fix** (user: most
+walls an inch or two long, one 3 in, on a non-LiDAR iPhone). A point is the
+aim ray meeting the ground. (1) Where the ground there is higher than the
+level the ray is cut at, the point lands PAST the spot; the shallower the
+look, the further. Points are now set only from within 7 ft and at least
+30 degrees down (`AIM_MAX_FT`, `AIM_MIN_STEEP`, `closeEnough`; See it in the
+yard keeps the old soft rule), and the native view reports ARKit's
+estimated plane right at the aim (`estAim`, used when within 0.15 m of the
+ground level). (2) Aimed at the foot of the house wall, the ray carried on
+under the house: the view now finds VERTICAL planes too (`wallAim`) and
+`groundPoint` stops the point at the wall. (3) A shaking hand: the point is
+the median of five aims over 0.2 s (`medianPoint`). The 3-wall front step
+draws the front line through the circle, with plumb lines where the ground
+there is higher or lower than the ends, so a circle off a corner reads as
+the line moving, not the room missing it (`frontLineShapes`). The steadied
+aim (`steadyPoint`) stops the room being rebuilt eight times a second.
+Vertical planes, `estAim` and `wallAim` are Swift: builds before this one
+send neither field (both optional, so the JS falls back to the old path) and
+answer `features()` without "walls".
+
+**An update is asked for on every return to the app** (`hooks/useAppUpdate`,
+user 2026-12-14: a fix published days before was missing on a phone that
+never swiped the app away). ON_LOAD alone only checks at a cold start. On
+each return to the front (at most every 15 min) it checks and downloads;
+the home screen then shows "An app update is ready. Restart to use it."
+Nothing reloads by itself. `tests/app_update.test.mjs`.
 
 ### QA PASS 2026-10-29: 17 bugs fixed, and the rules they leave behind
 

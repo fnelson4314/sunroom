@@ -52,7 +52,7 @@ public class SightlineArModule: Module {
     //   tap:      the `tappable` prop and onTap; toggle(unit) opens a unit;
     //   worldMap: saveWorldMap / loadWorldMap, and status.mapping / status.map.
     Function("features") { () -> [String] in
-      return ["parts", "tap", "worldMap"]
+      return ["parts", "tap", "worldMap", "walls"]
     }
 
     Function("hasWorldMap") { (key: String) -> Bool in

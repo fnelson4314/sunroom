@@ -72,9 +72,13 @@ import {
   pickMotion,
   resumePhase,
   resumeYardRoom,
+  existingRoofFrom,
+  mountShapes,
+  mountTap,
   topLineWorld,
   topShapes,
   topTap,
+  tracedWallShapes,
   withTopHeight,
   type TopTap,
   type ArDesign,
@@ -84,6 +88,11 @@ import {
   feetLabel,
   outlineShapes,
   aimReach,
+  AIM_MAX_FT,
+  closeEnough,
+  medianPoint,
+  frontLineShapes,
+  steadyPoint,
   cornerArcShapes,
   cornerRoomAimed,
   cornerSide,
@@ -106,7 +115,7 @@ import { notice } from "@/utils/confirm";
 import { useIsFocused } from "@react-navigation/native";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useScreenBottom } from "@/components/ScreenFrame";
 
 type ShapeKey = "flat" | "corner" | "nook" | "roof";
@@ -120,7 +129,8 @@ type ShapeKey = "flat" | "corner" | "nook" | "roof";
 // "end": one end set again from the adjust step (which: `reaim`), the rest of
 // the room kept.
 // "relocate": a saved place loaded, waiting for ARKit to recognise it.
-type Phase = "shape" | "relocate" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "shoot";
+// "mount": a new roof's height at the house, aimed at the house wall.
+type Phase = "shape" | "relocate" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "mount" | "shoot";
 
 const SHAPES: {
   key: ShapeKey;
@@ -254,10 +264,79 @@ export default function ArCaptureScreen() {
     () => (room && needsTop && !levelTop && taps.length ? withTopHeight(room, taps, false) : room),
     [room, needsTop, levelTop, taps],
   );
-  const topAim: TopTap | null =
+  /**
+   * Under an existing roof, what the trace says (utils/arCapture
+   * existingRoofFrom): the walls' height (the eave), the roof at its highest,
+   * and the gable or wings between, filled with glass unless the rep turns
+   * that off ("walls only": something above them stays).
+   */
+  const existing = useMemo(
+    () => (underExisting && room && !levelTop && taps.length ? existingRoofFrom(room, taps) : null),
+    [underExisting, room, levelTop, taps],
+  );
+  const [fillAbove, setFillAbove] = useState(true);
+  /** A new roof's height at the house (Configure's mount height), aimed. */
+  const [mount, setMount] = useState<number | null>(null);
+  /**
+   * A patio cover's front beam (Configure's roof-only Wall Height); null: the
+   * same as at the house. The cover's own height (room.H) stays the height AT
+   * THE HOUSE, which is what the renderer reads the photo's house points as
+   * (server.js: the synthesized walls are the ledger's height).
+   */
+  const [beam, setBeam] = useState<number | null>(null);
+  const canMount = !live && !underExisting && !!room && room.kind !== "nook";
+  const mountAimRef = useRef<{ y: number; at: V3 } | null>(null);
+  const mountAimNow =
+    phase === "mount" && room && status?.rayOrigin && status.rayDirection
+      ? mountTap(room, status.rayOrigin, status.rayDirection)
+      : null;
+  const mountAim = (mountAimRef.current =
+    mountAimNow && mountAimRef.current && steadyPoint(mountAimRef.current.at, mountAimNow.at, 0.015) === mountAimRef.current.at
+      ? mountAimRef.current
+      : mountAimNow);
+  const setMountAimed = async () => {
+    if (!room) return;
+    let t = mountAim;
+    try {
+      const a = await arRef.current?.aim();
+      if (a?.origin && a.direction) t = mountTap(room, a.origin, a.direction) ?? t;
+    } catch {
+      // keep the status's aim
+    }
+    if (!t) {
+      notice("Aim the circle at the house wall, above the room, where the new roof will meet it.");
+      return;
+    }
+    const y = Math.round(t.y * 24) / 24;
+    if (shape === "roof") {
+      // A cover: this IS its height at the house.
+      setRoom({ ...room, H: y });
+      setPhase("adjust");
+      return;
+    }
+    if (t.y < room.H + 0.25) {
+      notice(
+        `That's ${feetLabel(t.y)}, not above the ${feetLabel(room.H)} walls. Aim higher, where the top of the new roof will meet the house.`,
+      );
+      return;
+    }
+    setMount(y);
+    setPhase("adjust");
+  };
+  const topAimRef = useRef<TopTap | null>(null);
+  const topAimNow: TopTap | null =
     phase === "top" && room && status?.rayOrigin && status.rayDirection
       ? topTap(room, topWall, status.rayOrigin, status.rayDirection)
       : null;
+  // Held while it moves under half an inch, as the ground aim is.
+  const topAim: TopTap | null = (topAimRef.current =
+    topAimNow &&
+    topAimRef.current &&
+    topAimRef.current.wall === topAimNow.wall &&
+    Math.abs(topAimRef.current.y - topAimNow.y) < 0.04 &&
+    Math.abs(topAimRef.current.u - topAimNow.u) * Math.max(1, room ? room.W : 1) < 0.04
+      ? topAimRef.current
+      : topAimNow);
   const addTap = async () => {
     if (!room) return;
     let t = topAim;
@@ -301,27 +380,55 @@ export default function ArCaptureScreen() {
   // found right there when the native view reports one, else the ray meets
   // the main ground's level, held at the first end's height once it is set.
   const groundH = firstEnd ? firstEnd[1] : status?.groundY;
+  // Held still while the device is (utils/arCapture steadyPoint): what is
+  // drawn from it is rebuilt only when the aim really moves.
+  const steadyAim = useRef<V3 | null>(null);
   const aimPoint: V3 | null = useMemo(() => {
     if (!status) return null;
-    return groundPoint(
-      { origin: status.rayOrigin, direction: status.rayDirection, hit: status.aim, localHit: status.localAim },
+    steadyAim.current = steadyPoint(steadyAim.current, groundPoint(
+      {
+        origin: status.rayOrigin,
+        direction: status.rayDirection,
+        hit: status.aim,
+        localHit: status.localAim,
+        estHit: status.estAim,
+        wallHit: status.wallAim,
+      },
       groundH,
-    );
+    ));
+    return steadyAim.current;
   }, [status, groundH]);
-  // A fresh aim at the moment of the tap, rather than the last status.
+  // Fresh aims at the moment of the tap, rather than the last status: five
+  // over a fifth of a second, the middle one of each axis, so a shake of the
+  // hand as the button is pressed doesn't move the point.
   const freshPoint = async (): Promise<V3 | null> => {
-    try {
-      const p = groundPoint(await arRef.current?.aim(), groundH);
-      if (p) return p;
-    } catch {
-      // keep the status's aim
+    const got: V3[] = [];
+    for (let i = 0; i < 5; i++) {
+      try {
+        const p = groundPoint(await arRef.current?.aim(), groundH);
+        if (p) got.push(p);
+      } catch {
+        break;
+      }
+      if (i < 4) await new Promise((r) => setTimeout(r, 40));
     }
-    return aimPoint;
+    return medianPoint(got) ?? aimPoint;
   };
   // How far off the aimed point is: a shallow look from far away puts it a
   // long way out for a little error, so the rep is asked to walk closer.
   const reach = status?.position && aimPoint ? aimReach(status.position, aimPoint) : null;
-  const tooFar = !!reach && reach.feet > 12 && reach.steep < 22;
+  // Measuring, a point is set from close up and looking down at it (user,
+  // 2026-12-13). Putting a design in the yard only asks.
+  const tooFar = !!reach && (live ? reach.feet > 12 && reach.steep < 22 : !closeEnough(reach));
+  const reachLine = !reach
+    ? null
+    : !tooFar
+      ? `${Math.round(reach.feet)} ft away.`
+      : live
+        ? `${Math.round(reach.feet)} ft away. Walk closer to it: from a few steps away the point lands exactly where the circle is.`
+        : reach.feet > AIM_MAX_FT
+          ? `${Math.round(reach.feet)} ft away. Walk to within about 6 ft of the spot to set it: from close up, looking down at it, the point lands exactly where the circle is.`
+          : "Look down at the spot more steeply to set it: hold the phone a little higher, or step closer.";
 
   const setEnd = async () => {
     const p = await freshPoint();
@@ -412,12 +519,29 @@ export default function ArCaptureScreen() {
     if (!capRoom) return [];
     if (yardParts) return yardParts.shapes;
     // Green pins where the rep set the room's points stay on show.
-    const outline = [...outlineShapes(capRoom), ...pinShapes(roomPins(capRoom))];
-    // The traced roof line stays on show once it is there.
-    return needsTop && !levelTop && taps.length ? [...outline, ...topShapes(capRoom, taps, -1, null)] : outline;
-  }, [capRoom, yardParts, needsTop, levelTop, taps]);
-  const topLayer: ArShape[] =
-    phase === "top" && room ? [...outlineShapes(room), ...topShapes(room, taps, topWall, topAim)] : [];
+    const pins = pinShapes(roomPins(capRoom));
+    // Traced: the walls up to the roof, the gable or wings filled (or not).
+    if (needsTop && !levelTop && taps.length) return [...tracedWallShapes(capRoom, taps, fillAbove), ...pins];
+    // A new roof: its line on the house once the mount height is aimed.
+    if (canMount && mount != null) return [...mountShapes(capRoom, mount, null), ...pins];
+    return [...outlineShapes(capRoom), ...pins];
+  }, [capRoom, yardParts, needsTop, levelTop, taps, fillAbove, canMount, mount]);
+  // While tracing, the walls rise to the line as it goes (user, 2026-12-13:
+  // "even when we tried to trace the roof line, the wings just remained
+  // empty"): before, they stayed a box at the rough height under it.
+  const topLayer: ArShape[] = useMemo(
+    () =>
+      phase === "top" && room
+        ? !levelTop && taps.length
+          ? [...tracedWallShapes(room, taps, fillAbove, topWall), ...topShapes(room, taps, topWall, topAim, true)]
+          : [...outlineShapes(room), ...topShapes(room, taps, topWall, topAim)]
+        : [],
+    [phase, room, levelTop, taps, fillAbove, topWall, topAim],
+  );
+  const mountLayer: ArShape[] = useMemo(
+    () => (phase === "mount" && room ? mountShapes(room, shape === "roof" ? null : mount, mountAim) : []),
+    [phase, room, shape, mount, mountAim],
+  );
   const aimLayer: ArShape[] = useMemo(() => {
     if (phase !== "ends") return [];
     // Before the second end the room's facing isn't known: point the hint
@@ -450,11 +574,20 @@ export default function ArCaptureScreen() {
           ? [room.ends[reaim === 0 ? 1 : 0], cornerWorld(room), ...(aimPoint ? [aimPoint] : [])]
           : roomPins(preview);
     const curve = phase === "corner" && preview.kind === "corner" ? cornerArcShapes(room, side.current) : [];
-    return [...outlineShapes(preview), ...curve, ...pinShapes(pins), ...guideShapes(aimPoint)];
+    const front = phase === "front" ? frontLineShapes(preview, aimPoint) : [];
+    return [...outlineShapes(preview), ...curve, ...front, ...pinShapes(pins), ...guideShapes(aimPoint)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview]);
   const shapes =
-    phase === "adjust" || phase === "shoot" ? roomShapes : phase === "top" ? topLayer : placing ? lastLayer : aimLayer;
+    phase === "adjust" || phase === "shoot"
+      ? roomShapes
+      : phase === "top"
+        ? topLayer
+        : phase === "mount"
+          ? mountLayer
+          : placing
+            ? lastLayer
+            : aimLayer;
 
   // ─── Adjust ────────────────────────────────────────────────────────────────
   const nudge = (field: "W" | "D" | "H" | "slide", by: number) => {
@@ -511,7 +644,9 @@ export default function ArCaptureScreen() {
     const at = Date.now();
     if (live) return room ? { yard: { frame: frame.current, at, room } } : null;
     if (!firstEnd && !room) return null;
-    return { capture: { frame: frame.current, at, shape, existingRoof, combo, phase, firstEnd, room, taps, topWall } };
+    return {
+      capture: { frame: frame.current, at, shape, existingRoof, combo, phase, firstEnd, room, taps, topWall, fill: fillAbove, mount, beam },
+    };
   };
   const saveProgress = () => {
     const patch = progressPatch();
@@ -523,7 +658,7 @@ export default function ArCaptureScreen() {
     const t = setTimeout(() => void saveProgress(), 400);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canSave, phase, firstEnd, room, taps, topWall]);
+  }, [canSave, phase, firstEnd, room, taps, topWall, fillAbove, mount, beam]);
 
   // The place ARKit has mapped, saved at each step and when the app goes to
   // the background. Never while looking for a saved place: that would save
@@ -630,6 +765,9 @@ export default function ArCaptureScreen() {
     setRoom(c.room);
     setTaps(c.taps ?? []);
     setTopWall(c.topWall ?? 0);
+    setFillAbove(c.fill ?? true);
+    setMount(c.mount ?? null);
+    setBeam(c.beam ?? null);
     side.current = 1;
     setPhase(resumePhase(c.phase, !!c.room, !!c.firstEnd) as Phase);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -668,7 +806,24 @@ export default function ArCaptureScreen() {
       const photo = await arRef.current.capture();
       const capture = capRoom ?? room;
       const traced = needsTop && !levelTop ? topLineWorld(capture, taps) : null;
-      const result = arCapture(capture, photo, traced ? { roofline: traced } : {});
+      // The sizes, as measured: under an existing roof the walls are the
+      // eave's height and the gable or wings go up to the roof's highest
+      // (mount); a new roof's mount is the height aimed at on the house.
+      const ex = needsTop && !levelTop ? existingRoofFrom(capture, taps) : null;
+      // A cover: its beam is Configure's wall height, and the height at the
+      // house its mount height when that is higher (a studio cover's ledger;
+      // a gable cover's eave is level, and its peak is asked on Configure).
+      const front = beam ?? capture.H;
+      // A LEVEL trace sets the walls' height too: under an existing roof the
+      // height stepper is hidden, so the room's own H is only a starting guess.
+      const dims = ex
+        ? { H: ex.eave, ...(ex.shape ? { mount: ex.mount, shape: ex.shape, fill: fillAbove } : {}) }
+        : shape === "roof"
+          ? { H: front, ...(capture.H > front + 0.2 ? { mount: capture.H } : {}) }
+          : canMount && mount != null
+            ? { mount }
+            : {};
+      const result = arCapture(capture, photo, { ...(traced ? { roofline: traced } : {}), dims });
       if ("issue" in result) {
         notice(result.issue, "Take it again");
         return;
@@ -785,7 +940,7 @@ export default function ArCaptureScreen() {
       case "front":
         return shape === "roof"
           ? "Now aim at the ground where the front posts will stand. The cover follows the circle."
-          : "Now aim at the ground where the front wall will stand. The room follows the circle.";
+          : "Now aim at the ground anywhere along where the front wall will stand. The front wall follows the circle; its corners stay square to the house.";
       case "adjust":
         return live
           ? "This is the design, full size, where it will stand."
@@ -795,10 +950,88 @@ export default function ArCaptureScreen() {
         return topWall === 0
           ? `Aim at the roof's underside above wall ${wallIds[0]}, starting where it meets the house. Add a point at each end of the wall and wherever the roof changes.`
           : `Now the underside above wall ${wallIds[topWall]}. Add a point at each end and wherever the roof changes.`;
+      case "mount":
+        if (shape === "roof")
+          return "Aim at the house wall where the cover will meet it: where its ledger goes.";
+        return room?.kind === "corner"
+          ? "Aim at the house straight above one of the room's ends, where the top of the new roof will meet the house."
+          : "Aim at the house wall, above the room, where the top of the new roof will meet it: where the ledger goes, or the peak of a gable.";
       case "shoot":
         return "Step back until the whole room is in view, hold still, and take the photo.";
     }
   })();
+
+  // A new roof's mount height, beside the wall height: aimed at the house,
+  // then fine-tuned. Configure asks for it either way (Mount Height).
+  const mountRow = canMount ? (
+    mount != null ? (
+      <>
+        <Stepper
+          label="Roof at the house"
+          value={feetLabel(mount)}
+          onMinus={() => setMount((m) => (m == null ? m : clamp(m - STEP, 6, 30)))}
+          onPlus={() => setMount((m) => (m == null ? m : clamp(m + STEP, 6, 30)))}
+        />
+        <Button label="Aim at the house again" size="sm" variant="secondary" icon="crosshair" onPress={() => setPhase("mount")} />
+      </>
+    ) : (
+      <>
+        <Text style={styles.note}>
+          {shape === "roof"
+            ? "The beam height is the front of the cover. Its mount height is where it meets the house."
+            : "The wall height is the top of the walls at the front. The mount height is where the new roof meets the house."}
+        </Text>
+        <Button label="Aim at the mount height" size="sm" variant="secondary" icon="crosshair" onPress={() => setPhase("mount")} />
+      </>
+    )
+  ) : null;
+
+  // A patio cover: its height at the house, aimed, and its front beam.
+  const coverRow =
+    shape === "roof" && room ? (
+      <>
+        <Button label="Aim at the house" size="sm" variant="secondary" icon="crosshair" onPress={() => setPhase("mount")} />
+        <Stepper
+          label="Beam height at the front"
+          value={feetLabel(beam ?? room.H)}
+          onMinus={() => setBeam((b) => clamp((b ?? room.H) - STEP, 6, 16))}
+          onPlus={() => setBeam((b) => clamp((b ?? room.H) + STEP, 6, 16))}
+        />
+        <Text style={styles.note}>
+          The height at the house is where the cover meets it (its mount height). The beam height is the bottom of the front beam.
+        </Text>
+      </>
+    ) : null;
+
+  // Under an existing roof, once traced: the two heights it gives, and the
+  // gable or wings between them, filled unless the rep says something stays.
+  const existingPanel = existing ? (
+    <>
+      <Text style={styles.note}>
+        {existing.shape
+          ? `Walls ${feetLabel(existing.eave)}, up to the roof's lowest edge. ` +
+            `${existing.shape === "gable" ? "Gable" : "Wings"} up to ${feetLabel(existing.mount)}, the roof's highest.`
+          : `Walls ${feetLabel((existing.eave + existing.mount) / 2)}, up to the roof.`}
+      </Text>
+      {existing.shape && (
+        <>
+          <View style={styles.row}>
+            <Text style={[styles.label, { flex: 1 }]}>
+              {existing.shape === "gable" ? "Glass in the gable" : "Glass in the wings"}
+            </Text>
+            <Switch
+              value={fillAbove}
+              onValueChange={setFillAbove}
+              accessibilityLabel={existing.shape === "gable" ? "Glass in the gable" : "Glass in the wings"}
+            />
+          </View>
+          {!fillAbove && (
+            <Text style={styles.note}>Walls only: what's above them now stays as it is.</Text>
+          )}
+        </>
+      )}
+    </>
+  ) : null;
 
   const panel = (
     <ScrollView
@@ -906,19 +1139,13 @@ export default function ArCaptureScreen() {
 
       {phase === "ends" && (
         <>
-          {reach && (
-            <Text style={tooFar ? styles.warn : styles.note}>
-              {tooFar
-                ? `${Math.round(reach.feet)} ft away. Walk closer to it: from a few steps away the point lands exactly where the circle is.`
-                : `${Math.round(reach.feet)} ft away.`}
-            </Text>
-          )}
+          {reachLine && <Text style={tooFar ? styles.warn : styles.note}>{reachLine}</Text>}
           <Button
             label={`Set ${firstEnd ? "second" : "first"} ${spec.kind === "corner" ? "corner" : spec.kind === "nook" ? "side" : "end"}`}
             icon="map-pin"
             size="lg"
             fill
-            disabled={!aimPoint}
+            disabled={!aimPoint || (tooFar && !live)}
             onPress={setEnd}
           />
           {firstEnd && <Button label="Start over" variant="secondary" icon="rotate-ccw" onPress={redoEnds} />}
@@ -927,13 +1154,7 @@ export default function ArCaptureScreen() {
 
       {placing && room && preview && (
         <>
-          {reach && (
-            <Text style={tooFar ? styles.warn : styles.note}>
-              {tooFar
-                ? `${Math.round(reach.feet)} ft away. Walk closer to it: from a few steps away the point lands exactly where the circle is.`
-                : `${Math.round(reach.feet)} ft away.`}
-            </Text>
-          )}
+          {reachLine && <Text style={tooFar ? styles.warn : styles.note}>{reachLine}</Text>}
           <Text style={styles.note}>
             {preview.kind === "corner"
               ? `Left wall ${feetLabel(preview.D)}, right wall ${feetLabel(preview.W)}. They meet square.` +
@@ -957,7 +1178,7 @@ export default function ArCaptureScreen() {
             icon="map-pin"
             size="lg"
             fill
-            disabled={!aimPoint}
+            disabled={!aimPoint || (tooFar && !live)}
             onPress={setLast}
           />
           {phase === "end" ? (
@@ -968,7 +1189,7 @@ export default function ArCaptureScreen() {
         </>
       )}
 
-      {(phase === "adjust" || phase === "top" || phase === "shoot") && room && (
+      {(phase === "adjust" || phase === "top" || phase === "mount" || phase === "shoot") && room && (
         <>
           {phase === "adjust" && live && (
             <>
@@ -1016,6 +1237,7 @@ export default function ArCaptureScreen() {
                       onPlus={() => nudge("H", STEP)}
                     />
                   )}
+                  {shape === "roof" ? coverRow : canMount && mountRow}
                   <Stepper label="Slide along the house" value={feetLabel(Math.abs(room.slide)) + (room.slide < 0 ? " left" : room.slide > 0 ? " right" : "")} onMinus={() => nudge("slide", -STEP)} onPlus={() => nudge("slide", STEP)} minusIcon="chevron-left" plusIcon="chevron-right" />
                 </>
               ) : (
@@ -1027,6 +1249,7 @@ export default function ArCaptureScreen() {
                   {!underExisting && (
                     <Stepper label="Wall height" value={feetLabel(room.H)} onMinus={() => nudge("H", -STEP)} onPlus={() => nudge("H", STEP)} />
                   )}
+                  {canMount && mountRow}
                 </>
               )}
               {/* Any one point aimed at again, the rest of the room kept. */}
@@ -1086,6 +1309,7 @@ export default function ArCaptureScreen() {
               ) : (
                 <Button label="Done" icon="check" disabled={!taps.length} onPress={finishTop} />
               )}
+              {existingPanel}
               {taps.length > 0 && (
                 <Button label="Undo last point" variant="secondary" icon="rotate-ccw" onPress={() => setTaps((all) => all.slice(0, -1))} />
               )}
@@ -1097,8 +1321,21 @@ export default function ArCaptureScreen() {
               />
             </>
           )}
+          {phase === "mount" && (
+            <>
+              <Text style={styles.note}>
+                {mountAim
+                  ? `${feetLabel(mountAim.y)} at the house` +
+                    (shape !== "roof" && mountAim.y < room.H + 0.25 ? `: not above the ${feetLabel(room.H)} walls` : "")
+                  : "Aim the circle at the house wall above the room."}
+              </Text>
+              <Button label="Set this height" icon="check" size="lg" fill disabled={!mountAim} onPress={setMountAimed} />
+              <Button label="Back to adjust" variant="secondary" icon="arrow-left" onPress={() => setPhase("adjust")} />
+            </>
+          )}
           {phase === "shoot" && (
             <>
+              {existingPanel}
               <Check ok={!!status?.inView} label="Whole room in view" />
               <Check ok={!!status?.steady} label="Held steady" />
               <Button
@@ -1152,9 +1389,14 @@ export default function ArCaptureScreen() {
             <Text style={styles.stageText}>Measure the room in the yard with the camera.</Text>
           </View>
         )}
-        {(phase === "ends" || placing || phase === "top") && (
+        {(phase === "ends" || placing || phase === "top" || phase === "mount") && (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.centered]}>
-            <View style={[styles.reticle, (phase === "top" ? topAim : aimPoint) ? styles.reticleOn : null]}>
+            <View
+              style={[
+                styles.reticle,
+                (phase === "top" ? topAim : phase === "mount" ? mountAim : aimPoint) ? styles.reticleOn : null,
+              ]}
+            >
               <View style={styles.reticleDot} />
             </View>
           </View>

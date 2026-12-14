@@ -9,6 +9,7 @@ import WallBuilder, {
   PANEL_TYPES,
 } from "@/components/configure/WallBuilder";
 import FieldLabel from "@/components/ui/FieldLabel";
+import FtInInput from "@/components/ui/FtInInput";
 import OptionChip from "@/components/ui/OptionChip";
 import OptionGrid from "@/components/ui/OptionGrid";
 import Segmented from "@/components/ui/Segmented";
@@ -121,6 +122,14 @@ export default function Step5Walls({
     }),
   );
 
+  // Said where the height is TYPED, not only up in the gable/wing block: a
+  // rep under a studio cover took "height" as the house side's (user,
+  // 2026-12-14). The walls stop at the roof's lowest edge; the rest is the
+  // gable or wings.
+  const heightNote =
+    configure.state.roofStyle === "under_existing"
+      ? "Height: floor to the existing roof's lowest edge over this wall. Anything above that is the gable or wings."
+      : undefined;
   const builderRoofStyle = canvasRoofStyle(
     configure.state.roofStyle,
     configure.state.includeGableWings,
@@ -140,9 +149,14 @@ export default function Step5Walls({
           was no way to switch it (was hidden here). */}
       {configure.state.roofStyle === "under_existing" && (
         <View style={stepStyles.fieldBlock}>
+          {/* WHICH HEIGHT IS WHICH (user, 2026-12-13): a rep under a studio
+              cover typed the wall height at the front, left this on "Walls
+              only", and got a box with nothing in the wings. Said here, where
+              both answers are given: the walls stop at the roof's LOWEST
+              edge, and anything between them and the roof is this. */}
           <FieldLabel
             label="Gable / Wing Area"
-            hint="Is there an existing gable/wing above to keep, or should new gable/wing panes be added up to the roof?"
+            hint="Each wall's height goes up to the existing roof's lowest edge (usually the front). If it's open between the walls and the roof above that, add a gable or wing to fill it."
           />
           <OptionGrid>
             {(
@@ -150,12 +164,12 @@ export default function Step5Walls({
                 {
                   value: false,
                   label: "Walls only",
-                  desc: "Keep the existing roof above the walls",
+                  desc: "Already closed in above the walls: keep what's there",
                 },
                 {
                   value: true,
                   label: "Add gable or wing",
-                  desc: "New glass or solid infill up to the roof",
+                  desc: "Open above the walls: new glass or solid up to the roof",
                 },
               ] as const
             ).map((opt) => (
@@ -191,6 +205,25 @@ export default function Step5Walls({
                 value={configure.state.underExistingShape ?? "studio"}
                 onChange={(k) => configure.setUnderExistingShape(k)}
               />
+              {/* How high the gable or wings go: the walls stay at their
+                  own height. Not required (the photo is cut to the traced
+                  roof either way); it sizes the drawing and the yard view. */}
+              <Text style={sub.label}>
+                {(configure.state.underExistingShape ?? "studio") === "gable"
+                  ? "Height at the gable's peak"
+                  : "Height at the top of the wings"}
+              </Text>
+              <Text style={sub.hint}>
+                {(configure.state.underExistingShape ?? "studio") === "gable"
+                  ? "Ground (or deck floor) to the roof's underside at its peak."
+                  : "Ground (or deck floor) to the roof's underside where it meets the house."}
+              </Text>
+              <FtInInput
+                style={stepStyles.textInput}
+                value={configure.state.mountHeight}
+                onChangeText={configure.setMountHeight}
+                placeholder="Optional"
+              />
             </View>
           )}
         </View>
@@ -200,6 +233,7 @@ export default function Step5Walls({
         <SidingColor.Provider value={sidingHex}>
         <ScreenRoomBuilder
           screenRoom={configure.state.screenRoom}
+          heightNote={heightNote}
           roofStyle={builderRoofStyle}
           mountHeight={configure.state.mountHeight}
           allOptions={allOptions}
@@ -236,6 +270,7 @@ export default function Step5Walls({
         <WallBuilder
           limitFlags={limitFlags}
           allowExisting={hasKeep && configure.state.roofStyle === "under_existing"}
+          heightNote={heightNote}
           roofStyle={builderRoofStyle}
           mountHeight={configure.state.mountHeight}
           walls={configure.state.walls}
@@ -320,5 +355,9 @@ const sub = StyleSheet.create({
     fontSize: FontSize.small,
     fontWeight: "600",
     color: Colors.text.primary,
+  },
+  hint: {
+    fontSize: FontSize.small,
+    color: Colors.text.secondary,
   },
 });

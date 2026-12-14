@@ -713,14 +713,14 @@ export default function CameraScreen() {
     /** The capture's `_ar` block when AR measured it (utils/arCapture). */
     ar?: unknown;
   } | null>(null);
-  // MEASURED WITH AR (user, 2026-12-11): the points AR placed are the room's
-  // real corners projected through the camera that took the photo. They are
-  // shown as measured and stay put until the rep taps "Adjust points": the
-  // owner dragged the top points to make the room taller, which only skewed
-  // the drawing on the photo, because every size (height included) comes
-  // from Configure. Moving a point after that drops the `_ar` block.
+  // MEASURED WITH AR: the points AR placed are the room's corners projected
+  // through the camera that took the photo. They move like any other points
+  // (user, 2026-12-13: "the points should also just always be used for the
+  // 3d preview and should be allowed to be changed"): AR's measurements are a
+  // guide, and the rep stays responsible for the sizes on Configure. The 3D
+  // view always builds from the points. Moving one drops the `_ar` block,
+  // whose pose no longer matches them.
   const [arMeta, setArMeta] = useState<unknown>(null);
-  const [arUnlocked, setArUnlocked] = useState(false);
   const arEdited = useRef(false);
 
   const params = useLocalSearchParams<{ draftId?: string }>();
@@ -1072,7 +1072,6 @@ export default function CameraScreen() {
     }
     setKeepRegions(savedCapture.keep.map((poly) => poly.map(place)));
     setArMeta(savedCapture.ar ?? null);
-    setArUnlocked(false);
     arEdited.current = false;
     setSavedCapture(null);
   }, [savedCapture, overlaySize, photoSize]);
@@ -1136,12 +1135,7 @@ export default function CameraScreen() {
   // standing there.
   const canKeep = isUnderExisting && readyToConfirm;
   const inKeepPhase = canKeep && keepDraft !== null;
-  const arLocked = !!arMeta && !arUnlocked && !watch;
-  const instructionMainLine = arLocked && readyToConfirm && !inKeepPhase
-    ? "Measured with AR. To change the room's size or height, change it on Configure."
-    : arMeta && readyToConfirm && !inKeepPhase && !inTracePhase
-    ? "Moving a point changes how the drawing sits on the photo, not the room's size."
-    : inKeepPhase
+  const instructionMainLine = inKeepPhase
     ? `Tap around the object to keep. ${keepDraft!.length} point${keepDraft!.length === 1 ? "" : "s"} added`
     : inTracePhase
     ? `Trace the existing roof edge. ${roofTrace.length} point${roofTrace.length === 1 ? "" : "s"} added`
@@ -1697,15 +1691,6 @@ export default function CameraScreen() {
                 }
               }
             }
-            // Measured with AR: the points hold until "Adjust points".
-            if (arLocked) {
-              if (points.some(near)) {
-                notice(
-                  "These points were measured with AR. To change the room's size or height, change it on Configure. To move them anyway, tap Adjust points.",
-                );
-              }
-              return;
-            }
             // A touch that lands ON a placed marker adjusts it, whatever phase
             // we are in. Checked FIRST so it always beats placing/tracing.
             if (!traceComplete) {
@@ -2009,16 +1994,6 @@ export default function CameraScreen() {
           </>
         ) : (
         <>
-        {arLocked && readyToConfirm ? (
-          <Pressable
-            style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
-            onPress={() => setArUnlocked(true)}
-            accessibilityRole="button"
-            accessibilityHint="Lets you move the points AR placed"
-          >
-            <Text style={styles.secondaryButtonText}>Adjust points</Text>
-          </Pressable>
-        ) : (
         <Pressable
           style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
           onPress={() => {
@@ -2045,7 +2020,6 @@ export default function CameraScreen() {
                   : "Retake"}
           </Text>
         </Pressable>
-        )}
         {inTracePhase ? (
           <Button
             label={

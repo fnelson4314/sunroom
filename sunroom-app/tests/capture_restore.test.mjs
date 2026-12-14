@@ -317,19 +317,18 @@ console.log("capture points: placed points drag immediately, adjusting never del
 
 console.log("roof edge: 3-wall under-existing traces the roofline like a 2-wall");
 
-// ── Measured with AR (user, 2026-12-11) ──────────────────────────────────────
+// ── Measured with AR (user, 2026-12-11, then 2026-12-13) ─────────────────────
 // Points AR placed are the room's corners projected through the photo's own
-// camera. The owner dragged the top points to make the room taller, which only
-// skewed the drawing: every size comes from Configure. So they are shown as
-// measured, hold until "Adjust points", and moving one drops the `_ar` block.
+// camera. They were held until "Adjust points"; the owner then asked for them
+// to move like any others: AR's sizes are a guide, the rep checks them on
+// Configure, and the 3D view always builds from the points. Moving one drops
+// the `_ar` block, whose pose no longer matches them.
 {
   const src = readFileSync(new URL("../app/camera.tsx", import.meta.url), "utf8");
   assert.ok(/ar: arFromWallCorners\(wc\)/.test(src), "a reopened AR capture knows it was measured");
-  assert.ok(/if \(arLocked\) \{[\s\S]{0,400}return;\s*\}/.test(src), "locked points neither move nor gain a point");
-  assert.ok(/onPress=\{\(\) => setArUnlocked\(true\)\}/.test(src), "Adjust points unlocks them on purpose");
+  assert.ok(!/arLocked|setArUnlocked|Adjust points|Measured with AR\. To change/.test(src), "no lock, no Adjust points, no AR warning");
   assert.ok(/arMeta && !arEdited\.current \? \{ _ar: arMeta \}/.test(src), "the _ar block stays only while the points are untouched");
-  assert.ok(/change it on Configure/.test(src), "the rep is told where sizes are changed");
   assert.ok(/arEdited\.current = true;\s*setRoofTrace/.test(src) && /if \(dragIndex === null\) return;\s*arEdited\.current = true;/.test(src), "a moved point or trace tap counts as an edit");
 }
 
-console.log("measured with AR: points hold until Adjust points, _ar kept while untouched");
+console.log("measured with AR: points move like any others, _ar kept while untouched");
