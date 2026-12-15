@@ -7247,38 +7247,48 @@
         // wrong/zero flat. (Assumes the gable/wing wall has no transom of its own,
         // which is the configurator's normal case.)
         {
-          const carrier =
+          // EVERY WALL THAT CARRIES THE SHAPE GETS THE SAME RULE (user,
+          // 2026-12-15: a studio with a transom on B, one wing a trapezoid and
+          // the other a triangle). A 3-wall studio has TWO wings, A in the
+          // bSpec slot and C in dSpec, and only the first was ever set here: C
+          // drew whatever the app sent (the deepest transom anywhere, whether
+          // any unit had one or not, and without the 2026-11-25 header, so its
+          // base sat ~5in off B's transom line). And a 3-wall gable has two
+          // STRAIGHT walls (A and C), either of which can carry the transom the
+          // gable's base follows. The rule itself is unchanged.
+          const carriers = (
             roofStyle === "gable"
-              ? gableOnFront
-                ? cSpec
-                : bSpec
+              ? [gableOnFront ? cSpec : bSpec]
               : roofStyle === "studio"
                 ? gableOnFront
-                  ? bSpec
-                  : cSpec
-                : null;
-          const straight =
+                  ? [bSpec, dSpec]
+                  : [cSpec]
+                : []
+          ).filter(Boolean);
+          const straights = (
             roofStyle === "gable"
               ? gableOnFront
-                ? bSpec
-                : cSpec
+                ? [bSpec, dSpec]
+                : [cSpec]
               : roofStyle === "studio"
-                ? gableOnFront
-                  ? cSpec
-                  : bSpec
-                : null;
-          if (carrier && straight) {
+                ? [gableOnFront ? cSpec : bSpec]
+                : []
+          ).filter(Boolean);
+          if (carriers.length && straights.length) {
             const DOOR_H_FT = 7; // matches WallBuilder's DOOR_HEIGHT_FT
-            // The GABLE WALL'S OWN panel types decide the shape — the SAME signal
-            // the 2D preview uses (`wallHasTransom` → `transomAbsorbs`), so 2D and
-            // 3D finally agree (user-confirmed rule). A unit is a transom unit by
-            // its PANEL TYPE (…_t / …_tk); do NOT test `transom_h_in`, which the
-            // global default populates even on non-transom units — reading it was
-            // the whole "carrier always looks like it has a transom" flip-flop.
-            const isTransomUnit = (u) => {
-              const pt = u.panel_type || "";
-              return pt.endsWith("_t") || pt.endsWith("_tk");
-            };
+            // The SAME list buildPanel draws a transom for. The suffix test
+            // this used (…_t / …_tk) missed `fixed_transom`, so a wall of
+            // those drew its transom band and still counted as having none
+            // (2026-12-15).
+            const isTransomUnit = (u) =>
+              [
+                "fixed_transom",
+                "fixed_tk",
+                "oper_tk",
+                "door_t",
+                "screen_t",
+                "screen_door_t",
+              ].includes(u.panel_type || "");
             // Deepest DRAWN transom height (ft) on a wall: typed max on its transom
             // units, else the renderer's 18% fallback (what buildPanel draws), else 0.
             const wallTransomFt = (wall) => {
@@ -7301,62 +7311,76 @@
                 (wallH - thinFw((wall.frame_width_in || 0) / 12) * 2 - HEAD_FT) * 0.18
               );
             };
-            // Rule (user-confirmed):
-            //   A. Gable wall HAS its own transom → flat 0 = TRIANGLE. Its units
+            // Rule (user-confirmed). SET IN STONE: see AGENTS.md "WING AND
+            // GABLE SHAPES". Never change one of these without the owner's
+            // say-so, and never in one place only.
+            //   0. Wall ≤7ft (configured) → TRIANGLE, transom or not.
+            //   A. Gable/wing wall HAS its own transom → flat 0 = TRIANGLE. Its units
             //      draw their transom band normally (same height as the other walls).
-            //   B. No gable transom, the STRAIGHT wall has one → PENTAGON, flat = that
-            //      transom height so the gable's glass-top lands on the transom sill
-            //      around the corner (no unit transom on the gable wall to double).
+            //   B. No gable transom, the STRAIGHT wall has one → PENTAGON (a gable) /
+            //      RIGHT TRAPEZOID (a wing), flat = that transom height so the
+            //      glass-top lands on the transom sill around the corner (no unit
+            //      transom on the gable wall to double).
             //   C. No transom anywhere → PENTAGON from excess wall height above a 7ft
             //      door line (mirrors the 2D's `excessFt`).
-            let flatFt, why;
             // SCREEN ROOMS (2_inch) use a simpler rule than glass (user 2026-08-12):
             // a pentagon flat appears ONLY when the REFERENCE wall has a transom,
             // and the flat = that transom's specified height (NO +fw, NO excess-
-            // height fallback, NO ≤7ft special-case). Reference = `straight`: for a
-            // GABLE that's the straight side wall ("the other walls"); for a WING
-            // `straight` is always the B wall. Glass rooms fall through to the
-            // unchanged A/B/C chain below.
+            // height fallback, NO ≤7ft special-case). Reference = the straight
+            // wall(s). Glass rooms take the A/B/C chain.
             const isScreenSpec = (s) =>
               ((s && s.units) || []).some((u) =>
                 (u.panel_type || "").startsWith("screen"),
               );
-            if (isScreenSpec(carrier) || isScreenSpec(straight)) {
-              // A screen DOOR's transom (screen_door_t) is only the leftover
-              // above the 7ft door, not the room transom, so it must not raise
-              // the wing/gable (user, 2026-10-28: an 8ft B wall with a door
-              // made a studio wing a trapezoid with the room transom off).
-              const refT = wallTransomFt({
-                ...straight,
-                units: (straight.units || []).filter(
-                  (u) => !(u.panel_type || "").startsWith("screen_door"),
-                ),
-              });
-              flatFt = refT > 0 ? refT + HEAD_FT : 0; // its transom hangs under the header
-              why =
-                refT > 0
-                  ? "screen: reference-wall transom → pentagon (flat = transom h)"
-                  : "screen: no reference-wall transom → triangle";
-            } else if (configuredWallH <= DOOR_H_FT) {
-              // A 7ft-or-shorter wall is ALWAYS a plain triangle, transom or not:
-              // there's no excess height above a 7ft door line to grow a flat into.
-              // The 2D enforces this (its excessFt = max(0, wallH-7) = 0 → triangle).
-              // MUST use the CONFIGURED height, not the PnP-fitted `wallH` — the fit
-              // drifts a few inches above 7 and was spuriously firing the excess-
-              // pentagon on a configured-7ft no-transom wall (user report). This is
-              // the FIRST check, so it changes NOTHING for any >7ft config — no
-              // regression to the triangle / borrow-pentagon / excess cases below.
-              flatFt = 0;
-              why = "wall ≤7ft → always triangle";
-            } else if (carrier.units && carrier.units.some(isTransomUnit)) {
-              // Gable/wing wall has its OWN transom → that transom IS its top-of-
-              // glass header, so draw a plain TRIANGLE on it (flat 0). Reverted the
-              // wallH−7−transom flat + the straight-wall solid band (user request).
-              flatFt = 0;
-              why = "gable wall has its own transom → triangle";
-            } else {
-              const otherT = wallTransomFt(straight);
-              if (otherT > 0) {
+            const screenRoom = [...carriers, ...straights].some(isScreenSpec);
+            // The straight wall whose transom the base follows: the deepest one
+            // drawn (in a 3-wall gable, A or C, whichever has it).
+            let ref = null,
+              otherT = 0;
+            for (const s of straights) {
+              const t = screenRoom
+                ? // A screen DOOR's transom (screen_door_t) is only the leftover
+                  // above the 7ft door, not the room transom, so it must not
+                  // raise the wing/gable (user, 2026-10-28: an 8ft B wall with a
+                  // door made a studio wing a trapezoid with the room transom off).
+                  wallTransomFt({
+                    ...s,
+                    units: (s.units || []).filter(
+                      (u) => !(u.panel_type || "").startsWith("screen_door"),
+                    ),
+                  })
+                : wallTransomFt(s);
+              if (t > otherT) {
+                otherT = t;
+                ref = s;
+              }
+            }
+            for (const carrier of carriers) {
+              let flatFt, why;
+              if (screenRoom) {
+                flatFt = otherT > 0 ? otherT + HEAD_FT : 0; // its transom hangs under the header
+                why =
+                  otherT > 0
+                    ? "screen: reference-wall transom → pentagon (flat = transom h)"
+                    : "screen: no reference-wall transom → triangle";
+              } else if (configuredWallH <= DOOR_H_FT) {
+                // A 7ft-or-shorter wall is ALWAYS a plain triangle, transom or not:
+                // there's no excess height above a 7ft door line to grow a flat into.
+                // The 2D enforces this (its excessFt = max(0, wallH-7) = 0 → triangle).
+                // MUST use the CONFIGURED height, not the PnP-fitted `wallH` — the fit
+                // drifts a few inches above 7 and was spuriously firing the excess-
+                // pentagon on a configured-7ft no-transom wall (user report). This is
+                // the FIRST check, so it changes NOTHING for any >7ft config — no
+                // regression to the triangle / borrow-pentagon / excess cases below.
+                flatFt = 0;
+                why = "wall ≤7ft → always triangle";
+              } else if (carrier.units && carrier.units.some(isTransomUnit)) {
+                // Gable/wing wall has its OWN transom → that transom IS its top-of-
+                // glass header, so draw a plain TRIANGLE on it (flat 0). Reverted the
+                // wallH−7−transom flat + the straight-wall solid band (user request).
+                flatFt = 0;
+                why = "gable wall has its own transom → triangle";
+              } else if (otherT > 0) {
                 // Land the two header bands on ONE axis around the corner. They
                 // are different members drawn by different code:
                 //   straight wall — buildPanel's transom sill rail, centred at
@@ -7371,21 +7395,21 @@
                 // screen system the two widths are equal so it never showed).
                 // Range over the real wall systems: 4" -> +1in, 6" -> +0in. Never
                 // negative, so a pentagon can never collapse into a triangle here.
-                const structFwFt = (straight.frame_width_in || 0) / 12;
+                const structFwFt = (ref.frame_width_in || 0) / 12;
                 const fwFt = thinFw(structFwFt);
                 flatFt = otherT + 1.5 * fwFt - structFwFt / 2 + HEAD_FT;
                 why =
-                  "no gable transom → pentagon on straight-wall transom " +
+                  `no gable transom → pentagon on wall ${ref.wall_id}'s transom ` +
                   `(flat = transom + ${((1.5 * fwFt - structFwFt / 2) * 12).toFixed(1)}in rail offset)`;
               } else {
                 flatFt = Math.max(0, wallH - DOOR_H_FT);
                 why = "no transom anywhere → pentagon from excess height";
               }
+              carrier.gable_flat_in = flatFt * 12;
+              console.log(
+                `[scene] header-align: carrier=${carrier.wall_id} → flat=${carrier.gable_flat_in.toFixed(1)}in (${why})`,
+              );
             }
-            carrier.gable_flat_in = flatFt * 12;
-            console.log(
-              `[scene] header-align: carrier=${carrier.wall_id} → flat=${carrier.gable_flat_in.toFixed(1)}in (${why})`,
-            );
           }
         }
 

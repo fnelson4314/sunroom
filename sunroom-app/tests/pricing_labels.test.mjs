@@ -257,6 +257,8 @@ const lifted = [
   "inToCeilFt",
   "isScreenRoomLine",
   "railOnWall",
+  "NO_TRANSOM_MAX_IN",
+  "transomAllowed",
   "sidingSqFt",
   "gablePaneCount",
   "GABLE_PANE_MAX",

@@ -13,7 +13,7 @@ has(/: panelH \* 0\.22;/, "the kneewall fallback reads the same height as buildP
 has(/topRailW = \(roofStyle === "under_existing" \? fw : structFw\) \+ head - wingDrop;/, "drawn as frame");
 has(/\* 2 - HEAD_FT\) \* 0\.18/, "the fallback transom is measured off the shorter panel");
 has(/structFwFt \/ 2 \+ HEAD_FT;/, "glass: the pentagon base follows the transom rail");
-has(/refT > 0 \? refT \+ HEAD_FT : 0;/, "screen: the same");
+has(/otherT > 0 \? otherT \+ HEAD_FT : 0;/, "screen: the same");
 has(/lowY = drop > 0 \? wallH - drop : wallH \+ lift;/, "the lowered wing still comes to a point: a triangle, never a trapezoid");
 has(/baseY = wallH - flatH - drop;/, "its base is that same line");
 has(/unitH - wingDrop - topRailW/, "and the rail sits under it");

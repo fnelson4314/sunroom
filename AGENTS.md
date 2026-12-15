@@ -61,6 +61,107 @@ the config dotfolders. AGENTS.md, `.agents/` (Codex copies of the skills),
 runs Codex here, and AGENTS.md was a stale copy of this file. Run `git status` before finishing: an
 unexpected new file anywhere is either moved to its home or deleted.
 
+**WING AND GABLE SHAPES ARE SET IN STONE. DO NOT CHANGE THEM** (user,
+2026-12-15: "all those rules should be set in stone ... We shouldn't be
+adding any new rules ... make this clear rule not to touch these unless
+absolutely necessary"). The owner confirmed every case below from pictures of
+the wall visualizer, the 3D view, the photo composite and the yard view.
+Standing rule, the same weight as the deploy and file-placement rules.
+
+Which wall carries the shape: a GABLE on B; a STUDIO's wings on A and C, EACH
+of them (a 3-wall studio has two wings, and both follow the rule). The other
+walls are the "straight" walls: A and C beside a gable, B under the wings.
+
+Glass, under a NEW studio or gable roof, for every wall that carries the shape:
+
+| # | When | Shape |
+| --- | --- | --- |
+| 0 | the room is 7 ft or less (the configured wall height) | triangle, always (and a 7 ft room has no transom at all, below) |
+| A | it has a transom of its own (`fixed_transom`, `fixed_tk`, `oper_tk`, `door_t`) | triangle |
+| B | otherwise a straight wall has a transom | right trapezoid (wing) / pentagon (gable): the flat base lands on that transom's sill, so the frame runs level around the corner |
+| C | no transom anywhere | right trapezoid / pentagon: the flat base is the wall's height above a 7 ft door line |
+
+Screen rooms: the room transom on = right trapezoid / pentagon whose base is
+the room transom; off = triangle. A 7 ft screen room cannot have the room
+transom, so it is always triangles. A screen door's own transom
+(`screen_door_t`, the leftover over a 7 ft door) never counts. Under an
+EXISTING roof the walls stop at the roof's edge and none of this applies.
+
+**NO TRANSOM ON A 7 FT ROOM** (user, 2026-12-15: "any rooms that are 7 foot
+tall, no units should be allowed to have transoms"). A wall of 7 ft (84 in)
+or less takes no transom unit, glass or screen. One rule,
+`NO_TRANSOM_MAX_IN` / `transomAllowed` in `sunroom-app/hooks/useConfigureState.ts`:
+- typing the height (`setWallDimension` → `settleTransoms`) takes them off:
+  each transom unit becomes the same unit without one (`WITHOUT_TRANSOM`:
+  door + transom → door, T & K → kneewall), its transom height and solid
+  transom go, the wall's Transom Glass add-on goes, and the screen room's
+  transom box turns off (`settleScreenTransom`; `screenTransomAllowed`: every
+  wall with a height is 7 ft or less). They are HELD on the wall
+  (`heldTransoms`, `transom.held`), not deleted, because the feet/inches box
+  sends every keystroke: 7'6" passes through 7'0" and 10 ft through 1 ft.
+  Back over 7 ft they return, unless a unit was changed in between (then
+  they stay off) or the rep set the screen box themselves;
+- the unit picker (`WallBuilder` `PanelPickerModal`, `transomOk`) does not
+  offer transom units on that wall, and `setWallPanelType` refuses them;
+  the screen room shows "No transom on a 7 ft room" instead of its box, and
+  `setScreenTransom` refuses it;
+- a design saved at 7 ft with transoms opens without them (`hydrateFromDraft`);
+- the price never charges Transom Glass or a solid transom on that wall
+  (`wallAddOnLines`, `sidingSqFt`), whatever is stored;
+- the yard view draws none (`arDesignFrom`, inlined).
+A height not typed yet allows them. Under an existing roof each wall has its
+own height, so the rule is per wall; the screen room's one transom stays
+while any wall is over 7 ft. Guard: `sunroom-app/tests/no_transom_7ft.test.mjs`.
+
+Where the shape rule lives. All of them must agree; change them together or
+not at all:
+
+- **Wall visualizer (the baseline)**: `sunroom-app/components/configure/WallBuilder.tsx`
+  `gableHeightsPx` (glass), `ScreenRoomBuilder.tsx` / `screenGableFlatIn`
+  (screen). It draws the same SHAPE in every case; its flat base is
+  schematic (wall − 7 ft), not the transom line.
+- **3D view and the photo composite**: ONE code path,
+  `sunroom-backend/sunroom-3d/scene.html`, the `header-align` block (the
+  viewer's `/scene` and the composite's `/render` both run it). The flat
+  includes the 2026-11-25 header (`HEAD_FT`) and the rail offset, so the base
+  sits exactly on the straight wall's transom sill.
+- **Yard view (AR)**: `sunroom-app/utils/arCapture.ts` `arDesignFrom`, the
+  "WING AND GABLE SHAPES" block (glass) and the screen block above it.
+  Inlined there because that file imports nothing.
+
+Guards (run them before and after touching any of the above):
+`sunroom-backend/sunroom-3d/tests/test_wing_shape_rule.js` (19 cases, both
+wings, glass and screen; reads the renderer's own `header-align` log),
+`test_header_align.js`, `test_screen_door_wing.js`,
+`sunroom-app/tests/ar_capture.test.mjs` (the same cases in the yard view) and
+`sunroom-app/tests/no_transom_7ft.test.mjs`.
+Pictures of every case: build them as on 2026-12-15 (wall visualizer from the
+web build, 3D view from `scene.html` in viewer mode, the composite from a
+local renderer's `/render` on a stand-in photo, the yard view from
+`sunroom-app/scripts/ar-design-preview.mjs`) and show the owner BEFORE
+shipping a change.
+
+**For an agent: do not change these rules, their order, the 7 ft threshold or
+which wall carries the shape** unless the owner explicitly asks for that exact
+change. A view that draws a case differently from the table is a BUG IN THAT
+VIEW: fix the view to match the table, never the table to match a view. If a
+case looks wrong, render it and ask; do not "improve" the rule.
+
+What broke it (2026-12-15, reported as "the wings stay triangle shaped" with a
+screenshot of one triangle and one trapezoid):
+- Only wall A's wing (the `bSpec` slot) went through `header-align`. Wall
+  C's (`dSpec`) drew whatever the app sent as `gableFlatIn`: the default
+  transom height, whether or not any unit had a transom. So a 3-wall studio
+  could show one wing a trapezoid and the other a triangle, and after the
+  2026-11-25 header, C's base sat about 5 in off B's transom line (the frames
+  that did not line up).
+- A 3-wall gable only looked at wall A for the transom, not C.
+- The renderer's suffix test (`_t` / `_tk`) missed `fixed_transom`, which the
+  wall visualizer counts as a transom.
+- The yard view had no glass rule at all: every wing and gable was a triangle.
+The shape rule itself did not change. The fix made every view and every
+carrying wall follow it.
+
 **PRODUCTION AND DEVELOPMENT SHARE ONE SUPABASE PROJECT, AND THAT IS NOW A
 DECISION RATHER THAN A DEFERRAL** (user, 2026-09-20: "i dont care about the dev
 prod split ... we like having the test sessions to look back on and we can just

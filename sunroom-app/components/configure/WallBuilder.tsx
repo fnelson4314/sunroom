@@ -47,6 +47,7 @@ import {
   BLOCKER_ANCHORS,
   evenUnitsWall,
   swapWallUnits,
+  transomAllowed,
 } from "@/hooks/useConfigureState";
 import { usePhoneCanvasBox } from "@/hooks/useIsPhone";
 import React, { useEffect, useRef, useState } from "react";
@@ -1032,8 +1033,11 @@ function PanelPickerModal({
   onUnitKneewallHeightChange,
   onClose,
   allowExisting = false,
+  transomOk = true,
 }: {
   allowExisting?: boolean;
+  /** False on a wall of 7 ft or less: no transom unit is offered there. */
+  transomOk?: boolean;
   visible: boolean;
   wallId: string;
   unitIndex: number;
@@ -1225,14 +1229,21 @@ function PanelPickerModal({
             </View>
           )}
           <Text style={styles.gridTitle}>Panel Type</Text>
+          {!transomOk && (
+            <Text style={styles.sectionHint}>
+              No transom on a 7 ft wall.
+            </Text>
+          )}
           <View style={styles.modalGrid}>
             {PANEL_TYPES.filter(
               // A unit already set to Existing keeps its option, so the rep
               // can always see and change what it is.
               (pt) =>
-                pt.id !== "existing" ||
-                allowExisting ||
-                currentPanelTypeId === "existing",
+                (pt.id !== "existing" ||
+                  allowExisting ||
+                  currentPanelTypeId === "existing") &&
+                // 7 ft rooms have no transom (NO_TRANSOM_MAX_IN).
+                (transomOk || !pt.sections.includes("transom")),
             ).map((pt) => {
               const isSelected = pt.id === currentPanelTypeId;
               const flexes = getSectionFlexes(pt.sections);
@@ -3023,6 +3034,7 @@ export default function WallBuilder({
           currentDoorStyle={currentModalDoorStyle}
           currentUnitTransomHeight={currentModalTransomHeight}
           currentUnitKneewallHeight={currentModalKneewallHeight}
+          transomOk={transomAllowed(activeWall.heightIn)}
           defaultTransomHeightIn={defaultTransomHeightIn}
           defaultKneewallHeightIn={defaultKneewallHeightIn}
           frameWidth={frameWidth}

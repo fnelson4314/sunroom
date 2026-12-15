@@ -382,7 +382,7 @@ export default function ConfigureScreen() {
     }
     for (const w of sizes.walls) {
       configure.setWallDimension(w.id, "widthIn", w.widthIn);
-      configure.setWallDimension(w.id, "heightIn", w.heightIn);
+      configure.setWallDimension(w.id, "heightIn", w.heightIn, allOptions);
     }
     // Wall height and mount height are told apart in AR (user, 2026-12-13):
     // the walls are H, the roof at the house (or a gable's peak) is mount.

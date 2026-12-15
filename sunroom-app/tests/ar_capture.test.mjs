@@ -884,4 +884,69 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
     "the photo's height is the traced eave whenever there is a trace");
 }
 
-console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js (flat, corner, nook, under an existing roof), sizes reach Configure");
+// ── WING AND GABLE SHAPES (AGENTS.md "WING AND GABLE SHAPES", set in stone) ──
+// The yard view's glass rule is scene.html's header-align, wall by wall: a
+// 7 ft wall or one with its own transom is a triangle (flat 0); otherwise the
+// shape comes down to a straight wall's transom sill, or with no transom
+// anywhere, to the 7 ft door line. Before 2026-12-15 every glass wing and
+// gable in the yard was a triangle. sunroom-3d/tests/test_wing_shape_rule.js
+// pins the same cases in the renderer.
+{
+  const K = ["oper_kneewall", "oper_kneewall"], T = ["oper_tk", "oper_tk"], DT = ["door_t", "oper_tk"], D = ["door", "oper_kneewall"];
+  const room = (roofStyle, hIn, walls, combo = null) => ({
+    roofStyle, roofOnlySubStyle: null, numberOfWalls: Object.keys(walls).length, wallCombo: combo, wallColor: "white",
+    defaultKneewallHeightIn: "", defaultTransomHeightIn: "12", mountHeight: String(hIn + 40),
+    roofOnlyWidthIn: "", roofOnlyDepthIn: "", roofOnlyWallHeightIn: "", selectedProductLine: { wall_system: "4_inch" },
+    walls: Object.entries(walls).map(([id, pt]) => ({ id, widthIn: id === "B" ? "192" : "144", heightIn: String(hIn), units: pt.length, panelTypes: pt,
+      gableGlass: (roofStyle === "gable" ? id === "B" : id !== "B") ? { glassType: "g1" } : null })),
+  });
+  const flats = (src) => Object.fromEntries(A.arDesignFrom(src).walls.map((w) => [w.id, Math.round((w.flatFt ?? 0) * 12)]));
+  const cases = [
+    ["studio 7 ft, transom on B: triangles", room("studio", 84, { A: K, B: DT, C: K }), { A: 0, B: 0, C: 0 }],
+    ["studio 8 ft, transom on B: both wings on its sill", room("studio", 96, { A: K, B: DT, C: K }), { A: 12, B: 0, C: 12 }],
+    ["studio 10 ft, transom on B", room("studio", 120, { A: K, B: DT, C: K }), { A: 12, B: 0, C: 12 }],
+    ["studio 8 ft, fixed transom units on B", room("studio", 96, { A: K, B: ["fixed_transom", "fixed_transom"], C: K }), { A: 12, B: 0, C: 12 }],
+    ["studio 8 ft, A has its own transom", room("studio", 96, { A: T, B: DT, C: K }), { A: 0, B: 0, C: 12 }],
+    ["studio 7 ft, no transom", room("studio", 84, { A: K, B: D, C: K }), { A: 0, B: 0, C: 0 }],
+    ["studio 8 ft, no transom: the foot over 7", room("studio", 96, { A: K, B: D, C: K }), { A: 12, B: 0, C: 12 }],
+    ["gable 7 ft, transom on A and C: triangle", room("gable", 84, { A: T, B: K, C: T }), { A: 0, B: 0, C: 0 }],
+    ["gable 8 ft, transom on A and C: pentagon", room("gable", 96, { A: T, B: K, C: T }), { A: 0, B: 12, C: 0 }],
+    ["gable 8 ft, transom on C only", room("gable", 96, { A: K, B: K, C: T }), { A: 0, B: 12, C: 0 }],
+    ["gable 8 ft, B has its own transom", room("gable", 96, { A: T, B: T, C: T }), { A: 0, B: 0, C: 0 }],
+    ["gable 10 ft, no transom: the 3 ft over 7", room("gable", 120, { A: K, B: D, C: K }), { A: 0, B: 36, C: 0 }],
+    ["2 walls AB studio 8 ft, transom on B", room("studio", 96, { A: K, B: DT }, "AB"), { A: 12, B: 0 }],
+    ["2 walls BC gable 8 ft, transom on C", room("gable", 96, { B: K, C: T }, "BC"), { B: 12, C: 0 }],
+  ];
+  for (const [why, src, want] of cases) assert.deepEqual(flats(src), want, why);
+  // Under an existing roof the walls stop at the roof's edge: no flat base.
+  assert.deepEqual(flats({ ...room("studio", 96, { A: K, B: DT, C: K }), roofStyle: "under_existing" }), { A: 0, B: 0, C: 0 }, "under an existing roof");
+  // And it is drawn: the wing's glass runs below the eave, down to B's transom sill.
+  const src = room("studio", 96, { A: K, B: DT, C: K });
+  const d = A.arDesignFrom(src);
+  const r = { kind: "flat", ends: [[0, 0, 0], [d.W * FT, 0, 0]], out: [0, 0, 1], W: d.W, D: d.D, H: d.H, slide: 0 };
+  // Wall A's wing: every fill in its plane (x = 0) that rises above the eave.
+  // Its lowest point is its base.
+  const base = (shapes) => Math.min(...shapes.filter((s) => s.kind === "fill" && s.points.every((p) => Math.abs(p[0]) < 0.05) && s.points.some((p) => p[1] > d.H * FT + 0.05)).flatMap((s) => s.points.map((p) => p[1])));
+  const wing = base(A.designShapes(r, d));
+  const triangle = base(A.designShapes(r, { ...d, walls: d.walls.map((w) => ({ ...w, flatFt: 0 })) }));
+  assert.ok(Math.abs(wing - (d.H - 1) * FT) < 0.05, `the wing's glass comes down to B's transom sill (${(wing / FT).toFixed(2)} ft)`);
+  assert.ok(triangle > (d.H - 0.2) * FT, `a triangle starts at the eave (${(triangle / FT).toFixed(2)} ft)`);
+  // NO TRANSOM ON A 7 FT ROOM (user, 2026-12-15; useConfigureState
+  // NO_TRANSOM_MAX_IN). Configure takes them off; the yard view also draws
+  // none from a design saved at 7 ft before the rule.
+  const transoms = (src) => A.arDesignFrom(src).walls.flatMap((w) => w.units.map((u) => u.transomFt));
+  assert.deepEqual(transoms(room("studio", 84, { A: T, B: DT, C: T })), [0, 0, 0, 0, 0, 0], "7 ft glass room: no transom drawn");
+  assert.ok(transoms(room("studio", 96, { A: T, B: DT, C: T })).every((t) => t > 0), "8 ft: the transoms are drawn");
+  const scr = (hIn) => ({
+    ...room("studio", hIn, { A: K, B: K, C: K }), selectedProductLine: { wall_system: "2_inch" },
+    screenRoom: {
+      walls: ["A", "B", "C"].map((id) => ({ id, widthIn: "144", heightIn: String(hIn), unitWidths: [], unitTypes: ["screen", "screen"], gableGlass: id !== "B" ? { glassType: "screen" } : null })),
+      kneewall: { enabled: false, heightIn: "" }, transom: { enabled: true, heightIn: "12" },
+    },
+  });
+  const scr7 = A.arDesignFrom(scr(84));
+  assert.ok(scr7.walls.every((w) => !w.flatFt && w.units.every((u) => !u.transomFt)), "7 ft screen room: no transom band, wings are triangles");
+  assert.ok(A.arDesignFrom(scr(96)).walls.some((w) => w.flatFt > 0), "8 ft screen room: the transom is the wings' flat base");
+}
+
+console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js (flat, corner, nook, under an existing roof), sizes reach Configure, wing and gable shapes follow the rule, no transom on a 7 ft room");

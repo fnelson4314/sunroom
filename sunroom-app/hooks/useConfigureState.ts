@@ -384,6 +384,8 @@ export function wallAddOnLines(
       if (gableIds.has(optionId) || sidingId === optionId) return;
       const option = allOptions.find((o) => o.id === optionId);
       if (!option) return;
+      // No transom on a 7 ft wall (NO_TRANSOM_MAX_IN), whatever is stored.
+      if (/transom glass/i.test(option.name) && !transomAllowed(wall.heightIn)) return;
       const isArea =
         option.name.toLowerCase().includes("transom glass") ||
         option.name.toLowerCase().includes("kneewall glass");
@@ -639,7 +641,11 @@ export function sidingSqFt(state: ConfigureState): number {
             wall.unitKneewallHeights[i] || state.defaultKneewallHeightIn,
           ) || 0,
         );
-      if (clad(state.solidStyles?.transom) && mat.transom === "solid")
+      if (
+        clad(state.solidStyles?.transom) &&
+        mat.transom === "solid" &&
+        transomAllowed(wall.heightIn)
+      )
         sqft += area(
           w,
           parseFloat(
@@ -916,6 +922,142 @@ export function screenDoorCharges(walls: { unitTypes: ScreenUnitType[] }[]) {
 // Screen doors are a fixed 7ft — matches DOOR_MAX_IN in ScreenRoomBuilder.tsx
 export const DOOR_MAX_IN = 84;
 
+/**
+ * NO TRANSOM ON A 7 FT ROOM (user, 2026-12-15: "any rooms that are 7 foot
+ * tall, no units should be allowed to have transoms"). A wall 7 ft or shorter
+ * takes no transom unit, glass or screen, so its gable or wings are always
+ * triangles (AGENTS.md "WING AND GABLE SHAPES"). A height not typed yet
+ * allows them; typing 7 ft takes them off and holds them (`settleTransoms`),
+ * the picker stops offering them, and the quote stops charging Transom Glass.
+ */
+export const NO_TRANSOM_MAX_IN = 84;
+export const transomAllowed = (heightIn: string | undefined): boolean => {
+  const h = parseFloat(heightIn ?? "") || 0;
+  return !(h > 0 && h <= NO_TRANSOM_MAX_IN);
+};
+/** The same unit with its transom taken off. */
+export const WITHOUT_TRANSOM: Record<string, string> = {
+  fixed_transom: "fixed_glass",
+  fixed_tk: "fixed_kneewall",
+  oper_tk: "oper_kneewall",
+  door_t: "door",
+};
+/**
+ * What a wall had before 7 ft took its transoms off. The height box sends
+ * every keystroke (feet AND inches), so 7'6" passes through 7'0" and 10 ft
+ * through 1 ft: dropping them for good there would lose them to typing.
+ * Held, they come back when the height goes over 7 ft again, as long as the
+ * units are still the ones they were taken off (any unit edit in between
+ * and they stay off).
+ */
+export type HeldTransoms = {
+  panelTypes: string[];
+  unitTransomHeights: string[];
+  transoms: ("glass" | "solid")[];
+  /** The wall's Transom Glass add-on entries, put back with them. */
+  addOns: Record<string, string>;
+};
+/** A glass wall with no transom left, if it is 7 ft or less; else the same wall. */
+export function withoutTransoms<W extends WallSelection>(w: W): W {
+  if (transomAllowed(w.heightIn)) return w;
+  // `?? []`: an old draft's wall can lack any of these, and a throw here
+  // would fail the whole draft load.
+  const types = w.panelTypes ?? [];
+  const heights = w.unitTransomHeights ?? [];
+  const mats = w.unitMaterials ?? [];
+  const hasAny =
+    types.some((pt) => pt in WITHOUT_TRANSOM) ||
+    heights.some((h) => !!h) ||
+    mats.some((m) => m?.transom === "solid");
+  if (!hasAny) return w;
+  return {
+    ...w,
+    panelTypes: types.map((pt) => WITHOUT_TRANSOM[pt] ?? pt),
+    unitTransomHeights: heights.map(() => ""),
+    // A solid transom is billed as siding by the unit's material alone.
+    unitMaterials: mats.map((m) => (m ? { ...m, transom: "glass" as const } : m)),
+    heldTransoms: {
+      panelTypes: types,
+      unitTransomHeights: heights,
+      transoms: mats.map((m) => m?.transom ?? "glass"),
+      addOns: {},
+    },
+  };
+}
+const transomGlassIds = (allOptions: Option[]) =>
+  allOptions.filter((o) => /transom glass/i.test(o.name)).map((o) => o.id);
+/**
+ * A wall brought to its height's transom rule, with its add-ons: at 7 ft or
+ * less its transoms (and Transom Glass) are taken off and held; over 7 ft
+ * the held ones come back if the units are unchanged. Every height change
+ * and every draft load goes through here.
+ */
+export function settleTransoms<W extends WallSelection>(
+  w: W,
+  addOns: Record<string, Record<string, string>>,
+  allOptions: Option[],
+): { wall: W; addOns: Record<string, Record<string, string>> } {
+  const mine = addOns[w.id] ?? {};
+  if (!transomAllowed(w.heightIn)) {
+    const wall = withoutTransoms(w);
+    const ids = transomGlassIds(allOptions).filter((id) => id in mine);
+    if (!ids.length) return { wall, addOns };
+    const kept = { ...mine };
+    const dropped: Record<string, string> = {};
+    ids.forEach((id) => {
+      dropped[id] = mine[id];
+      delete kept[id];
+    });
+    const held = wall.heldTransoms
+      ? { ...wall.heldTransoms, addOns: { ...wall.heldTransoms.addOns, ...dropped } }
+      : wall.heldTransoms;
+    return { wall: { ...wall, heldTransoms: held }, addOns: { ...addOns, [w.id]: kept } };
+  }
+  const held = w.heldTransoms;
+  if (!held) return { wall: w, addOns };
+  const types = w.panelTypes ?? [];
+  const same =
+    held.panelTypes.length === types.length &&
+    held.panelTypes.every((pt, i) => (WITHOUT_TRANSOM[pt] ?? pt) === types[i]);
+  if (!same) return { wall: { ...w, heldTransoms: null }, addOns };
+  return {
+    wall: {
+      ...w,
+      panelTypes: held.panelTypes,
+      unitTransomHeights: (w.unitTransomHeights ?? []).map(
+        (h, i) => h || held.unitTransomHeights[i] || "",
+      ),
+      unitMaterials: (w.unitMaterials ?? []).map((m, i) =>
+        m ? { ...m, transom: held.transoms[i] ?? m.transom } : m,
+      ),
+      heldTransoms: null,
+    },
+    addOns: Object.keys(held.addOns).length
+      ? { ...addOns, [w.id]: { ...mine, ...held.addOns } }
+      : addOns,
+  };
+}
+/**
+ * A screen room has ONE room-wide transom, so it goes when the room is 7 ft:
+ * every wall with a height is 7 ft or less. Under a new roof the walls share
+ * one height, so that is exactly the room's height.
+ */
+export function screenTransomAllowed(walls: { heightIn: string }[]): boolean {
+  const hs = walls.map((w) => parseFloat(w.heightIn) || 0).filter((h) => h > 0);
+  return !hs.length || hs.some((h) => h > NO_TRANSOM_MAX_IN);
+}
+/** The screen room's transom for its walls' heights: off (and held) at 7 ft. */
+export function settleScreenTransom(
+  transom: ScreenRoomConfig["transom"] | undefined,
+  walls: { heightIn: string }[],
+): ScreenRoomConfig["transom"] | undefined {
+  if (!transom) return transom;
+  const ok = screenTransomAllowed(walls);
+  if (!ok && transom.enabled) return { ...transom, enabled: false, held: true };
+  if (ok && transom.held) return { ...transom, enabled: true, held: false };
+  return transom;
+}
+
 export type ScreenWallSelection = {
   id: "A" | "B" | "C";
   widthIn: string;
@@ -945,7 +1087,9 @@ export type ScreenRoomConfig = {
   // gable/wing it's the usual band inside the unit cells; on the gable/wing wall
   // that height is eaten out of the TOP of the wall and becomes the flat base of
   // the gable/wing shape instead — see screenGableFlatIn.
-  transom: { enabled: boolean; heightIn: string };
+  // `held`: turned off by a 7 ft room, not by the rep (settleScreenTransom),
+  // so it comes back on if the room goes over 7 ft again.
+  transom: { enabled: boolean; heightIn: string; held?: boolean };
   // The rail between the units and a SCREEN gable/wing above them, room-wide
   // (user, 2026-10-28). false = no rail: each bay's screen runs straight up
   // into the gable/wing as one opening. Absent (every older draft) = the rail.
@@ -994,6 +1138,8 @@ export type WallSelection = {
   /** Per-unit: which side a hinged door's hardware is on (unitHinged). */
   unitHandleSides?: HandleSide[];
   splitTransom: boolean;
+  /** Transoms a 7 ft height took off, held until it goes back over (settleTransoms). */
+  heldTransoms?: HeldTransoms | null;
   splitKneewall: boolean;
   solidPanelMaterial: SolidMaterial;
   unitWidths: string[];
@@ -2266,22 +2412,39 @@ export function useConfigureState() {
   // switch to a studio with B at 7 ft, and the side walls standing a foot
   // over the front wall drew the wing as a trapezoid. Under an existing roof
   // the walls stop at a traced line and keep their own heights.
+  //
+  // A height of 7 ft or less takes every transom off (NO_TRANSOM_MAX_IN):
+  // the glass walls' transom units and the screen room's transom, held so a
+  // keystroke on the way to 7'6" does not lose them (settleTransoms). Pass
+  // the options so the wall's Transom Glass add-on goes and comes back with
+  // them; wallAddOnLines drops it at pricing time either way.
   const setWallDimension = (
     wallId: "A" | "B" | "C",
     field: "widthIn" | "heightIn",
     value: string,
+    allOptions: Option[] = [],
   ) =>
     setState((prev) => {
       const hit = (id: string) =>
         id === wallId || (field === "heightIn" && sharesPlateHeight(prev.roofStyle));
+      let wallAddOns = prev.wallAddOns;
+      const walls = prev.walls.map((w) => {
+        if (!hit(w.id)) return w;
+        const settled = settleTransoms(applyGlassDim(w, field, value), wallAddOns, allOptions);
+        wallAddOns = settled.addOns;
+        return settled.wall;
+      });
+      const screenWalls = prev.screenRoom.walls.map((w) =>
+        hit(w.id) ? applyScreenDim(w, field, value) : w,
+      );
       return {
         ...prev,
-        walls: prev.walls.map((w) => (hit(w.id) ? applyGlassDim(w, field, value) : w)),
+        walls,
+        wallAddOns,
         screenRoom: {
           ...prev.screenRoom,
-          walls: prev.screenRoom.walls.map((w) =>
-            hit(w.id) ? applyScreenDim(w, field, value) : w,
-          ),
+          walls: screenWalls,
+          transom: settleScreenTransom(prev.screenRoom.transom, screenWalls)!,
         },
       };
     });
@@ -2544,14 +2707,20 @@ export function useConfigureState() {
     }));
 
   // Transom is picked ONCE for the whole screen room (height included).
+  // Never on a 7 ft room (screenTransomAllowed): the builder hides the box.
   const setScreenTransom = (enabled: boolean) =>
-    setState((prev) => ({
-      ...prev,
-      screenRoom: {
-        ...prev.screenRoom,
-        transom: { ...prev.screenRoom.transom, enabled },
-      },
-    }));
+    setState((prev) =>
+      enabled && !screenTransomAllowed(prev.screenRoom.walls)
+        ? prev
+        : {
+            ...prev,
+            screenRoom: {
+              ...prev.screenRoom,
+              // The rep's own choice: nothing held any more.
+              transom: { ...prev.screenRoom.transom, enabled, held: false },
+            },
+          },
+    );
 
   const setScreenGableRail = (on: boolean) =>
     setState((prev) => ({
@@ -3134,8 +3303,12 @@ export function useConfigureState() {
     setState((prev) => {
       const updatedWalls = prev.walls.map((w) => {
         if (w.id !== wallId) return w;
+        // A 7 ft wall takes no transom (NO_TRANSOM_MAX_IN); the picker hides them.
+        const picked = transomAllowed(w.heightIn)
+          ? panelTypeId
+          : (WITHOUT_TRANSOM[panelTypeId] ?? panelTypeId);
         const newPanelTypes = w.panelTypes.map((pt, i) =>
-          i === unitIndex ? panelTypeId : pt,
+          i === unitIndex ? picked : pt,
         );
         const withType = { ...w, panelTypes: newPanelTypes };
         return { ...withType, ...relayoutGlassWidths(withType, w) };
@@ -4400,16 +4573,35 @@ export function useConfigureState() {
         // scan that found $42,920 of undercharging is what that cost last time.
         // Re-deriving here is idempotent — an already-correct draft comes back
         // byte-identical — and it repairs storm and french counts too.
-        const addOns: Record<string, Record<string, string>> = {
+        //
+        // A design saved at 7 ft with transoms (before NO_TRANSOM_MAX_IN)
+        // opens without them: the same rule as typing the height. Idempotent
+        // like the rest: a design with none comes back as it was.
+        let addOns: Record<string, Record<string, string>> = {
           ...(merged.wallAddOns ?? {}),
         };
-        for (const wall of merged.walls ?? [])
+        const walls =
+          merged.walls?.map((w) => {
+            const settled = settleTransoms(w, addOns, allOptions);
+            addOns = settled.addOns;
+            return settled.wall;
+          }) ?? merged.walls;
+        const sr = merged.screenRoom;
+        const settledTransom = sr && settleScreenTransom(sr.transom, sr.walls ?? []);
+        const screenRoom =
+          sr && settledTransom !== sr.transom ? { ...sr, transom: settledTransom! } : sr;
+        for (const wall of walls ?? [])
           addOns[wall.id] = syncDoorStyleAddOns(
             wall,
             addOns[wall.id] ?? {},
             allOptions,
           );
-        return { ...merged, wallAddOns: addOns };
+        return {
+          ...merged,
+          walls,
+          screenRoom,
+          wallAddOns: addOns,
+        };
       });
     } catch (e) {
       console.warn("hydrateFromDraft failed:", e);

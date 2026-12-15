@@ -1506,7 +1506,11 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
       const w = sr.walls.find((x) => x.id === id);
       const n = Math.max(1, w?.unitTypes?.length || w?.unitWidths?.length || 1);
       const knee = sr.kneewall.enabled && (!sr.kneewall.walls || sr.kneewall.walls.includes(id)) ? num(sr.kneewall.heightIn, 36) / 12 : 0;
-      const transom = sr.transom.enabled ? num(sr.transom.heightIn, 12) / 12 : 0;
+      // No transom on a 7 ft room (useConfigureState NO_TRANSOM_MAX_IN and
+      // screenTransomAllowed, inlined): every wall with a height 7 ft or less.
+      const typedH = sr.walls.map((x) => num(x.heightIn, 0)).filter((h) => h > 0);
+      const roomTransomOk = !typedH.length || typedH.some((h) => h > 84);
+      const transom = sr.transom.enabled && roomTransomOk ? num(sr.transom.heightIn, 12) / 12 : 0;
       // What sits over each unit, as Configure sends it to the 3D view
       // (useConfigureState's screen wallData). On the wall that carries the
       // gable or a wing, the room transom is eaten off the wall's top as that
@@ -1547,6 +1551,9 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
     const w = s.walls.find((x) => x.id === id);
     const n = Math.max(1, w?.units ?? 1);
     const ws = widths(sizeOf(id).W, n, w?.unitWidths ?? []);
+    // No transom on a wall of 7 ft or less (useConfigureState
+    // NO_TRANSOM_MAX_IN, inlined), even from a design saved before the rule.
+    const transomOk = !(num(w?.heightIn, 0) > 0 && num(w?.heightIn, 0) <= 84);
     return {
       id,
       units: ws.map((widthFt, i) => {
@@ -1572,7 +1579,7 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
           widthFt,
           kind: f.kind,
           // The renderer's defaults when a height was never typed (buildPanel).
-          transomFt: f.transom ? num(w?.unitTransomHeights?.[i], 0) / 12 || transomDefault || H * 0.18 : 0,
+          transomFt: f.transom && transomOk ? num(w?.unitTransomHeights?.[i], 0) / 12 || transomDefault || H * 0.18 : 0,
           transomSolid: w?.unitMaterials?.[i]?.transom === "solid",
           kneewallFt: f.kneewall ? num(w?.unitKneewallHeights?.[i], 0) / 12 || kneeDefault || H * 0.22 : 0,
           solidKneewall: w?.unitMaterials?.[i]?.kneewall !== "glass",
@@ -1583,6 +1590,40 @@ export function arDesignFrom(s: ArDesignSource, deckFt = 0): ArDesign | { issue:
       }),
     };
   });
+  // WING AND GABLE SHAPES, GLASS (AGENTS.md "WING AND GABLE SHAPES": set in
+  // stone, the user's rules; scene.html's header-align is the same chain and
+  // the two change together or not at all). Under a NEW studio or gable, on
+  // the wall that carries the shape (a gable's B, a studio's A and C):
+  //   0. a wall of 7 ft or less: a triangle, transom or not;
+  //   A. it has a transom of its own: a triangle;
+  //   B. a straight wall has one (B under the wings, A or C beside the
+  //      gable): a right trapezoid / pentagon coming down to that transom's
+  //      sill, so the frame runs level around the corner;
+  //   C. no transom anywhere: what the wall stands above a 7 ft door line.
+  // The yard view had none of this (user, 2026-12-15): every glass wing and
+  // gable was a triangle. Screen rooms have their own rule, above.
+  // Inlined: this file imports nothing.
+  if (!screen && (s.roofStyle === "studio" || s.roofStyle === "gable")) {
+    const carries = (id: string) => (s.roofStyle === "gable" ? id === "B" : id !== "B");
+    // The transom as designShapes draws it on a wall with no flat base.
+    const drawnT = (u: ArDesignUnit) => {
+      const isDoor = u.kind === "door";
+      const K = isDoor ? 0 : Math.min(u.kneewallFt, H * 0.6);
+      const T = Math.min(u.transomFt, H * (isDoor ? 0.6 : 0.4));
+      return K > 0 && T > 0 && K + T > H * 0.7 ? H * 0.25 : T;
+    };
+    const straights = walls.filter((w) => !carries(w.id));
+    const otherT = Math.max(0, ...straights.flatMap((w) => w.units.map(drawnT)));
+    if (straights.length)
+      for (const w of walls) {
+        if (!carries(w.id)) continue;
+        w.flatFt =
+          H <= 7 ? 0
+          : w.units.some((u) => u.transomFt > 0) ? 0
+          : otherT > 0 ? otherT
+          : Math.max(0, H - 7);
+      }
+  }
   // Under an existing roof the gable or wings are the ones Configure adds
   // (includeGableWings), the shape its answer, up to the mount height. With
   // no mount height to go to there is nothing to draw them to: walls only.

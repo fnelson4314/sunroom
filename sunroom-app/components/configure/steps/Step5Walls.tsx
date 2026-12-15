@@ -288,7 +288,9 @@ export default function Step5Walls({
           activeWallId={activeWallId}
           onActiveWallChange={onActiveWallChange}
           onWallTypeSelect={(o) => configure.setWallType(o, allOptions)}
-          onDimensionChange={configure.setWallDimension}
+          onDimensionChange={(wallId, field, value) =>
+            configure.setWallDimension(wallId, field, value, allOptions)
+          }
           onDefaultTransomHeightChange={configure.setDefaultTransomHeight}
           onDefaultKneewallHeightChange={configure.setDefaultKneewallHeight}
           onUnitTransomHeightChange={configure.setUnitTransomHeight}

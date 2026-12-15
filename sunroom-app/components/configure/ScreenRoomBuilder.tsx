@@ -33,6 +33,7 @@ import {
   inToCeilFt,
   inToFtLabel,
   screenGableFlatIn,
+  screenTransomAllowed,
   BLOCKER_ANCHORS,
 } from "@/hooks/useConfigureState";
 import { usePhoneCanvasBox } from "@/hooks/useIsPhone";
@@ -1973,7 +1974,13 @@ export default function ScreenRoomBuilder({
                 )}
               </CheckboxRow>
 
-              {/* Transom screen — one height for the whole room */}
+              {/* Transom screen — one height for the whole room. Never on a
+                  7 ft room (NO_TRANSOM_MAX_IN): the setter refuses it too. */}
+              {!screenTransomAllowed(walls) ? (
+                <Text style={styles.sectionHint}>
+                  No transom on a 7 ft room.
+                </Text>
+              ) : (
               <CheckboxRow
                 label="Transom Screen (all walls)"
                 checked={transom.enabled}
@@ -1996,6 +2003,7 @@ export default function ScreenRoomBuilder({
                   )}
                 </View>
               </CheckboxRow>
+              )}
             </View>
           </View>
 

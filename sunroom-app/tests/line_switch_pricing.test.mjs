@@ -36,6 +36,8 @@ new Function(
       src.slice(src.indexOf("type FramedWall ="), src.indexOf("/**", src.indexOf("export function builtUnitWidthsIn"))),
       grab("export function billedWallWidthIn"),
       grab("export function isScreenRoomLine"),
+      // NO_TRANSOM_MAX_IN and transomAllowed: no transom on a 7 ft wall.
+      src.slice(src.indexOf("export const NO_TRANSOM_MAX_IN"), src.indexOf("/** The same unit with its transom taken off. */")),
       grab("export function wallAddOnLines"),
       grab("export function sidingSqFt"),
       "exports.wallAddOnLines = wallAddOnLines;",
