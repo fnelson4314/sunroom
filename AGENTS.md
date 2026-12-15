@@ -455,7 +455,18 @@ modules/sightline-ar/ios`, rewrite those five files (`.gitignore`,
 build's `runtime.version` from `eas build:list --json`, publish, then `git
 checkout HEAD -- .gitignore eas.json modules/sightline-ar/ios` and put `ios/`
 back. A build made from the Mac hashes LF, so this applies only to builds
-from Windows. `npm run update` now computes the fingerprint and REFUSES a
+from Windows. **`npm run update` NOW DOES ALL OF THIS ITSELF** (2026-12-15):
+for every runtime on the channel it puts the fingerprinted files
+(`.gitignore`, `eas.json`, `modules/sightline-ar/ios`) back as they were at
+that build's commit, in LF then CRLF, until the fingerprint matches, then
+publishes this folder's JS to it and restores the files
+(`scripts/update-runtimes.mjs`). Nothing is published until every runtime is
+found; `--dry-run` stops there, `--only <prefixes>` narrows it. Measured on
+Linux: HEAD in LF = 144fd727 (Dad's iPad, Mac build), 69cbd78 in CRLF =
+7c918adf, 0c040be in CRLF = 818da553. A future build needs nothing: its
+commit is read from `eas build:list`. A runtime no swap reaches (a dependency
+or app.json changed) is named, not published to. `ios/` is set aside while
+it runs. `tests/publish_update.test.mjs`. `npm run update` now computes the fingerprint and REFUSES a
 runtime no finished build on the channel has (`--any-runtime` overrides):
 EAS publishes to any runtime without a word, and phones never see it. It
 also passes `--clear-cache` and falls back to `npx eas-cli` when there is

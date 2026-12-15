@@ -152,6 +152,22 @@ const SCREENS = [
   ["photos", async (p) => { await go(p, `/configure?draftId=${D(1)}`, 2500); await openPhotos(p); }],
   ["definitions", async (p) => { await go(p, `/configure?draftId=${D(1)}`, 2500); await openFromBarOrMenu(p, /definitions/i); }],
   ["examples", async (p) => { await go(p, `/configure?draftId=${D(1)}`, 2500); await openFromBarOrMenu(p, /example/i); }],
+  // MESSAGES (2026-12-15): the inbox screen and the bell's panel, as a rep
+  // and as a manager. A manager is `?admin=1` (utils/devInsets.ts, honoured
+  // only with sign-in off) plus a bearer whose payload says admin, which is how
+  // the mock tells who is asking (mock-api.mjs `caller`). Both are dropped
+  // after each screen (`asRep`).
+  ["messages", (p) => go(p, `/messages?admin=0`)],
+  ["messages-manager", (p) => asManager(p, () => go(p, `/messages?admin=1`))],
+  ["messages-manager-thread", (p) => asManager(p, () => go(p, `/messages?admin=1&rep=dev-salesperson-1`))],
+  ["bell", async (p) => { await go(p, "/?admin=0"); await tap(p, /^Messages/); }],
+  ["bell-manager", (p) => asManager(p, async () => { await go(p, "/?admin=1"); await tap(p, /^Messages/); })],
+  ["bell-manager-thread", (p) => asManager(p, async () => {
+    await go(p, "/?admin=1");
+    await tap(p, /^Messages/);
+    await p.getByText("Frank", { exact: true }).first().click({ timeout: 4000 });
+    await wait(p);
+  })],
   // The step menu: a phone's (a tablet has the steps as tabs in the bar).
   ["flowmenu", async (p) => {
     await go(p, `/configure?draftId=${D(1)}`, 2500);
@@ -164,6 +180,16 @@ const SCREENS = [
   ["configure-existing", null],
 ];
 
+const MANAGER_TOKEN = `x.${Buffer.from(JSON.stringify({ sub: "boss-1", app_metadata: { role: "admin" } })).toString("base64url")}.x`;
+const API = /^http:\/\/localhost:800\d\//;
+async function asManager(p, fn) {
+  await p.route(API, (r) => r.continue({ headers: { ...r.request().headers(), authorization: `Bearer ${MANAGER_TOKEN}` } }));
+  await fn();
+}
+async function asRep(p) {
+  await p.unroute(API).catch(() => {});
+  await p.evaluate(() => sessionStorage.removeItem("fakeAdmin")).catch(() => {});
+}
 async function openPhotos(p) {
   const direct = p.getByRole("button", { name: /Photos for this design/ }).first();
   if (await direct.isVisible().catch(() => false)) return void (await direct.click(), await wait(p));
@@ -638,6 +664,7 @@ for (const s of scales)
       }
       // Close any open sheet so the next screen starts clean.
       await page.keyboard.press("Escape").catch(() => {});
+      await asRep(page);
     }
     await ctx.close();
     done.add(`${dev}@${s}`);

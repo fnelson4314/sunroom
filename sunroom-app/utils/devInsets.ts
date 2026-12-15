@@ -39,3 +39,22 @@ export function fakeFontScale(): number | null {
     return null;
   }
 }
+
+/**
+ * Web only, for layout checks: `?admin=1` draws the app as a manager sees it
+ * (the Messages inbox, the bell's list of reps). Auth.tsx honours it ONLY when
+ * the backend says sign-in is off (local development and the mock), so a
+ * production build ignores it; the server decides real permissions anyway.
+ * scripts/device-sweep.mjs passes it for its manager screens. Native never
+ * reads it.
+ */
+export function fakeAdmin(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+  try {
+    const q = new URLSearchParams(window.location.search).get("admin");
+    if (q != null) window.sessionStorage.setItem("fakeAdmin", q);
+    return (q ?? window.sessionStorage.getItem("fakeAdmin")) === "1";
+  } catch {
+    return false;
+  }
+}

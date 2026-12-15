@@ -1,4 +1,5 @@
 import { IS_DEMO } from "@/constants/Brand";
+import { fakeAdmin } from "@/utils/devInsets";
 import { BASE_URL } from "@/services/api";
 import {
   accessToken,
@@ -179,7 +180,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Demo mode is never an admin: that hides the Stats dashboard (every rep's
     // real won/quoted value) and pins the list to the signed-in account's own
     // sessions instead of everyone's customers.
-    isAdmin: !IS_DEMO && adminFromSession(session),
+    isAdmin: !IS_DEMO && (adminFromSession(session) || (!required && fakeAdmin())),
     email: session?.user?.email ?? null,
     displayName: nameFromSession(session),
     phone: String(session?.user?.user_metadata?.phone ?? "").trim() || null,
