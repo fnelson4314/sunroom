@@ -23,7 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
  */
 const PAGE: Record<string, string> = { camera: Colors.stage };
 // Screens whose last row is a white bar (buttons or a total) on a phone.
-const WHITE_BAR = new Set(["index", "configure", "quote", "session/[id]", "watch/[id]"]);
+const WHITE_BAR = new Set(["index", "configure", "quote", "session/[id]", "watch/[id]", "messages"]);
 
 /** A drop-down menu's backdrop padding: under the app bar, clear of the
  *  phone's edges. 64 where there are none (a browser), as before. */

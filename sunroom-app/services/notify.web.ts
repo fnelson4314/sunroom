@@ -40,6 +40,11 @@ export async function notify(title: string, body: string): Promise<void> {
  * Always null on web: an Expo push token needs a registered service worker and
  * a native project. Callers must treat null as "no remote push", not an error.
  */
-export async function pushToken(): Promise<string | null> {
+export async function pushToken(_ask = true): Promise<string | null> {
   return null;
+}
+
+/** No push on the web, so no tap to follow. */
+export function onMessageTap(_fn: (repId: string) => void): () => void {
+  return () => {};
 }

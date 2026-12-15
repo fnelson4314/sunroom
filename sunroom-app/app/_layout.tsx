@@ -2,6 +2,7 @@ import AppHeader from "@/components/AppHeader";
 import DialogHost from "@/components/DialogHost";
 import ExitToHome, { type FlowScreen } from "@/components/ExitToHome";
 import LivePresence from "@/components/LivePresence";
+import MessagePush from "@/components/MessagePush";
 import NotificationBell from "@/components/NotificationBell";
 import WatchBar from "@/components/WatchBar";
 import ScreenFrame from "@/components/ScreenFrame";
@@ -129,6 +130,8 @@ function RootNavigator() {
   return (
     <DesignSessionProvider>
       <LivePresence />
+      {/* Message notifications: register this device, open a tapped one. */}
+      <MessagePush />
       {/* A watching manager's bar sits above the REAL flow screens (2026-10-17). */}
       <WatchBar />
       <Stack
@@ -219,6 +222,7 @@ function RootNavigator() {
         />
         <Stack.Screen name="watch/[id]" options={{ title: "Watching" }} />
         <Stack.Screen name="admin" options={{ title: "Team stats" }} />
+        <Stack.Screen name="messages" options={{ title: "Messages" }} />
         <Stack.Screen name="feedback" options={{ title: "Feedback" }} />
         {/* Rendered by AuthGate, never navigated to. Declared here only so
             expo-router does not warn about an undeclared route file. */}

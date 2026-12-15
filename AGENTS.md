@@ -746,13 +746,50 @@ else's LIVE card) or the summary page's Watch button.
   refresh. `node tests/watch_mode.test.mjs` runs the real store and guard
   against a fake document (mutation-tested).
 
-**CHAT** (`app/routers/messages.py`, `ChatPanel`, `NotificationBell`). One
-thread per session. Direction comes from who OWNS the session (`to_rep` =
-sent by a non-owner), sender from the token. The bell is on every flow
-screen, Home, session detail and watch; it polls `/messages/unread` every 10s
-and only shows a count plus a small shake. **SILENT on purpose (user)**: a
-sound or a popup reaches the customer. One `read_at`, so one admin reading a
-rep's reply clears it for all admins (fine while the owner is the only one).
+**CHAT** (`app/routers/messages.py`, `ChatPanel`, `NotificationBell`,
+`app/messages.tsx`). Since 2026-12-15 it is **ONE CONVERSATION PER REP**, like
+iMessage (user: "a way to pick through all the salesmen that are messaging
+you ... the conversations get saved"). `session_messages.rep_id` is the
+conversation; `session_id` only says which design a message was sent from
+(shown as "About: <customer>"), and is null from Home or the inbox. Deleting
+a design keeps its messages (FK ON DELETE SET NULL, migration
+`2026-12-15_conversations_push.sql`). `to_rep` = sent by someone other than
+the rep; sender from the token. A rep reaches only their own conversation; a
+manager (any admin) reaches all.
+- Routes: `GET /messages/people` (the inbox: a manager gets a row per rep,
+  newest first, then reps not yet written to; a rep gets one row, "Your
+  manager"), `GET/POST /messages/people/{rep_id}`, `POST
+  /messages/people/{rep_id}/read` (marks only what was sent TO ME). The old
+  per-design routes (`/messages/unread`, `/messages/{session_id}`) stay for an
+  app that has not taken the update; `/unread` skips session-less rows.
+- The bell (every flow screen, Home, session detail) counts every
+  conversation's unread and opens `ChatPanel`: a rep goes straight into their
+  conversation; a manager gets the list, or the full Messages screen (the
+  expand button; two columns on an iPad, list then thread on a phone). The
+  watch bar's chat opens the watched rep's conversation.
+- **THE OPEN CONVERSATION IS PICKED ONCE, WHEN THE PANEL OPENS**
+  (`utils/chat.ts pickOnOpen`), and after that only by the user. The bug
+  (2026-12-15): the panel re-picked from the UNREAD list on every refresh, so
+  reading Dad's message emptied it to "No messages". Never derive the open
+  thread from unread state again.
+- The rep's bell is **SILENT on purpose (user)**: a sound or a popup reaches
+  the customer. One `read_at`, so one admin reading clears it for all admins.
+
+**MESSAGE NOTIFICATIONS, MANAGERS ONLY** (user, 2026-12-15: a manager "should
+get like a notification bar on his phone ... so that he can click into it
+right away"). A rep's message pushes to every device registered to an admin
+except the sender's (`_notify_managers`, `app/push.py push_to`, after the
+response). **Nothing is ever pushed to a rep** (the customer is looking at
+their screen). Devices: table `push_tokens` (token PK, RLS on, no policies);
+`services/pushRegistration.ts` registers on sign-in (a manager's device asks
+for permission; anyone else's registers only if already allowed, which takes
+a shared iPad over from the last account) and unregisters on sign-out BEFORE
+the session ends. A token Expo calls DeviceNotRegistered is deleted. Tapping
+the notification opens `/messages?rep=<id>` (`components/MessagePush.tsx`,
+`onMessageTap` in `services/notify.ts`; it waits for the navigator on a cold
+start). No banner while the app is open: the bell has it. The builds carry
+expo-notifications and the push entitlement, so this ships by OTA; the APNs
+key lives in the EAS credentials.
 
 **EXTRA PHOTOS** (`PhotosSheet`): a floating "+ Add photos" pill on the
 camera once the points are placed (styled like Upload and sharing the keep-chip
@@ -821,10 +858,14 @@ plain Home that just goes home; a live card shows ONLY the Live pill (no
 the header Photos button is an outlined camera + "Photos" pill, because a
 bare picture icon read as the solid Examples pill beside it.
 
-**Not verified in a browser end to end** (sign-in gate): the watch mirror,
-the chat panel and Print all. Checks: `node tests/live_sessions.test.mjs`
-(mutation-tested), `./venv/Scripts/python.exe tests/test_messages.py`
-(mutation-tested: message direction, owner-only presence).
+**Not verified in a browser end to end** (sign-in gate): the watch mirror
+and Print all. Checks: `node tests/live_sessions.test.mjs`
+(mutation-tested), `node tests/messages_inbox.test.mjs` (mutation-tested:
+picked once, unread direction, about labels, push wiring),
+`./venv/Scripts/python.exe tests/test_messages.py` and
+`tests/test_conversations.py` (mutation-tested: direction, rep isolation,
+read only my side, push to managers but never the sender or a rep, dead
+tokens dropped). `scripts/mock-api.mjs` serves the conversation routes.
 
 ### EXAMPLE PHOTOS: past jobs like the one on screen (2026-10-05)
 

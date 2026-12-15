@@ -57,6 +57,12 @@ export function pingLive(id: string | null | undefined, kind: PingKind) {
   }
 }
 
+/** Tell only THIS device's screens (a thread was read here, so the bell's
+ *  count drops at once). Nothing goes over the socket. */
+export function pingLocal(id: string | null | undefined, kind: PingKind) {
+  if (id) listeners.forEach((l) => l({ id, kind }));
+}
+
 export function onLivePing(fn: (p: Ping) => void): () => void {
   ensure();
   listeners.add(fn);

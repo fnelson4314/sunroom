@@ -482,40 +482,81 @@ export const watchSession = async (
 ): Promise<{ etag: string; unchanged?: boolean; row?: WatchRow }> =>
   (await api.get(`/sessions/${sessionId}/watch`, { params: etag ? { etag } : {} })).data;
 
+/**
+ * MESSAGES ARE ONE CONVERSATION PER REP (user, 2026-12-15: "Just like how
+ * iMessage is ... the conversations get saved"). A manager's inbox has a row
+ * per rep; a rep has one conversation, with the managers. `session_id` only
+ * says which design a message was about (null from Home or the inbox).
+ */
 export type ChatMessage = {
   id: string;
   created_at: string;
-  session_id: string;
+  session_id: string | null;
+  rep_id?: string;
   sender_id: string;
   sender_name: string | null;
+  /** Sent to the rep (by a manager); false = sent by the rep to the managers. */
   to_rep: boolean;
   body: string;
   read_at: string | null;
   mine?: boolean;
+  /** "About: <customer>": the design it was sent from, when there was one. */
+  session_label?: string | null;
 };
 
-export type UnreadThread = {
-  session_id: string;
-  count: number;
+/** One row of the inbox. */
+export type Conversation = {
+  rep_id: string;
+  name: string;
   last_body: string;
-  last_at: string;
+  last_at: string | null;
+  last_mine: boolean;
   last_sender: string;
-  session_name?: string | null;
-  customer_name?: string | null;
-  rep_name?: string | null;
+  /** Messages in it addressed to me that I have not read. */
+  unread: number;
 };
 
-export const getUnread = async (): Promise<UnreadThread[]> =>
-  (await api.get("/messages/unread")).data ?? [];
+const conversationPath = (repId: string) => `/messages/people/${encodeURIComponent(repId)}`;
 
-export const getThread = async (sessionId: string): Promise<ChatMessage[]> =>
-  (await api.get(`/messages/${sessionId}`)).data ?? [];
+export const getConversations = async (): Promise<Conversation[]> =>
+  (await api.get("/messages/people")).data ?? [];
 
-export const sendMessage = async (sessionId: string, body: string): Promise<ChatMessage> =>
-  (await api.post(`/messages/${sessionId}`, { body })).data;
+export const getConversation = async (
+  repId: string,
+): Promise<{ rep_id: string; name: string; messages: ChatMessage[] }> =>
+  (await api.get(conversationPath(repId))).data;
 
-export const markThreadRead = async (sessionId: string): Promise<void> => {
-  await api.post(`/messages/${sessionId}/read`);
+/** `sessionId` tags the message with the design it was sent from. A design the
+ *  server does not have yet (still offline) is not worth losing the message
+ *  over, so a refusal of the tag sends it untagged. */
+export const sendToConversation = async (
+  repId: string,
+  body: string,
+  sessionId?: string | null,
+): Promise<ChatMessage> => {
+  if (sessionId) {
+    try {
+      return (await api.post(conversationPath(repId), { body, session_id: sessionId })).data;
+    } catch (e: any) {
+      const status = e?.response?.status;
+      if (status !== 400 && status !== 404 && status !== 422) throw e;
+    }
+  }
+  return (await api.post(conversationPath(repId), { body })).data;
+};
+
+export const markConversationRead = async (repId: string): Promise<void> => {
+  await api.post(`${conversationPath(repId)}/read`);
+};
+
+/** This device notifies the signed-in account (managers get a banner when a
+ *  rep writes; nobody else is ever pushed a message). */
+export const savePushToken = async (token: string, platform: string): Promise<void> => {
+  await api.post("/messages/push-token", { token, platform });
+};
+
+export const removePushToken = async (token: string): Promise<void> => {
+  await api.post("/messages/push-token/remove", { token });
 };
 
 // ─── Generation ──────────────────────────────────────────

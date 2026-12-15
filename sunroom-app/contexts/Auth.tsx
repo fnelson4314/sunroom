@@ -12,6 +12,7 @@ import { noteRep } from "@/services/observability";
 import { clearContractDrafts } from "@/services/contract/contractDraft";
 import { clearRecovery } from "@/services/sessionRecovery";
 import { stopWatch } from "@/services/watchMode";
+import { unregisterDevice } from "@/services/pushRegistration";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
 /**
@@ -187,6 +188,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(await doSignIn(email, password));
     },
     signOut: async () => {
+      await unregisterDevice();
       await doSignOut();
       // Customer details typed into a contract stay on the device otherwise.
       await clearContractDrafts();

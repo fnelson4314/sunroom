@@ -156,9 +156,9 @@ assert.ok(/pingLive\(r\.id, "new"\)/.test(read("./services/livePresence.ts")), "
 // design's parked copy on success, which sits between the write and the ping.
 assert.ok(/await updateDraft\(activeDraftId, \{[\s\S]{0,300}?\}\);[\s\S]{0,1100}?pingLive\(activeDraftId, "override"\);[\s\S]{0,60}?else pingLive\(activeDraftId, "design"\)/.test(cfg),
   "each design auto-save pings");
-assert.ok(/sendMessage\(open, body\);\s*pingLive\(open, "message"\)/.test(read("./components/ChatPanel.tsx")));
+assert.ok(/sendToConversation\(repId, body, aboutId\);\s*pingLive\(repId, "message"\)/.test(read("./components/chat/ConversationThread.tsx")));
 assert.ok(/extra_photos: next \}\);\s*pingLive\(sessionId, "photos"\)/.test(read("./components/PhotosSheet.tsx")));
-for (const f of ["./components/WatchBar.tsx", "./components/NotificationBell.tsx", "./components/ChatPanel.tsx", "./app/(tabs)/index.tsx"])
+for (const f of ["./components/WatchBar.tsx", "./components/NotificationBell.tsx", "./components/ChatPanel.tsx", "./components/chat/ConversationThread.tsx", "./app/messages.tsx", "./app/(tabs)/index.tsx"])
   assert.ok(/onLivePing\(/.test(read(f)), `${f} refetches on a ping`);
 
 console.log("live sessions: Live window, save-to-device chain, live row, discard, mirror, bell, print all");

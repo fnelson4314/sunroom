@@ -4,7 +4,8 @@ import Icon from "@/components/ui/Icon";
 import { Colors } from "@/constants/Colors";
 import { useDesignSession } from "@/contexts/DesignSession";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
-import { getUnread, type UnreadThread } from "@/services/api";
+import { type Conversation, getConversations } from "@/services/api";
+import { totalUnread } from "@/utils/chat";
 import { onLivePing } from "@/services/livePing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -15,9 +16,10 @@ import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-nat
  * is put a count on the bell and give it a small SILENT shake (user: no
  * sound). The rep opens the chat when they choose to.
  *
- * Polls every 10s, skipped while the tab is hidden. `sessionId` forces which
- * thread "this design" means (the manager's watch screen); otherwise it is the
- * design the rep is on.
+ * Polls every 15s, skipped while the tab is hidden. The count is every
+ * conversation's unread (utils/chat totalUnread). `sessionId` forces which
+ * design a message sent from here is about (null: none, on Home); otherwise
+ * it is the design the rep is on.
  */
 export default function NotificationBell({
   sessionId,
@@ -28,9 +30,9 @@ export default function NotificationBell({
 }) {
   const { draftId } = useDesignSession();
   const current = sessionId !== undefined ? sessionId : draftId;
-  const [threads, setThreads] = useState<UnreadThread[]>([]);
+  const [convos, setConvos] = useState<Conversation[]>([]);
   const [open, setOpen] = useState(false);
-  const total = threads.reduce((n, t) => n + t.count, 0);
+  const total = totalUnread(convos);
   const prev = useRef(0);
   const shake = useRef(new Animated.Value(0)).current;
   const rotate = useMemo(
@@ -42,7 +44,7 @@ export default function NotificationBell({
   const refresh = useCallback(async () => {
     if (Platform.OS === "web" && typeof document !== "undefined" && document.hidden) return;
     try {
-      setThreads(await getUnread());
+      setConvos(await getConversations());
     } catch {
       // Offline: keep the last count.
     }
@@ -69,13 +71,6 @@ export default function NotificationBell({
     }
     prev.current = total;
   }, [total]);
-
-  const initial =
-    threads.length === 1 && (!current || threads[0].session_id === current)
-      ? threads[0].session_id
-      : threads.length === 0 && current
-        ? current
-        : null;
 
   return (
     <>
@@ -104,9 +99,8 @@ export default function NotificationBell({
           setOpen(false);
           void refresh();
         }}
-        initial={initial}
-        threads={threads}
-        currentId={current}
+        aboutId={current}
+        seed={convos}
         onRead={refresh}
       />
     </>

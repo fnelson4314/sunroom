@@ -200,8 +200,8 @@ export default function WatchBar() {
       <ChatPanel
         visible={chat.open}
         onClose={() => setChat({ open: false })}
-        initial={watch.id}
-        currentId={watch.id}
+        rep={row?.salesperson_id ?? null}
+        aboutId={watch.id}
         draft={chat.draft}
       />
     </View>

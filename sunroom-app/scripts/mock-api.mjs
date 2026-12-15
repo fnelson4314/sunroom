@@ -193,6 +193,62 @@ const reps = {
   "rep-2": "alex.morgan@example.com",
 };
 
+// ── Messages: one conversation per rep (backend app/routers/messages.py) ────
+// Who is asking comes from the bearer token's payload when there is one (a
+// signed-in look at the manager's inbox); with auth off it is the default rep,
+// or a manager with MOCK_ADMIN=1.
+const NAMES = { "dev-salesperson-1": "Frank", "rep-2": "Alex Morgan", "rep-3": "Jordan Lee", "boss-1": "Pat" };
+const ADMINS = new Set(["boss-1"]);
+const messages = [];
+const addMessage = (rep_id, sender_id, body, minutesAgo, session_id = null, read = false) => {
+  const at = new Date(now - minutesAgo * 60_000).toISOString();
+  const m = {
+    id: `msg-${messages.length + 1}`, created_at: at, rep_id, session_id, sender_id,
+    sender_name: NAMES[sender_id] ?? sender_id, to_rep: sender_id !== rep_id, body,
+    read_at: read ? at : null,
+  };
+  messages.push(m);
+  return m;
+};
+{
+  const [first, second] = [...sessions.keys()];
+  addMessage("rep-2", "rep-2", "Can you look at the Garcia pricing? They want it under 25.", 60 * 50, second, true);
+  addMessage("rep-2", "boss-1", "Take the deck off and it lands at 24,100.", 60 * 49, null, true);
+  addMessage("rep-2", "rep-2", "Perfect, thank you!", 60 * 48.9, null, true);
+  addMessage("dev-salesperson-1", "dev-salesperson-1", "Customer wants a bigger door on Wall B. OK to go to 36?", 6, first);
+  addMessage("dev-salesperson-1", "dev-salesperson-1", "They are ready to sign today if so.", 5, first);
+}
+function caller(req) {
+  try {
+    const t = String(req.headers.authorization || "").split(" ")[1].split(".")[1];
+    const c = JSON.parse(Buffer.from(t, "base64url").toString());
+    if (c.sub) return { id: c.sub, admin: c.app_metadata?.role === "admin" };
+  } catch {}
+  return { id: "dev-salesperson-1", admin: process.env.MOCK_ADMIN === "1" };
+}
+const labelOf = (id) => (id && sessions.get(id) ? sessions.get(id).customer_name || sessions.get(id).session_name : null);
+function inbox(me) {
+  const rows = messages.filter((m) => me.admin || m.rep_id === me.id).slice().reverse();
+  const by = new Map();
+  for (const m of rows) {
+    if (!by.has(m.rep_id))
+      by.set(m.rep_id, { rep_id: m.rep_id, name: NAMES[m.rep_id] ?? "Rep", last_body: m.body, last_at: m.created_at,
+        last_mine: m.sender_id === me.id, last_sender: m.sender_name, unread: 0 });
+    const toMe = m.rep_id === me.id ? m.to_rep : me.admin && !m.to_rep;
+    if (toMe && !m.read_at && m.sender_id !== me.id) by.get(m.rep_id).unread += 1;
+  }
+  const out = [...by.values()];
+  if (me.admin)
+    for (const id of Object.keys(NAMES))
+      if (!by.has(id) && !ADMINS.has(id) && id !== me.id)
+        out.push({ rep_id: id, name: NAMES[id], last_body: "", last_at: null, last_mine: false, last_sender: "", unread: 0 });
+  if (!me.admin) {
+    if (!out.length) out.push({ rep_id: me.id, name: "", last_body: "", last_at: null, last_mine: false, last_sender: "", unread: 0 });
+    out[0].name = "Your manager";
+  }
+  return out;
+}
+
 // ── HTTP ────────────────────────────────────────────────────────────────────
 function send(res, code, body, type = "application/json") {
   res.writeHead(code, {
@@ -295,6 +351,30 @@ export async function handle(req, res) {
     }
     if ((match = p.match(/^\/sessions\/([^/]+)\/override$/)))
       return send(res, 200, { override_at: sessions.get(match[1])?.draft_state?._meta?.overrideAt ?? null });
+    if (p === "/messages/people") return send(res, 200, inbox(caller(req)));
+    if (p === "/messages/push-token" || p === "/messages/push-token/remove") return send(res, 200, { ok: true });
+    if ((match = p.match(/^\/messages\/people\/([^/]+?)(\/read)?$/))) {
+      const me = caller(req);
+      const rep = decodeURIComponent(match[1]);
+      if (!me.admin && rep !== me.id) return send(res, 404, { detail: "Conversation not found" });
+      if (m === "POST" && match[2]) {
+        const toRep = rep === me.id;
+        for (const x of messages)
+          if (x.rep_id === rep && x.to_rep === toRep && x.sender_id !== me.id && !x.read_at) x.read_at = new Date().toISOString();
+        return send(res, 200, { ok: true });
+      }
+      if (m === "POST") {
+        const body = await readBody(req);
+        const x = addMessage(rep, me.id, String(body.body || "").trim(), 0, body.session_id || null);
+        return send(res, 200, { ...x, mine: true });
+      }
+      return send(res, 200, {
+        rep_id: rep,
+        name: rep === me.id ? "Your manager" : NAMES[rep] ?? "Rep",
+        messages: messages.filter((x) => x.rep_id === rep)
+          .map((x) => ({ ...x, mine: x.sender_id === me.id, session_label: labelOf(x.session_id) })),
+      });
+    }
     if ((match = p.match(/^\/messages\/([^/]+?)(\/read)?$/)))
       return send(res, 200, m === "POST" && !match[2]
         ? { id: `mock-${Date.now()}`, body: (await readBody(req)).body, created_at: new Date().toISOString() }
