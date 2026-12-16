@@ -1,6 +1,7 @@
 from app.database import supabase
 import logging
 import json
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -1633,6 +1634,7 @@ def _wing_phrase(
         return ""
 
     mats = set()
+    solid_styles = set()
     for wall in walls:
         wid = wall.get("id") or wall.get("wall_id")
         if wid not in carriers:
@@ -1648,6 +1650,7 @@ def _wing_phrase(
             # reuse it rather than inventing a second vocabulary for the same
             # material. Panel is the system's own white aluminium.
             mats.add(_solid_style_phrase(gable.get("solidStyle")) or "solid panel")
+            solid_styles.add((gable.get("solidStyle") or "panel").lower())
         elif is_screen:
             # ScreenRoomBuilder calls this control "Gable Screen"/"Wing Screen"
             # and its non-solid value is mesh, not glazing — the same
@@ -1663,7 +1666,45 @@ def _wing_phrase(
 
     if len(mats) != 1:
         return ""
-    return f"The accent panel above the wall panels is {mats.pop()}. "
+    mat = mats.pop()
+    if not solid_styles:
+        return f"The accent panel above the wall panels is {mat}. "
+    # A SOLID accent is OPAQUE, and when the walls below carry solid panels of
+    # the same style it is that same material (2026-12-15, e1fd1d7e: "smooth
+    # solid aluminum" with mullions across it came back as frosted glass next
+    # to a solid white kneewall and transom). Only when those panels are in
+    # view, so the sentence points at pixels that exist.
+    style = solid_styles.pop()
+    if _visible_solid_style(walls, visible_walls, style):
+        return (
+            f"The accent panel above the wall panels is {mat}: opaque, the same "
+            "solid material as the solid panels below it. "
+        )
+    return f"The accent panel above the wall panels is {mat}, opaque. "
+
+
+def _visible_solid_style(walls: list, visible_walls: list | None, style: str) -> bool:
+    """A solid kneewall or transom of this style on a wall the camera sees."""
+    for wall in walls:
+        wid = wall.get("id") or wall.get("wall_id")
+        if visible_walls is not None and wid is not None and wid not in visible_walls:
+            continue
+        mats = wall.get("unitMaterials", []) or []
+        for i, pt in enumerate(wall.get("panelTypes", []) or []):
+            m = mats[i] if i < len(mats) else {}
+            if (
+                str(pt) in KNEEWALL_PANEL_TYPES
+                and str(m.get("kneewall") or "").lower() == "solid"
+                and str(m.get("kneewallSolidStyle") or "panel").lower() == style
+            ):
+                return True
+            if (
+                _panel_has_transom(str(pt))
+                and str(m.get("transom") or "").lower() == "solid"
+                and str(m.get("transomSolidStyle") or "panel").lower() == style
+            ):
+                return True
+    return False
 
 
 def _cover_posts_phrase(cover_posts, is_gable, gable_solid):
@@ -1804,8 +1845,15 @@ def _name_siding(wall_data: str, instruction: str) -> str:
     out = instruction
     for style in ("vinyl", "hardieboard"):
         phrase = _solid_style_phrase(style)
-        out = (out.replace(f"They are {phrase}. ", _KNEE_COPY)
-               .replace(f"The accent panel above the wall panels is {phrase}. ", _ACCENT_COPY))
+        out = out.replace(f"They are {phrase}. ", _KNEE_COPY)
+        # The whole accent sentence, whatever follows the material (",
+        # opaque", ": opaque, the same solid material ..."): a matched siding
+        # copies the house, and a leftover half-sentence would contradict it.
+        out = re.sub(
+            re.escape(f"The accent panel above the wall panels is {phrase}") + r"[^.]*\. ",
+            lambda _m: _ACCENT_COPY,
+            out,
+        )
     return out
 
 

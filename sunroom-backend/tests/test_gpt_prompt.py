@@ -1885,3 +1885,17 @@ assert "The accent panel" not in build_gpt_instruction("4_inch", "white", _ue, "
 _ueg = _ue.replace('"solid"', '"g1"')
 assert "The accent panel" not in build_gpt_instruction("4_inch", "white", _ueg, "under_existing", visible_walls=["B", "C"], include_gable_wings=True), "glass gable: no sentence"
 print("under an existing roof a solid gable/wing is named")
+
+# A SOLID accent is opaque, and the same material as solid panels of the same
+# style in view (2026-12-15, e1fd1d7e: it came back as frosted glass beside a
+# solid white kneewall and transom).
+_sk = json.dumps([
+    {"id": "B", "heightIn": "96", "panelTypes": ["oper_tk"], "unitMaterials": [{"kneewall": "solid", "kneewallSolidStyle": "panel", "transom": "glass"}],
+     "gableGlass": {"count": 2, "glassType": "solid", "solidStyle": "panel"}},
+])
+assert "smooth solid aluminum: opaque, the same solid material as the solid panels below it" in build_gpt_instruction(
+    "4_inch", "white", _sk, "under_existing", visible_walls=["B"], include_gable_wings=True)
+_sv = _sk.replace('"kneewallSolidStyle": "panel"', '"kneewallSolidStyle": "vinyl"')
+_o = build_gpt_instruction("4_inch", "white", _sv, "under_existing", visible_walls=["B"], include_gable_wings=True)
+assert "smooth solid aluminum, opaque." in _o and "the same solid material" not in _o, _o
+print("a solid accent is opaque, and matches solid panels of its style in view")
