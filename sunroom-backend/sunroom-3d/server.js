@@ -1580,13 +1580,23 @@ async function solveScene(body) {
   // A wing room: walls at the header, roof higher at the house. Read that
   // height off the trace for the 3D cut (underExistingClipPlane). Not on the
   // raised path, whose walls already stand level at the roof edge.
+  // WITH NO EXTRA TAP NEAR THE HOUSE, TOP A AND TOP C ARE THE ROOF THERE
+  // (2026-12-15, 639d47d3: studio wings on, the trace only the two front
+  // corners, and the 3D view cut flat with no wings while the photo showed
+  // them). Points 1-2 go where the roof's underside meets the house. Wing or
+  // gable rooms only, so a walls-only room's 3D view is unchanged.
+  const houseTops =
+    Array.isArray(body.houseTops) && body.houseTops.length
+      ? body.houseTops
+      : body.threeWall && body.includeGableWings === true && Array.isArray(body.pts) && body.pts.length >= 2
+        ? [body.pts[0], body.pts[1]]
+        : [];
   if (
     !wallsToRoofEdge &&
     spec.roof.style === "under_existing" &&
-    Array.isArray(body.houseTops) &&
-    body.houseTops.length
+    houseTops.length
   ) {
-    const hs = body.houseTops
+    const hs = houseTops
       .map(([nx, ny]) =>
         heightAtPlaneZ(camParams, nx * photoW, ny * photoH, photoW, photoH, 0),
       )

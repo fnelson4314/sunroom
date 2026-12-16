@@ -48,8 +48,10 @@ export function hasLidar(): boolean {
  *             loadWorldMap, status.map).
  *   walls:    walls are found too, and the aim reports the wall and ARKit's
  *             local ground estimate where the circle is (wallAim, estAim).
+ *   pins:     pin(points) puts an ARAnchor on each point the rep set, and
+ *             onPins says where ARKit has moved them as it corrects its map.
  */
-export type ArFeature = "parts" | "tap" | "worldMap" | "walls";
+export type ArFeature = "parts" | "tap" | "worldMap" | "walls" | "pins";
 
 let featureList: ArFeature[] | null = null;
 export function arFeatures(): ArFeature[] {
@@ -144,6 +146,8 @@ export type SightlineArViewProps = ViewProps & {
   motions?: ArMotion[];
   /** A tap on the view: the ray through the tapped spot. Builds with "tap". */
   onTap?: (ray: ArRay) => void;
+  /** Where the pinned points are now (builds with "pins"), in pin() order. */
+  onPins?: (points: V3[]) => void;
   onStatus?: (status: ArStatus) => void;
   onError?: (error: ArError) => void;
 };
@@ -161,6 +165,8 @@ export type SightlineArHandle = {
   saveWorldMap(key: string): Promise<{ bytes: number; mapping: string }>;
   /** Run on the place saved under `key` (false: none saved). Then watch status.map. */
   loadWorldMap(key: string): Promise<boolean>;
+  /** Anchor these points (builds with "pins"); replaces the last ones. */
+  pin(points: V3[]): Promise<void>;
 };
 
 type NativeProps = ViewProps & {
@@ -170,6 +176,7 @@ type NativeProps = ViewProps & {
   motions?: ArMotion[];
   tappable?: boolean;
   onTap?: (e: NativeSyntheticEvent<ArRay>) => void;
+  onPins?: (e: NativeSyntheticEvent<{ points: V3[] }>) => void;
   onStatus?: (e: NativeSyntheticEvent<ArStatus>) => void;
   onError?: (e: NativeSyntheticEvent<ArError>) => void;
 };
@@ -186,7 +193,7 @@ const missing = () => Promise.reject(new Error("AR isn't available in this build
 const older = (f: ArFeature) => Promise.reject(new Error(`This build's AR can't do that yet (${f}).`));
 
 export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProps>(function SightlineArView(
-  { onStatus, onError, onTap, motions, ...rest },
+  { onStatus, onError, onTap, onPins, motions, ...rest },
   ref,
 ) {
   const inner = useRef<NativeViewRef>(null);
@@ -199,6 +206,7 @@ export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProp
       toggle: (unit) => (arHas("tap") ? inner.current?.toggle(unit) ?? missing() : older("tap")),
       saveWorldMap: (key) => (arHas("worldMap") ? inner.current?.saveWorldMap(key) ?? missing() : older("worldMap")),
       loadWorldMap: (key) => (arHas("worldMap") ? inner.current?.loadWorldMap(key) ?? missing() : older("worldMap")),
+      pin: (points) => (arHas("pins") ? inner.current?.pin(points) ?? missing() : older("pins")),
     }),
     [],
   );
@@ -207,6 +215,7 @@ export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProp
   // Props an older build's view doesn't have are left off.
   const extra: Partial<NativeProps> = {};
   if (arHas("parts")) extra.motions = motions ?? [];
+  if (arHas("pins") && onPins) extra.onPins = (e) => onPins(e.nativeEvent.points);
   if (arHas("tap")) {
     extra.tappable = !!onTap;
     if (onTap) extra.onTap = (e) => onTap(e.nativeEvent);

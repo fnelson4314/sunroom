@@ -8,8 +8,8 @@
 //      and sets each, then at the room's last point with the room drawn live
 //      as the circle moves: the front wall (3 walls, patio cover) or, for 2
 //      walls, the house's inside corner (or where the new walls meet),
-//   4. sees the room drawn full size in the yard and adjusts it (slide it,
-//      change its width, depth and height),
+//   4. sees the room drawn full size in the yard and adjusts it (its width,
+//      depth and height),
 //   5. steps back until the whole room is in view, holds still and takes the
 //      photo.
 // The room's corners are then projected through the camera ARKit reported at
@@ -104,6 +104,8 @@ import {
   roomPins,
   withEndAt,
   withCornerDepth,
+  pinMove,
+  movedRoom,
   withFrontAt,
   type ArKind,
   type ArRoom,
@@ -148,8 +150,10 @@ const SHAPES: {
 ];
 
 /** Steps of 6 inches, and the sizes a room can be. */
-const STEP = 0.5;
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+// One inch per press, and every stepped value lands on a whole inch so
+// repeated 1/12 additions do not drift.
+const STEP = 1 / 12;
+const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 12) / 12;
 
 const trackingHint = (s: ArStatus | null): string | null => {
   if (!s || s.tracking === "normal") return null;
@@ -596,18 +600,48 @@ export default function ArCaptureScreen() {
             ? lastLayer
             : aimLayer;
 
+  // ─── Pinned points (builds with "pins") ────────────────────────────────────
+  // Every point the rep has set is an ARAnchor. When ARKit corrects its map as
+  // the rep walks, it moves the anchors and the room follows them (pinMove),
+  // instead of staying at coordinates the world has shifted under. Older
+  // builds keep the plain coordinates.
+  const pins: V3[] = room ? room.ends : firstEnd ? [firstEnd] : [];
+  const pinsSent = useRef<V3[]>([]);
+  const anchorsAt = useRef<V3[]>([]);
+  const pinKey = JSON.stringify(pins);
+  useEffect(() => {
+    if (!arHas("pins") || pinKey === JSON.stringify(pinsSent.current)) return;
+    pinsSent.current = pins;
+    anchorsAt.current = pins;
+    arRef.current?.pin(pins).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinKey]);
+  const onPins = (now: V3[]) => {
+    if (now.length !== anchorsAt.current.length) return;
+    const move = pinMove(anchorsAt.current, now);
+    anchorsAt.current = now;
+    if (room) {
+      const next = movedRoom(room, move);
+      pinsSent.current = next.ends;
+      setRoom(next);
+    } else if (firstEnd) {
+      const next = move(firstEnd);
+      pinsSent.current = [next];
+      setFirstEnd(next);
+    }
+  };
+
   // ─── Adjust ────────────────────────────────────────────────────────────────
-  const nudge = (field: "W" | "D" | "H" | "slide", by: number) => {
+  const nudge = (field: "W" | "D" | "H", by: number) => {
     if (!room) return;
     if (room.kind === "corner" && field === "D") {
-      setRoom(withCornerDepth(room, room.D + by));
+      setRoom(withCornerDepth(room, clamp(room.D + by, 1, 40)));
       return;
     }
     const next = { ...room };
     if (field === "W") next.W = clamp(room.W + by, 4, 60);
     if (field === "D") next.D = clamp(room.D + by, 3, 40);
     if (field === "H") next.H = clamp(room.H + by, 6, 16);
-    if (field === "slide") next.slide = clamp(room.slide + by, -40, 40);
     setRoom(next);
   };
 
@@ -1204,9 +1238,6 @@ export default function ArCaptureScreen() {
         <>
           {phase === "adjust" && live && (
             <>
-              {room.kind === "flat" && (
-                <Stepper label="Slide along the house" value={feetLabel(Math.abs(room.slide)) + (room.slide < 0 ? " left" : room.slide > 0 ? " right" : "")} onMinus={() => nudge("slide", -STEP)} onPlus={() => nudge("slide", STEP)} minusIcon="chevron-left" plusIcon="chevron-right" />
-              )}
               {placedFromSaved && (
                 <Text style={styles.note}>Put where you measured the room. To put it somewhere else, set the ends again.</Text>
               )}
@@ -1249,7 +1280,6 @@ export default function ArCaptureScreen() {
                     />
                   )}
                   {shape === "roof" ? coverRow : canMount && mountRow}
-                  <Stepper label="Slide along the house" value={feetLabel(Math.abs(room.slide)) + (room.slide < 0 ? " left" : room.slide > 0 ? " right" : "")} onMinus={() => nudge("slide", -STEP)} onPlus={() => nudge("slide", STEP)} minusIcon="chevron-left" plusIcon="chevron-right" />
                 </>
               ) : (
                 <>
@@ -1389,6 +1419,7 @@ export default function ArCaptureScreen() {
           motions={phase === "adjust" || phase === "shoot" ? yardParts?.motions ?? NO_MOTIONS : NO_MOTIONS}
           onTap={canOpen ? openAt : undefined}
           onStatus={setStatus}
+          onPins={onPins}
           onError={(e) => {
             if (e.code !== "unsupported") reportError(new Error(e.message), "ar-capture.session");
             notice(e.code === "unsupported" ? e.message : "AR stopped. Try again, or mark the points by hand.");
@@ -1446,18 +1477,16 @@ function Stepper(props: {
   value: string;
   onMinus: () => void;
   onPlus: () => void;
-  minusIcon?: "minus" | "chevron-left";
-  plusIcon?: "plus" | "chevron-right";
 }) {
   return (
     <View style={styles.stepper}>
       <Text style={[styles.label, { flex: 1 }]}>{props.label}</Text>
       <Pressable onPress={props.onMinus} style={styles.stepBtn} hitSlop={6} accessibilityLabel={`${props.label}: less`}>
-        <Icon name={props.minusIcon ?? "minus"} size="md" color={Colors.primary} />
+        <Icon name="minus" size="md" color={Colors.primary} />
       </Pressable>
       <Text style={styles.stepValue}>{props.value}</Text>
       <Pressable onPress={props.onPlus} style={styles.stepBtn} hitSlop={6} accessibilityLabel={`${props.label}: more`}>
-        <Icon name={props.plusIcon ?? "plus"} size="md" color={Colors.primary} />
+        <Icon name="plus" size="md" color={Colors.primary} />
       </Pressable>
     </View>
   );

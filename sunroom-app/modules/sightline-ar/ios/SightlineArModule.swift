@@ -51,8 +51,9 @@ public class SightlineArModule: Module {
     //   parts:    shapes carry `part`, and the `motions` prop moves them;
     //   tap:      the `tappable` prop and onTap; toggle(unit) opens a unit;
     //   worldMap: saveWorldMap / loadWorldMap, and status.mapping / status.map.
+    //   pins:     pin(points) anchors the set points; onPins says where they are now.
     Function("features") { () -> [String] in
-      return ["parts", "tap", "worldMap", "walls"]
+      return ["parts", "tap", "worldMap", "walls", "pins"]
     }
 
     Function("hasWorldMap") { (key: String) -> Bool in
@@ -64,7 +65,7 @@ public class SightlineArModule: Module {
     }
 
     View(SightlineArView.self) {
-      Events("onStatus", "onError", "onTap")
+      Events("onStatus", "onError", "onTap", "onPins")
 
       Prop("active") { (view: SightlineArView, active: Bool?) in
         view.setActive(active ?? true)
@@ -92,6 +93,10 @@ public class SightlineArModule: Module {
 
       AsyncFunction("capture") { (view: SightlineArView, promise: Promise) in
         view.capture(promise: promise)
+      }.runOnQueue(.main)
+
+      AsyncFunction("pin") { (view: SightlineArView, points: [[Double]]) in
+        view.pin(points)
       }.runOnQueue(.main)
 
       AsyncFunction("reset") { (view: SightlineArView) in

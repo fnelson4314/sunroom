@@ -1567,6 +1567,7 @@ def _wing_phrase(
     visible_walls: list | None,
     is_screen: bool,
     roof_style: str,
+    include_gable_wings: bool | None = None,
 ) -> str:
     """ONE affirmative sentence naming what the end accent panel is MADE OF.
 
@@ -1609,13 +1610,26 @@ def _wing_phrase(
     """
     if not wall_data:
         return ""
-    carriers = _WING_WALLS.get(roof_style or "")
-    if not carriers:
-        return ""
     try:
         walls = json.loads(wall_data) or []
     except Exception:
         logger.warning("gpt: could not parse wall_data - skipping wing clause")
+        return ""
+    # UNDER AN EXISTING ROOF the carriers are the walls given a gable or wing
+    # panel, and only with "Add gable or wing" on (2026-12-15, e1fd1d7e: a
+    # SOLID gable drawn solid in the composite came back GLASS, because this
+    # clause had no entry for under_existing and said nothing). Step 5's
+    # shape switch clears the panels a shape does not carry, so a set
+    # gableGlass is the carrier.
+    if roof_style == "under_existing":
+        carriers = (
+            tuple(w.get("id") or w.get("wall_id") for w in walls if w.get("gableGlass"))
+            if include_gable_wings
+            else ()
+        )
+    else:
+        carriers = _WING_WALLS.get(roof_style or "")
+    if not carriers:
         return ""
 
     mats = set()
@@ -1873,6 +1887,9 @@ def build_gpt_instruction(
     # posts the camera can see. None (older renderer, harness) keeps the old
     # wording with no count. See _cover_posts_phrase.
     cover_posts: dict | None = None,
+    # Under an existing roof: "Add gable or wing" is on. None/False = walls
+    # only, and no gable/wing sentence.
+    include_gable_wings: bool | None = None,
     **_ignored,
 ) -> str:
     """SHORT edit instruction for the gpt-image models (FLUX_REPAINT_MODE=gpt).
@@ -2219,7 +2236,7 @@ def build_gpt_instruction(
     # because a screen room's non-solid wing is mesh and a glass room's is
     # glazing.
     wing_clause = _wing_phrase(
-        wall_data, visible_walls, wall_system == "2_inch", roof_style
+        wall_data, visible_walls, wall_system == "2_inch", roof_style, include_gable_wings
     )
     # THE MESH IS SEE-THROUGH (user, 2026-10-28: screened porches came back as
     # "black slates", which reads cartoony). The composite draws the screen as

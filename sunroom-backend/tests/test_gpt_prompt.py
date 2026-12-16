@@ -1869,3 +1869,19 @@ assert "Only 1 of the 3 windows stands on a solid kneewall" in _mx2 and "right o
 # One material in view says nothing new: C hidden -> all glass, no mixed sentence.
 assert "only under" not in build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B"], door_spots=_spots)
 print("mixed glass/solid kneewalls in view name which side is solid")
+
+# UNDER AN EXISTING ROOF a SOLID gable/wing is named (2026-12-15, e1fd1d7e:
+# drawn solid, came back glass, because the wing clause had no under_existing
+# entry). Carriers are the walls with a gable panel, only with wings on.
+_ue = json.dumps([
+    {"id": "A", "heightIn": "96", "panelTypes": ["oper_tk"], "gableGlass": None},
+    {"id": "B", "heightIn": "96", "panelTypes": ["oper_tk", "door_t"], "gableGlass": {"count": 2, "glassType": "solid", "solidStyle": "panel"}},
+    {"id": "C", "heightIn": "96", "panelTypes": ["oper_tk"], "gableGlass": None},
+])
+_on = build_gpt_instruction("4_inch", "white", _ue, "under_existing", visible_walls=["B", "C"], include_gable_wings=True)
+assert "The accent panel above the wall panels is" in _on, _on
+assert "The accent panel" not in build_gpt_instruction("4_inch", "white", _ue, "under_existing", visible_walls=["B", "C"], include_gable_wings=False), "walls only: no sentence"
+assert "The accent panel" not in build_gpt_instruction("4_inch", "white", _ue, "under_existing", visible_walls=["C"], include_gable_wings=True), "hidden gable: no sentence"
+_ueg = _ue.replace('"solid"', '"g1"')
+assert "The accent panel" not in build_gpt_instruction("4_inch", "white", _ueg, "under_existing", visible_walls=["B", "C"], include_gable_wings=True), "glass gable: no sentence"
+print("under an existing roof a solid gable/wing is named")

@@ -16,6 +16,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   let onStatus = EventDispatcher()
   let onError = EventDispatcher()
   let onTap = EventDispatcher()
+  let onPins = EventDispatcher()
 
   private let sceneView = ARSCNView(frame: .zero)
   private let shapesNode = SCNNode()
@@ -55,6 +56,14 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   /// "none", or after loadWorldMap "searching" until ARKit has recognised
   /// the place, then "found": the world's coordinates are the saved ones.
   private var mapState = "none"
+
+  /// The points the rep has set, as ARAnchors (pin()). ARKit moves an anchor
+  /// when it corrects its map as the rep walks; the points JS holds as plain
+  /// world coordinates do not move with it, which drew the room a foot off
+  /// from the far corner. onPins reports where the anchors are now.
+  private var pinIds: [UUID] = []
+  private var pinAt: [UUID: SIMD3<Float>] = [:]
+  private var pinSent: [SIMD3<Float>] = []
   private var sawRelocalizing = false
   private var normalSinceLoad = 0
 
@@ -142,6 +151,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     planeLock.unlock()
     poses.removeAll()
     mapState = "none"
+    clearPins()
     sceneView.session.run(makeConfiguration(), options: [.resetTracking, .removeExistingAnchors])
     running = true
   }
@@ -207,6 +217,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
         self.mapState = "searching"
         self.sawRelocalizing = false
         self.normalSinceLoad = 0
+        self.clearPins()
         self.sceneView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
         self.running = true
         promise.resolve(true)
@@ -582,6 +593,51 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   }
 
   // MARK: Status
+
+  // MARK: Pinned points
+
+  /// Replaces the pinned points with `points` (world metres).
+  func pin(_ points: [[Double]]) {
+    for id in pinIds {
+      if let a = sceneView.session.currentFrame?.anchors.first(where: { $0.identifier == id }) {
+        sceneView.session.remove(anchor: a)
+      }
+    }
+    clearPins()
+    for p in points where p.count >= 3 {
+      var m = matrix_identity_float4x4
+      m.columns.3 = SIMD4<Float>(Float(p[0]), Float(p[1]), Float(p[2]), 1)
+      let a = ARAnchor(name: "sightline.pin", transform: m)
+      sceneView.session.add(anchor: a)
+      pinIds.append(a.identifier)
+      let at = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+      pinAt[a.identifier] = at
+      pinSent.append(at)
+    }
+  }
+
+  private func clearPins() {
+    pinIds.removeAll()
+    pinAt.removeAll()
+    pinSent.removeAll()
+  }
+
+  func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+    guard !pinIds.isEmpty else { return }
+    var touched = false
+    for a in anchors where pinAt[a.identifier] != nil {
+      let c = a.transform.columns.3
+      pinAt[a.identifier] = SIMD3<Float>(c.x, c.y, c.z)
+      touched = true
+    }
+    guard touched else { return }
+    let now = pinIds.compactMap { pinAt[$0] }
+    guard now.count == pinSent.count else { return }
+    // Half a centimetre: below that it is noise, and every report redraws the room.
+    guard zip(now, pinSent).contains(where: { simd_distance($0, $1) > 0.005 }) else { return }
+    pinSent = now
+    onPins(["points": now.map { SightlineArView.array($0) }])
+  }
 
   func session(_ session: ARSession, didUpdate frame: ARFrame) {
     let now = frame.timestamp

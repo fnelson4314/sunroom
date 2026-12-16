@@ -949,4 +949,24 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
   assert.ok(A.arDesignFrom(scr(96)).walls.some((w) => w.flatFt > 0), "8 ft screen room: the transom is the wings' flat base");
 }
 
+// Pinned points: when ARKit corrects its map it moves the anchors of the
+// points the rep set; the room follows them as one piece (turn + shift),
+// keeping its sizes. 2026-12-15: "lines up from one corner, fully offset from
+// the other" was the room staying on coordinates the world had moved under.
+{
+  const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-9, msg);
+  const r = { kind: "flat", ends: [[0, 0, 0], [4, 0, 0]], out: [0, 0, 1], W: 13, D: 10, H: 8, slide: 0 };
+  // The map turned 90 degrees about straight up and moved 1 m and 5 cm up.
+  const turn = (p) => [1 - p[2], p[1] + 0.05, p[0]];
+  const move = A.pinMove(r.ends, r.ends.map(turn));
+  const m = A.movedRoom(r, move);
+  near(m.ends[0], turn(r.ends[0]), "end 0 follows its anchor");
+  near(m.ends[1], turn(r.ends[1]), "end 1 follows its anchor");
+  near(m.out, [-1, 0, 0], "the room's facing turns with it");
+  assert.deepEqual([m.W, m.D, m.H, m.kind], [13, 10, 8, "flat"], "sizes kept");
+  // One point (the first end, before the second is set): a shift only.
+  near(A.pinMove([[1, 0, 1]], [[1.2, 0, 0.9]])([3, 0, 3]), [3.2, 0, 2.9], "one pin: a shift");
+  near(A.pinMove([], [])([3, 0, 3]), [3, 0, 3], "no pins: nothing moves");
+}
+
 console.log("AR capture: projects through the ARKit camera, round-trips through pnp.js (flat, corner, nook, under an existing roof), sizes reach Configure, wing and gable shapes follow the rule, no transom on a 7 ft room");

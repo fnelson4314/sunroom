@@ -1214,6 +1214,8 @@ def generate_sunroom(
                 # False drops the shingle sentence. See roofVisible() in
                 # server.js and build_gpt_instruction.
                 roof_visible=render_data.get("roofVisible"),
+                # Under an existing roof: whether a gable/wing panel is drawn.
+                include_gable_wings=include_gable_wings,
                 # Roof only: the posts the camera sees, so the count is stated
                 # (session e4f77f4d lost two of six). None keeps the old wording.
                 cover_posts=render_data.get("coverPosts"),

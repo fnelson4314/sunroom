@@ -155,6 +155,42 @@ export function arRoomFromEnds(
 export const cornerSpan = (r: ArRoom) => groundFeet(r.ends[0], r.ends[1]);
 
 /**
+ * The best rigid move (a turn about straight up, then a shift) taking the
+ * points `from` onto `to`: how far ARKit moved the anchors of the points the
+ * rep set when it corrected its map. Everything else the rep set (the room's
+ * sizes, the heights) is carried along with it, so the room keeps its shape
+ * and follows the ground it was set on. One point: a shift only.
+ */
+export function pinMove(from: V3[], to: V3[]): (p: V3) => V3 {
+  const n = Math.min(from.length, to.length);
+  if (!n) return (p) => p;
+  const mean = (ps: V3[]) => scale(ps.slice(0, n).reduce(plus, [0, 0, 0] as V3), 1 / n);
+  const cf = mean(from);
+  const ct = mean(to);
+  let a = 0;
+  let b = 0;
+  for (let i = 0; i < n; i++) {
+    const f = minus(from[i], cf);
+    const t = minus(to[i], ct);
+    a += f[0] * t[0] + f[2] * t[2];
+    b += f[0] * t[2] - f[2] * t[0];
+  }
+  const th = Math.atan2(b, a);
+  const c = Math.cos(th);
+  const s = Math.sin(th);
+  return (p) => {
+    const d = minus(p, cf);
+    return [ct[0] + c * d[0] - s * d[2], ct[1] + d[1], ct[2] + s * d[0] + c * d[2]];
+  };
+}
+
+/** The room carried by `move` (pinMove): its ends move, its facing turns. */
+export function movedRoom(r: ArRoom, move: (p: V3) => V3): ArRoom {
+  const e0 = move(r.ends[0]);
+  return { ...r, ends: [e0, move(r.ends[1])], out: minus(move(plus(r.ends[0], r.out)), e0) };
+}
+
+/**
  * A corner room with its LEFT wall set to `D` feet; the right wall follows so
  * the two still meet square between the same two house corners.
  */

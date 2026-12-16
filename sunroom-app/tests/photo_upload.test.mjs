@@ -51,12 +51,12 @@ const fetchStub = async (url, init) => {
 // which is what local development with AUTH_ENABLED=false looks like.
 let token = null;
 const exports = {};
-new Function("exports", "SUPABASE_URL", "SUPABASE_ANON_KEY", "fetch", "accessToken",
+new Function("exports", "SUPABASE_URL", "SUPABASE_ANON_KEY", "fetch", "accessToken", "jpegPhoto",
   ts.transpileModule(
     `${prefix}\n${sniffSrc}\n${problemSrc}\n${fn}`,
     { compilerOptions: { module: ts.ModuleKind.CommonJS } },
   ).outputText,
-)(exports, SUPABASE_URL, SUPABASE_ANON_KEY, fetchStub, async () => token);
+)(exports, SUPABASE_URL, SUPABASE_ANON_KEY, fetchStub, async () => token, async (u) => u);
 const { uploadHousePhoto, sniffImage } = exports;
 
 // A photo already in the bucket comes back untouched and uploads NOTHING —
@@ -135,13 +135,18 @@ assert.equal(uploaded.length, 2);
   const plain = fetchStub;
   body = HTML;
   const exports2 = {};
-  new Function("exports", "SUPABASE_URL", "SUPABASE_ANON_KEY", "fetch", "accessToken",
+  new Function("exports", "SUPABASE_URL", "SUPABASE_ANON_KEY", "fetch", "accessToken", "jpegPhoto",
     ts.transpileModule(`${prefix}\n${sniffSrc}\n${problemSrc}\n${fn}`,
       { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
   )(exports2, SUPABASE_URL, SUPABASE_ANON_KEY,
-    async (url, init) => (init ? plain(url, init) : { blob: async () => ({}) }),
-    async () => token);
+    async (url, init) => (init ? plain(url, init) : (fetched.push(url), { blob: async () => ({}) })),
+    async () => token,
+    async (u) => u.replace("native.jpg", "native-as.jpg"));
+  const fetched = [];
   await exports2.uploadHousePhoto("file:///tmp/native.jpg", "preview-4");
+  // A HEIC from the library is re-encoded before upload (jpegPhoto), because
+  // native cannot sniff it: e1fd1d7e, 2026-12-15.
+  assert.deepEqual(fetched, ["file:///tmp/native-as.jpg"], "native uploads the JPEG re-encode, not the original");
   body = JPEG;
 
   // ...and the sniff itself, which is the part with the byte tables in it.

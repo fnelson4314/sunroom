@@ -1,3 +1,4 @@
+import { jpegPhoto } from "./jpegPhoto";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 import { IS_DEMO } from "@/constants/Brand";
@@ -964,7 +965,7 @@ export const uploadHousePhoto = async (
 };
 
 const putHousePhoto = async (localUri: string, name: string): Promise<string> => {
-  const response = await fetch(localUri);
+  const response = await fetch(await jpegPhoto(localUri));
   const blob = await response.blob();
 
   const filename = `house-photos/${name}.jpg`;

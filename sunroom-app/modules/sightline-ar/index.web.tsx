@@ -60,6 +60,7 @@ export const SightlineArView = forwardRef<SightlineArHandle, SightlineArViewProp
         map.current = { state: "searching", at: Date.now() };
         return true;
       },
+      pin: async () => {},
     }),
     [],
   );
