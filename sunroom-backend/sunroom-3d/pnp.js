@@ -708,9 +708,12 @@ function solveCameraThreeWall(pts, dims, photoW, photoH) {
   // transom came out a wedge. Measured over the 10 real captures that carry
   // them, the miss between wall A's drawn slope and the clicked roofline fell
   // from 172px total to 53px.
+  // dims.houseK: the house tops sit that many times the wall height up (a
+  // studio-shaped existing roof falling to the front wall; server.js).
+  const houseH = wallH * (dims.houseK || 1);
   const worldPts = [
-    [0, wallH, zA],
-    [Wb, wallH, zC],
+    [0, houseH, zA],
+    [Wb, houseH, zC],
     [Wb, 0, zC],
     [0, 0, zA],
     [Wb, 0, D],

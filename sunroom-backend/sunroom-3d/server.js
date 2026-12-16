@@ -1282,6 +1282,23 @@ async function solveScene(body) {
       jogAr: jogR(sideA),
       jogCr: jogR(sideC),
     };
+    // UNDER A STUDIO-SHAPED EXISTING ROOF THE HOUSE TOPS ARE AT THE MOUNT
+    // HEIGHT (2026-12-16, 2976bcf2). The roof falls from the house to the
+    // front wall, so Top A / Top C (where it meets the house) sit higher than
+    // the front corners. The solve put all four at the wall top and tilted the
+    // camera to make the slope level. The wings on A and C, none on B, say the
+    // shape; a gable-shaped roof's house tops are at its level eave.
+    const mountIn = spec.roof.mount_height_in || 0;
+    if (
+      spec.roof.style === "under_existing" &&
+      body.includeGableWings === true &&
+      (sideA?.gable_glass || sideC?.gable_glass) &&
+      !front?.gable_glass &&
+      mountIn > (front?.height_in || 0) &&
+      front?.height_in > 0
+    ) {
+      dims.houseK = mountIn / front.height_in;
+    }
     const plumb = await plumbFor(photoBase64, pts, photoW, photoH);
     // Auto-fit, not just auto-height: the flags are the ground truth for how
     // far the room projects, and a depth typed into the form that disagrees
