@@ -1138,13 +1138,29 @@ function threeWallTrace(roofline, pts) {
         best = v;
     return best && Math.abs(best[0] - flag[0]) < 0.08 ? best : null;
   };
-  const bc = pts?.[4] ? near(pts[4]) : null;
-  const ab = pts?.[5] ? near(pts[5]) : null;
+  // THE CORNER IS THE LOWEST TAP STACKED OVER THE FLAG (2026-12-15,
+  // e1fd1d7e). Under a gable or wing the rep taps the eave corner AND the
+  // rake rising from it at nearly the same x; the nearest-in-x one was the
+  // rake tap, fitted level with the house tops, so wall C drooped under the
+  // traced eave. Below it in the photo is the eave, so take the lowest within
+  // a hair of the nearest x; the taps above it are rake, never house tops.
+  const corner = (flag) => {
+    const n = near(flag);
+    if (!n) return null;
+    return taps
+      .filter((v) => Math.abs(v[0] - n[0]) < 0.01)
+      .reduce((lo, v) => (v[1] > lo[1] ? v : lo), n);
+  };
+  const stackedOver = (c) => (v) => c && Math.abs(v[0] - c[0]) < 0.01 && v[1] < c[1];
+  const bc = pts?.[4] ? corner(pts[4]) : null;
+  const ab = pts?.[5] ? corner(pts[5]) : null;
   const roofPts = bc && ab && bc !== ab ? [bc, ab] : null;
   // The roof edge ABOVE each house corner: the tap nearest Top A / Top C that
   // is not a front corner. It is how high a wing reaches at the house, which
   // the 3D cut needs (underExistingClipPlane). Absent on a level roof.
-  const rest = taps.filter((v) => v !== bc && v !== ab);
+  const rest = taps.filter(
+    (v) => v !== bc && v !== ab && !stackedOver(bc)(v) && !stackedOver(ab)(v),
+  );
   const houseTops = [top0, top1].map((t) => near(t, rest)).filter(Boolean);
   return { chain, roofPts, houseTops };
 }

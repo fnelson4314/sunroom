@@ -71,4 +71,16 @@ console.log("3-wall trace: clip chain left to right, front corners found, wing p
   assert.deepStrictEqual(roofPts, [bc, ab]);
   assert.deepStrictEqual(chain, [ab, bc, pts[1]], "the hidden Top A is not in the clip line");
 }
-console.log("3-wall trace: a hidden house top on the same side is dropped (d1ad538b)");
+// A gable corner with TWO taps stacked over the flag (e1fd1d7e, 2026-12-15):
+// the eave corner and the rake rising from it. The corner is the LOWER one;
+// the rake tap is neither the corner nor a house top. Taking the nearer-in-x
+// rake tap drooped wall C under the eave.
+{
+  const pts = [[0.4913, 0.4146], [0.8158, 0.3618], [0.8131, 0.6823], [0.4881, 0.6143], [0.4419, 0.7634], [0.1424, 0.6693]];
+  const eaveBC = [0.4468, 0.2294], rakeBC = [0.4457, 0.1867];
+  const ab = [0.1521, 0.3524], abRake = [0.1521, 0.3198], peak = [0.2661, 0.1136];
+  const { roofPts, houseTops } = threeWallTrace([pts[0], ab, abRake, peak, rakeBC, eaveBC, pts[1]], pts);
+  assert.deepStrictEqual(roofPts, [eaveBC, ab], "each corner is its eave tap, not the rake above it");
+  assert.deepStrictEqual(houseTops, [], "no rake tap is read as the roof at the house");
+}
+console.log("3-wall trace: a hidden house top on the same side is dropped (d1ad538b); a stacked gable corner takes its eave tap (e1fd1d7e)");
