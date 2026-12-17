@@ -1425,10 +1425,12 @@ def test_singular_and_plural_agree_with_the_doors_the_camera_can_see():
                     {"wall": "B", "t": 0.5, "index": 2, "bays": 3, "runs": [3]}],
         **kw)
     assert "Pay very close attention to the 2 doors: each is " in t3, t3
-    # The self-contradicting trailer is gone, and no position is claimed for a
-    # room with several doors -- naming several at once competes with the image.
+    # The self-contradicting trailer is gone. Several doors used to get NO
+    # position ("naming several competes with the image"); 2976bcf2 turned two
+    # of four doors into windows on that, so now the bays are named once.
     assert "of them." not in t3
-    assert "the leftmost" not in t3 and "panel bay" not in t3.split("Change ONLY")[0].split("doors:")[1]
+    assert "the leftmost" not in t3
+    assert "The 2 doors are panel bays 1 and 2 of the 3 across the sunroom, counting from the left." in t3, t3
 
     # The COUNT is per door, not per distinct style: two sliding doors are two
     # doors, and reading it off the style list would say one.
@@ -1862,7 +1864,9 @@ _spots = [{"wall": "B", "t": 0.18, "index": 2, "bays": 5, "widthRatio": 0.53, "r
           {"wall": "B", "t": 0.36, "index": 3, "bays": 5, "widthRatio": 0.71, "runs": [4, 1]}]
 _mx = build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B", "C"], door_spots=_spots)
 assert "only under the window right of the outside corner; each window left of it has a glass low panel, like the glass above it" in _mx, _mx
-assert len(_mx) < 1400, len(_mx)
+# 1600, not 1400: this room also gets the doors' bay sentence (2976bcf2), the
+# real 6520cec8 prompt is 1,484. A runaway guard, not a quality ceiling.
+assert len(_mx) < 1600, len(_mx)
 # No door spots = no side known: counts instead, never a guessed side.
 _mx2 = build_gpt_instruction("4_inch", "white", _mixed, "under_existing", visible_walls=["B", "C"])
 assert "Only 1 of the 3 windows stands on a solid kneewall" in _mx2 and "right of" not in _mx2, _mx2
@@ -1899,3 +1903,20 @@ _sv = _sk.replace('"kneewallSolidStyle": "panel"', '"kneewallSolidStyle": "vinyl
 _o = build_gpt_instruction("4_inch", "white", _sv, "under_existing", visible_walls=["B"], include_gable_wings=True)
 assert "smooth solid aluminum, opaque." in _o and "the same solid material" not in _o, _o
 print("a solid accent is opaque, and matches solid panels of its style in view")
+
+# SEVERAL DOORS ARE PLACED (2976bcf2, 2026-12-16): four sliding doors left of
+# the corner, two operable windows right of it, and the model turned two doors
+# into windows. The prompt said how many doors, never which bays.
+from app.prompt_builder import _door_position_phrase as _dpp
+_sp = lambda i, b, r: {"wall": "B", "t": 0.1 * i, "index": i, "bays": b, "runs": r}
+assert _dpp([_sp(i, 6, [4, 2]) for i in (1, 2, 3, 4)]) == "The 4 doors are the 4 bays to the left of the outside corner. "
+assert _dpp([_sp(i, 6, [2, 4]) for i in (3, 4, 5, 6)]) == "The 4 doors are the 4 bays to the right of the outside corner. "
+assert _dpp([_sp(i, 4, [4]) for i in (1, 3)]) == "The 2 doors are panel bays 1 and 3 of the 4 across the sunroom, counting from the left. "
+assert _dpp([_sp(i, 4, [2, 2]) for i in (1, 2, 3, 4)]) == "", "every bay a door: nothing to tell apart"
+assert _dpp([{"wall": "B", "t": 0.1}, {"wall": "B", "t": 0.3}]) == "", "older renderer, no index: unchanged"
+_bt = build_gpt_instruction("4_inch", "white", json.dumps([
+    {"id": "B", "heightIn": "112", "panelTypes": ["door_t"] * 4, "unitMaterials": [{"transom": "glass", "kneewall": "glass"}] * 4, "unitDoorStyles": ["sliding"] * 4},
+    {"id": "C", "heightIn": "112", "panelTypes": ["oper_tk"] * 2, "unitMaterials": [{"transom": "glass", "kneewall": "glass"}] * 2},
+]), "under_existing", visible_walls=["B", "C"], door_spots=[_sp(i, 6, [4, 2]) for i in (1, 2, 3, 4)])
+assert "The 4 doors are the 4 bays to the left of the outside corner." in _bt, _bt
+print("several doors in view: which bays they are is stated")

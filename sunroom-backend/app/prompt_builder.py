@@ -829,15 +829,14 @@ def _door_position_phrase(door_spots: list | None, noun: str = "sunroom") -> str
     spots = [s for s in door_spots if isinstance(s, dict) and s.get("t") is not None]
     if not spots:
         return ""
-    # More than one door: the COUNT is carried by the clause's opening now (see
-    # build_gpt_instruction), so there is nothing to add here. It used to append
-    # "There are 3 of them." after a sentence that had just said "the door ...
-    # it is", which contradicted itself on cff95258 -- three of that room's four
-    # visible bays are doors. Placing them is left to the composite: naming
-    # several positions in one sentence starts competing with the image instead
-    # of pointing at it.
+    # More than one door: the COUNT is carried by the clause's opening (see
+    # build_gpt_instruction). It used to append "There are 3 of them." after a
+    # sentence that had just said "the door ... it is", which contradicted
+    # itself on cff95258. Placing several doors was left to the composite, and
+    # that failed on 2976bcf2 (two of four doors drawn as windows), so WHICH
+    # bays they are is now one sentence (_doors_placed_phrase).
     if len(spots) > 1:
-        return ""
+        return _doors_placed_phrase(spots, noun)
 
     spot = spots[0]
     t = float(spot["t"])
@@ -892,6 +891,41 @@ def _door_position_phrase(door_spots: list | None, noun: str = "sunroom") -> str
         return f"It is {rank}, {where.replace(' of the ' + noun, '')}. "
     # Older renderer or a harness: exactly what this said before.
     return f"It is {where}. "
+
+
+def _doors_placed_phrase(spots: list, noun: str) -> str:
+    """WHICH bays the doors are, when there are several (2976bcf2, 2026-12-16).
+
+    With more than one door the instruction said how many and what they look
+    like and never where, and on a wall of four sliding doors beside two
+    operable windows the model turned two of the doors into windows: four
+    doors to two windows, and the window sentence describes a door_t too
+    (two sliding halves under a transom). The bays are known exactly
+    (doorSpots' image-order `index`), so say them.
+
+    Corner-relative when the doors fill one side of the outside corner
+    exactly: the corner is a feature in the image, the same one the bay-grid
+    sentence already counts from. Otherwise the bay numbers from the left.
+    Nothing when every bay in view is a door (there is nothing to tell apart)
+    or an index is missing (an older renderer: exactly what this said before).
+    """
+    idx = [s.get("index") for s in spots]
+    bays = spots[0].get("bays")
+    if not isinstance(bays, int) or not all(isinstance(i, int) and 1 <= i <= bays for i in idx):
+        return ""
+    idx = sorted(set(idx))
+    if len(idx) != len(spots) or len(idx) >= bays:
+        return ""
+    n = len(idx)
+    runs = spots[0].get("runs")
+    if isinstance(runs, list) and len(runs) == 2 and all(isinstance(r, int) for r in runs):
+        left = runs[0]
+        if idx == list(range(1, left + 1)):
+            return f"The {n} doors are the {n} bays to the left of the outside corner. "
+        if idx == list(range(left + 1, bays + 1)):
+            return f"The {n} doors are the {n} bays to the right of the outside corner. "
+    nums = ", ".join(str(i) for i in idx[:-1]) + f" and {idx[-1]}"
+    return f"The {n} doors are panel bays {nums} of the {bays} across the {noun}, counting from the left. "
 
 
 def _door_floor_contrast(wall_data: str, visible_walls: list | None = None) -> str:
