@@ -970,24 +970,6 @@ const house = (x, z) => [Math.cos(yaw) * x + Math.sin(yaw) * z, G, -Math.sin(yaw
 }
 
 
-// The line-up check before the photo (2026-12-16): the room drifted 0.3 m and
-// a few degrees while the rep walked; aiming again at its two ends puts the
-// whole room back on them, sizes kept, and says how far it moved.
-{
-  const near = (a, b, msg) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-9, msg);
-  const real = { kind: "flat", ends: [[0, 0, 0], [5, 0, 0]], out: [0, 0, 1], W: 16, D: 11, H: 9, slide: 0 };
-  const c = Math.cos(0.05), s5 = Math.sin(0.05);
-  const drift = (p) => [c * p[0] + s5 * p[2] + 0.3, p[1], -s5 * p[0] + c * p[2] + 0.1];
-  const drifted = A.movedRoom(real, drift);
-  const { room, movedFt } = A.alignedRoom(drifted, [real.ends[0], real.ends[1]]);
-  near(room.ends[0], real.ends[0], "end 0 back on the house");
-  near(room.ends[1], real.ends[1], "end 1 back on the house");
-  near(room.out, real.out, "facing restored");
-  assert.deepEqual([room.W, room.D, room.H], [16, 11, 9], "sizes kept");
-  assert.ok(movedFt > 0.9 && movedFt < 2, `moved about a foot: ${movedFt}`);
-  assert.ok(A.alignedRoom(real, [real.ends[0], real.ends[1]]).movedFt < 1e-9, "already lined up: no move");
-}
-
 // The LiDAR mesh in groundPoint: an up-facing hit is the ground there and
 // beats a plane fitted nearby; a table top far above the ground is not; a
 // sideways hit nearer than the ground is the wall's foot.

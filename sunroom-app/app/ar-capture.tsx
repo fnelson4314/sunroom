@@ -106,7 +106,6 @@ import {
   withCornerDepth,
   pinMove,
   movedRoom,
-  alignedRoom,
   withFrontAt,
   type ArKind,
   type ArRoom,
@@ -134,7 +133,7 @@ type ShapeKey = "flat" | "corner" | "nook" | "roof";
 // the room kept.
 // "relocate": a saved place loaded, waiting for ARKit to recognise it.
 // "mount": a new roof's height at the house, aimed at the house wall.
-type Phase = "shape" | "relocate" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "mount" | "shoot" | "align";
+type Phase = "shape" | "relocate" | "ground" | "ends" | "corner" | "front" | "end" | "adjust" | "top" | "mount" | "shoot";
 
 const SHAPES: {
   key: ShapeKey;
@@ -509,36 +508,6 @@ export default function ArCaptureScreen() {
     side.current = 1;
     setPhase("corner");
   };
-  // ─── Line up before the photo (utils/arCapture alignedRoom) ────────────────
-  // The two ends aimed again from the photo spot, one at a time.
-  const [alignAt, setAlignAt] = useState<V3[]>([]);
-  const startAlign = () => {
-    setAlignAt([]);
-    setPhase("align");
-  };
-  const setAlignPoint = async () => {
-    if (!room) return;
-    const p = await freshPoint();
-    if (!p) {
-      notice("Aim the circle at where this end of the room meets the house.");
-      return;
-    }
-    if (alignAt.length === 0) {
-      setAlignAt([p]);
-      return;
-    }
-    const { room: next, movedFt } = alignedRoom(room, [alignAt[0], p]);
-    setRoom(next);
-    setAlignAt([]);
-    setPhase("shoot");
-    const inches = Math.round(movedFt * 12);
-    notice(
-      inches < 1
-        ? "The room was already lined up with the house."
-        : `Lined up: the room moved ${inches} in to meet the points you just aimed at.`,
-      "Lined up",
-    );
-  };
   const moveEnd = (which: 0 | 1) => {
     setReaim(which);
     setPhase("end");
@@ -622,16 +591,8 @@ export default function ArCaptureScreen() {
     return [...outlineShapes(preview), ...curve, ...front, ...pinShapes(pins), ...guideShapes(aimPoint)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preview]);
-  // Lining up: the room as it is now, and only the end being aimed at,
-  // so it is plain which spot on the house to aim the circle at.
-  const alignLayer: ArShape[] = useMemo(() => {
-    if (phase !== "align" || !capRoom) return [];
-    return [...outlineShapes(capRoom), ...pinShapes([capRoom.ends[alignAt.length === 0 ? 0 : 1]]), ...guideShapes(aimPoint)];
-  }, [phase, capRoom, alignAt, aimPoint]);
   const shapes =
-    phase === "align"
-      ? alignLayer
-      : phase === "adjust" || phase === "shoot"
+    phase === "adjust" || phase === "shoot"
       ? roomShapes
       : phase === "top"
         ? topLayer
@@ -1275,7 +1236,7 @@ export default function ArCaptureScreen() {
         </>
       )}
 
-      {(phase === "adjust" || phase === "top" || phase === "mount" || phase === "shoot" || phase === "align") && room && (
+      {(phase === "adjust" || phase === "top" || phase === "mount" || phase === "shoot") && room && (
         <>
           {phase === "adjust" && live && (
             <>
@@ -1415,16 +1376,6 @@ export default function ArCaptureScreen() {
               <Button label="Back to adjust" variant="secondary" icon="arrow-left" onPress={() => setPhase("adjust")} />
             </>
           )}
-          {phase === "align" && room && (
-            <>
-              <Text style={styles.note}>
-                {`Line up, end ${alignAt.length + 1} of 2: aim the circle at where the ring's end of the room really meets the house, on the ground, and tap Set.`}
-              </Text>
-              {reachLine ? <Text style={styles.note}>{reachLine}</Text> : null}
-              <Button label="Set this end" icon="check" size="lg" fill disabled={!aimPoint} onPress={setAlignPoint} />
-              <Button label="Cancel" variant="secondary" icon="x" onPress={() => { setAlignAt([]); setPhase("shoot"); }} />
-            </>
-          )}
           {phase === "shoot" && (
             <>
               {existingPanel}
@@ -1439,14 +1390,6 @@ export default function ArCaptureScreen() {
                 disabled={!status?.inView || status.tracking !== "normal"}
                 onPress={takePhoto}
               />
-              {!live ? (
-                <Button
-                  label="Line up the room"
-                  variant="secondary"
-                  icon="crosshair"
-                  onPress={startAlign}
-                />
-              ) : null}
               <Button
                 label={live ? "Back" : underExisting ? "Back to the roof" : "Back to adjust"}
                 variant="secondary"
@@ -1473,7 +1416,7 @@ export default function ArCaptureScreen() {
           ref={arRef}
           style={StyleSheet.absoluteFill}
           active={focused && phase !== "shape"}
-          showPlanes={phase === "ground" || phase === "ends" || placing || phase === "align"}
+          showPlanes={phase === "ground" || phase === "ends" || placing}
           shapes={shapes}
           motions={phase === "adjust" || phase === "shoot" ? yardParts?.motions ?? NO_MOTIONS : NO_MOTIONS}
           onTap={canOpen ? openAt : undefined}

@@ -191,22 +191,6 @@ export function movedRoom(r: ArRoom, move: (p: V3) => V3): ArRoom {
 }
 
 /**
- * THE LINE-UP CHECK BEFORE THE PHOTO (2026-12-16). Walking round the house to
- * the photo spot, the device's map drifts and the room drifts with it (a foot
- * or two per hundred feet walked, outdoors), so it sits off the real house
- * when the photo is taken. The rep aims again at where each end of the room
- * meets the house, from where the photo will be taken, and the WHOLE room
- * moves to those two points: turned about up and shifted, its size kept, so
- * every point (the trace, the corner) moves with it. `movedFt` is how far
- * the furthest end moved.
- */
-export function alignedRoom(r: ArRoom, aimed: [V3, V3]): { room: ArRoom; movedFt: number } {
-  const room = movedRoom(r, pinMove([...r.ends], aimed));
-  const movedFt = Math.max(len(minus(room.ends[0], r.ends[0])), len(minus(room.ends[1], r.ends[1]))) / FT;
-  return { room, movedFt };
-}
-
-/**
  * A corner room with its LEFT wall set to `D` feet; the right wall follows so
  * the two still meet square between the same two house corners.
  */
