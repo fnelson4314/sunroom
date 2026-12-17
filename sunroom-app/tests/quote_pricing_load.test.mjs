@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const APP_ROOT = new URL("../", import.meta.url);
 
 const source = readFileSync(new URL('./app/quote.tsx', APP_ROOT), 'utf8');
-const section = source.indexOf('// Rebuild the pricing');
+const section = source.indexOf("// Load the row's own draft_state");
 const start = source.indexOf('    let alive = true;', section);
 const end = source.indexOf('    // eslint-disable-next-line', start);
 assert.ok(start > section && end > start);
@@ -38,6 +38,12 @@ await tick();
 assert.equal(stale.state.result, null);
 assert.deepEqual(stale.state.options, []);
 const unexpected = () => assert.fail('Catalog should not be requested');
-load(unexpected, row, '[{"name":"Existing line"}]');
+// A price handed over by the flow still loads the DESIGN (the contract reads
+// it: page 5's drawing came out blank, 2026-12-16), but never the pricing result.
+const handed = load(async () => ({ options }), row, '[{"name":"Existing line"}]');
+await tick();
+assert.equal(handed.state.draft, row.draft_state, 'the design is loaded even with a price handed over');
+assert.equal(handed.state.options, options);
+assert.equal(handed.state.result, null, 'a handed-over price is not marked rebuilt');
 load(unexpected, {});
-console.log('Quote pricing load: failure, retry, empty catalog, stale response, supplied lines and legacy quote passed.');
+console.log('Quote pricing load: failure, retry, empty catalog, stale response, handed-over price still loads the design, legacy quote passed.');

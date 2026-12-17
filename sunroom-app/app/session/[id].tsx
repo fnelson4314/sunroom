@@ -5,6 +5,7 @@ import Icon from "@/components/ui/Icon";
 import { Column, StickyFooter } from "@/components/ui/Layout";
 import Segmented from "@/components/ui/Segmented";
 import RatioImage from "@/components/ui/RatioImage";
+import ZoomPhoto from "@/components/ZoomPhoto";
 import { SkeletonBlock } from "@/components/ui/Skeleton";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -295,16 +296,16 @@ export default function SessionDetailScreen() {
         <View style={styles.photoRow}>
           <View style={styles.photoCard}>
             <Text style={styles.photoLabel}>Before</Text>
-            <RatioImage uri={session.house_photo_url!} style={styles.renderImage} />
+            <ZoomPhoto uri={session.house_photo_url}><RatioImage uri={session.house_photo_url!} style={styles.renderImage} /></ZoomPhoto>
           </View>
           <View style={styles.photoCard}>
             <Text style={[styles.photoLabel, styles.photoLabelAfter]}>With the sunroom</Text>
-            <RatioImage uri={session.render_url!} style={styles.renderImage} />
+            <ZoomPhoto uri={session.render_url}><RatioImage uri={session.render_url!} style={styles.renderImage} /></ZoomPhoto>
           </View>
         </View>
       ) : shown ? (
         <View style={styles.photoContainer}>
-          <RatioImage uri={shown} style={styles.renderImage} />
+          <ZoomPhoto uri={shown}><RatioImage uri={shown} style={styles.renderImage} /></ZoomPhoto>
           {!session.render_url ? (
             <View style={styles.noRenderBanner}>
               <Text style={styles.noRenderBannerText}>

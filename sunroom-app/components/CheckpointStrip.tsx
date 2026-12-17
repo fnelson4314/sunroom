@@ -1,4 +1,5 @@
 import { selectAll } from "@/utils/selectAll";
+import ZoomPhoto from "@/components/ZoomPhoto";
 import Icon from "@/components/ui/Icon";
 import Money, { PRICE_MASK, useHidePrices } from "@/components/ui/Money";
 import { comparisonPrice, savedPrice, designHighlights } from "@/utils/designComparison";
@@ -424,11 +425,13 @@ function CompareModal({
     return (
     <View style={styles.cmpCol}>
       {shown ? (
-        <Image
-          source={{ uri: shown }}
-          style={styles.cmpImage}
-          resizeMode="contain"
-        />
+        <ZoomPhoto uri={shown} style={styles.cmpImage}>
+          <Image
+            source={{ uri: shown }}
+            style={{ width: "100%", height: "100%" }}
+            resizeMode="contain"
+          />
+        </ZoomPhoto>
       ) : (
         <View style={[styles.cmpImage, styles.cmpImageEmpty]}>
           <Icon name="image" size="lg" color={Colors.text.tertiary} />

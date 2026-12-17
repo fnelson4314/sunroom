@@ -69,6 +69,7 @@ new Function('require','module','exports',code)((name)=>{
   if(name.includes('constants/')) return new Proxy({}, {get:()=>tokens});
   if(name.includes('ui/Button')) return {default:'Button'};
   if(name.includes('ui/Icon')) return {default:'Icon'};
+  if(name.includes('ZoomPhoto')) return {default:({children})=>children};
   if(name.includes('utils/selectAll')) return {selectAll:{},selectAllOnFocus:()=>{}};
   if(name.includes('ui/Money')) return {default:({text})=>text,PRICE_MASK:'$ - - -',useHidePrices:()=>false};
   return require(name);
@@ -126,6 +127,7 @@ new Function('require','module','exports',code)((name)=>{
   if(name.includes('constants/')) return new Proxy({}, {get:()=>tokens});
   if(name.includes('ui/Button')) return {default:'Button'};
   if(name.includes('ui/Icon')) return {default:'Icon'};
+  if(name.includes('ZoomPhoto')) return {default:({children})=>children};
   if(name.includes('utils/selectAll')) return {selectAll:{},selectAllOnFocus:()=>{}};
   if(name.includes('ui/Money')) return {default:({text})=>text,PRICE_MASK:'$ - - -',useHidePrices:()=>false};
   return require(name);

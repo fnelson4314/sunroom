@@ -323,13 +323,17 @@ export default function QuoteScreen() {
     [],
   );
 
-  // Rebuild the pricing from the row's own draft_state when no priceBreakdown
-  // param came with us. Costs one catalog fetch and only on the revisit path.
+  // Load the row's own draft_state into the config state, ALWAYS: the
+  // contract export reads it (page 5's drawing, the option rows). It used to
+  // run only when no priceBreakdown param came with us, so a quote reached
+  // straight from the flow exported a contract from the EMPTY default config
+  // and page 5's box came out blank (user, 2026-12-16). The pricing is still
+  // rebuilt from it only when no priceBreakdown came with us.
   useEffect(() => {
     let alive = true;
     setAllOptions([]);
     setPricingResult(null);
-    if (priceBreakdown || !session?.draft_state) return;
+    if (!session?.draft_state) return;
     // Captured before the await so the .then() does not need a non-null
     // assertion — tests/quote_pricing_load.test.mjs runs this block as PLAIN JS and
     // a TS-only `!` is a syntax error there.
@@ -346,10 +350,10 @@ export default function QuoteScreen() {
         // than it looks: an entry door's $6,487 line is created by this call.
         configure.hydrateFromDraft(draftState, d.options);
         setAllOptions(d.options);
-        setPricingResult({ session, error: false });
+        if (!priceBreakdown) setPricingResult({ session, error: false });
       })
       .catch(() => {
-        if (alive) setPricingResult({ session, error: true });
+        if (alive && !priceBreakdown) setPricingResult({ session, error: true });
       });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -415,6 +419,8 @@ export default function QuoteScreen() {
   const repricedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!sessionId || !session) return;
+    // A price handed over by the flow is not one rebuilt here.
+    if (priceBreakdown) return;
     // Demo prices are placeholders. Writing one onto a row would replace a
     // real customer's quoted total with a made-up number.
     if (IS_DEMO) return;
@@ -431,7 +437,7 @@ export default function QuoteScreen() {
       repricedFor.current = null;
       console.warn("Could not persist the recomputed total:", e);
     });
-  }, [sessionId, session, rebuiltTotal]);
+  }, [sessionId, session, rebuiltTotal, priceBreakdown]);
 
   // Financing — monthly estimates. Option 1 is deferred (no payment / no interest);
   // options 2 & 3 use the lender's per-dollar payment factors. Keep in sync w/ PDF.

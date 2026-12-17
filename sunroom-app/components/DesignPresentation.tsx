@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Button from "@/components/ui/Button";
+import PhotoViewer from "@/components/PhotoViewer";
 import { Space } from "@/constants/Theme";
 import { FontSize } from "@/constants/Typography";
 
@@ -31,6 +32,7 @@ export default function DesignPresentation({
     Math.max(0, Math.min(initialIndex, renderUrls.length - 1)),
   );
   const [width, setWidth] = useState(0);
+  const [zoomUri, setZoomUri] = useState<string | null>(null);
   const widthRef = useRef(0);
   const [fraction, setFraction] = useState(0);
   const pan = useRef(
@@ -81,6 +83,27 @@ export default function DesignPresentation({
                 : "Proposed design"}
             </Text>
           </View>
+          <View style={styles.headerButtons}>
+          {beforeUri ? (
+            <Button
+              label="Before"
+              icon="zoom-in"
+              onDark
+              variant="secondary"
+              onPress={() => setZoomUri(beforeUri)}
+              accessibilityLabel="Zoom in on the before photo"
+            />
+          ) : null}
+          {uri ? (
+            <Button
+              label={beforeUri ? "After" : "Zoom"}
+              icon="zoom-in"
+              onDark
+              variant="secondary"
+              onPress={() => setZoomUri(uri)}
+              accessibilityLabel="Zoom in on the design"
+            />
+          ) : null}
           <Button
             label="Done"
             icon="x"
@@ -89,6 +112,7 @@ export default function DesignPresentation({
             onPress={onClose}
             accessibilityLabel="Close presentation and return to design"
           />
+          </View>
         </View>
 
         <View
@@ -208,6 +232,7 @@ export default function DesignPresentation({
             AI visualization · Final colors and materials may vary.
           </Text>
         </View>
+        {zoomUri ? <PhotoViewer uri={zoomUri} onClose={() => setZoomUri(null)} /> : null}
       </SafeAreaView>
     </Modal>
   );
@@ -218,10 +243,13 @@ const styles = StyleSheet.create({
   header: {
     padding: Space.lg,
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: Space.md,
   },
-  heading: { flex: 1, gap: Space.xs },
+  // Wraps the zoom and Done buttons under the title on a phone.
+  heading: { flexGrow: 1, flexShrink: 1, flexBasis: 220, gap: Space.xs },
+  headerButtons: { flexDirection: "row", flexWrap: "wrap", gap: Space.sm },
   title: { color: "#FFFFFF", fontSize: FontSize.title, fontWeight: "700" },
   subtitle: { color: "#CBD5E1", fontSize: FontSize.callout },
   stage: { flex: 1, justifyContent: "center", alignItems: "center" },

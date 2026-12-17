@@ -3,6 +3,7 @@ import CheckpointStrip from "@/components/CheckpointStrip";
 import FlowNav from "@/components/FlowNav";
 import Button, { IconButton } from "@/components/ui/Button";
 import Icon from "@/components/ui/Icon";
+import ZoomPhoto from "@/components/ZoomPhoto";
 import { Column } from "@/components/ui/Layout";
 import { Colors } from "@/constants/Colors";
 import { Hairline, Radius, Space } from "@/constants/Theme";
@@ -408,12 +409,14 @@ export default function EditorScreen() {
     const url = urls[i];
     if (url && !failed[i]) {
       return (
-        <Image
-          source={{ uri: url }}
-          style={width != null ? { width, height: "100%" } : styles.renderImage}
-          resizeMode="contain"
-          onError={() => markFailed(i)}
-        />
+        <ZoomPhoto uri={url} style={width != null ? { width, height: "100%" } : styles.renderImage}>
+          <Image
+            source={{ uri: url }}
+            style={{ width: "100%", height: "100%" }}
+            resizeMode="contain"
+            onError={() => markFailed(i)}
+          />
+        </ZoomPhoto>
       );
     }
     return (

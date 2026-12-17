@@ -23,6 +23,7 @@ new Function("require", "module", "exports", compiled)((name) => {
   };
   if (name === "react-native-safe-area-context") return { SafeAreaView: "SafeAreaView" };
   if (name.includes("ui/Button")) return { default: "Button" };
+  if (name.includes("PhotoViewer")) return { default: () => null };
   if (name.includes("constants/")) return { Space: {}, FontSize: {} };
   return require(name);
 }, module, module.exports);

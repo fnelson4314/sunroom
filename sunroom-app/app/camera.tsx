@@ -983,6 +983,11 @@ export default function CameraScreen() {
   // stacked as on a portrait screen left the photo about 110 pt tall. Short
   // screens get a slim card and a slim button bar instead.
   const short = useWindowDimensions().height < 500;
+  // A phone held upright STACKS the footer: the back/undo button gets its own
+  // row over the main one. Side by side, "Edit trace" came out as an empty box
+  // on an iPhone (user, 2026-12-16). The photo and the bars above the footer
+  // move up by the extra row so nothing sits under it.
+  const stack = phone && !short;
   const watchRow = watch && watch.id === draftId ? watch.row : null;
   const watchKey = watchRow
     ? JSON.stringify([watchRow.live?.screen === "camera" ? watchRow.live?.capture : null, (watchRow.draft_state?._meta as any)?.wall_corners, watchRow.house_photo_url])
@@ -1635,7 +1640,7 @@ export default function CameraScreen() {
           (top) and footer (bottom). Previously both filled the whole screen and
           the footer covered the bottom of the photo, so the ground couldn't be
           tapped — points landed high and the structure floated. */}
-      <View ref={photoAreaRef} style={[styles.photoArea, short && styles.photoAreaShort]}>
+      <View ref={photoAreaRef} style={[styles.photoArea, short && styles.photoAreaShort, stack && styles.photoAreaStack]}>
         <Image
           source={{ uri: photoUri! }}
           style={styles.photo}
@@ -1876,7 +1881,7 @@ export default function CameraScreen() {
       </View>
 
       {CAPTURE_ASSIST && (
-        <View style={[styles.assistBar, short && styles.assistBarShort]}>
+        <View style={[styles.assistBar, short && styles.assistBarShort, stack && styles.assistBarStack]}>
           {outline?.issue ? (
             <View style={[styles.keepChip, styles.assistIssue]}>
               <Icon name="alert-triangle" size="sm" color="#ffd24a" />
@@ -1919,7 +1924,7 @@ export default function CameraScreen() {
       {((canKeep && !inKeepPhase) || (readyToConfirm && !inKeepPhase)) && (
         // box-none: the bar spans the full width over the bottom of the
         // photo; only its pills take touches, so bottom points stay draggable.
-        <View style={[styles.keepBar, short && styles.keepBarShort]} pointerEvents="box-none">
+        <View style={[styles.keepBar, short && styles.keepBarShort, stack && styles.keepBarStack]} pointerEvents="box-none">
           {readyToConfirm ? (
             // Optional extra photos once the main one is plotted (user,
             // 2026-10-15). A floating pill like Upload, NOT one of the footer
@@ -1962,11 +1967,11 @@ export default function CameraScreen() {
         </View>
       )}
 
-      <View style={[styles.reviewFooter, short && styles.reviewFooterShort]}>
+      <View style={[styles.reviewFooter, short && styles.reviewFooterShort, stack && styles.reviewFooterStack]}>
         {inKeepPhase ? (
           <>
             <Pressable
-              style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
+              style={[styles.secondaryButton, phone && styles.secondaryButtonPhone, stack && styles.secondaryButtonStack]}
               onPress={() =>
                 keepDraft!.length > 0
                   ? setKeepDraft((prev) => prev!.slice(0, -1))
@@ -1989,13 +1994,13 @@ export default function CameraScreen() {
                 setKeepRegions((prev) => [...prev, keepDraft!]);
                 setKeepDraft(null);
               }}
-              style={styles.button}
+              style={stack ? undefined : styles.button}
             />
           </>
         ) : (
         <>
         <Pressable
-          style={[styles.secondaryButton, phone && styles.secondaryButtonPhone]}
+          style={[styles.secondaryButton, phone && styles.secondaryButtonPhone, stack && styles.secondaryButtonStack]}
           onPress={() => {
             // Step back one phase at a time.
             if (traceComplete) {
@@ -2031,7 +2036,7 @@ export default function CameraScreen() {
             size="lg"
             onPress={() => setTraceComplete(true)}
             disabled={!traceEnough}
-            style={styles.button}
+            style={stack ? undefined : styles.button}
           />
         ) : (
           <>
@@ -2054,7 +2059,7 @@ export default function CameraScreen() {
             size="lg"
             onPress={confirmPoints}
             disabled={!readyToConfirm}
-            style={styles.button}
+            style={stack ? undefined : styles.button}
           />
           </>
         )}
@@ -2113,6 +2118,8 @@ const styles = StyleSheet.create({
   // Short screens (a phone on its side): under the slim card (top 6, two
   // lines) and over the slim footer (8 + 54 + 8).
   photoAreaShort: { top: 66, bottom: 74 },
+  // The stacked phone footer is one row (~52) taller.
+  photoAreaStack: { bottom: 184 },
   photo: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   // NOTHING IN THE OVERLAY IS SELECTABLE (user, 2026-09-18: the point numbers
   // highlighting on the iPad). Plotting a point is a long-press drag over text,
@@ -2346,6 +2353,7 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(6,16,34,0.6)",
   },
   reviewFooterShort: { paddingTop: Space.sm, paddingBottom: Space.sm },
+  reviewFooterStack: { flexDirection: "column", gap: Space.sm },
   button: { flex: 1 },
   // Sits just above the footer, over the bottom of the photo: the keep chips
   // are only there once the capture is finished, so nothing is left to tap
@@ -2362,6 +2370,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space.lg,
   },
   keepBarShort: { bottom: 80 },
+  keepBarStack: { bottom: 192 },
   keepChip: {
     ...overCamera.chip,
     borderColor: KEEP_COLOR,
@@ -2384,6 +2393,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
   },
   assistBarShort: { bottom: 128 },
+  assistBarStack: { bottom: 248 },
   // The outline on/off, as a switch: a dark chip like the rest of the controls
   // over the photo, the brand blue only when it is on.
   assistSwitch: {
@@ -2442,6 +2452,7 @@ const styles = StyleSheet.create({
   // the rest. In equal halves "0 of 6 points" read "0 of 6 poi…" on a 320
   // wide iPhone (2026-12-11).
   secondaryButtonPhone: { flexGrow: 0, flexShrink: 0, flexBasis: "auto", paddingHorizontal: Space.xl },
+  secondaryButtonStack: { paddingVertical: Space.md },
   secondaryButtonText: {
     color: "#fff",
     fontSize: FontSize.label,
