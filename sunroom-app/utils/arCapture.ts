@@ -191,6 +191,22 @@ export function movedRoom(r: ArRoom, move: (p: V3) => V3): ArRoom {
 }
 
 /**
+ * THE LINE-UP CHECK BEFORE THE PHOTO (2026-12-16). Walking round the house to
+ * the photo spot, the device's map drifts and the room drifts with it (a foot
+ * or two per hundred feet walked, outdoors), so it sits off the real house
+ * when the photo is taken. The rep aims again at where each end of the room
+ * meets the house, from where the photo will be taken, and the WHOLE room
+ * moves to those two points: turned about up and shifted, its size kept, so
+ * every point (the trace, the corner) moves with it. `movedFt` is how far
+ * the furthest end moved.
+ */
+export function alignedRoom(r: ArRoom, aimed: [V3, V3]): { room: ArRoom; movedFt: number } {
+  const room = movedRoom(r, pinMove([...r.ends], aimed));
+  const movedFt = Math.max(len(minus(room.ends[0], r.ends[0])), len(minus(room.ends[1], r.ends[1]))) / FT;
+  return { room, movedFt };
+}
+
+/**
  * A corner room with its LEFT wall set to `D` feet; the right wall follows so
  * the two still meet square between the same two house corners.
  */
@@ -413,11 +429,29 @@ export function withEndAt(r: ArRoom, which: 0 | 1, p: V3): ArRoom | null {
  * are").
  */
 export function groundPoint(
-  a: { origin?: V3; direction?: V3; hit?: V3; localHit?: V3; estHit?: V3; wallHit?: V3 } | null | undefined,
+  a:
+    | { origin?: V3; direction?: V3; hit?: V3; localHit?: V3; estHit?: V3; wallHit?: V3; meshHit?: V3; meshUp?: number }
+    | null
+    | undefined,
   groundY: number | null | undefined,
 ): V3 | null {
   if (!a) return null;
-  let p: V3 | null = a.localHit ?? null;
+  // THE LIDAR MESH IS THE MEASURED SURFACE (builds with "mesh", 2026-12-16):
+  // where the circle meets the lawn, the slab or the wall, as scanned, rather
+  // than a flat plane fitted nearby. Facing up it is the ground there, unless
+  // it is far off the ground's level (a table, a bench, a step: more than
+  // MESH_GROUND_M). Facing sideways it is a wall, handled as wallHit below.
+  let wallHit = a.wallHit;
+  let meshGround: V3 | null = null;
+  if (a.meshHit && a.meshUp != null) {
+    if (a.meshUp >= 0.8 && (groundY == null || Math.abs(a.meshHit[1] - groundY) <= MESH_GROUND_M)) {
+      meshGround = a.meshHit;
+    } else if (Math.abs(a.meshUp) <= 0.35 && a.origin) {
+      const nearer = !wallHit || len(minus(a.meshHit, a.origin)) < len(minus(wallHit, a.origin));
+      if (nearer) wallHit = a.meshHit;
+    }
+  }
+  let p: V3 | null = meshGround ?? a.localHit ?? null;
   if (!p && a.origin && a.direction && groundY != null) {
     // MEASUREMENTS AN INCH OR THREE LONG (user, 2026-12-13, an iPhone with
     // no LiDAR). Where no plane has been found under the circle the ray met
@@ -436,12 +470,14 @@ export function groundPoint(
   // went on through it to the ground's level under the house. The point is
   // the wall's foot, not inches inside the house: an end set there made the
   // room that much deeper, and wider when aimed at from the side.
-  if (p && a.wallHit && a.origin) {
-    const toWall = len(minus(a.wallHit, a.origin));
-    if (toWall < len(minus(p, a.origin)) - 0.02) p = [a.wallHit[0], p[1], a.wallHit[2]];
+  if (p && wallHit && a.origin) {
+    const toWall = len(minus(wallHit, a.origin));
+    if (toWall < len(minus(p, a.origin)) - 0.02) p = [wallHit[0], p[1], wallHit[2]];
   }
   return p;
 }
+/** How far (metres) an up-facing mesh hit may sit off the ground's level and still be the ground. */
+export const MESH_GROUND_M = 0.4;
 
 /**
  * WALK TO EACH POINT (user, 2026-12-13: "require being within about 6 ft and

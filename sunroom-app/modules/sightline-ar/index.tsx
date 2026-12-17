@@ -51,7 +51,7 @@ export function hasLidar(): boolean {
  *   pins:     pin(points) puts an ARAnchor on each point the rep set, and
  *             onPins says where ARKit has moved them as it corrects its map.
  */
-export type ArFeature = "parts" | "tap" | "worldMap" | "walls" | "pins";
+export type ArFeature = "parts" | "tap" | "worldMap" | "walls" | "pins" | "mesh";
 
 let featureList: ArFeature[] | null = null;
 export function arFeatures(): ArFeature[] {
@@ -105,6 +105,9 @@ export type ArStatus = {
   wallAim?: V3;
   /** ARKit's estimate of the ground right where the circle is (builds with "walls"). */
   estAim?: V3;
+  /** The LiDAR mesh where the circle is, and which way it faces (builds with "mesh"). */
+  meshAim?: V3;
+  meshUp?: number;
   rayOrigin?: V3;
   rayDirection?: V3;
   /** Every drawn point is on screen and in front of the camera. */
@@ -129,6 +132,12 @@ export type ArAim = {
   /** Builds with "walls": a wall found where the circle is, and the local ground estimate. */
   wallHit?: V3;
   estHit?: V3;
+  /**
+   * Builds with "mesh" on a LiDAR device: where the ray meets the measured
+   * mesh, and the y of that surface's normal (1 ground, 0 wall, -1 underside).
+   */
+  meshHit?: V3;
+  meshUp?: number;
 };
 
 /** The photo (upright, nothing drawn on it) and the camera it was taken with. */

@@ -66,6 +66,8 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   private var pinSent: [SIMD3<Float>] = []
   private var sawRelocalizing = false
   private var normalSinceLoad = 0
+  /// What LiDAR has measured (SightlineArMesh); empty without LiDAR.
+  private let mesh = SightlineArMesh()
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -119,6 +121,11 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     config.planeDetection = [.horizontal, .vertical]
     config.worldAlignment = .gravity
     config.isAutoFocusEnabled = true
+    // LiDAR (every work iPad and phone): measure the yard and the house as a
+    // mesh, so aims land on the real surface (SightlineArMesh).
+    if SightlineArMesh.supported {
+      config.sceneReconstruction = .mesh
+    }
     if #available(iOS 16.0, *) {
       // The video format ARKit recommends for full-resolution stills, so the
       // photo sent to the render is the camera's best, not the preview's.
@@ -152,6 +159,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     poses.removeAll()
     mapState = "none"
     clearPins()
+    mesh.clear()
     sceneView.session.run(makeConfiguration(), options: [.resetTracking, .removeExistingAnchors])
     running = true
   }
@@ -218,6 +226,7 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
         self.sawRelocalizing = false
         self.normalSinceLoad = 0
         self.clearPins()
+        self.mesh.clear()
         self.sceneView.session.run(config, options: [.resetTracking, .removeExistingAnchors])
         self.running = true
         promise.resolve(true)
@@ -272,6 +281,17 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   }
 
   func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+    if let meshAnchor = anchor as? ARMeshAnchor {
+      // The scanned mesh, drawn as a light wire grid wherever the lawn grid
+      // is shown.
+      let child = SCNNode(geometry: SightlineArMesh.geometry(meshAnchor))
+      planeLock.lock()
+      child.isHidden = !showPlanes
+      planeNodes[anchor.identifier] = child
+      planeLock.unlock()
+      node.addChildNode(child)
+      return
+    }
     guard let plane = anchor as? ARPlaneAnchor, plane.alignment == .horizontal,
       let device = sceneView.device, let geometry = ARSCNPlaneGeometry(device: device)
     else { return }
@@ -290,6 +310,13 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
   }
 
   func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+    if let meshAnchor = anchor as? ARMeshAnchor {
+      planeLock.lock()
+      let child = planeNodes[anchor.identifier]
+      planeLock.unlock()
+      child?.geometry = SightlineArMesh.geometry(meshAnchor)
+      return
+    }
     guard let plane = anchor as? ARPlaneAnchor else { return }
     planeLock.lock()
     let child = planeNodes[anchor.identifier]
@@ -578,6 +605,16 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
       let hit = sceneView.session.raycast(query).first {
       result["estHit"] = SightlineArView.array(hit.worldTransform.columns.3)
     }
+    // The LiDAR mesh right where the circle is: the measured surface, whatever
+    // it is (lawn, slab, wall, the eave's underside), with which way it faces
+    // (meshUp: 1 the ground, 0 a wall, -1 an underside). utils/arCapture
+    // groundPoint decides what to do with it.
+    if SightlineArMesh.supported,
+      let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
+      let hit = mesh.raycast(origin: query.origin, direction: query.direction) {
+      result["meshHit"] = SightlineArView.array(hit.point)
+      result["meshUp"] = Double(hit.normal.y)
+    }
     if result["hit"] == nil,
       let query = sceneView.raycastQuery(from: center, allowing: .estimatedPlane, alignment: .horizontal) {
       if result["origin"] == nil {
@@ -622,7 +659,16 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     pinSent.removeAll()
   }
 
+  func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+    for case let m as ARMeshAnchor in anchors { mesh.update(m) }
+  }
+
+  func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+    for case let m as ARMeshAnchor in anchors { mesh.remove(m.identifier) }
+  }
+
   func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+    for case let m as ARMeshAnchor in anchors { mesh.update(m) }
     guard !pinIds.isEmpty else { return }
     var touched = false
     for a in anchors where pinAt[a.identifier] != nil {
@@ -706,6 +752,8 @@ class SightlineArView: ExpoView, ARSCNViewDelegate, ARSessionDelegate {
     if let local = aimed["localHit"] { status["localAim"] = local }
     if let wall = aimed["wallHit"] { status["wallAim"] = wall }
     if let est = aimed["estHit"] { status["estAim"] = est }
+    if let m = aimed["meshHit"] { status["meshAim"] = m }
+    if let u = aimed["meshUp"] { status["meshUp"] = u }
     if let o = aimed["origin"], let d = aimed["direction"] {
       status["rayOrigin"] = o
       status["rayDirection"] = d

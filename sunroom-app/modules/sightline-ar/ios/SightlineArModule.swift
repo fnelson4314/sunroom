@@ -53,7 +53,7 @@ public class SightlineArModule: Module {
     //   worldMap: saveWorldMap / loadWorldMap, and status.mapping / status.map.
     //   pins:     pin(points) anchors the set points; onPins says where they are now.
     Function("features") { () -> [String] in
-      return ["parts", "tap", "worldMap", "walls", "pins"]
+      return ["parts", "tap", "worldMap", "walls", "pins", "mesh"]
     }
 
     Function("hasWorldMap") { (key: String) -> Bool in
